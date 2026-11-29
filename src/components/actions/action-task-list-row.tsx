@@ -12,6 +12,7 @@ import {
   formatActionReference,
   formatDueDate,
 } from "@/lib/actions/status";
+import { useHydrated } from "@/lib/use-hydrated";
 import { cn } from "@/lib/utils";
 
 export function ActionTaskListRow({
@@ -37,6 +38,9 @@ export function ActionTaskListRow({
   const isDone = action.status === "completed" || action.status === "verified";
   const assigneeName = action.assignee_display_name?.trim() ?? "";
   const isUnassigned = !assigneeName;
+  // Keep the open button disabled until hydration so an early tap on
+  // server-rendered markup is not dropped and the detail sheet always opens.
+  const hydrated = useHydrated();
 
   return (
     <div
@@ -77,6 +81,7 @@ export function ActionTaskListRow({
       />
       <button
         type="button"
+        disabled={!hydrated}
         onClick={() => onOpen(action.id)}
         className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       >

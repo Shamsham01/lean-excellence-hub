@@ -44,6 +44,7 @@ import {
   writeStoredActionPlannerView,
 } from "@/lib/actions/planner-view";
 import { usePlannerTransitions } from "@/lib/actions/use-planner-transitions";
+import { useHydrated } from "@/lib/use-hydrated";
 import { cn } from "@/lib/utils";
 const VIEW_OPTIONS: Array<{
   id: ActionPlannerView;
@@ -74,10 +75,6 @@ type ActionPlannerShellProps = {
   };
 };
 
-function subscribeNoop() {
-  return () => {};
-}
-
 export function ActionPlannerShell({
   actions: serverActions,
   initialOpenActionId = null,
@@ -101,11 +98,7 @@ export function ActionPlannerShell({
   );
   // Toolbar controls stay disabled until React has hydrated so an early tap on
   // server-rendered markup is never silently dropped (no click handler yet).
-  const hydrated = useSyncExternalStore(
-    subscribeNoop,
-    () => true,
-    () => false,
-  );
+  const hydrated = useHydrated();
   const needsCardDetails = view !== "list";
   const [cardDetails, setCardDetails] = useState<{
     rows: ActionPlannerListItem[];

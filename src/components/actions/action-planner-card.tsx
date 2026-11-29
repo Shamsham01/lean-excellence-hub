@@ -6,6 +6,7 @@ import { ActionPlannerLabelChips } from "@/components/actions/action-planner-lab
 import { PlatformMemberAvatar } from "@/components/platform/platform-member-avatar";
 import { AppLink } from "@/components/ui/app-link";
 import { Badge } from "@/components/ui/badge";
+import { useHydrated } from "@/lib/use-hydrated";
 import { cn } from "@/lib/utils";
 import type { ActionPlannerListItem } from "@/lib/actions/planner-types";
 import {
@@ -48,10 +49,14 @@ export function ActionPlannerCard({
   const due = formatDueDate(action.due_at);
   const assigneeName = action.assignee_display_name?.trim() ?? "";
   const isUnassigned = !assigneeName;
+  // Server-rendered cards stay disabled until hydration so an early tap is not
+  // dropped (no click handler yet) and the detail sheet always opens.
+  const hydrated = useHydrated();
 
   return (
     <button
       type="button"
+      disabled={!hydrated}
       draggable={draggable}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}

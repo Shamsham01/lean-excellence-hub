@@ -549,9 +549,12 @@ test.describe("Milestone 6 Gemba journeys", () => {
     const planner = await page.context().newPage();
     try {
       await planner.goto("/platform/actions");
+      // Click the row's open button (not the row wrapper) so Playwright waits
+      // until it is enabled after hydration before tapping it.
       await planner
         .getByTestId(/^action-planner-card-/)
         .filter({ hasText: actionNotes })
+        .getByRole("button", { name: actionNotes })
         .click();
       await planner.getByRole("tab", { name: "Evidence" }).click();
       await expect(
