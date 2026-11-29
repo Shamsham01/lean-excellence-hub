@@ -143,3 +143,94 @@ export function bucketDailyCounts(
   }
   return bucketWeeklyInTimeZone(timestamps, range, zone);
 }
+
+const MONTH_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+const MONTH_LONG = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+] as const;
+
+/**
+ * Bucket timestamps into calendar months (in the analytics time zone) between
+ * `range.start` and `range.end` inclusive. Empty months are kept as zero so
+ * bars never imply missing data. At most `maxMonths` (default 12) most-recent
+ * months are returned. Timestamps outside the range are ignored.
+ */
+export function bucketMonthlyCounts(
+  timestamps: string[],
+  range: { start: string; end: string; timeZone?: string },
+  options: { timeZone?: string; maxMonths?: number } = {},
+): TrendSeriesPoint[] {
+  const zone =
+    options.timeZone ?? range.timeZone ?? DEFAULT_ANALYTICS_TIME_ZONE;
+  const maxMonths = Math.max(1, Math.floor(options.maxMonths ?? 12));
+  const startMs = new Date(range.start).getTime();
+  const endMs = new Date(range.end).getTime();
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) {
+    return [];
+  }
+
+  const startLocal = zonedCivilDate(range.start, zone);
+  const endLocal = zonedCivilDate(range.end, zone);
+  const monthIndex = (year: number, month: number) => year * 12 + (month - 1);
+  const firstIndex = Math.max(
+    monthIndex(startLocal.year, startLocal.month),
+    monthIndex(endLocal.year, endLocal.month) - (maxMonths - 1),
+  );
+  const lastIndex = monthIndex(endLocal.year, endLocal.month);
+  const crossesYear =
+    Math.floor(firstIndex / 12) !== Math.floor(lastIndex / 12);
+
+  const counts = new Map<number, number>();
+  for (let index = firstIndex; index <= lastIndex; index += 1) {
+    counts.set(index, 0);
+  }
+
+  for (const ts of timestamps) {
+    const ms = new Date(ts).getTime();
+    if (!Number.isFinite(ms) || ms < startMs || ms > endMs) continue;
+    const local = zonedCivilDate(ts, zone);
+    const index = monthIndex(local.year, local.month);
+    const current = counts.get(index);
+    if (current !== undefined) {
+      counts.set(index, current + 1);
+    }
+  }
+
+  return [...counts.entries()].map(([index, value]) => {
+    const year = Math.floor(index / 12);
+    const month = index % 12;
+    const shortYear = String(year % 100).padStart(2, "0");
+    return {
+      label: crossesYear
+        ? `${MONTH_SHORT[month]} ${shortYear}`
+        : MONTH_SHORT[month]!,
+      tooltipLabel: `${MONTH_LONG[month]} ${year}`,
+      value,
+    };
+  });
+}
