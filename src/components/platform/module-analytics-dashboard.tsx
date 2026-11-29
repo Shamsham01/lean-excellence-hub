@@ -14,6 +14,14 @@ import {
   type ModuleAnalyticsSnapshot,
 } from "@/modules/platform-analytics/types";
 
+/**
+ * How the snapshot's `trend` series is drawn (FORGE masterplan W1-C).
+ * - `line`: continuous area line (default, current behaviour).
+ * - `monthly-bar`: calendar-month bars; pair with `bucketMonthlyCounts`.
+ * - `none`: hide the trend card (e.g. low-frequency modules like Maturity).
+ */
+export type ModuleAnalyticsTrendVariant = "line" | "monthly-bar" | "none";
+
 export async function ModuleAnalyticsDashboard({
   snapshot,
   icons,
@@ -22,6 +30,7 @@ export async function ModuleAnalyticsDashboard({
   showAgeingTable = true,
   donutCenterLabel = "Total",
   showSectionHeading = true,
+  trendVariant = "line",
 }: {
   snapshot: ModuleAnalyticsSnapshot;
   icons: Record<string, LucideIcon>;
@@ -30,6 +39,7 @@ export async function ModuleAnalyticsDashboard({
   showAgeingTable?: boolean;
   donutCenterLabel?: string;
   showSectionHeading?: boolean;
+  trendVariant?: ModuleAnalyticsTrendVariant;
 }) {
   const donutTotal = snapshot.statusBreakdown.reduce(
     (sum, row) => sum + row.value,
@@ -84,7 +94,7 @@ export async function ModuleAnalyticsDashboard({
       </KpiStatGrid>
 
       <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-        {snapshot.trend.length > 0 ? (
+        {trendVariant === "line" && snapshot.trend.length > 0 ? (
           <ChartCard
             title="Activity trend"
             description="Volume in selected period"
@@ -92,6 +102,23 @@ export async function ModuleAnalyticsDashboard({
             <LehAreaLineChart
               data={snapshot.trend}
               ariaLabel="Activity trend"
+              height={220}
+            />
+          </ChartCard>
+        ) : null}
+
+        {trendVariant === "monthly-bar" && snapshot.trend.length > 0 ? (
+          <ChartCard
+            title="Monthly volume"
+            description="Opened per calendar month in selected period"
+            testId={`${testId}-monthly-trend`}
+          >
+            <LehBarChart
+              data={snapshot.trend.map(({ label, value }) => ({
+                label,
+                value,
+              }))}
+              ariaLabel="Monthly volume bar chart"
               height={220}
             />
           </ChartCard>

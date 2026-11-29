@@ -96,6 +96,7 @@ export default async function ProblemSolvingPortfolioPage({
         module="problem-solving"
         rangeDays={analyticsRange.days}
         testId="pps-analytics"
+        trendVariant="monthly-bar"
       />
       <WorkplaceSharedRecords module="problem_solving" />
     </div>

@@ -4,7 +4,10 @@ import { useCallback, useState } from "react";
 
 import { MODULE_INSIGHTS_ICON_MAP } from "@/components/platform/module-analytics-icons-client";
 import { AnalyticsInsightsCollapsible } from "@/components/platform/analytics-insights-collapsible";
-import { ModuleAnalyticsDashboard } from "@/components/platform/module-analytics-dashboard";
+import {
+  ModuleAnalyticsDashboard,
+  type ModuleAnalyticsTrendVariant,
+} from "@/components/platform/module-analytics-dashboard";
 import type { AnalyticsRangeDays } from "@/modules/platform-analytics/date-range";
 import { fetchModulePageInsightsSnapshot } from "@/modules/platform-analytics/fetch-module-snapshot";
 import type { ModuleInsightsKey } from "@/modules/platform-analytics/module-insights-request";
@@ -17,6 +20,7 @@ type ModulePageInsightsDeferredProps = {
   showDateRange?: boolean;
   showAgeingTable?: boolean;
   donutCenterLabel?: string;
+  trendVariant?: ModuleAnalyticsTrendVariant;
 };
 
 export function ModulePageInsightsDeferred({
@@ -26,6 +30,7 @@ export function ModulePageInsightsDeferred({
   showDateRange = true,
   showAgeingTable = true,
   donutCenterLabel = "Total",
+  trendVariant = "line",
 }: ModulePageInsightsDeferredProps) {
   const [snapshot, setSnapshot] = useState<ModuleAnalyticsSnapshot | null>(
     null,
@@ -76,6 +81,7 @@ export function ModulePageInsightsDeferred({
           showDateRange={showDateRange}
           showAgeingTable={showAgeingTable}
           donutCenterLabel={donutCenterLabel}
+          trendVariant={trendVariant}
         />
       ) : null}
     </AnalyticsInsightsCollapsible>

@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { AnalyticsDateRange } from "./date-range";
 import { resolveAnalyticsOrganisationId } from "./org-scope";
-import { bucketDailyCounts, comparePeriods } from "./trend";
+import { bucketMonthlyCounts, comparePeriods } from "./trend";
 import type { ModuleAnalyticsSnapshot } from "./types";
 
 type CaseRow = {
@@ -103,7 +103,8 @@ export async function loadProblemSolvingAnalytics(
         value: statusCounts.get("closed") ?? 0,
       },
     ],
-    trend: bucketDailyCounts(
+    // Rendered as monthly bars (masterplan W1-C), not a continuous line.
+    trend: bucketMonthlyCounts(
       cases
         .filter((c) => c.created_at >= range.start && c.created_at <= range.end)
         .map((c) => c.created_at),
