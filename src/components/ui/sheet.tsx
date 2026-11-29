@@ -20,7 +20,7 @@ export function SheetContent({
 }) {
   return (
     <SheetPrimitive.Portal>
-      <SheetPrimitive.Overlay className="fixed inset-0 z-50 bg-foreground/30 backdrop-blur-[2px]" />
+      <SheetPrimitive.Overlay className="fixed inset-0 z-50 bg-backdrop backdrop-blur-[2px]" />
       <SheetPrimitive.Content
         className={cn(
           "leh-shadow-soft fixed z-50 flex flex-col gap-4 bg-card p-4 transition ease-in-out",

@@ -188,7 +188,7 @@ export const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
 
     return (
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 overflow-hidden overscroll-contain bg-foreground/40" />
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 overflow-hidden overscroll-contain bg-backdrop" />
         <DialogPrimitive.Content
           {...props}
           ref={setContentNode}
