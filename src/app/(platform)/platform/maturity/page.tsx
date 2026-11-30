@@ -26,8 +26,8 @@ import {
   MAX_RADAR_CYCLE_OVERLAYS,
   buildPillarCycleDeltas,
   isFormalAssessmentStale,
+  loadUnitFormalCycleRows,
   selectFormalCycles,
-  type OfficialResultCycleRow,
 } from "@/modules/maturity/formal-cycle-comparison";
 import {
   AssessmentStatusBadge,
@@ -84,27 +84,46 @@ export default async function MaturityOverviewPage({
 
   // Official results are published from formal assessments only, so the
   // cycle overlay never blends self-assessment scores (masterplan W1-C pt 4).
-  const { data: officialResults } = await supabase
-    .from("maturity_official_results")
-    .select("id, overall_score, published_at, assessment_id")
-    .order("published_at", { ascending: false })
-    .limit(10);
-  const officialRows: OfficialResultCycleRow[] = officialResults ?? [];
-  const latestResult = officialRows[0] ?? null;
-
-  const unitByAssessmentId = new Map<string, string>();
-  if (officialRows.length > 1) {
-    const { data: resultAssessments } = await supabase
-      .from("maturity_assessments")
-      .select("id, unit_id")
-      .in(
-        "id",
-        officialRows.map((row) => row.assessment_id),
-      );
-    for (const row of resultAssessments ?? []) {
-      unitByAssessmentId.set(row.id, row.unit_id);
-    }
-  }
+  const {
+    latest: latestResult,
+    rows: officialRows,
+    unitByAssessmentId,
+  } = await loadUnitFormalCycleRows({
+    fetchLatest: async () =>
+      (
+        await supabase
+          .from("maturity_official_results")
+          .select("id, overall_score, published_at, assessment_id")
+          .order("published_at", { ascending: false })
+          .limit(1)
+      ).data?.[0] ?? null,
+    fetchAssessmentUnitId: async (assessmentId) =>
+      (
+        await supabase
+          .from("maturity_assessments")
+          .select("unit_id")
+          .eq("id", assessmentId)
+          .maybeSingle()
+      ).data?.unit_id ?? null,
+    fetchUnitAssessmentIds: async (unitId) =>
+      (
+        (
+          await supabase
+            .from("maturity_assessments")
+            .select("id")
+            .eq("unit_id", unitId)
+        ).data ?? []
+      ).map((row) => row.id),
+    fetchResultsForAssessments: async (assessmentIds, limit) =>
+      (
+        await supabase
+          .from("maturity_official_results")
+          .select("id, overall_score, published_at, assessment_id")
+          .in("assessment_id", assessmentIds)
+          .order("published_at", { ascending: false })
+          .limit(limit)
+      ).data ?? [],
+  });
   // Latest (solid) + previous (dashed) formal for the same unit; ≤ 3 overlays.
   const formalCycles = selectFormalCycles(
     officialRows,

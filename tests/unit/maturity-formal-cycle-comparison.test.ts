@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   buildPillarCycleDeltas,
   isFormalAssessmentStale,
+  loadUnitFormalCycleRows,
   selectFormalCycles,
   type OfficialResultCycleRow,
   type OfficialResultPillarRow,
@@ -136,5 +137,62 @@ describe("isFormalAssessmentStale", () => {
 
   it("treats invalid dates as not stale", () => {
     expect(isFormalAssessmentStale("not-a-date", now)).toBe(false);
+  });
+});
+
+describe("loadUnitFormalCycleRows", () => {
+  it("finds the previous cycle for the latest unit even behind many newer results for other units", async () => {
+    const latest = result("r-latest", "a-latest", "2026-11-01T00:00:00Z");
+    const previous = result("r-prev", "a-prev", "2025-05-01T00:00:00Z");
+    const fetchResultsForAssessments = vi.fn(async () => [latest, previous]);
+    const loaded = await loadUnitFormalCycleRows({
+      fetchLatest: async () => latest,
+      fetchAssessmentUnitId: async () => "unit-1",
+      fetchUnitAssessmentIds: async () => ["a-latest", "a-prev"],
+      fetchResultsForAssessments,
+    });
+    expect(fetchResultsForAssessments).toHaveBeenCalledWith(
+      ["a-latest", "a-prev"],
+      3,
+    );
+    expect(
+      selectFormalCycles(loaded.rows, loaded.unitByAssessmentId).map(
+        (r) => r.id,
+      ),
+    ).toEqual(["r-latest", "r-prev"]);
+  });
+
+  it("returns only the latest when its unit is unknown or has one assessment", async () => {
+    const latest = result("r1", "a1", "2026-01-01T00:00:00Z");
+    const fetchResultsForAssessments = vi.fn(async () => []);
+    const noUnit = await loadUnitFormalCycleRows({
+      fetchLatest: async () => latest,
+      fetchAssessmentUnitId: async () => null,
+      fetchUnitAssessmentIds: async () => [],
+      fetchResultsForAssessments,
+    });
+    expect(noUnit.rows.map((r) => r.id)).toEqual(["r1"]);
+    const single = await loadUnitFormalCycleRows({
+      fetchLatest: async () => latest,
+      fetchAssessmentUnitId: async () => "unit-1",
+      fetchUnitAssessmentIds: async () => ["a1"],
+      fetchResultsForAssessments,
+    });
+    expect(single.rows.map((r) => r.id)).toEqual(["r1"]);
+    expect(fetchResultsForAssessments).not.toHaveBeenCalled();
+  });
+
+  it("returns nothing when no official result exists", async () => {
+    const loaded = await loadUnitFormalCycleRows({
+      fetchLatest: async () => null,
+      fetchAssessmentUnitId: async () => "u",
+      fetchUnitAssessmentIds: async () => [],
+      fetchResultsForAssessments: async () => [],
+    });
+    expect(loaded).toEqual({
+      latest: null,
+      rows: [],
+      unitByAssessmentId: new Map(),
+    });
   });
 });
