@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 describe("Problem Solving AI maxDuration", () => {
-  it("exports maxDuration = 60 from the PS AI server-action module and case route", () => {
+  it("exports maxDuration = 60 from the case route, not the use-server actions module", () => {
     const actions = readFileSync(
       resolve(
         process.cwd(),
@@ -19,7 +19,7 @@ describe("Problem Solving AI maxDuration", () => {
       ),
       "utf8",
     );
-    expect(actions).toMatch(/export const maxDuration = 60;/);
+    expect(actions).not.toMatch(/export const maxDuration/);
     expect(page).toMatch(/export const maxDuration = 60;/);
   });
 });
