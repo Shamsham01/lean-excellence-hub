@@ -60,6 +60,52 @@ export function selectFormalCycles(
     .slice(0, limit);
 }
 
+export type UnitFormalCycleFetchers = {
+  fetchLatest: () => Promise<OfficialResultCycleRow | null>;
+  fetchAssessmentUnitId: (assessmentId: string) => Promise<string | null>;
+  fetchUnitAssessmentIds: (unitId: string) => Promise<string[]>;
+  fetchResultsForAssessments: (
+    assessmentIds: string[],
+    limit: number,
+  ) => Promise<OfficialResultCycleRow[]>;
+};
+
+/**
+ * Load the newest official result, then earlier results for that same unit
+ * only. Scoping the second read to the unit means a busy multi-site org can
+ * never push a site's previous cycle out of a global "newest N" window.
+ */
+export async function loadUnitFormalCycleRows(
+  fetchers: UnitFormalCycleFetchers,
+): Promise<{
+  latest: OfficialResultCycleRow | null;
+  rows: OfficialResultCycleRow[];
+  unitByAssessmentId: Map<string, string>;
+}> {
+  const unitByAssessmentId = new Map<string, string>();
+  const latest = await fetchers.fetchLatest();
+  if (!latest) return { latest: null, rows: [], unitByAssessmentId };
+
+  const unitId = await fetchers.fetchAssessmentUnitId(latest.assessment_id);
+  if (!unitId) return { latest, rows: [latest], unitByAssessmentId };
+  unitByAssessmentId.set(latest.assessment_id, unitId);
+
+  const assessmentIds = await fetchers.fetchUnitAssessmentIds(unitId);
+  for (const id of assessmentIds) unitByAssessmentId.set(id, unitId);
+  if (assessmentIds.length < 2) {
+    return { latest, rows: [latest], unitByAssessmentId };
+  }
+
+  const unitRows = await fetchers.fetchResultsForAssessments(
+    assessmentIds,
+    MAX_RADAR_CYCLE_OVERLAYS,
+  );
+  const rows = unitRows.some((row) => row.id === latest.id)
+    ? unitRows
+    : [latest, ...unitRows];
+  return { latest, rows, unitByAssessmentId };
+}
+
 function roundOneDp(value: number): number {
   return Math.round(value * 10) / 10;
 }
