@@ -16,3 +16,8 @@ export async function expandDesktopSidebarIfCollapsed(page: Page) {
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
   }
 }
+
+export async function desktopSiteContextSwitcher(page: Page) {
+  await expandDesktopSidebarIfCollapsed(page);
+  return page.getByTestId("site-context-switcher");
+}

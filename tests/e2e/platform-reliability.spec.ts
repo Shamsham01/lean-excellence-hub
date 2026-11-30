@@ -12,6 +12,7 @@ import {
 } from "./helpers/form-dialogs";
 import { navigateGembaPrompt } from "./helpers/gemba-walk-navigation";
 import { chooseFirstApplicableUnit } from "./helpers/applicable-units";
+import { expandDesktopSidebarIfCollapsed } from "./helpers/platform-sidebar";
 
 const hasSupabaseE2e = process.env.E2E_WITH_SUPABASE === "1";
 
@@ -153,6 +154,7 @@ test.describe("platform reliability after shared RSC refresh", () => {
       await expectWorkspaceHealthy(page);
     }
 
+    await expandDesktopSidebarIfCollapsed(page);
     const switcher = page.getByTestId("site-context-switcher");
     if (await switcher.isVisible()) {
       const options = switcher.locator("option");

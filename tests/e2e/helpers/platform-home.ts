@@ -1,5 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
+import { expandDesktopSidebarIfCollapsed } from "./platform-sidebar";
+
 export async function expectPlatformOrganisationName(
   page: Page,
   organisationName: string,
@@ -10,6 +12,11 @@ export async function expectPlatformOrganisationName(
   if (await mobileOrg.isVisible()) {
     await expect(mobileOrg).toHaveText(organisationName);
     return;
+  }
+
+  const desktopSidebar = page.getByTestId("platform-desktop-sidebar");
+  if (await desktopSidebar.isVisible()) {
+    await expandDesktopSidebarIfCollapsed(page);
   }
 
   if (await sidebarOrg.isVisible()) {
