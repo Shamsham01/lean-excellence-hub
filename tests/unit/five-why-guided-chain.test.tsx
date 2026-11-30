@@ -11,6 +11,7 @@ const startWhyChain = vi.fn();
 const addWhyStep = vi.fn();
 const updateWhyStep = vi.fn();
 const removeWhyStep = vi.fn();
+const deleteAnalysis = vi.fn();
 const markWhyAsRootCauseCandidate = vi.fn();
 
 vi.mock("next/navigation", () => ({
@@ -22,6 +23,7 @@ vi.mock("@/app/(platform)/platform/problem-solving/actions", () => ({
   addWhyStep: (...args: unknown[]) => addWhyStep(...args),
   updateWhyStep: (...args: unknown[]) => updateWhyStep(...args),
   removeWhyStep: (...args: unknown[]) => removeWhyStep(...args),
+  deleteAnalysis: (...args: unknown[]) => deleteAnalysis(...args),
   markWhyAsRootCauseCandidate: (...args: unknown[]) =>
     markWhyAsRootCauseCandidate(...args),
 }));
@@ -94,6 +96,34 @@ describe("FiveWhyGuidedChain", () => {
       "Start another why chain",
     );
     expect(screen.getAllByTestId("pps-five-why-chain")).toHaveLength(2);
+    expect(screen.getAllByTestId("pps-five-why-remove-chain")).toHaveLength(2);
+  });
+
+  it("removes a whole why chain after confirmation", async () => {
+    deleteAnalysis.mockResolvedValue({ ok: true });
+    const { FiveWhyGuidedChain } =
+      await import("@/components/problem-solving/guided/five-why-guided-chain");
+    render(
+      <FiveWhyGuidedChain
+        caseId="case-1"
+        canEdit
+        analyses={[
+          analysis("a1", "Preliminary why chain", "2026-11-30T14:00:00Z"),
+        ]}
+        analysisNodes={[
+          node({ id: "n1", analysis_id: "a1", label: "Why dough is wasted" }),
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("pps-five-why-remove-chain"));
+    fireEvent.click(screen.getByTestId("pps-five-why-remove-chain-confirm"));
+    await waitFor(() => {
+      expect(deleteAnalysis).toHaveBeenCalledWith({
+        caseId: "case-1",
+        analysisId: "a1",
+        analysisType: "five_whys",
+      });
+    });
   });
 
   it("starts a chain from the empty-state form and prefills after a write-yourself focus", async () => {

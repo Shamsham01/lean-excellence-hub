@@ -14458,6 +14458,10 @@ export type Database = {
         Args: { target_item_id: string }
         Returns: undefined
       }
+      delete_analysis: {
+        Args: { target_analysis_id: string }
+        Returns: boolean
+      }
       delete_analysis_node: {
         Args: { target_node_id: string }
         Returns: boolean

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   addFishboneCause,
   createManualCauseHypothesis,
+  deleteAnalysis,
   promoteFishboneCauseToHypothesis,
   removeFishboneCause,
   startWhyChainFromFishboneCause,
@@ -27,6 +28,7 @@ import {
   hypothesisCategoryLabel,
   normalizeFishboneCategory,
 } from "@/lib/problem-solving/hypothesis";
+import { existingWhyChainIdForFishboneCause } from "@/lib/problem-solving/why-chain-from-cause";
 import type {
   ProblemSolvingAnalysis,
   ProblemSolvingAnalysisNode,
@@ -75,6 +77,7 @@ export function UnifiedCauseAnalysis({
     null,
   );
   const [hypothesisError, setHypothesisError] = useState<string | null>(null);
+  const [removeConfirmFishbone, setRemoveConfirmFishbone] = useState(false);
 
   const [newCauseByCategory, setNewCauseByCategory] = useState<
     Record<string, string>
@@ -253,18 +256,61 @@ export function UnifiedCauseAnalysis({
     router.refresh();
   }
 
+  function scrollToWhyChain(analysisId: string) {
+    document
+      .querySelector(
+        `[data-testid="pps-five-why-chain"][data-analysis-id="${analysisId}"]`,
+      )
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
   async function handleAskWhy(nodeId: string) {
     if (!canEditFishbone) return;
-    setLoading(true);
     setFishboneError(null);
     setFishboneMessage(null);
+    const existingId = existingWhyChainIdForFishboneCause(
+      nodeId,
+      analyses,
+      analysisNodes,
+    );
+    if (existingId) {
+      setFishboneMessage("This cause already has a 5 Why chain.");
+      scrollToWhyChain(existingId);
+      return;
+    }
+    setLoading(true);
     const result = await startWhyChainFromFishboneCause({ caseId, nodeId });
     setLoading(false);
     if (result.error) {
       setFishboneError(result.error);
       return;
     }
+    if (result.alreadyExisted && result.id) {
+      setFishboneMessage("This cause already has a 5 Why chain.");
+      scrollToWhyChain(result.id);
+      return;
+    }
     setFishboneMessage("Started a 5 Why chain from this cause.");
+    router.refresh();
+  }
+
+  async function handleRemoveFishbone() {
+    if (!canEditFishbone || !fishboneAnalysis || loading) return;
+    setFishboneError(null);
+    setFishboneMessage(null);
+    setLoading(true);
+    const result = await deleteAnalysis({
+      caseId,
+      analysisId: fishboneAnalysis.id,
+      analysisType: "fishbone",
+    });
+    setLoading(false);
+    if (result.error) {
+      setFishboneError(result.error);
+      return;
+    }
+    setRemoveConfirmFishbone(false);
+    setFishboneMessage("Fishbone analysis removed.");
     router.refresh();
   }
 
@@ -275,7 +321,49 @@ export function UnifiedCauseAnalysis({
     >
       <Card className="max-w-full min-w-0">
         <CardHeader>
-          <CardTitle className="text-base">Fishbone (6M)</CardTitle>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <CardTitle className="text-base">Fishbone (6M)</CardTitle>
+            {canEditFishbone && fishboneAnalysis ? (
+              removeConfirmFishbone ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-muted-foreground">
+                    Remove this fishbone and all of its causes?
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    disabled={loading}
+                    onClick={() => void handleRemoveFishbone()}
+                    data-testid="pps-fishbone-remove-confirm"
+                  >
+                    Confirm remove
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={loading}
+                    onClick={() => setRemoveConfirmFishbone(false)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-auto px-0 text-xs text-destructive hover:text-destructive"
+                  disabled={loading}
+                  onClick={() => setRemoveConfirmFishbone(true)}
+                  data-testid="pps-fishbone-remove"
+                >
+                  Remove fishbone
+                </Button>
+              )
+            ) : null}
+          </div>
         </CardHeader>
         <CardContent className="grid max-w-full min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {HYPOTHESIS_CATEGORIES.map((category) => {

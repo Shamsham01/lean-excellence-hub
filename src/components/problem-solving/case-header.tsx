@@ -140,7 +140,6 @@ export function CaseHeader({
   methods,
   pinnedMethodVersion,
   onMessage,
-  displayedCurrentStageTitle,
   stageProgressNotice,
   onCaseStatusChanged,
   historySlot,
@@ -299,8 +298,6 @@ export function CaseHeader({
       ? problemSolvingStatusLabel(detail.status)
       : (detail.case_number ??
         (detail.status === "draft" ? "Draft case" : null));
-    const resolvedEyebrow =
-      eyebrowLabel ?? problemSolvingStatusLabel(detail.status);
     const metaParts: ReactNode[] = [
       detail.unit_name ? (
         <span key="unit">Unit: {detail.unit_name}</span>
@@ -346,13 +343,21 @@ export function CaseHeader({
         data-testid="problem-solving-header"
       >
         <div className="min-w-0 flex-1">
-          <p
-            className="text-xs font-medium tracking-wide text-muted-foreground uppercase"
-            data-testid="problem-solving-header-eyebrow"
+          {eyebrowLabel ? (
+            <p
+              className="text-xs font-medium tracking-wide text-muted-foreground uppercase"
+              data-testid="problem-solving-header-eyebrow"
+            >
+              {eyebrowLabel}
+            </p>
+          ) : null}
+          <div
+            className={
+              eyebrowLabel
+                ? "mt-1 flex flex-wrap items-center gap-2"
+                : "flex flex-wrap items-center gap-2"
+            }
           >
-            {resolvedEyebrow}
-          </p>
-          <div className="mt-1 flex flex-wrap items-center gap-2">
             <Badge
               variant={problemSolvingStatusBadgeVariant(detail.status)}
               className="font-mono-data text-[10px] uppercase"
@@ -373,17 +378,6 @@ export function CaseHeader({
               {detail.title}
             </h1>
           </div>
-          {detail.status === "active" && displayedCurrentStageTitle ? (
-            <p className="mt-1 text-xs text-muted-foreground">
-              Current stage:{" "}
-              <span
-                className="font-medium text-foreground"
-                data-testid="problem-solving-current-stage"
-              >
-                {displayedCurrentStageTitle}
-              </span>
-            </p>
-          ) : null}
           {stageProgressNotice ? (
             <p
               className="mt-1 text-xs text-amber-900 dark:text-amber-200"
@@ -516,12 +510,6 @@ export function CaseHeader({
                 >
                   {facilitatorName}
                 </dd>
-              </div>
-            ) : null}
-            {detail.current_stage ? (
-              <div>
-                <dt className="text-muted-foreground">Current stage</dt>
-                <dd className="font-medium">{detail.current_stage.title}</dd>
               </div>
             ) : null}
             {targetDueDateLabel ? (
