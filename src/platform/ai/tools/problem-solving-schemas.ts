@@ -116,6 +116,7 @@ const proposeCountermeasureSchema = z
 
 const proposeFiveWhyChainSchema = z
   .object({
+    extends_analysis_id: z.string().uuid().optional(),
     title: z.string().trim().min(1).max(200).optional(),
     steps: z
       .array(
@@ -302,6 +303,7 @@ export function getOpenAiToolParametersSchema(
     case "propose_five_why_chain":
       return writeToolParameters(
         {
+          extends_analysis_id: { type: ["string", "null"] },
           title: { type: ["string", "null"] },
           steps: {
             type: "array",
@@ -320,7 +322,13 @@ export function getOpenAiToolParametersSchema(
           root_cause_summary: { type: ["string", "null"] },
           explanation: { type: "string" },
         },
-        ["title", "steps", "root_cause_summary", "explanation"],
+        [
+          "extends_analysis_id",
+          "title",
+          "steps",
+          "root_cause_summary",
+          "explanation",
+        ],
       );
     case "propose_fishbone_cause":
       return writeToolParameters(
@@ -517,6 +525,8 @@ const WRITE_TOOL_DESCRIPTIONS: Partial<
 > = {
   propose_target_condition:
     "Queue draft target-condition wording for human approval on the current case. Describes the desired observable operational state—not the solution—and must not be treated as already achieved.",
+  propose_five_why_chain:
+    "Queue a draft 5 Why chain for approval. To continue a chain, set extends_analysis_id to its analysis_id and send only the new steps; null starts a new chain. Put the verification check in each step's evidence.",
 };
 
 function toolDescription(name: ProblemSolvingToolName): string {

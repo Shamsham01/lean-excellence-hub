@@ -54,6 +54,7 @@ import {
 } from "@/platform/ai/stale-ai-run-recovery";
 import { resolveAIProvider } from "@/platform/ai/registry";
 import {
+  addToAllowlist,
   createSourceAllowlist,
   filterAllowedSourceRefs,
   toDbSourceRef,
@@ -68,8 +69,11 @@ import {
 } from "@/platform/ai/tools/problem-solving-cause-analysis";
 import {
   existingItemsFromCauseAnalysis,
+  existingWhyChainsFromCauseAnalysis,
   filterNearDuplicateCauseProposals,
+  nearDuplicateDropNote,
 } from "@/lib/problem-solving/proposal-near-duplicate";
+import { loadProblemSolvingCaseBrief } from "@/platform/ai/problem-solving-case-brief";
 import { executeProblemSolvingTool } from "@/platform/ai/tools/problem-solving-executors";
 import { ProblemSolvingProposalBuffer } from "@/platform/ai/tools/proposal-tool-buffer";
 import {
@@ -281,12 +285,21 @@ export async function runAiTurn(
   const allowlist = createSourceAllowlist();
   addCaseToAllowlist(allowlist, input.caseId);
   const proposalBuffer = new ProblemSolvingProposalBuffer();
-  const causeSnapshot = await loadCauseAnalysisSnapshot(
+  // Full case brief (one parallel read wave, time-boxed) so Lean AI reasons
+  // from the whole case without spending provider hops on read tools.
+  const caseBrief = await loadProblemSolvingCaseBrief(
     input.supabase,
     input.caseId,
+    { viewStageKey: facilitationStageKey },
   );
-  const systemPromptWithContext = causeSnapshot
-    ? `${systemPrompt}\n\n${causeSnapshot}`
+  for (const ref of caseBrief?.sourceRefs ?? []) {
+    addToAllowlist(allowlist, ref);
+  }
+  const contextBlock =
+    caseBrief?.text ??
+    (await loadCauseAnalysisSnapshot(input.supabase, input.caseId));
+  const systemPromptWithContext = contextBlock
+    ? `${systemPrompt}\n\n${contextBlock}`
     : systemPrompt;
 
   const messages = [
@@ -508,8 +521,16 @@ export async function runAiTurn(
         })),
         existing,
         pending,
+        existingChains: existingWhyChainsFromCauseAnalysis(
+          loaded.analyses,
+          loaded.analysis_nodes,
+        ),
       });
       envelope.proposals = filtered.kept;
+      const note = nearDuplicateDropNote(filtered.dropped.length);
+      if (note) {
+        envelope.message = `${envelope.message.trim()}\n\n${note}`;
+      }
     } catch {
       // Best-effort filter; never block the turn if the snapshot read fails.
     }

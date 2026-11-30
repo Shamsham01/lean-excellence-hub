@@ -101,7 +101,13 @@ export function PendingAiProposalsList({
               proposal={proposal}
               {...(busy ? { busy } : {})}
               {...(onEdit ? { onEdit: () => onEdit(proposal) } : {})}
-              onAccept={() => acceptHandler(proposal)}
+              onAccept={(reviewed) =>
+                acceptHandler({
+                  ...proposal,
+                  // Carries the human's inline edits, if any.
+                  payload_json: reviewed.payload_json,
+                })
+              }
               onReject={rejectHandler}
             />
           ))}

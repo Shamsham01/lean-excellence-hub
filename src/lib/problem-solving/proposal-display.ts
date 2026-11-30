@@ -105,14 +105,22 @@ function formatStructuredProposal(
     case "fishbone_cause":
       return readString(data.label);
     case "five_why_chain": {
-      const steps = data.steps;
-      if (Array.isArray(steps) && steps.length > 0) {
-        const first = steps[0];
-        if (first && typeof first === "object" && "label" in first) {
-          return readString((first as { label?: unknown }).label);
-        }
+      const steps = Array.isArray(data.steps) ? data.steps : [];
+      const labels = steps
+        .map((step) =>
+          step && typeof step === "object"
+            ? readString((step as { label?: unknown }).label)
+            : null,
+        )
+        .filter((label): label is string => Boolean(label));
+      if (labels.length === 0) return readString(data.title);
+      const lines = labels.map((label, index) =>
+        labels.length > 1 ? `${index + 1}. ${label}` : label,
+      );
+      if (readString(data.extends_analysis_id)) {
+        return [`Continues an existing chain with:`, ...lines].join("\n");
       }
-      return readString(data.title);
+      return lines.join("\n");
     }
     default:
       break;

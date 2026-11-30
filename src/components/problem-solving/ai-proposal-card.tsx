@@ -1,7 +1,17 @@
 "use client";
 
+import { useId, useState } from "react";
+
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  applyProposalEdits,
+  editableProposalFields,
+  proposalSupportsInlineEdit,
+} from "@/lib/problem-solving/proposal-edit";
 import {
   formatProposalPreview,
   proposalTypeLabel,
@@ -24,6 +34,10 @@ type AiProposalCardProps = {
   variant?: "card" | "inline";
   onAccept: (proposal: AiProposalCardModel) => void | Promise<void>;
   onReject: (proposalId: string) => void | Promise<void>;
+  /**
+   * Optional override for Edit. By default Edit opens an inline editor on the
+   * card and "Save and accept" accepts the edited payload.
+   */
   onEdit?: (proposal: AiProposalCardModel) => void | Promise<void>;
 };
 
@@ -41,6 +55,142 @@ export function AiProposalCard({
     proposal.payload_json,
     proposal.human_explanation,
   );
+  const idPrefix = useId();
+  const canInlineEdit =
+    !onEdit && proposalSupportsInlineEdit(proposal.proposal_type);
+  const [editing, setEditing] = useState(false);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [editError, setEditError] = useState<string | null>(null);
+  const fields = editing
+    ? editableProposalFields(proposal.proposal_type, proposal.payload_json)
+    : [];
+
+  function startEditing() {
+    const initial: Record<string, string> = {};
+    for (const field of editableProposalFields(
+      proposal.proposal_type,
+      proposal.payload_json,
+    )) {
+      initial[field.path] = field.value;
+    }
+    setValues(initial);
+    setEditError(null);
+    setEditing(true);
+  }
+
+  async function saveAndAccept() {
+    const result = applyProposalEdits(
+      proposal.proposal_type,
+      proposal.payload_json,
+      values,
+    );
+    if (!result.ok) {
+      setEditError(result.error);
+      return;
+    }
+    setEditError(null);
+    await onAccept({ ...proposal, payload_json: result.payload });
+  }
+
+  const editor = editing ? (
+    <form
+      className="flex min-w-0 flex-col gap-3"
+      data-testid="ai-proposal-editor"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void saveAndAccept();
+      }}
+    >
+      {fields.map((field) => {
+        const inputId = `${idPrefix}-${field.path}`;
+        const common = {
+          id: inputId,
+          name: field.path,
+          value: values[field.path] ?? "",
+          disabled: busy,
+          "data-testid": `ai-proposal-edit-${field.path}`,
+        };
+        return (
+          <div key={field.path} className="flex min-w-0 flex-col gap-1">
+            <label
+              htmlFor={inputId}
+              className="text-xs font-medium text-muted-foreground"
+            >
+              {field.label}
+              {field.required ? "" : " (optional)"}
+            </label>
+            {field.options ? (
+              <Select
+                {...common}
+                onChange={(event) =>
+                  setValues((prev) => ({
+                    ...prev,
+                    [field.path]: event.target.value,
+                  }))
+                }
+              >
+                {field.options.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </Select>
+            ) : field.multiline ? (
+              <Textarea
+                {...common}
+                rows={2}
+                className="min-h-16"
+                onChange={(event) =>
+                  setValues((prev) => ({
+                    ...prev,
+                    [field.path]: event.target.value,
+                  }))
+                }
+              />
+            ) : (
+              <Input
+                {...common}
+                onChange={(event) =>
+                  setValues((prev) => ({
+                    ...prev,
+                    [field.path]: event.target.value,
+                  }))
+                }
+              />
+            )}
+          </div>
+        );
+      })}
+      {editError ? (
+        <p className="text-xs text-destructive" role="alert">
+          {editError}
+        </p>
+      ) : null}
+      <div className="flex min-w-0 flex-wrap gap-2">
+        <Button
+          type="button"
+          size="sm"
+          data-testid="ai-proposal-save-accept"
+          disabled={busy}
+          onClick={() => void saveAndAccept()}
+        >
+          Save and accept
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => {
+            setEditing(false);
+            setEditError(null);
+          }}
+        >
+          Cancel
+        </Button>
+      </div>
+    </form>
+  ) : null;
 
   const body = (
     <>
@@ -52,38 +202,45 @@ export function AiProposalCard({
           {proposal.staleMessage}
         </p>
       ) : null}
-      <p className="min-w-0 text-sm leading-relaxed break-words text-foreground">
-        {preview}
-      </p>
-      <div className="flex min-w-0 flex-wrap gap-2">
-        <Button
-          size="sm"
-          data-testid="ai-proposal-accept"
-          disabled={busy}
-          onClick={() => onAccept(proposal)}
-        >
-          Accept
-        </Button>
-        {onEdit ? (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => onEdit(proposal)}
-          >
-            Edit
-          </Button>
-        ) : null}
-        <Button
-          size="sm"
-          variant={onEdit ? "ghost" : "outline"}
-          data-testid="ai-proposal-reject"
-          disabled={busy}
-          onClick={() => onReject(proposal.id)}
-        >
-          Reject
-        </Button>
-      </div>
+      {editing ? (
+        editor
+      ) : (
+        <>
+          <p className="min-w-0 text-sm leading-relaxed break-words whitespace-pre-line text-foreground">
+            {preview}
+          </p>
+          <div className="flex min-w-0 flex-wrap gap-2">
+            <Button
+              size="sm"
+              data-testid="ai-proposal-accept"
+              disabled={busy}
+              onClick={() => onAccept(proposal)}
+            >
+              Accept
+            </Button>
+            {onEdit || canInlineEdit ? (
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="ai-proposal-edit"
+                disabled={busy}
+                onClick={() => (onEdit ? onEdit(proposal) : startEditing())}
+              >
+                Edit
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant={onEdit || canInlineEdit ? "ghost" : "outline"}
+              data-testid="ai-proposal-reject"
+              disabled={busy}
+              onClick={() => onReject(proposal.id)}
+            >
+              Reject
+            </Button>
+          </div>
+        </>
+      )}
     </>
   );
 
