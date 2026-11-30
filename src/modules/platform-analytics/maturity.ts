@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { AnalyticsDateRange } from "./date-range";
 import { resolveAnalyticsOrganisationId } from "./org-scope";
-import { bucketDailyCounts, comparePeriods } from "./trend";
+import { comparePeriods } from "./trend";
 import type { ModuleAnalyticsSnapshot } from "./types";
 
 export async function loadMaturityAnalytics(
@@ -67,10 +67,9 @@ export async function loadMaturityAnalytics(
       { id: "review", label: "In review", value: inReview },
       { id: "draft", label: "Draft / in progress", value: draft },
     ],
-    trend: bucketDailyCounts(
-      rows.filter((r) => r.updated_at >= range.start).map((r) => r.updated_at),
-      range,
-    ),
+    // KAIZEN: maturity runs ~2x/year — never trend it on a line chart. The
+    // overview shows a formal-cycle pillar radar instead (W1-C part 4).
+    trend: [],
     statusBreakdown: [...statusCounts.entries()].map(([name, value]) => ({
       name,
       value,

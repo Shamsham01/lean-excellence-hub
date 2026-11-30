@@ -9,7 +9,8 @@ import { buildAnalyticsDateRangeForOrganisation } from "@/modules/platform-analy
 import { ModuleReadError } from "@/components/workplace/module-read-error";
 import { WorkplaceSharedRecords } from "@/components/workplace/workplace-shared-records";
 import {
-  MaturityRadarChart,
+  MaturityCycleRadarChart,
+  MaturityPillarDeltaTable,
   PillarScoreList,
 } from "@/components/maturity/maturity-charts";
 import { StartAssessmentDialog } from "@/components/maturity/start-assessment-dialog";
@@ -21,6 +22,13 @@ import { currentMemberHasPermission } from "@/modules/platform-shell/permissions
 import { presentCatalogRead } from "@/modules/workplace/access-decision";
 import { loadWorkplaceModuleView } from "@/modules/workplace/access";
 import { MATURITY_PERMISSIONS } from "@/modules/maturity/scoring";
+import {
+  MAX_RADAR_CYCLE_OVERLAYS,
+  buildPillarCycleDeltas,
+  isFormalAssessmentStale,
+  selectFormalCycles,
+  type OfficialResultCycleRow,
+} from "@/modules/maturity/formal-cycle-comparison";
 import {
   AssessmentStatusBadge,
   ScoreBadge,
@@ -74,23 +82,67 @@ export default async function MaturityOverviewPage({
     );
   }
 
-  const { data: latestResult } = await supabase
+  // Official results are published from formal assessments only, so the
+  // cycle overlay never blends self-assessment scores (masterplan W1-C pt 4).
+  const { data: officialResults } = await supabase
     .from("maturity_official_results")
     .select("id, overall_score, published_at, assessment_id")
     .order("published_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .limit(10);
+  const officialRows: OfficialResultCycleRow[] = officialResults ?? [];
+  const latestResult = officialRows[0] ?? null;
 
-  const pillarScores: Array<{ name: string; score: number }> = [];
-  if (latestResult) {
-    const { data: pillars } = await supabase
-      .from("maturity_official_result_pillars")
-      .select("pillar_name, score")
-      .eq("official_result_id", latestResult.id);
-    for (const p of pillars ?? []) {
-      pillarScores.push({ name: p.pillar_name, score: Number(p.score) });
+  const unitByAssessmentId = new Map<string, string>();
+  if (officialRows.length > 1) {
+    const { data: resultAssessments } = await supabase
+      .from("maturity_assessments")
+      .select("id, unit_id")
+      .in(
+        "id",
+        officialRows.map((row) => row.assessment_id),
+      );
+    for (const row of resultAssessments ?? []) {
+      unitByAssessmentId.set(row.id, row.unit_id);
     }
   }
+  // Latest (solid) + previous (dashed) formal for the same unit; ≤ 3 overlays.
+  const formalCycles = selectFormalCycles(
+    officialRows,
+    unitByAssessmentId,
+    Math.min(2, MAX_RADAR_CYCLE_OVERLAYS),
+  );
+  const latestCycle = formalCycles[0] ?? null;
+  const previousCycle = formalCycles[1] ?? null;
+
+  const pillarCycleRows = latestCycle
+    ? buildPillarCycleDeltas(
+        latestCycle.id,
+        previousCycle?.id ?? null,
+        (
+          await supabase
+            .from("maturity_official_result_pillars")
+            .select("official_result_id, pillar_name, pillar_position, score")
+            .in(
+              "official_result_id",
+              formalCycles.map((row) => row.id),
+            )
+        ).data ?? [],
+      )
+    : [];
+  const pillarScores = pillarCycleRows
+    .filter((row) => row.latest != null)
+    .map((row) => ({ name: row.pillar, score: row.latest ?? 0 }));
+  const latestFormalStale = latestCycle
+    ? isFormalAssessmentStale(latestCycle.published_at, new Date())
+    : false;
+  const formatCycleLabel = (publishedAt: string) =>
+    new Date(publishedAt).toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+  const hasPreviousCycle = pillarCycleRows.some((row) => row.previous != null);
 
   const { data: assessments } = await supabase
     .from("maturity_assessments")
@@ -179,10 +231,23 @@ export default async function MaturityOverviewPage({
         <div className="flex flex-col gap-4">
           {pillarScores.length > 0 ? (
             <>
-              <MaturityRadarChart data={pillarScores} />
-              <div className="hidden sm:block">
-                <PillarScoreList data={pillarScores} />
-              </div>
+              <MaturityCycleRadarChart
+                rows={pillarCycleRows}
+                latestLabel={`Latest formal (${formatCycleLabel(latestCycle?.published_at ?? "")})`}
+                previousLabel={
+                  previousCycle
+                    ? `Previous formal (${formatCycleLabel(previousCycle.published_at)})`
+                    : null
+                }
+                stale={latestFormalStale}
+              />
+              {hasPreviousCycle ? (
+                <MaturityPillarDeltaTable rows={pillarCycleRows} />
+              ) : (
+                <div className="hidden sm:block">
+                  <PillarScoreList data={pillarScores} />
+                </div>
+              )}
             </>
           ) : (
             <Card>
