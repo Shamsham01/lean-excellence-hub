@@ -725,7 +725,7 @@ export function CaseWorkspace(props: CaseWorkspaceProps) {
           className="@container/canvas flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
           data-testid="pps-stage-canvas"
         >
-          <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-4 py-4 sm:px-6 lg:px-5">
+          <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-4 pt-4 pb-24 sm:px-6 lg:px-5 lg:pb-4">
             <StageCanvasHeader
               config={stageConfig}
               isViewingCurrentStage={isViewingCurrentStage}

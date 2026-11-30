@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({
@@ -8,6 +8,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/app/(platform)/platform/problem-solving/actions", () => ({
   addFishboneCause: vi.fn(),
   createManualCauseHypothesis: vi.fn(),
+  deleteAnalysis: vi.fn(),
   promoteFishboneCauseToHypothesis: vi.fn(),
   removeFishboneCause: vi.fn(),
   startWhyChainFromFishboneCause: vi.fn(),
@@ -98,7 +99,12 @@ describe("UnifiedCauseAnalysis layout", () => {
       fishbone.compareDocumentPosition(whyTitle) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(screen.getByTestId("pps-fishbone-ask-why")).toHaveTextContent(
+    fireEvent.pointerDown(
+      screen.getByRole("button", {
+        name: "Actions for No standard scrap weigh-off",
+      }),
+    );
+    expect(await screen.findByTestId("pps-fishbone-ask-why")).toHaveTextContent(
       "Ask why on this cause",
     );
   });

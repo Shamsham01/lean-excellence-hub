@@ -1,6 +1,14 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import {
+  startTransition,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { ChevronDown, Link2, MoreHorizontal } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 import {
@@ -14,20 +22,40 @@ import {
 } from "@/app/(platform)/platform/problem-solving/actions";
 import { FiveWhyGuidedChain } from "@/components/problem-solving/guided/five-why-guided-chain";
 import { HypothesisVerificationCard } from "@/components/problem-solving/guided/hypothesis-verification-card";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import {
   FISHBONE_CAUSE_LABEL_MAX_LENGTH,
   PROMOTED_FISHBONE_CAUSE_LOCKED_MESSAGE,
 } from "@/lib/problem-solving/fishbone-cause-mutation-rules";
 import {
+  isFishboneCategoryOpen,
+  readFishboneOpenOverrides,
+  writeFishboneOpenOverrides,
+} from "@/lib/problem-solving/fishbone-open-state";
+import {
   HYPOTHESIS_CATEGORIES,
   hypothesisCategoryLabel,
   normalizeFishboneCategory,
 } from "@/lib/problem-solving/hypothesis";
+import { scrollAndHighlight } from "@/lib/problem-solving/pps-scroll-highlight";
 import { existingWhyChainIdForFishboneCause } from "@/lib/problem-solving/why-chain-from-cause";
 import type {
   ProblemSolvingAnalysis,
@@ -35,6 +63,7 @@ import type {
   ProblemSolvingCaseDetail,
   ProblemSolvingHypothesisTest,
 } from "@/lib/problem-solving/types";
+import { cn } from "@/lib/utils";
 
 type AnalysisNodeView = ProblemSolvingAnalysisNode & {
   category?: string | null;
@@ -55,6 +84,31 @@ type UnifiedCauseAnalysisProps = {
   writeYourselfPrefill?: string;
 };
 
+function useStageCanvasWidth(): number | null {
+  const [width, setWidth] = useState<number | null>(null);
+
+  useLayoutEffect(() => {
+    const canvas = document.querySelector<HTMLElement>(
+      '[data-testid="pps-stage-canvas"]',
+    );
+    if (!canvas) {
+      return;
+    }
+    const measure = () => {
+      setWidth(canvas.getBoundingClientRect().width);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, []);
+
+  return width;
+}
+
 export function UnifiedCauseAnalysis({
   caseId,
   detail,
@@ -70,6 +124,7 @@ export function UnifiedCauseAnalysis({
   writeYourselfPrefill = "",
 }: UnifiedCauseAnalysisProps) {
   const router = useRouter();
+  const canvasWidth = useStageCanvasWidth();
   const [loading, setLoading] = useState(false);
   const [fishboneMessage, setFishboneMessage] = useState<string | null>(null);
   const [fishboneError, setFishboneError] = useState<string | null>(null);
@@ -87,6 +142,11 @@ export function UnifiedCauseAnalysis({
   const [removeConfirmNodeId, setRemoveConfirmNodeId] = useState<string | null>(
     null,
   );
+  const [openOverrides, setOpenOverrides] = useState<Record<string, boolean>>(
+    {},
+  );
+  const pendingWhyHighlightIdRef = useRef<string | null>(null);
+  const pendingCauseHighlightIdRef = useRef<string | null>(null);
 
   const [manualStatement, setManualStatement] = useState("");
   const [manualCategory, setManualCategory] = useState<string>("");
@@ -127,6 +187,19 @@ export function UnifiedCauseAnalysis({
     return map;
   }, [fishboneNodes]);
 
+  const causeCountByCategory = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const category of HYPOTHESIS_CATEGORIES) {
+      map.set(category, (nodesByCategory.get(category) ?? []).length);
+    }
+    return map;
+  }, [nodesByCategory]);
+
+  useEffect(() => {
+    const stored = readFishboneOpenOverrides(caseId);
+    startTransition(() => setOpenOverrides(stored));
+  }, [caseId]);
+
   const hypotheses = detail.hypotheses ?? [];
   const caseOpen = ["draft", "active"].includes(detail.status);
   const canEditFishbone = canEditCaseDefinition && caseOpen;
@@ -142,6 +215,97 @@ export function UnifiedCauseAnalysis({
         })),
     [fishboneNodes],
   );
+
+  const anyCategoryOpen = HYPOTHESIS_CATEGORIES.some((category) =>
+    isFishboneCategoryOpen({
+      category,
+      canvasWidth,
+      causeCountByCategory,
+      overrides: openOverrides,
+    }),
+  );
+
+  function persistOpenOverrides(next: Record<string, boolean>) {
+    setOpenOverrides(next);
+    writeFishboneOpenOverrides(caseId, next);
+  }
+
+  function toggleCategory(category: string) {
+    const currentlyOpen = isFishboneCategoryOpen({
+      category,
+      canvasWidth,
+      causeCountByCategory,
+      overrides: openOverrides,
+    });
+    persistOpenOverrides({ ...openOverrides, [category]: !currentlyOpen });
+  }
+
+  function handleExpandOrCollapseAll() {
+    const nextOpen = !anyCategoryOpen;
+    persistOpenOverrides(
+      Object.fromEntries(
+        HYPOTHESIS_CATEGORIES.map((category) => [category, nextOpen]),
+      ),
+    );
+  }
+
+  function keepCategoryOpen(category: string) {
+    persistOpenOverrides({ ...openOverrides, [category]: true });
+  }
+
+  function categoryIsOpen(category: string) {
+    return isFishboneCategoryOpen({
+      category,
+      canvasWidth,
+      causeCountByCategory,
+      overrides: openOverrides,
+    });
+  }
+
+  function scrollToWhyChain(analysisId: string) {
+    const element = document.getElementById(`pps-five-why-chain-${analysisId}`);
+    if (element) {
+      scrollAndHighlight(element);
+      return;
+    }
+    pendingWhyHighlightIdRef.current = analysisId;
+  }
+
+  function jumpToFishboneCause(nodeId: string) {
+    const node = fishboneNodes.find((item) => item.id === nodeId);
+    if (node) {
+      const category = normalizeFishboneCategory(node.category);
+      if (!categoryIsOpen(category)) {
+        setOpenOverrides((current) => ({ ...current, [category]: true }));
+        pendingCauseHighlightIdRef.current = nodeId;
+        return;
+      }
+    }
+    const element = document.getElementById(`pps-fishbone-cause-${nodeId}`);
+    if (element) {
+      scrollAndHighlight(element);
+      return;
+    }
+    pendingCauseHighlightIdRef.current = nodeId;
+  }
+
+  useEffect(() => {
+    const analysisId = pendingWhyHighlightIdRef.current;
+    if (!analysisId) return;
+    const element = document.getElementById(`pps-five-why-chain-${analysisId}`);
+    if (!element) return;
+    scrollAndHighlight(element);
+    pendingWhyHighlightIdRef.current = null;
+  }, [analyses]);
+
+  useEffect(() => {
+    const nodeId = pendingCauseHighlightIdRef.current;
+    if (!nodeId) return;
+    const element = document.getElementById(`pps-fishbone-cause-${nodeId}`);
+    if (!element) return;
+    scrollAndHighlight(element);
+    pendingCauseHighlightIdRef.current = null;
+  }, [openOverrides, nodesByCategory]);
 
   async function submitNewCause(category: string) {
     if (!canEditFishbone) return;
@@ -175,6 +339,7 @@ export function UnifiedCauseAnalysis({
     }
     fishboneAddMutationKeyRef.current = null;
     setNewCauseByCategory((current) => ({ ...current, [category]: "" }));
+    keepCategoryOpen(category);
     setFishboneMessage("Cause added to fishbone.");
     router.refresh();
   }
@@ -256,14 +421,6 @@ export function UnifiedCauseAnalysis({
     router.refresh();
   }
 
-  function scrollToWhyChain(analysisId: string) {
-    document
-      .querySelector(
-        `[data-testid="pps-five-why-chain"][data-analysis-id="${analysisId}"]`,
-      )
-      ?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }
-
   async function handleAskWhy(nodeId: string) {
     if (!canEditFishbone) return;
     setFishboneError(null);
@@ -284,6 +441,9 @@ export function UnifiedCauseAnalysis({
     if (result.error) {
       setFishboneError(result.error);
       return;
+    }
+    if (result.id) {
+      pendingWhyHighlightIdRef.current = result.id;
     }
     if (result.alreadyExisted && result.id) {
       setFishboneMessage("This cause already has a 5 Why chain.");
@@ -323,268 +483,349 @@ export function UnifiedCauseAnalysis({
         <CardHeader>
           <div className="flex flex-wrap items-start justify-between gap-2">
             <CardTitle className="text-base">Fishbone (6M)</CardTitle>
-            {canEditFishbone && fishboneAnalysis ? (
-              removeConfirmFishbone ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs text-muted-foreground">
-                    Remove this fishbone and all of its causes?
-                  </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="destructive"
-                    disabled={loading}
-                    onClick={() => void handleRemoveFishbone()}
-                    data-testid="pps-fishbone-remove-confirm"
-                  >
-                    Confirm remove
-                  </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={handleExpandOrCollapseAll}
+                data-testid="pps-fishbone-expand-all"
+              >
+                {anyCategoryOpen ? "Collapse all" : "Expand all"}
+              </Button>
+              {canEditFishbone && fishboneAnalysis ? (
+                removeConfirmFishbone ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-muted-foreground">
+                      Remove this fishbone and all of its causes?
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      disabled={loading}
+                      onClick={() => void handleRemoveFishbone()}
+                      data-testid="pps-fishbone-remove-confirm"
+                    >
+                      Confirm remove
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={loading}
+                      onClick={() => setRemoveConfirmFishbone(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                ) : (
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
+                    className="h-auto px-0 text-xs text-destructive hover:text-destructive"
                     disabled={loading}
-                    onClick={() => setRemoveConfirmFishbone(false)}
+                    onClick={() => setRemoveConfirmFishbone(true)}
+                    data-testid="pps-fishbone-remove"
                   >
-                    Cancel
+                    Remove fishbone
                   </Button>
-                </div>
-              ) : (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-auto px-0 text-xs text-destructive hover:text-destructive"
-                  disabled={loading}
-                  onClick={() => setRemoveConfirmFishbone(true)}
-                  data-testid="pps-fishbone-remove"
-                >
-                  Remove fishbone
-                </Button>
-              )
-            ) : null}
+                )
+              ) : null}
+            </div>
           </div>
         </CardHeader>
-        <CardContent className="grid max-w-full min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <CardContent className="grid max-w-full min-w-0 grid-cols-1 items-start gap-3 @2xl/canvas:grid-cols-2 @5xl/canvas:grid-cols-3">
           {HYPOTHESIS_CATEGORIES.map((category) => {
             const nodes = nodesByCategory.get(category) ?? [];
             const newCauseValue = newCauseByCategory[category] ?? "";
+            const open = categoryIsOpen(category);
+            const headerId = `pps-fishbone-header-${category}`;
+            const panelId = `pps-fishbone-panel-${category}`;
             return (
               <div
                 key={category}
-                className="max-w-full min-w-0 rounded-lg border bg-muted/20 p-3"
+                className="max-w-full min-w-0 rounded-lg border bg-muted/20"
                 data-testid={`pps-fishbone-${category}`}
               >
-                <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                  {hypothesisCategoryLabel(category)}
-                </p>
-                <ul className="mt-2 flex flex-col gap-2">
-                  {nodes.length === 0 ? (
-                    <li className="text-xs text-muted-foreground">
-                      {canEditFishbone
-                        ? "Add a cause below, or let Lean AI propose one."
-                        : "No causes yet."}
-                    </li>
-                  ) : (
-                    nodes.map((node) => {
-                      const promoted = Boolean(node.linked_hypothesis_id);
-                      const isEditing = editingNodeId === node.id;
-                      return (
-                        <li
-                          key={node.id}
-                          className="max-w-full min-w-0 rounded-md border bg-background p-2 text-sm"
-                          data-testid="pps-fishbone-cause-row"
-                        >
-                          {isEditing ? (
-                            <div className="flex flex-col gap-2">
-                              <Label
-                                className="sr-only"
-                                htmlFor={`edit-${node.id}`}
-                              >
-                                Edit cause
-                              </Label>
-                              <Input
-                                id={`edit-${node.id}`}
-                                value={editingLabel}
-                                maxLength={FISHBONE_CAUSE_LABEL_MAX_LENGTH}
-                                onChange={(event) =>
-                                  setEditingLabel(event.target.value)
-                                }
-                              />
-                              <div className="flex flex-wrap gap-2">
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  disabled={loading}
-                                  onClick={() => saveNodeEdit(node.id)}
+                <button
+                  type="button"
+                  id={headerId}
+                  className="flex min-h-11 w-full items-center gap-2 px-3 text-left"
+                  aria-expanded={open}
+                  aria-controls={panelId}
+                  data-testid={`pps-fishbone-toggle-${category}`}
+                  onClick={() => toggleCategory(category)}
+                >
+                  <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                    {hypothesisCategoryLabel(category)}
+                  </span>
+                  <Badge variant="secondary">{nodes.length}</Badge>
+                  <ChevronDown
+                    className={cn(
+                      "ml-auto size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
+                      open && "rotate-180",
+                    )}
+                    aria-hidden
+                  />
+                </button>
+                <div
+                  id={panelId}
+                  role="region"
+                  aria-labelledby={headerId}
+                  hidden={!open}
+                  className={cn("px-3 pb-3", !open && "hidden")}
+                >
+                  <ul className="flex flex-col gap-2">
+                    {nodes.length === 0 ? (
+                      <li className="text-xs text-muted-foreground">
+                        {canEditFishbone
+                          ? "Add a cause below, or let Lean AI propose one."
+                          : "No causes yet."}
+                      </li>
+                    ) : (
+                      nodes.map((node) => {
+                        const promoted = Boolean(node.linked_hypothesis_id);
+                        const isEditing = editingNodeId === node.id;
+                        const whyChainId = existingWhyChainIdForFishboneCause(
+                          node.id,
+                          analyses,
+                          analysisNodes,
+                        );
+                        return (
+                          <li
+                            key={node.id}
+                            id={`pps-fishbone-cause-${node.id}`}
+                            tabIndex={-1}
+                            className="group flex max-w-full min-w-0 scroll-mt-4 items-start gap-2 rounded-md border bg-background p-2 text-sm outline-none"
+                            data-testid="pps-fishbone-cause-row"
+                          >
+                            {isEditing ? (
+                              <div className="flex min-w-0 flex-1 flex-col gap-2">
+                                <Label
+                                  className="sr-only"
+                                  htmlFor={`edit-${node.id}`}
                                 >
-                                  Save
-                                </Button>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="ghost"
-                                  disabled={loading}
-                                  onClick={() => {
-                                    setEditingNodeId(null);
-                                    setEditingLabel("");
-                                  }}
-                                >
-                                  Cancel
-                                </Button>
-                              </div>
-                            </div>
-                          ) : (
-                            <>
-                              <p className="break-words">{node.label}</p>
-                              <div className="mt-2 flex flex-col gap-2">
-                                {canEditFishbone ? (
+                                  Edit cause
+                                </Label>
+                                <Input
+                                  id={`edit-${node.id}`}
+                                  value={editingLabel}
+                                  maxLength={FISHBONE_CAUSE_LABEL_MAX_LENGTH}
+                                  onChange={(event) =>
+                                    setEditingLabel(event.target.value)
+                                  }
+                                />
+                                <div className="flex flex-wrap gap-2">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    disabled={loading}
+                                    onClick={() => saveNodeEdit(node.id)}
+                                  >
+                                    Save
+                                  </Button>
                                   <Button
                                     type="button"
                                     size="sm"
                                     variant="ghost"
-                                    className="h-auto w-fit px-0 text-xs"
                                     disabled={loading}
-                                    onClick={() => void handleAskWhy(node.id)}
-                                    data-testid="pps-fishbone-ask-why"
+                                    onClick={() => {
+                                      setEditingNodeId(null);
+                                      setEditingLabel("");
+                                    }}
                                   >
-                                    Ask why on this cause
+                                    Cancel
                                   </Button>
-                                ) : null}
-                                {promoted ? (
-                                  <p
-                                    className="text-xs text-muted-foreground"
-                                    data-testid="pps-fishbone-promoted"
-                                  >
-                                    {PROMOTED_FISHBONE_CAUSE_LOCKED_MESSAGE}
-                                  </p>
-                                ) : canEditFishbone ? (
-                                  <>
-                                    {removeConfirmNodeId === node.id ? (
-                                      <div className="flex flex-col gap-2">
-                                        <p className="text-xs text-muted-foreground">
-                                          Remove this cause?
-                                        </p>
-                                        <div className="flex flex-wrap gap-2">
-                                          <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="destructive"
-                                            disabled={loading}
-                                            onClick={() =>
-                                              void handleRemoveCause(node.id)
-                                            }
-                                          >
-                                            Confirm remove
-                                          </Button>
-                                          <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="ghost"
-                                            disabled={loading}
-                                            onClick={() =>
-                                              setRemoveConfirmNodeId(null)
-                                            }
-                                          >
-                                            Cancel
-                                          </Button>
-                                        </div>
-                                      </div>
-                                    ) : (
-                                      <div className="flex flex-wrap items-center gap-2">
-                                        <Button
-                                          type="button"
-                                          size="sm"
-                                          variant="ghost"
-                                          className="h-auto px-0 text-xs"
-                                          disabled={loading}
-                                          onClick={() => handlePromote(node.id)}
-                                        >
-                                          Promote to hypothesis
-                                        </Button>
-                                        <Button
-                                          type="button"
-                                          size="sm"
-                                          variant="ghost"
-                                          className="h-auto px-0 text-xs"
-                                          disabled={loading}
-                                          onClick={() => {
-                                            setEditingNodeId(node.id);
-                                            setEditingLabel(node.label);
-                                            setFishboneError(null);
-                                            setRemoveConfirmNodeId(null);
-                                          }}
-                                          aria-label={`Edit cause ${node.label}`}
-                                        >
-                                          Edit
-                                        </Button>
-                                        <Button
-                                          type="button"
-                                          size="sm"
-                                          variant="ghost"
-                                          className="h-auto px-0 text-xs text-destructive hover:text-destructive"
-                                          disabled={loading}
-                                          onClick={() => {
-                                            setRemoveConfirmNodeId(node.id);
-                                            setEditingNodeId(null);
-                                          }}
-                                          aria-label={`Remove cause ${node.label}`}
-                                        >
-                                          Remove
-                                        </Button>
-                                      </div>
-                                    )}
-                                  </>
-                                ) : null}
+                                </div>
                               </div>
-                            </>
-                          )}
-                        </li>
-                      );
-                    })
-                  )}
-                </ul>
-                {canEditFishbone ? (
-                  <form
-                    className="mt-3 flex flex-col gap-2 border-t border-dashed pt-3"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      void submitNewCause(category);
-                    }}
-                  >
-                    <Label
-                      htmlFor={`pps-fishbone-add-${category}`}
-                      className="text-xs font-medium"
+                            ) : (
+                              <>
+                                <div className="min-w-0 flex-1">
+                                  <p className="break-words">{node.label}</p>
+                                  {removeConfirmNodeId === node.id ? (
+                                    <div className="mt-2 flex flex-col gap-2">
+                                      <p className="text-xs text-muted-foreground">
+                                        Remove this cause?
+                                      </p>
+                                      <div className="flex flex-wrap gap-2">
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="destructive"
+                                          disabled={loading}
+                                          onClick={() =>
+                                            void handleRemoveCause(node.id)
+                                          }
+                                        >
+                                          Confirm remove
+                                        </Button>
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="ghost"
+                                          disabled={loading}
+                                          onClick={() =>
+                                            setRemoveConfirmNodeId(null)
+                                          }
+                                        >
+                                          Cancel
+                                        </Button>
+                                      </div>
+                                    </div>
+                                  ) : null}
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  {whyChainId ? (
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      className="h-7 px-1.5 text-xs text-primary-text"
+                                      onClick={() =>
+                                        scrollToWhyChain(whyChainId)
+                                      }
+                                      aria-label={`Go to 5 Why chain for ${node.label}`}
+                                      data-testid="pps-fishbone-why-link"
+                                    >
+                                      <Link2 className="size-3.5" aria-hidden />
+                                      5 Why
+                                    </Button>
+                                  ) : null}
+                                  {promoted ? (
+                                    <TooltipProvider>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <Badge
+                                            variant="secondary"
+                                            data-testid="pps-fishbone-promoted"
+                                          >
+                                            Promoted
+                                          </Badge>
+                                        </TooltipTrigger>
+                                        <TooltipContent>
+                                          {
+                                            PROMOTED_FISHBONE_CAUSE_LOCKED_MESSAGE
+                                          }
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </TooltipProvider>
+                                  ) : null}
+                                  {canEditFishbone ? (
+                                    <DropdownMenu>
+                                      <DropdownMenuTrigger asChild>
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="icon"
+                                          className="size-8 group-focus-within:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 [@media(hover:hover)]:opacity-0"
+                                          aria-label={`Actions for ${node.label}`}
+                                          disabled={loading}
+                                        >
+                                          <MoreHorizontal
+                                            className="size-4"
+                                            aria-hidden
+                                          />
+                                        </Button>
+                                      </DropdownMenuTrigger>
+                                      <DropdownMenuContent align="end">
+                                        <DropdownMenuItem
+                                          disabled={loading}
+                                          onSelect={() =>
+                                            void handleAskWhy(node.id)
+                                          }
+                                          data-testid="pps-fishbone-ask-why"
+                                        >
+                                          Ask why on this cause
+                                        </DropdownMenuItem>
+                                        {promoted ? null : (
+                                          <>
+                                            <DropdownMenuItem
+                                              disabled={loading}
+                                              onSelect={() =>
+                                                void handlePromote(node.id)
+                                              }
+                                            >
+                                              Promote to hypothesis
+                                            </DropdownMenuItem>
+                                            <DropdownMenuSeparator />
+                                            <DropdownMenuItem
+                                              disabled={loading}
+                                              onSelect={() => {
+                                                setEditingNodeId(node.id);
+                                                setEditingLabel(node.label);
+                                                setFishboneError(null);
+                                                setRemoveConfirmNodeId(null);
+                                              }}
+                                            >
+                                              Edit
+                                            </DropdownMenuItem>
+                                            <DropdownMenuItem
+                                              variant="destructive"
+                                              className="text-destructive"
+                                              disabled={loading}
+                                              onSelect={() => {
+                                                setRemoveConfirmNodeId(node.id);
+                                                setEditingNodeId(null);
+                                              }}
+                                            >
+                                              Remove
+                                            </DropdownMenuItem>
+                                          </>
+                                        )}
+                                      </DropdownMenuContent>
+                                    </DropdownMenu>
+                                  ) : null}
+                                </div>
+                              </>
+                            )}
+                          </li>
+                        );
+                      })
+                    )}
+                  </ul>
+                  {canEditFishbone ? (
+                    <form
+                      className="mt-3 flex items-center gap-2 border-t border-dashed pt-3"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void submitNewCause(category);
+                      }}
                     >
-                      Add cause
-                    </Label>
-                    <Input
-                      id={`pps-fishbone-add-${category}`}
-                      value={newCauseValue}
-                      placeholder="Describe a possible cause"
-                      maxLength={FISHBONE_CAUSE_LABEL_MAX_LENGTH}
-                      disabled={loading}
-                      onChange={(event) =>
-                        setNewCauseByCategory((current) => ({
-                          ...current,
-                          [category]: event.target.value,
-                        }))
-                      }
-                      required
-                      data-testid={`pps-fishbone-add-input-${category}`}
-                    />
-                    <Button
-                      type="submit"
-                      size="sm"
-                      variant="secondary"
-                      className="w-full sm:w-auto"
-                      disabled={loading}
-                      data-testid={`pps-fishbone-add-submit-${category}`}
-                    >
-                      Add cause
-                    </Button>
-                  </form>
-                ) : null}
+                      <Label
+                        htmlFor={`pps-fishbone-add-${category}`}
+                        className="sr-only"
+                      >
+                        Add cause
+                      </Label>
+                      <Input
+                        id={`pps-fishbone-add-${category}`}
+                        className="h-9 min-w-0 flex-1"
+                        value={newCauseValue}
+                        placeholder="Describe a possible cause"
+                        maxLength={FISHBONE_CAUSE_LABEL_MAX_LENGTH}
+                        disabled={loading}
+                        onChange={(event) =>
+                          setNewCauseByCategory((current) => ({
+                            ...current,
+                            [category]: event.target.value,
+                          }))
+                        }
+                        required
+                        data-testid={`pps-fishbone-add-input-${category}`}
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        variant="secondary"
+                        disabled={loading}
+                        data-testid={`pps-fishbone-add-submit-${category}`}
+                      >
+                        Add cause
+                      </Button>
+                    </form>
+                  ) : null}
+                </div>
               </div>
             );
           })}
@@ -608,6 +849,7 @@ export function UnifiedCauseAnalysis({
         canEdit={canEditFishbone}
         focusToken={writeYourselfFocusToken}
         prefillWhy={writeYourselfPrefill}
+        onJumpToFishboneCause={jumpToFishboneCause}
       />
 
       <Card>
