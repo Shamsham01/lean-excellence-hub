@@ -7,6 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { ALL_SITES_COOKIE_VALUE } from "@/modules/organisation/site-context";
 
 import { loginAsCookieWorksPersona } from "./helpers/cookieworks-auth";
+import { expandDesktopSidebarIfCollapsed } from "./helpers/platform-sidebar";
 import {
   ensureExecutionStartDialogOpen,
   executionOpenTestId,
@@ -43,6 +44,7 @@ test.describe("CookieWorks 5S/Gemba execution site context", () => {
   });
 
   async function selectActiveSite(page: Page, label: string) {
+    await expandDesktopSidebarIfCollapsed(page);
     const switcher = page.getByTestId("site-context-switcher");
     await expect(switcher).toBeVisible();
     const value = await switcher
