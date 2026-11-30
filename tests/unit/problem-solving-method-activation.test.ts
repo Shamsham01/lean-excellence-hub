@@ -34,6 +34,32 @@ describe("problemSolvingMethodActivationSummary", () => {
     ).toMatch(/5 Why/i);
     expect(problemSolvingMethodActivationSummary(a3Method)).toMatch(/A3/i);
   });
+
+  it("does not describe Rapid Improvement as Rapid RCA", () => {
+    expect(
+      problemSolvingMethodActivationSummary({
+        code: "rapid-improvement",
+        name: "Rapid Improvement",
+        description:
+          "Lightweight four-step improvement for small, local problems.",
+      }),
+    ).toMatch(/Rapid Improvement/i);
+    expect(
+      problemSolvingMethodActivationSummary({
+        code: "rapid-improvement",
+        name: "Rapid Improvement",
+        description:
+          "Lightweight four-step improvement for small, local problems.",
+      }),
+    ).not.toMatch(/Rapid RCA/i);
+    expect(
+      problemSolvingMethodActivationSummary({
+        code: "rapid-rca",
+        name: "Rapid RCA",
+        description: null,
+      }),
+    ).toMatch(/Rapid RCA/i);
+  });
 });
 
 describe("resolveDraftMethodActivationView", () => {

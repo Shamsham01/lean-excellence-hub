@@ -21,7 +21,20 @@ export function problemSolvingMethodActivationSummary(
   if (code.includes("a3") || name.includes("a3") || name.includes("8-step")) {
     return "A3 / 8-step structures the case from problem definition through root cause, countermeasures, verification, and sustainment on one narrative.";
   }
-  if (code.includes("rapid") || name.includes("rapid")) {
+  if (
+    code.includes("rapid-improvement") ||
+    code.includes("rapid_improvement") ||
+    name.includes("rapid improvement")
+  ) {
+    return "Rapid Improvement is a light, four-stage path for a small, local problem: define it, find the cause, fix it, and check it held.";
+  }
+  if (
+    code.includes("rapid-rca") ||
+    code.includes("rapid_rca") ||
+    name.includes("rapid rca") ||
+    code.includes("rapid") ||
+    name.includes("rapid")
+  ) {
     return "Rapid RCA is a shorter DMAIC-style path: define the gap, gather facts, verify cause, act, and confirm effectiveness.";
   }
   if (name.includes("8d")) {
