@@ -22,6 +22,17 @@ import {
 } from "@/app/(platform)/platform/problem-solving/actions";
 import { FiveWhyGuidedChain } from "@/components/problem-solving/guided/five-why-guided-chain";
 import { HypothesisVerificationCard } from "@/components/problem-solving/guided/hypothesis-verification-card";
+import {
+  PS_MENU_ITEM_CLASS,
+  PS_TOUCH_ACTION_CLASS,
+  PS_TOUCH_ACTION_GAP_CLASS,
+} from "@/components/problem-solving/guided/touch-target";
+import {
+  buildFishboneCauseOptions,
+  categoryForLinkedCause,
+  fishboneCauseOptionsForCategory,
+  reconcileLinkedCause,
+} from "@/lib/problem-solving/hypothesis-cause-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -205,15 +216,16 @@ export function UnifiedCauseAnalysis({
   const canEditFishbone = canEditCaseDefinition && caseOpen;
   const canAddManualHypothesis = canEditCaseDefinition && caseOpen;
 
-  const fishboneLinkOptions = useMemo(
-    () =>
-      fishboneNodes
-        .filter((node) => !node.linked_hypothesis_id)
-        .map((node) => ({
-          id: node.id,
-          label: `${hypothesisCategoryLabel(normalizeFishboneCategory(node.category))}: ${node.label}`,
-        })),
+  const fishboneCauseOptions = useMemo(
+    () => buildFishboneCauseOptions(fishboneNodes),
     [fishboneNodes],
+  );
+  const fishboneLinkOptions = useMemo(
+    () => fishboneCauseOptionsForCategory(fishboneCauseOptions, manualCategory),
+    [fishboneCauseOptions, manualCategory],
+  );
+  const selectedLinkedCause = fishboneCauseOptions.find(
+    (option) => option.id === manualFishboneNodeId,
   );
 
   const anyCategoryOpen = HYPOTHESIS_CATEGORIES.some((category) =>
@@ -487,7 +499,8 @@ export function UnifiedCauseAnalysis({
               <Button
                 type="button"
                 size="sm"
-                variant="ghost"
+                variant="outline"
+                className={PS_TOUCH_ACTION_CLASS}
                 onClick={handleExpandOrCollapseAll}
                 data-testid="pps-fishbone-expand-all"
               >
@@ -495,14 +508,17 @@ export function UnifiedCauseAnalysis({
               </Button>
               {canEditFishbone && fishboneAnalysis ? (
                 removeConfirmFishbone ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs text-muted-foreground">
+                  <div
+                    className={`flex flex-wrap items-center ${PS_TOUCH_ACTION_GAP_CLASS}`}
+                  >
+                    <span className="text-sm text-muted-foreground">
                       Remove this fishbone and all of its causes?
                     </span>
                     <Button
                       type="button"
                       size="sm"
                       variant="destructive"
+                      className={PS_TOUCH_ACTION_CLASS}
                       disabled={loading}
                       onClick={() => void handleRemoveFishbone()}
                       data-testid="pps-fishbone-remove-confirm"
@@ -512,7 +528,8 @@ export function UnifiedCauseAnalysis({
                     <Button
                       type="button"
                       size="sm"
-                      variant="ghost"
+                      variant="outline"
+                      className={PS_TOUCH_ACTION_CLASS}
                       disabled={loading}
                       onClick={() => setRemoveConfirmFishbone(false)}
                     >
@@ -523,8 +540,8 @@ export function UnifiedCauseAnalysis({
                   <Button
                     type="button"
                     size="sm"
-                    variant="ghost"
-                    className="h-auto px-0 text-xs text-destructive hover:text-destructive"
+                    variant="destructive"
+                    className={PS_TOUCH_ACTION_CLASS}
                     disabled={loading}
                     onClick={() => setRemoveConfirmFishbone(true)}
                     data-testid="pps-fishbone-remove"
@@ -617,10 +634,13 @@ export function UnifiedCauseAnalysis({
                                     setEditingLabel(event.target.value)
                                   }
                                 />
-                                <div className="flex flex-wrap gap-2">
+                                <div
+                                  className={`flex flex-wrap ${PS_TOUCH_ACTION_GAP_CLASS}`}
+                                >
                                   <Button
                                     type="button"
                                     size="sm"
+                                    className={PS_TOUCH_ACTION_CLASS}
                                     disabled={loading}
                                     onClick={() => saveNodeEdit(node.id)}
                                   >
@@ -629,7 +649,8 @@ export function UnifiedCauseAnalysis({
                                   <Button
                                     type="button"
                                     size="sm"
-                                    variant="ghost"
+                                    variant="outline"
+                                    className={PS_TOUCH_ACTION_CLASS}
                                     disabled={loading}
                                     onClick={() => {
                                       setEditingNodeId(null);
@@ -646,14 +667,17 @@ export function UnifiedCauseAnalysis({
                                   <p className="break-words">{node.label}</p>
                                   {removeConfirmNodeId === node.id ? (
                                     <div className="mt-2 flex flex-col gap-2">
-                                      <p className="text-xs text-muted-foreground">
+                                      <p className="text-sm text-muted-foreground">
                                         Remove this cause?
                                       </p>
-                                      <div className="flex flex-wrap gap-2">
+                                      <div
+                                        className={`flex flex-wrap ${PS_TOUCH_ACTION_GAP_CLASS}`}
+                                      >
                                         <Button
                                           type="button"
                                           size="sm"
                                           variant="destructive"
+                                          className={PS_TOUCH_ACTION_CLASS}
                                           disabled={loading}
                                           onClick={() =>
                                             void handleRemoveCause(node.id)
@@ -664,7 +688,8 @@ export function UnifiedCauseAnalysis({
                                         <Button
                                           type="button"
                                           size="sm"
-                                          variant="ghost"
+                                          variant="outline"
+                                          className={PS_TOUCH_ACTION_CLASS}
                                           disabled={loading}
                                           onClick={() =>
                                             setRemoveConfirmNodeId(null)
@@ -676,12 +701,14 @@ export function UnifiedCauseAnalysis({
                                     </div>
                                   ) : null}
                                 </div>
-                                <div className="flex shrink-0 items-center gap-1">
+                                <div
+                                  className={`flex shrink-0 flex-wrap items-center justify-end ${PS_TOUCH_ACTION_GAP_CLASS}`}
+                                >
                                   {whyChainId ? (
                                     <Button
                                       type="button"
-                                      variant="ghost"
-                                      className="h-7 px-1.5 text-xs text-primary-text"
+                                      variant="outline"
+                                      className={`${PS_TOUCH_ACTION_CLASS} text-primary-text`}
                                       onClick={() =>
                                         scrollToWhyChain(whyChainId)
                                       }
@@ -716,20 +743,21 @@ export function UnifiedCauseAnalysis({
                                       <DropdownMenuTrigger asChild>
                                         <Button
                                           type="button"
-                                          variant="ghost"
+                                          variant="outline"
                                           size="icon"
-                                          className="size-8 group-focus-within:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 [@media(hover:hover)]:opacity-0"
+                                          className="size-11 group-focus-within:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 pointer-fine:size-9 [@media(hover:hover)]:opacity-0"
                                           aria-label={`Actions for ${node.label}`}
                                           disabled={loading}
                                         >
                                           <MoreHorizontal
-                                            className="size-4"
+                                            className="size-5"
                                             aria-hidden
                                           />
                                         </Button>
                                       </DropdownMenuTrigger>
                                       <DropdownMenuContent align="end">
                                         <DropdownMenuItem
+                                          className={PS_MENU_ITEM_CLASS}
                                           disabled={loading}
                                           onSelect={() =>
                                             void handleAskWhy(node.id)
@@ -741,6 +769,7 @@ export function UnifiedCauseAnalysis({
                                         {promoted ? null : (
                                           <>
                                             <DropdownMenuItem
+                                              className={PS_MENU_ITEM_CLASS}
                                               disabled={loading}
                                               onSelect={() =>
                                                 void handlePromote(node.id)
@@ -750,6 +779,7 @@ export function UnifiedCauseAnalysis({
                                             </DropdownMenuItem>
                                             <DropdownMenuSeparator />
                                             <DropdownMenuItem
+                                              className={PS_MENU_ITEM_CLASS}
                                               disabled={loading}
                                               onSelect={() => {
                                                 setEditingNodeId(node.id);
@@ -762,7 +792,7 @@ export function UnifiedCauseAnalysis({
                                             </DropdownMenuItem>
                                             <DropdownMenuItem
                                               variant="destructive"
-                                              className="text-destructive"
+                                              className={`${PS_MENU_ITEM_CLASS} text-destructive`}
                                               disabled={loading}
                                               onSelect={() => {
                                                 setRemoveConfirmNodeId(node.id);
@@ -786,7 +816,7 @@ export function UnifiedCauseAnalysis({
                   </ul>
                   {canEditFishbone ? (
                     <form
-                      className="mt-3 flex items-center gap-2 border-t border-dashed pt-3"
+                      className={`mt-3 flex flex-wrap items-center border-t border-dashed pt-3 sm:flex-nowrap ${PS_TOUCH_ACTION_GAP_CLASS}`}
                       onSubmit={(event) => {
                         event.preventDefault();
                         void submitNewCause(category);
@@ -800,7 +830,7 @@ export function UnifiedCauseAnalysis({
                       </Label>
                       <Input
                         id={`pps-fishbone-add-${category}`}
-                        className="h-9 min-w-0 flex-1"
+                        className="h-11 min-w-0 flex-1 basis-48 pointer-fine:h-9"
                         value={newCauseValue}
                         placeholder="Describe a possible cause"
                         maxLength={FISHBONE_CAUSE_LABEL_MAX_LENGTH}
@@ -818,6 +848,7 @@ export function UnifiedCauseAnalysis({
                         type="submit"
                         size="sm"
                         variant="secondary"
+                        className={PS_TOUCH_ACTION_CLASS}
                         disabled={loading}
                         data-testid={`pps-fishbone-add-submit-${category}`}
                       >
@@ -908,18 +939,29 @@ export function UnifiedCauseAnalysis({
                   aria-required="true"
                 />
               </div>
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:gap-3">
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
+              <div className="flex flex-col gap-3 md:flex-row md:items-end">
+                <div className="flex min-w-0 flex-col gap-2 md:w-44 md:shrink-0">
                   <Label htmlFor="pps-manual-hypothesis-category">
                     Category (optional)
                   </Label>
                   <select
                     id="pps-manual-hypothesis-category"
-                    className="border-input h-10 w-full min-w-0 rounded-md border bg-background px-3 text-sm"
+                    className="border-input h-11 w-full min-w-0 rounded-md border bg-background px-3 text-sm pointer-fine:h-10"
                     value={manualCategory}
                     disabled={loading}
-                    onChange={(event) => setManualCategory(event.target.value)}
+                    onChange={(event) => {
+                      const nextCategory = event.target.value;
+                      setManualCategory(nextCategory);
+                      setManualFishboneNodeId((current) =>
+                        reconcileLinkedCause(
+                          fishboneCauseOptions,
+                          nextCategory,
+                          current,
+                        ),
+                      );
+                    }}
                     aria-label="Hypothesis fishbone category"
+                    data-testid="pps-manual-hypothesis-category"
                   >
                     <option value="">No category</option>
                     {HYPOTHESIS_CATEGORIES.map((category) => (
@@ -929,23 +971,35 @@ export function UnifiedCauseAnalysis({
                     ))}
                   </select>
                 </div>
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
+                <div className="flex min-w-0 flex-1 flex-col gap-2 md:min-w-72">
                   <Label htmlFor="pps-manual-hypothesis-fishbone">
                     Fishbone cause (optional)
                   </Label>
                   <select
                     id="pps-manual-hypothesis-fishbone"
-                    className="border-input h-10 w-full min-w-0 rounded-md border bg-background px-3 text-sm"
+                    className="border-input h-11 w-full min-w-0 truncate rounded-md border bg-background px-3 text-sm pointer-fine:h-10"
                     value={manualFishboneNodeId}
-                    disabled={loading || fishboneLinkOptions.length === 0}
-                    onChange={(event) =>
-                      setManualFishboneNodeId(event.target.value)
-                    }
+                    disabled={loading || fishboneCauseOptions.length === 0}
+                    title={selectedLinkedCause?.fullLabel ?? "No linked cause"}
+                    onChange={(event) => {
+                      const causeId = event.target.value;
+                      setManualFishboneNodeId(causeId);
+                      const causeCategory = categoryForLinkedCause(
+                        fishboneCauseOptions,
+                        causeId,
+                      );
+                      if (causeCategory) setManualCategory(causeCategory);
+                    }}
                     aria-label="Link hypothesis to fishbone cause"
+                    data-testid="pps-manual-hypothesis-fishbone"
                   >
                     <option value="">No linked cause</option>
                     {fishboneLinkOptions.map((option) => (
-                      <option key={option.id} value={option.id}>
+                      <option
+                        key={option.id}
+                        value={option.id}
+                        title={option.fullLabel}
+                      >
                         {option.label}
                       </option>
                     ))}
