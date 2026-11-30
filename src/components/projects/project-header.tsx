@@ -189,7 +189,19 @@ export function ProjectHeader({
           <p className="font-medium">Charter is not ready to submit</p>
           <ul className="mt-1 list-disc pl-5">
             {missingRequirements.map((requirement) => (
-              <li key={requirement.key}>{requirement.label}</li>
+              <li key={requirement.key}>
+                {requirement.key === "methodology" ? (
+                  <AppLink
+                    href="/platform/projects/methodologies"
+                    className="underline underline-offset-2"
+                    data-testid="charter-methodologies-link"
+                  >
+                    {requirement.label}
+                  </AppLink>
+                ) : (
+                  requirement.label
+                )}
+              </li>
             ))}
           </ul>
         </div>

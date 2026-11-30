@@ -548,6 +548,18 @@ export function ProjectWorkspace({
                           </option>
                         ))}
                       </select>
+                      {methodologies.length === 0 ? (
+                        <p className="text-sm text-muted-foreground">
+                          No published methodology is available.{" "}
+                          <AppLink
+                            href="/platform/projects/methodologies"
+                            className="underline underline-offset-2"
+                            data-testid="workspace-methodologies-link"
+                          >
+                            Open Methodologies
+                          </AppLink>
+                        </p>
+                      ) : null}
                     </div>
                     <div className="flex flex-col gap-2">
                       <Label htmlFor="project-priority">Priority</Label>

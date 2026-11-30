@@ -1,10 +1,10 @@
 import { notFound } from "next/navigation";
 
 import { PageHeader } from "@/components/platform/page-header";
+import { MethodologyCatalogPanel } from "@/components/projects/methodology-catalog-panel";
+import { MethodologyCreateForm } from "@/components/projects/methodology-create-form";
 import { AppLink } from "@/components/ui/app-link";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { untypedFrom } from "@/lib/projects/supabase-untyped";
 import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
@@ -17,14 +17,14 @@ export default async function ProjectMethodologiesPage() {
   }
 
   const supabase = await createServerSupabaseClient();
-  const { data: methodologies } = await untypedFrom(
+  const { data: methodologies, error: methodologiesError } = await untypedFrom(
     supabase,
     "ci_project_methodologies",
   )
     .select("id, name, code, description, status")
     .order("name");
 
-  const { data: versions } = await untypedFrom(
+  const { data: versions, error: versionsError } = await untypedFrom(
     supabase,
     "ci_project_methodology_versions",
   )
@@ -55,6 +55,24 @@ export default async function ProjectMethodologiesPage() {
       .map((version) => [version.methodology_id, version]),
   );
 
+  const loadError =
+    methodologiesError || versionsError
+      ? "Methodologies could not be loaded. Try again, or contact support if this continues."
+      : null;
+
+  const catalogItems = methodologyRows.map((methodology) => {
+    const published = publishedByMethodology.get(methodology.id);
+    return {
+      id: methodology.id,
+      name: methodology.name,
+      code: methodology.code,
+      description: methodology.description,
+      status: methodology.status,
+      publishedVersionNumber: published?.version_number ?? null,
+      publishedAt: published?.published_at ?? null,
+    };
+  });
+
   return (
     <div className="flex flex-col gap-8" data-testid="methodology-manager-page">
       <PageHeader
@@ -71,57 +89,12 @@ export default async function ProjectMethodologiesPage() {
         }
       />
 
-      <div className="grid gap-4">
-        {methodologyRows.map((methodology) => {
-          const published = publishedByMethodology.get(methodology.id);
-          return (
-            <Card key={methodology.id}>
-              <CardHeader className="flex flex-row items-start justify-between gap-4">
-                <div>
-                  <CardTitle className="text-base">
-                    <AppLink
-                      href={`/platform/projects/methodologies/${methodology.id}`}
-                      className="hover:underline"
-                      data-testid={`methodology-link-${methodology.id}`}
-                    >
-                      {methodology.name}
-                    </AppLink>
-                  </CardTitle>
-                  <p className="text-sm text-muted-foreground">
-                    {methodology.code}
-                  </p>
-                </div>
-                <Badge variant="outline">{methodology.status}</Badge>
-              </CardHeader>
-              <CardContent className="text-sm text-muted-foreground">
-                {methodology.description ? (
-                  <p>{methodology.description}</p>
-                ) : null}
-                {published ? (
-                  <p className="mt-2">
-                    Published version {published.version_number}
-                    {published.published_at
-                      ? ` · ${new Date(published.published_at).toLocaleDateString("en-GB")}`
-                      : ""}
-                  </p>
-                ) : (
-                  <p className="mt-2">No published version yet</p>
-                )}
-                {canManage ? (
-                  <Button size="sm" variant="outline" className="mt-3" asChild>
-                    <AppLink
-                      href={`/platform/projects/methodologies/${methodology.id}`}
-                      data-testid={`methodology-open-${methodology.id}`}
-                    >
-                      Open editor
-                    </AppLink>
-                  </Button>
-                ) : null}
-              </CardContent>
-            </Card>
-          );
-        })}
-      </div>
+      <MethodologyCatalogPanel
+        methodologies={catalogItems}
+        canManage={canManage}
+        loadError={loadError}
+        createForm={canManage ? <MethodologyCreateForm /> : null}
+      />
     </div>
   );
 }
