@@ -47,6 +47,7 @@ type PlatformNavGroupCollapsibleProps = {
   items: PlatformNavItem[];
   activePathname?: string;
   onNavigate?: () => void;
+  railCollapsed?: boolean;
 };
 
 export function PlatformNavGroupCollapsible({
@@ -55,6 +56,7 @@ export function PlatformNavGroupCollapsible({
   items,
   activePathname,
   onNavigate,
+  railCollapsed = false,
 }: PlatformNavGroupCollapsibleProps) {
   const panelId = useId();
   const [collapsed, setCollapsed] = useState(false);
@@ -92,6 +94,29 @@ export function PlatformNavGroupCollapsible({
             <PlatformNavItemLink
               key={item.href}
               item={item}
+              collapsed={railCollapsed}
+              {...(onNavigate ? { onNavigate } : {})}
+            />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (railCollapsed) {
+    return (
+      <div role="group" aria-label={label}>
+        <div
+          role="separator"
+          aria-label={label}
+          className="mx-2 my-1.5 h-px bg-sidebar-border"
+        />
+        <div className="flex flex-col gap-0.5">
+          {items.map((item) => (
+            <PlatformNavItemLink
+              key={item.href}
+              item={item}
+              collapsed={railCollapsed}
               {...(onNavigate ? { onNavigate } : {})}
             />
           ))}
@@ -133,6 +158,7 @@ export function PlatformNavGroupCollapsible({
               <PlatformNavItemLink
                 key={item.href}
                 item={item}
+                collapsed={railCollapsed}
                 {...(onNavigate ? { onNavigate } : {})}
               />
             ))

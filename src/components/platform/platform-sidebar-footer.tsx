@@ -5,6 +5,7 @@ import { LogOut, UserRound } from "lucide-react";
 import { usePathname } from "next/navigation";
 
 import { PlatformMemberAvatar } from "@/components/platform/platform-member-avatar";
+import { PlatformSidebarTooltip } from "@/components/platform/platform-sidebar-tooltip";
 import { PlatformSignOutButton } from "@/components/platform/platform-sign-out-button";
 import { PlatformNavIconComponent } from "@/components/platform/platform-nav-icons";
 import { AppLink } from "@/components/ui/app-link";
@@ -21,6 +22,7 @@ type PlatformSidebarFooterProps = {
   member: PlatformShellMember;
   showSettings: boolean;
   onNavigate?: () => void;
+  collapsed?: boolean;
 };
 
 function CompactNavLink({
@@ -29,18 +31,21 @@ function CompactNavLink({
   active,
   onNavigate,
   children,
+  ariaLabel,
 }: {
   href: string;
   testId: string;
   active: boolean;
   onNavigate?: () => void;
   children: ReactNode;
+  ariaLabel?: string;
 }) {
   return (
     <AppLink
       href={href}
       data-testid={testId}
       {...(onNavigate ? { onClick: onNavigate } : {})}
+      {...(ariaLabel ? { "aria-label": ariaLabel } : {})}
       className={cn(
         "flex min-h-11 items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar focus-visible:outline-none",
         active
@@ -58,10 +63,71 @@ export function PlatformSidebarFooter({
   member,
   showSettings,
   onNavigate,
+  collapsed = false,
 }: PlatformSidebarFooterProps) {
   const pathname = usePathname();
   const settingsActive = isNavItemActive(pathname, settingsNavigationItem);
   const profileActive = pathname.startsWith(PROFILE_HREF);
+
+  if (collapsed) {
+    return (
+      <div
+        className="mt-auto flex flex-col items-center gap-1 border-t border-sidebar-border/80 px-1 py-3"
+        data-testid="platform-sidebar-account"
+      >
+        <PlatformSidebarTooltip label={member.displayName} enabled>
+          <AppLink
+            href={PROFILE_HREF}
+            className="flex size-11 items-center justify-center rounded-md hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar focus-visible:outline-none"
+            {...(onNavigate ? { onClick: onNavigate } : {})}
+            data-testid="platform-sidebar-profile-link"
+            aria-label={member.displayName}
+            aria-current={profileActive ? "page" : undefined}
+          >
+            <span data-testid="platform-sidebar-avatar">
+              <PlatformMemberAvatar
+                displayName={member.displayName}
+                avatarUrl={member.avatarUrl}
+                size="sm"
+              />
+            </span>
+          </AppLink>
+        </PlatformSidebarTooltip>
+        {showSettings ? (
+          <PlatformSidebarTooltip label={settingsNavigationItem.label} enabled>
+            <CompactNavLink
+              href={settingsNavigationItem.href}
+              testId="platform-nav-settings"
+              active={settingsActive}
+              ariaLabel={settingsNavigationItem.label}
+              {...(onNavigate ? { onNavigate } : {})}
+            >
+              <PlatformNavIconComponent
+                icon={settingsNavigationItem.icon}
+                className="size-4 shrink-0"
+              />
+              <span className="sr-only">{settingsNavigationItem.label}</span>
+            </CompactNavLink>
+          </PlatformSidebarTooltip>
+        ) : null}
+        <div className="w-full border-t border-sidebar-border/80 pt-1">
+          <PlatformSidebarTooltip label="Sign out" enabled>
+            <span className="inline-flex w-full">
+              <PlatformSignOutButton
+                showIcon={false}
+                className="flex min-h-11 w-full items-center justify-center rounded-md px-2 py-1.5 text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar focus-visible:outline-none"
+              >
+                <>
+                  <LogOut className="size-4 shrink-0" aria-hidden />
+                  <span className="sr-only">Sign out</span>
+                </>
+              </PlatformSignOutButton>
+            </span>
+          </PlatformSidebarTooltip>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

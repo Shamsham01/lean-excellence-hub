@@ -35,6 +35,7 @@
   --sidebar-foreground: oklch(0.28 0.018 260);
   --sidebar-border: #e2e8f0;
   --sidebar-accent: oklch(0.94 0.01 250);
+  --platform-sidebar-width: 72px;
   --copilot-surface: #eef2ff;
   --chart-1: #465fff;
   --chart-2: #10b981;

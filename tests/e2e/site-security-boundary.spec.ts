@@ -10,6 +10,7 @@ import {
   COOKIEWORKS_ORGANISATION,
 } from "./helpers/cookieworks-auth";
 import { openPeopleInviteDialog } from "./helpers/form-dialogs";
+import { expandDesktopSidebarIfCollapsed } from "./helpers/platform-sidebar";
 
 const hasSupabaseE2e = process.env.E2E_WITH_SUPABASE === "1";
 const EXETER_FACTORY_LABEL = "Exeter Cookie Factory";
@@ -108,6 +109,7 @@ test.describe("Site security boundary focused E2E", () => {
       scopeLabels.some((label) => label.includes(EXETER_FACTORY_LABEL)),
     ).toBe(false);
     await expect(page.getByText(EXETER_FACTORY_LABEL)).toHaveCount(0);
+    await expandDesktopSidebarIfCollapsed(page);
     await expect(page.getByTestId("platform-sidebar-org-name")).toHaveText(
       COOKIEWORKS_ORGANISATION.name,
     );

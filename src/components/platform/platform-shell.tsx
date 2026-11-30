@@ -1,11 +1,17 @@
 import { Suspense, type ReactNode } from "react";
+import { cookies } from "next/headers";
 
 import { LeanAiAssistantShell } from "@/components/leanai/leanai-assistant-shell";
 import { MobilePlatformNavigation } from "@/components/platform/mobile-platform-navigation";
 import { PlatformSidebar } from "@/components/platform/platform-sidebar";
 import { PlatformNotificationBell } from "@/components/platform/platform-notification-bell";
+import { PlatformShellFrame } from "@/components/platform/platform-shell-frame";
 import { PlatformTopbar } from "@/components/platform/platform-topbar";
 import { settingsNavigationItem } from "@/modules/platform-shell/navigation";
+import {
+  parseSidebarCollapsedCookie,
+  SIDEBAR_COLLAPSED_COOKIE,
+} from "@/modules/platform-shell/sidebar-collapse";
 import { buildVisibleNavigation } from "@/modules/platform-shell/visible-navigation";
 import type { PlatformNotificationSnapshot } from "@/modules/platform-shell/notifications";
 import type { EligibleOrganisation } from "@/modules/organisations/context";
@@ -34,6 +40,9 @@ export async function PlatformShell({
   notificationsPromise,
 }: PlatformShellProps) {
   const navWithSetup = await buildVisibleNavigation();
+  const initialSidebarCollapsed = parseSidebarCollapsedCookie(
+    (await cookies()).get(SIDEBAR_COLLAPSED_COOKIE)?.value,
+  );
 
   const showSettings =
     settingsNavigationItem.universalAccess === true &&
@@ -46,10 +55,7 @@ export async function PlatformShell({
   ) : undefined;
 
   return (
-    <div
-      data-testid="platform-shell"
-      className="flex h-dvh max-h-dvh min-w-0 flex-col overflow-hidden bg-background lg:flex-row"
-    >
+    <PlatformShellFrame initialCollapsed={initialSidebarCollapsed}>
       <PlatformSidebar
         items={navWithSetup}
         organisationName={organisationName}
@@ -59,7 +65,7 @@ export async function PlatformShell({
         showSettings={showSettings}
       />
       <LeanAiAssistantShell organisationId={organisationId}>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background lg:ml-[290px]">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background transition-[margin-left] duration-200 ease-out lg:ml-[var(--platform-sidebar-width)]">
           <MobilePlatformNavigation
             items={navWithSetup}
             organisationName={organisationName}
@@ -89,7 +95,7 @@ export async function PlatformShell({
           </main>
         </div>
       </LeanAiAssistantShell>
-    </div>
+    </PlatformShellFrame>
   );
 }
 

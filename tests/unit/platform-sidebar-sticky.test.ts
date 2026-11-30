@@ -11,6 +11,10 @@ describe("PlatformSidebar desktop layout", () => {
       "src/components/platform/platform-shell.tsx",
       "utf8",
     );
+    const frame = readFileSync(
+      "src/components/platform/platform-shell-frame.tsx",
+      "utf8",
+    );
 
     expect(sidebar).toContain("lg:fixed");
     expect(sidebar).toContain("lg:left-0");
@@ -18,6 +22,9 @@ describe("PlatformSidebar desktop layout", () => {
     expect(sidebar).toContain("lg:h-dvh");
     expect(sidebar).toContain("lg:max-h-dvh");
     expect(sidebar).toContain('data-testid="platform-desktop-sidebar"');
-    expect(shell).toContain("lg:ml-[290px]");
+    expect(sidebar).toContain("w-[var(--platform-sidebar-width)]");
+    expect(shell).toContain("lg:ml-[var(--platform-sidebar-width)]");
+    expect(frame).toContain('data-testid="platform-shell"');
+    expect(frame).toContain("--platform-sidebar-width");
   });
 });

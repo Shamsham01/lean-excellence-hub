@@ -14,6 +14,7 @@ import { expectModulePageHeading } from "./helpers/module-page-heading";
 import { openMobileDrawer } from "./helpers/open-mobile-drawer";
 import { platformSidebarSignOut } from "./helpers/platform-sign-out";
 import { richDemoCasePortfolioLink } from "./helpers/guided-problem-solving-workspace";
+import { expandDesktopSidebarIfCollapsed } from "./helpers/platform-sidebar";
 
 const hasSupabaseE2e = process.env.E2E_WITH_SUPABASE === "1";
 
@@ -177,6 +178,7 @@ test.describe("authenticated platform shell", () => {
     await expect(
       sidebar.getByRole("link", { name: "Lean Excellence Hub" }),
     ).toBeVisible();
+    await expandDesktopSidebarIfCollapsed(page);
     await expect(sidebar.getByTestId("platform-sidebar-org-name")).toHaveText(
       DEMO_ORGANISATION.name,
     );
