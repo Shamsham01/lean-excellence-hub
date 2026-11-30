@@ -17,6 +17,7 @@ export async function MaturityOverviewAnalytics({
       snapshot={snapshot}
       icons={MATURITY_ANALYTICS_ICONS}
       testId="maturity-analytics"
+      trendVariant="none"
     />
   );
 }
