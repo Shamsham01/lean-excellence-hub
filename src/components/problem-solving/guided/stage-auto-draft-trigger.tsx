@@ -12,6 +12,7 @@ import {
   invokeProblemSolvingTurnAction,
   shouldRetainProblemSolvingTurnKey,
 } from "@/lib/problem-solving/problem-solving-ai-turn-client";
+import { isLeanAiManualFallbackError } from "@/lib/problem-solving/five-why-chain";
 import { isProblemSolvingCaseOpenForAiDraft } from "@/lib/problem-solving/status";
 
 type StageAutoDraftTriggerProps = {
@@ -28,6 +29,7 @@ type StageAutoDraftTriggerProps = {
   stagePendingCount?: number;
   autoDraft?: boolean;
   onDraftComplete?: () => void;
+  onWriteYourself?: () => void;
 };
 
 function storageKey(caseId: string, stageKey: string) {
@@ -48,6 +50,7 @@ export function StageAutoDraftTrigger({
   stagePendingCount = 0,
   autoDraft = true,
   onDraftComplete,
+  onWriteYourself,
 }: StageAutoDraftTriggerProps) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
@@ -196,23 +199,37 @@ export function StageAutoDraftTrigger({
       data-testid="pps-stage-auto-draft"
     >
       <p className="text-sm font-medium">Lean AI draft · {stageLabel}</p>
-      <Button
-        type="button"
-        size="sm"
-        variant="secondary"
-        disabled={loading || !hasProblemData || !caseOpenForAiDraft}
-        onClick={() => void runDraft()}
-        data-testid="pps-stage-auto-draft-button"
-        title={
-          !caseOpenForAiDraft
-            ? "Stage drafts are only available on draft or active cases"
-            : hasProblemData
-              ? "Generate proposals for this stage"
-              : "Add a problem statement or current-condition facts first"
-        }
-      >
-        {loading ? "Drafting…" : "Draft this stage"}
-      </Button>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={loading || !hasProblemData || !caseOpenForAiDraft}
+          onClick={() => void runDraft()}
+          data-testid="pps-stage-auto-draft-button"
+          title={
+            !caseOpenForAiDraft
+              ? "Stage drafts are only available on draft or active cases"
+              : hasProblemData
+                ? "Generate proposals for this stage"
+                : "Add a problem statement or current-condition facts first"
+          }
+        >
+          {loading ? "Drafting…" : "Draft this stage"}
+        </Button>
+        {message && onWriteYourself && isLeanAiManualFallbackError(message) ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={loading}
+            onClick={() => onWriteYourself()}
+            data-testid="pps-stage-auto-draft-write-yourself"
+          >
+            Write it yourself
+          </Button>
+        ) : null}
+      </div>
       {!caseOpenForAiDraft ? (
         <p className="w-full text-xs text-muted-foreground">
           This case is closed or cancelled — stage drafts are disabled.

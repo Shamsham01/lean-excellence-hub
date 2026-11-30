@@ -8,6 +8,7 @@ import {
   createManualCauseHypothesis,
   promoteFishboneCauseToHypothesis,
   removeFishboneCause,
+  startWhyChainFromFishboneCause,
   updateFishboneCause,
 } from "@/app/(platform)/platform/problem-solving/actions";
 import { FiveWhyGuidedChain } from "@/components/problem-solving/guided/five-why-guided-chain";
@@ -48,6 +49,8 @@ type UnifiedCauseAnalysisProps = {
   canVerifyCause: boolean;
   canEditCaseDefinition: boolean;
   membershipNameById: Record<string, string>;
+  writeYourselfFocusToken?: number;
+  writeYourselfPrefill?: string;
 };
 
 export function UnifiedCauseAnalysis({
@@ -61,6 +64,8 @@ export function UnifiedCauseAnalysis({
   canVerifyCause,
   canEditCaseDefinition,
   membershipNameById,
+  writeYourselfFocusToken = 0,
+  writeYourselfPrefill = "",
 }: UnifiedCauseAnalysisProps) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
@@ -248,13 +253,26 @@ export function UnifiedCauseAnalysis({
     router.refresh();
   }
 
+  async function handleAskWhy(nodeId: string) {
+    if (!canEditFishbone) return;
+    setLoading(true);
+    setFishboneError(null);
+    setFishboneMessage(null);
+    const result = await startWhyChainFromFishboneCause({ caseId, nodeId });
+    setLoading(false);
+    if (result.error) {
+      setFishboneError(result.error);
+      return;
+    }
+    setFishboneMessage("Started a 5 Why chain from this cause.");
+    router.refresh();
+  }
+
   return (
     <div
       className="flex max-w-full min-w-0 flex-col gap-6 overflow-x-hidden"
       data-testid="pps-unified-cause-analysis"
     >
-      <FiveWhyGuidedChain analyses={analyses} analysisNodes={analysisNodes} />
-
       <Card className="max-w-full min-w-0">
         <CardHeader>
           <CardTitle className="text-base">Fishbone (6M)</CardTitle>
@@ -332,6 +350,19 @@ export function UnifiedCauseAnalysis({
                             <>
                               <p className="break-words">{node.label}</p>
                               <div className="mt-2 flex flex-col gap-2">
+                                {canEditFishbone ? (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-auto w-fit px-0 text-xs"
+                                    disabled={loading}
+                                    onClick={() => void handleAskWhy(node.id)}
+                                    data-testid="pps-fishbone-ask-why"
+                                  >
+                                    Ask why on this cause
+                                  </Button>
+                                ) : null}
                                 {promoted ? (
                                   <p
                                     className="text-xs text-muted-foreground"
@@ -481,6 +512,15 @@ export function UnifiedCauseAnalysis({
           </p>
         ) : null}
       </Card>
+
+      <FiveWhyGuidedChain
+        caseId={caseId}
+        analyses={analyses}
+        analysisNodes={analysisNodes}
+        canEdit={canEditFishbone}
+        focusToken={writeYourselfFocusToken}
+        prefillWhy={writeYourselfPrefill}
+      />
 
       <Card>
         <CardHeader>
