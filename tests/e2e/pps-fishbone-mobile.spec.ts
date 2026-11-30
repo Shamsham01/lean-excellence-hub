@@ -169,6 +169,7 @@ test.describe("PPS fishbone mobile", () => {
     await openActiveCaseFishboneStage(page);
     const machineBucket = page.getByTestId("pps-fishbone-machine");
     const manualLabel = `Manual wear ${Date.now().toString(36)}`;
+    await machineBucket.getByTestId("pps-fishbone-toggle-machine").click();
     await machineBucket
       .getByTestId("pps-fishbone-add-input-machine")
       .fill(manualLabel);
@@ -180,8 +181,9 @@ test.describe("PPS fishbone mobile", () => {
       .getByTestId("pps-fishbone-cause-row")
       .filter({ hasText: manualLabel });
     await causeRow
-      .getByRole("button", { name: "Promote to hypothesis" })
+      .getByRole("button", { name: `Actions for ${manualLabel}` })
       .click();
+    await page.getByRole("menuitem", { name: "Promote to hypothesis" }).click();
     await expect(causeRow.getByTestId("pps-fishbone-promoted")).toBeVisible({
       timeout: 15_000,
     });

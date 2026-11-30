@@ -21,6 +21,11 @@ import {
   orderedWhyChainNodes,
   WHY_STEP_LABEL_MAX_LENGTH,
 } from "@/lib/problem-solving/five-why-chain";
+import {
+  hypothesisCategoryLabel,
+  normalizeFishboneCategory,
+} from "@/lib/problem-solving/hypothesis";
+import { fishboneNodeIdFromMetadata } from "@/lib/problem-solving/why-chain-from-cause";
 import type {
   ProblemSolvingAnalysis,
   ProblemSolvingAnalysisNode,
@@ -33,6 +38,7 @@ type FiveWhyGuidedChainProps = {
   canEdit: boolean;
   focusToken?: number;
   prefillWhy?: string;
+  onJumpToFishboneCause?: (nodeId: string) => void;
 };
 
 export function FiveWhyGuidedChain({
@@ -42,6 +48,7 @@ export function FiveWhyGuidedChain({
   canEdit,
   focusToken = 0,
   prefillWhy = "",
+  onJumpToFishboneCause,
 }: FiveWhyGuidedChainProps) {
   const router = useRouter();
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -78,6 +85,22 @@ export function FiveWhyGuidedChain({
   }
 
   const chains = fiveWhyAnalyses(analyses);
+
+  function linkedFishboneCause(analysisId: string) {
+    const firstNode = orderedWhyChainNodes(analysisId, analysisNodes)[0];
+    const fishboneNodeId = fishboneNodeIdFromMetadata(
+      firstNode?.display_metadata,
+    );
+    if (!fishboneNodeId) return null;
+    const cause = analysisNodes.find((node) => node.id === fishboneNodeId);
+    if (!cause) return null;
+    return {
+      id: cause.id,
+      categoryLabel: hypothesisCategoryLabel(
+        normalizeFishboneCategory(cause.category),
+      ),
+    };
+  }
 
   useEffect(() => {
     if (focusToken <= 0) return;
@@ -352,260 +375,286 @@ export function FiveWhyGuidedChain({
 
   return (
     <div className="flex flex-col gap-4" data-testid="pps-five-why-chains">
-      {chains.map((analysis) => {
-        const chain = orderedWhyChainNodes(analysis.id, analysisNodes);
-        const leaf = chain.at(-1);
-        const addValue = addLabelByAnalysis[analysis.id] ?? "";
-        return (
-          <Card
-            key={analysis.id}
-            data-testid="pps-five-why-chain"
-            data-analysis-id={analysis.id}
-          >
-            <CardHeader className="pb-2">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <CardTitle className="text-base">{analysis.title}</CardTitle>
-                {canEdit ? (
-                  removeConfirmAnalysisId === analysis.id ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs text-muted-foreground">
-                        Remove this 5 Why chain?
-                      </span>
+      <div className="grid grid-cols-1 items-start gap-4 @5xl/canvas:grid-cols-2">
+        {chains.map((analysis) => {
+          const chain = orderedWhyChainNodes(analysis.id, analysisNodes);
+          const leaf = chain.at(-1);
+          const addValue = addLabelByAnalysis[analysis.id] ?? "";
+          const fishboneCause = linkedFishboneCause(analysis.id);
+          return (
+            <Card
+              key={analysis.id}
+              id={`pps-five-why-chain-${analysis.id}`}
+              tabIndex={-1}
+              data-testid="pps-five-why-chain"
+              data-analysis-id={analysis.id}
+              className="scroll-mt-4 outline-none"
+            >
+              <CardHeader className="pb-2">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <CardTitle className="text-base">
+                      {analysis.title}
+                    </CardTitle>
+                    {fishboneCause ? (
                       <Button
                         type="button"
-                        size="sm"
-                        variant="destructive"
-                        disabled={loading}
-                        onClick={() => void handleRemoveChain(analysis.id)}
-                        data-testid="pps-five-why-remove-chain-confirm"
+                        variant="ghost"
+                        className="mt-1 h-auto px-0 text-xs text-primary-text"
+                        onClick={() =>
+                          onJumpToFishboneCause?.(fishboneCause.id)
+                        }
+                        data-testid="pps-five-why-fishbone-link"
                       >
-                        Confirm remove
+                        Fishbone · {fishboneCause.categoryLabel}
                       </Button>
+                    ) : null}
+                  </div>
+                  {canEdit ? (
+                    removeConfirmAnalysisId === analysis.id ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs text-muted-foreground">
+                          Remove this 5 Why chain?
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="destructive"
+                          disabled={loading}
+                          onClick={() => void handleRemoveChain(analysis.id)}
+                          data-testid="pps-five-why-remove-chain-confirm"
+                        >
+                          Confirm remove
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={loading}
+                          onClick={() => setRemoveConfirmAnalysisId(null)}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    ) : (
                       <Button
                         type="button"
                         size="sm"
                         variant="ghost"
+                        className="h-auto px-0 text-xs text-destructive hover:text-destructive"
                         disabled={loading}
-                        onClick={() => setRemoveConfirmAnalysisId(null)}
+                        onClick={() => {
+                          setRemoveConfirmAnalysisId(analysis.id);
+                          setRemoveConfirmNodeId(null);
+                          clearAlerts();
+                        }}
+                        data-testid="pps-five-why-remove-chain"
                       >
-                        Cancel
+                        Remove chain
                       </Button>
-                    </div>
-                  ) : (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      className="h-auto px-0 text-xs text-destructive hover:text-destructive"
-                      disabled={loading}
-                      onClick={() => {
-                        setRemoveConfirmAnalysisId(analysis.id);
-                        setRemoveConfirmNodeId(null);
-                        clearAlerts();
-                      }}
-                      data-testid="pps-five-why-remove-chain"
-                    >
-                      Remove chain
-                    </Button>
-                  )
+                    )
+                  ) : null}
+                </div>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-3">
+                {chain.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    This chain has no Why steps yet.
+                  </p>
                 ) : null}
-              </div>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3">
-              {chain.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  This chain has no Why steps yet.
-                </p>
-              ) : null}
-              {chain.map((node, index) => {
-                const isLeaf = node.id === leaf?.id;
-                const isEditing = editingNodeId === node.id;
-                return (
-                  <div
-                    key={node.id}
-                    className="relative border-l-2 border-primary/30 pl-4"
-                    data-testid="pps-five-why-step"
-                  >
-                    <p className="text-xs font-medium text-muted-foreground uppercase">
-                      Why {index + 1}
-                    </p>
-                    {isEditing ? (
-                      <div className="mt-1 flex flex-col gap-2">
-                        <Label
-                          className="sr-only"
-                          htmlFor={`edit-why-${node.id}`}
-                        >
-                          Edit Why {index + 1}
-                        </Label>
-                        <Textarea
-                          id={`edit-why-${node.id}`}
-                          value={editingLabel}
-                          maxLength={WHY_STEP_LABEL_MAX_LENGTH}
-                          disabled={loading}
-                          onChange={(event) =>
-                            setEditingLabel(event.target.value)
-                          }
-                          data-testid="pps-five-why-edit-input"
-                        />
-                        <div className="flex flex-wrap gap-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={loading}
-                            onClick={() => void handleSaveEdit(node.id)}
+                {chain.map((node, index) => {
+                  const isLeaf = node.id === leaf?.id;
+                  const isEditing = editingNodeId === node.id;
+                  return (
+                    <div
+                      key={node.id}
+                      className="relative border-l-2 border-primary/30 pl-4"
+                      data-testid="pps-five-why-step"
+                    >
+                      <p className="text-xs font-medium text-muted-foreground uppercase">
+                        Why {index + 1}
+                      </p>
+                      {isEditing ? (
+                        <div className="mt-1 flex flex-col gap-2">
+                          <Label
+                            className="sr-only"
+                            htmlFor={`edit-why-${node.id}`}
                           >
-                            Save
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
+                            Edit Why {index + 1}
+                          </Label>
+                          <Textarea
+                            id={`edit-why-${node.id}`}
+                            value={editingLabel}
+                            maxLength={WHY_STEP_LABEL_MAX_LENGTH}
                             disabled={loading}
-                            onClick={() => {
-                              setEditingNodeId(null);
-                              setEditingLabel("");
-                            }}
-                          >
-                            Cancel
-                          </Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <>
-                        <p className="text-sm font-medium">{node.label}</p>
-                        {canEdit ? (
-                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            onChange={(event) =>
+                              setEditingLabel(event.target.value)
+                            }
+                            data-testid="pps-five-why-edit-input"
+                          />
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={loading}
+                              onClick={() => void handleSaveEdit(node.id)}
+                            >
+                              Save
+                            </Button>
                             <Button
                               type="button"
                               size="sm"
                               variant="ghost"
-                              className="h-auto px-0 text-xs"
                               disabled={loading}
                               onClick={() => {
-                                setEditingNodeId(node.id);
-                                setEditingLabel(node.label);
-                                setRemoveConfirmNodeId(null);
-                                clearAlerts();
+                                setEditingNodeId(null);
+                                setEditingLabel("");
                               }}
-                              aria-label={`Edit Why ${index + 1}`}
-                              data-testid="pps-five-why-edit"
                             >
-                              Edit
+                              Cancel
                             </Button>
-                            {isLeaf ? (
-                              removeConfirmNodeId === node.id ? (
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="text-xs text-muted-foreground">
-                                    Remove this Why step?
-                                  </span>
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="destructive"
-                                    disabled={loading}
-                                    onClick={() => void handleRemove(node.id)}
-                                  >
-                                    Confirm remove
-                                  </Button>
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="ghost"
-                                    disabled={loading}
-                                    onClick={() => setRemoveConfirmNodeId(null)}
-                                  >
-                                    Cancel
-                                  </Button>
-                                </div>
-                              ) : (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-auto px-0 text-xs text-destructive hover:text-destructive"
-                                  disabled={loading}
-                                  onClick={() => {
-                                    setRemoveConfirmNodeId(node.id);
-                                    setEditingNodeId(null);
-                                  }}
-                                  aria-label={`Remove Why ${index + 1}`}
-                                  data-testid="pps-five-why-remove"
-                                >
-                                  Remove
-                                </Button>
-                              )
-                            ) : (
-                              <span className="text-xs text-muted-foreground">
-                                Remove later Why steps first to delete this one.
-                              </span>
-                            )}
-                            {isLeaf ? (
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <p className="text-sm font-medium">{node.label}</p>
+                          {canEdit ? (
+                            <div className="mt-2 flex flex-wrap items-center gap-2">
                               <Button
                                 type="button"
                                 size="sm"
                                 variant="ghost"
                                 className="h-auto px-0 text-xs"
                                 disabled={loading}
-                                onClick={() =>
-                                  void handleMarkRootCause(node.id)
-                                }
-                                data-testid="pps-five-why-mark-root"
+                                onClick={() => {
+                                  setEditingNodeId(node.id);
+                                  setEditingLabel(node.label);
+                                  setRemoveConfirmNodeId(null);
+                                  clearAlerts();
+                                }}
+                                aria-label={`Edit Why ${index + 1}`}
+                                data-testid="pps-five-why-edit"
                               >
-                                Mark as root-cause candidate
+                                Edit
                               </Button>
-                            ) : null}
-                          </div>
-                        ) : null}
-                      </>
-                    )}
-                  </div>
-                );
-              })}
-              {canEdit ? (
-                <form
-                  className="flex flex-col gap-2 border-t border-dashed pt-3"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void handleAddStep(analysis.id, leaf?.id);
-                  }}
-                >
-                  <Label
-                    htmlFor={`pps-five-why-add-${analysis.id}`}
-                    className="text-xs font-medium"
+                              {isLeaf ? (
+                                removeConfirmNodeId === node.id ? (
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-xs text-muted-foreground">
+                                      Remove this Why step?
+                                    </span>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="destructive"
+                                      disabled={loading}
+                                      onClick={() => void handleRemove(node.id)}
+                                    >
+                                      Confirm remove
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      disabled={loading}
+                                      onClick={() =>
+                                        setRemoveConfirmNodeId(null)
+                                      }
+                                    >
+                                      Cancel
+                                    </Button>
+                                  </div>
+                                ) : (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-auto px-0 text-xs text-destructive hover:text-destructive"
+                                    disabled={loading}
+                                    onClick={() => {
+                                      setRemoveConfirmNodeId(node.id);
+                                      setEditingNodeId(null);
+                                    }}
+                                    aria-label={`Remove Why ${index + 1}`}
+                                    data-testid="pps-five-why-remove"
+                                  >
+                                    Remove
+                                  </Button>
+                                )
+                              ) : (
+                                <span className="text-xs text-muted-foreground">
+                                  Remove later Why steps first to delete this
+                                  one.
+                                </span>
+                              )}
+                              {isLeaf ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-auto px-0 text-xs"
+                                  disabled={loading}
+                                  onClick={() =>
+                                    void handleMarkRootCause(node.id)
+                                  }
+                                  data-testid="pps-five-why-mark-root"
+                                >
+                                  Mark as root-cause candidate
+                                </Button>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+                {canEdit ? (
+                  <form
+                    className="flex flex-col gap-2 border-t border-dashed pt-3"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void handleAddStep(analysis.id, leaf?.id);
+                    }}
                   >
-                    Add Why
-                  </Label>
-                  <Textarea
-                    id={`pps-five-why-add-${analysis.id}`}
-                    value={addValue}
-                    placeholder="Why did that happen?"
-                    maxLength={WHY_STEP_LABEL_MAX_LENGTH}
-                    disabled={loading}
-                    onChange={(event) =>
-                      setAddLabelByAnalysis((current) => ({
-                        ...current,
-                        [analysis.id]: event.target.value,
-                      }))
-                    }
-                    required
-                    data-testid="pps-five-why-add-input"
-                  />
-                  <Button
-                    type="submit"
-                    size="sm"
-                    variant="secondary"
-                    className="w-full sm:w-auto"
-                    disabled={loading}
-                    data-testid="pps-five-why-add-submit"
-                  >
-                    Add Why
-                  </Button>
-                </form>
-              ) : null}
-            </CardContent>
-          </Card>
-        );
-      })}
+                    <Label
+                      htmlFor={`pps-five-why-add-${analysis.id}`}
+                      className="text-xs font-medium"
+                    >
+                      Add Why
+                    </Label>
+                    <Textarea
+                      id={`pps-five-why-add-${analysis.id}`}
+                      value={addValue}
+                      placeholder="Why did that happen?"
+                      maxLength={WHY_STEP_LABEL_MAX_LENGTH}
+                      disabled={loading}
+                      onChange={(event) =>
+                        setAddLabelByAnalysis((current) => ({
+                          ...current,
+                          [analysis.id]: event.target.value,
+                        }))
+                      }
+                      required
+                      data-testid="pps-five-why-add-input"
+                    />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      variant="secondary"
+                      className="w-full sm:w-auto"
+                      disabled={loading}
+                      data-testid="pps-five-why-add-submit"
+                    >
+                      Add Why
+                    </Button>
+                  </form>
+                ) : null}
+              </CardContent>
+            </Card>
+          );
+        })}
+      </div>
       {canEdit ? (
         <Card>
           <CardContent className="flex flex-col gap-3 pt-6">
