@@ -6,6 +6,7 @@ import { assertCanEditCaseDefinition } from "@/lib/problem-solving/assert-can-ed
 import { evaluateVerifyEligibility } from "@/lib/problem-solving/hypothesis-verification-rules";
 import { loadHypothesisForVerification } from "@/lib/problem-solving/load-hypothesis-for-verification";
 import { normalizeFishboneCategory } from "@/lib/problem-solving/hypothesis";
+import { WHY_STEP_LABEL_MAX_LENGTH } from "@/lib/problem-solving/five-why-chain";
 import {
   CLOSED_CASE_FISHBONE_MUTATION_MESSAGE,
   FISHBONE_CAUSE_LABEL_MAX_LENGTH,
@@ -694,6 +695,91 @@ async function resolvePrimaryFishboneAnalysisId(
   });
 }
 
+async function loadAnalysisNode(nodeId: string) {
+  const supabase = await createServerSupabaseClient();
+  const { data, error } = await untypedFrom(
+    supabase,
+    "problem_solving_analysis_nodes",
+  )
+    .select(
+      "id, label, category, linked_hypothesis_id, analysis_id, parent_node_id, sort_order",
+    )
+    .eq("id", nodeId)
+    .maybeSingle();
+  if (error) {
+    throw error;
+  }
+  return data as {
+    id: string;
+    label: string;
+    category: string | null;
+    linked_hypothesis_id: string | null;
+    analysis_id: string;
+    parent_node_id: string | null;
+    sort_order: number;
+  } | null;
+}
+
+async function assertAnalysisInCase(
+  caseId: string,
+  analysisId: string,
+  analysisType: string,
+  notFoundMessage: string,
+): Promise<{ id: string; analysis_type: string }> {
+  const supabase = await createServerSupabaseClient();
+  const { data, error } = await untypedFrom(
+    supabase,
+    "problem_solving_analyses",
+  )
+    .select("id, analysis_type")
+    .eq("id", analysisId)
+    .eq("problem_solving_case_id", caseId)
+    .eq("analysis_type", analysisType)
+    .maybeSingle();
+  if (error) {
+    throw error;
+  }
+  if (!data) {
+    throw new Error(notFoundMessage);
+  }
+  return data as { id: string; analysis_type: string };
+}
+
+function rpcThrownMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof (error as { message: unknown }).message === "string"
+  ) {
+    return (error as { message: string }).message;
+  }
+  return fallback;
+}
+
+function mapWhyWorkRpcError(message: string): string {
+  const lower = message.toLowerCase();
+  if (lower.includes("case is closed")) {
+    return CLOSED_CASE_FISHBONE_MUTATION_MESSAGE;
+  }
+  if (lower.includes("remove child")) {
+    return "Remove later Why steps before deleting this one.";
+  }
+  if (lower.includes("not authorised") || lower.includes("not authorized")) {
+    return "You do not have permission to change this case.";
+  }
+  if (
+    lower.includes("analysis not found") ||
+    lower.includes("analysis node not found")
+  ) {
+    return "5 Why step not found on this case.";
+  }
+  return message;
+}
+
 async function loadFishboneAnalysisNode(nodeId: string) {
   const supabase = await createServerSupabaseClient();
   const { data, error } = await untypedFrom(
@@ -1046,6 +1132,284 @@ export async function addAnalysisNode(input: {
     return {
       error:
         error instanceof Error ? error.message : "Analysis node create failed",
+    };
+  }
+}
+
+export async function startWhyChain(input: {
+  caseId: string;
+  title: string;
+  firstWhy?: string;
+  mutationKey?: string;
+}): Promise<ActionResult> {
+  try {
+    const access = await assertCanEditCaseDefinition(input.caseId);
+    if ("error" in access) {
+      return { error: access.error };
+    }
+    const caseOpen = await assertCaseOpenForCauseWork(input.caseId);
+    if ("error" in caseOpen) {
+      return { error: caseOpen.error };
+    }
+    const title = input.title.trim() || "5 Why chain";
+    const analysisId = await callRpc<string>("create_analysis", {
+      target_problem_solving_case_id: input.caseId,
+      target_analysis_type: "five_whys",
+      target_title: title,
+    });
+    const firstWhy = input.firstWhy?.trim();
+    if (firstWhy) {
+      if (firstWhy.length > WHY_STEP_LABEL_MAX_LENGTH) {
+        return {
+          error: `Keep the Why step within ${WHY_STEP_LABEL_MAX_LENGTH} characters.`,
+        };
+      }
+      await callRpc<string>("add_analysis_node", {
+        target_analysis_id: analysisId,
+        target_label: firstWhy,
+        target_sort_order: 0,
+        ...(input.mutationKey?.trim()
+          ? { target_mutation_key: input.mutationKey.trim() }
+          : {}),
+      });
+    }
+    revalidateCasePaths(input.caseId);
+    return { ok: true, id: analysisId };
+  } catch (error) {
+    return {
+      error: mapWhyWorkRpcError(
+        rpcThrownMessage(error, "Could not start a 5 Why chain"),
+      ),
+    };
+  }
+}
+
+export async function startWhyChainFromFishboneCause(input: {
+  caseId: string;
+  nodeId: string;
+}): Promise<ActionResult> {
+  try {
+    const access = await assertCanEditCaseDefinition(input.caseId);
+    if ("error" in access) {
+      return { error: access.error };
+    }
+    const caseOpen = await assertCaseOpenForCauseWork(input.caseId);
+    if ("error" in caseOpen) {
+      return { error: caseOpen.error };
+    }
+    const node = await loadFishboneAnalysisNode(input.nodeId);
+    if (!node) {
+      return { error: "Fishbone cause not found." };
+    }
+    await assertFishboneNodeInCase(input.caseId, node.analysis_id);
+    const title = `Ask why: ${node.label.trim()}`.slice(0, 120);
+    const analysisId = await callRpc<string>("create_analysis", {
+      target_problem_solving_case_id: input.caseId,
+      target_analysis_type: "five_whys",
+      target_title: title,
+    });
+    await callRpc<string>("add_analysis_node", {
+      target_analysis_id: analysisId,
+      target_label: node.label.trim(),
+      target_sort_order: 0,
+      target_display_metadata: { fishbone_node_id: input.nodeId },
+    });
+    revalidateCasePaths(input.caseId);
+    return { ok: true, id: analysisId };
+  } catch (error) {
+    return {
+      error: mapWhyWorkRpcError(
+        rpcThrownMessage(
+          error,
+          "Could not start a 5 Why chain from this cause",
+        ),
+      ),
+    };
+  }
+}
+
+export async function addWhyStep(input: {
+  caseId: string;
+  analysisId: string;
+  label: string;
+  parentNodeId?: string;
+  sortOrder?: number;
+  mutationKey?: string;
+}): Promise<ActionResult> {
+  try {
+    const access = await assertCanEditCaseDefinition(input.caseId);
+    if ("error" in access) {
+      return { error: access.error };
+    }
+    const caseOpen = await assertCaseOpenForCauseWork(input.caseId);
+    if ("error" in caseOpen) {
+      return { error: caseOpen.error };
+    }
+    const label = input.label.trim();
+    if (!label) {
+      return { error: "A Why step is required." };
+    }
+    if (label.length > WHY_STEP_LABEL_MAX_LENGTH) {
+      return {
+        error: `Keep the Why step within ${WHY_STEP_LABEL_MAX_LENGTH} characters.`,
+      };
+    }
+    await assertAnalysisInCase(
+      input.caseId,
+      input.analysisId,
+      "five_whys",
+      "5 Why chain not found on this case.",
+    );
+    const id = await callRpc<string>("add_analysis_node", {
+      target_analysis_id: input.analysisId,
+      target_label: label,
+      ...(input.parentNodeId
+        ? { target_parent_node_id: input.parentNodeId }
+        : {}),
+      ...(input.sortOrder != null
+        ? { target_sort_order: input.sortOrder }
+        : {}),
+      ...(input.mutationKey?.trim()
+        ? { target_mutation_key: input.mutationKey.trim() }
+        : {}),
+    });
+    revalidateCasePaths(input.caseId);
+    return { ok: true, id };
+  } catch (error) {
+    return {
+      error: mapWhyWorkRpcError(
+        rpcThrownMessage(error, "Could not add a Why step"),
+      ),
+    };
+  }
+}
+
+export async function updateWhyStep(input: {
+  caseId: string;
+  nodeId: string;
+  label: string;
+}): Promise<ActionResult> {
+  try {
+    const access = await assertCanEditCaseDefinition(input.caseId);
+    if ("error" in access) {
+      return { error: access.error };
+    }
+    const caseOpen = await assertCaseOpenForCauseWork(input.caseId);
+    if ("error" in caseOpen) {
+      return { error: caseOpen.error };
+    }
+    const label = input.label.trim();
+    if (!label) {
+      return { error: "A Why step is required." };
+    }
+    if (label.length > WHY_STEP_LABEL_MAX_LENGTH) {
+      return {
+        error: `Keep the Why step within ${WHY_STEP_LABEL_MAX_LENGTH} characters.`,
+      };
+    }
+    const node = await loadAnalysisNode(input.nodeId);
+    if (!node) {
+      return { error: "5 Why step not found on this case." };
+    }
+    await assertAnalysisInCase(
+      input.caseId,
+      node.analysis_id,
+      "five_whys",
+      "5 Why step not found on this case.",
+    );
+    await callRpc("update_analysis_node", {
+      target_node_id: input.nodeId,
+      target_label: label,
+    });
+    revalidateCasePaths(input.caseId);
+    return { ok: true };
+  } catch (error) {
+    return {
+      error: mapWhyWorkRpcError(
+        rpcThrownMessage(error, "Could not update this Why step"),
+      ),
+    };
+  }
+}
+
+export async function removeWhyStep(input: {
+  caseId: string;
+  nodeId: string;
+}): Promise<ActionResult> {
+  try {
+    const access = await assertCanEditCaseDefinition(input.caseId);
+    if ("error" in access) {
+      return { error: access.error };
+    }
+    const caseOpen = await assertCaseOpenForCauseWork(input.caseId);
+    if ("error" in caseOpen) {
+      return { error: caseOpen.error };
+    }
+    const node = await loadAnalysisNode(input.nodeId);
+    if (!node) {
+      return { error: "5 Why step not found on this case." };
+    }
+    await assertAnalysisInCase(
+      input.caseId,
+      node.analysis_id,
+      "five_whys",
+      "5 Why step not found on this case.",
+    );
+    await callRpc("delete_analysis_node", {
+      target_node_id: input.nodeId,
+    });
+    revalidateCasePaths(input.caseId);
+    return { ok: true };
+  } catch (error) {
+    return {
+      error: mapWhyWorkRpcError(
+        rpcThrownMessage(error, "Could not remove this Why step"),
+      ),
+    };
+  }
+}
+
+export async function markWhyAsRootCauseCandidate(input: {
+  caseId: string;
+  nodeId: string;
+}): Promise<ActionResult> {
+  try {
+    const access = await assertCanEditCaseDefinition(input.caseId);
+    if ("error" in access) {
+      return { error: access.error };
+    }
+    const caseOpen = await assertCaseOpenForCauseWork(input.caseId);
+    if ("error" in caseOpen) {
+      return { error: caseOpen.error };
+    }
+    const node = await loadAnalysisNode(input.nodeId);
+    if (!node) {
+      return { error: "5 Why step not found on this case." };
+    }
+    await assertAnalysisInCase(
+      input.caseId,
+      node.analysis_id,
+      "five_whys",
+      "5 Why step not found on this case.",
+    );
+    const statement = node.label.trim();
+    if (!statement) {
+      return { error: "A Why step is required." };
+    }
+    const hypothesisId = await callRpc<string>("create_hypothesis", {
+      target_problem_solving_case_id: input.caseId,
+      target_statement: statement,
+    });
+    revalidateCasePaths(input.caseId);
+    return { ok: true, id: hypothesisId };
+  } catch (error) {
+    return {
+      error: mapWhyWorkRpcError(
+        rpcThrownMessage(
+          error,
+          "Could not mark this Why as a root-cause candidate",
+        ),
+      ),
     };
   }
 }

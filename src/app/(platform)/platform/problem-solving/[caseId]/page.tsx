@@ -22,6 +22,8 @@ import { isTerminalCaseStatus } from "@/lib/problem-solving/case-lifecycle";
 
 export const dynamic = "force-dynamic";
 
+export const maxDuration = 60;
+
 export default async function ProblemSolvingCaseDetailPage({
   params,
 }: {

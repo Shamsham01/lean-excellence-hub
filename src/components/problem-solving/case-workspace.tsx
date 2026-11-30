@@ -173,6 +173,15 @@ export function CaseWorkspace(props: CaseWorkspaceProps) {
   );
   const [proposalBusy, setProposalBusy] = useState(false);
   const [editDraft, setEditDraft] = useState<string | undefined>();
+  const [writeYourselfFocus, setWriteYourselfFocus] = useState(0);
+  const [writeYourselfPrefill, setWriteYourselfPrefill] = useState("");
+
+  const requestWriteYourself = useCallback((draftText?: string) => {
+    setWriteYourselfPrefill((draftText ?? "").trim());
+    setWriteYourselfFocus((current) => current + 1);
+    setCopilotCollapsed(true);
+    setMobileCopilotOpen(false);
+  }, []);
 
   const sortedStages = useMemo(
     () => sortMethodStages(methodStages),
@@ -508,6 +517,8 @@ export function CaseWorkspace(props: CaseWorkspaceProps) {
           canVerifyCause={canEditStage && canVerifyCause}
           canEditCaseDefinition={canEditStage && canEditCaseDefinition}
           membershipNameById={membershipNameById}
+          writeYourselfFocusToken={writeYourselfFocus}
+          writeYourselfPrefill={writeYourselfPrefill}
         />
       );
     }
@@ -615,6 +626,7 @@ export function CaseWorkspace(props: CaseWorkspaceProps) {
       onPendingProposalsChange={syncChatPendingProposals}
       {...(editDraft !== undefined ? { draftOverride: editDraft } : {})}
       onDraftOverrideConsumed={() => setEditDraft(undefined)}
+      onWriteYourself={requestWriteYourself}
     />
   );
 
@@ -723,6 +735,7 @@ export function CaseWorkspace(props: CaseWorkspaceProps) {
                   hasProblemData={hasProblemData}
                   caseStatus={detail.status}
                   stagePendingCount={unifiedStagePendingProposals.length}
+                  onWriteYourself={requestWriteYourself}
                 />
               ) : isTerminalCaseStatus(detail.status) ? (
                 <p

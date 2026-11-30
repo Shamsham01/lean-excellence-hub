@@ -22,6 +22,7 @@ import {
   retainProblemSolvingTurnKey,
 } from "@/platform/ai/ai-turn-messages";
 import type { AiSessionMode, FacilitatorEnvelope } from "@/platform/ai/types";
+import { isLeanAiManualFallbackError } from "@/lib/problem-solving/five-why-chain";
 import { isProblemSolvingCaseOpenForAiDraft } from "@/lib/problem-solving/status";
 import { cn } from "@/lib/utils";
 
@@ -48,6 +49,7 @@ type AiFacilitatorPanelProps = {
   onPendingProposalsChange: (proposals: PendingProposal[]) => void;
   draftOverride?: string;
   onDraftOverrideConsumed?: () => void;
+  onWriteYourself?: (draftText: string) => void;
 };
 
 const MODES: AiSessionMode[] = ["facilitate", "challenge", "review", "ask"];
@@ -80,6 +82,7 @@ export function AiFacilitatorPanel({
   onPendingProposalsChange,
   draftOverride,
   onDraftOverrideConsumed,
+  onWriteYourself,
 }: AiFacilitatorPanelProps) {
   const router = useRouter();
   const [mode, setMode] = useState<AiSessionMode>("facilitate");
@@ -102,6 +105,7 @@ export function AiFacilitatorPanel({
   } | null>(null);
   const [reconciling, setReconciling] = useState(false);
   const [hasPendingTurn, setHasPendingTurn] = useState(false);
+  const [manualFallbackOffer, setManualFallbackOffer] = useState(false);
   const activeGreeting = useMemo(
     () =>
       caseStatus === "active"
@@ -226,6 +230,7 @@ export function AiFacilitatorPanel({
     if (!userMessage || disabledReason || loading) return;
     setLoading(true);
     setError(null);
+    setManualFallbackOffer(false);
     try {
       const activeSessionId = await ensureSession();
       if (
@@ -276,6 +281,10 @@ export function AiFacilitatorPanel({
           envelope: resolved.envelope,
           pendingProposals: resolved.pendingProposals,
         });
+        if (isLeanAiManualFallbackError(resolved.envelope.message)) {
+          setDraft(userMessage);
+          setManualFallbackOffer(true);
+        }
         return;
       }
       if (resolved.status === "in_progress") {
@@ -298,6 +307,9 @@ export function AiFacilitatorPanel({
         sendError instanceof Error ? sendError.message : "Lean AI failed";
       const displayMessage = problemSolvingClientTurnError(message);
       setError(displayMessage);
+      if (isLeanAiManualFallbackError(displayMessage)) {
+        setManualFallbackOffer(true);
+      }
       if (userMessage && retainProblemSolvingTurnKey(message)) {
         const collected = await attemptReconcileTurn(userMessage);
         if (collected) {
@@ -508,7 +520,7 @@ export function AiFacilitatorPanel({
             >
               {loading ? "Thinking…" : "Send"}
             </Button>
-            {error && hasPendingTurn ? (
+            {error && (hasPendingTurn || isLeanAiManualFallbackError(error)) ? (
               <Button
                 type="button"
                 variant="outline"
@@ -516,7 +528,10 @@ export function AiFacilitatorPanel({
                 disabled={Boolean(disabledReason) || loading || reconciling}
                 onClick={() => {
                   const pending = pendingTurnRef.current;
-                  if (!pending) return;
+                  if (!pending) {
+                    void handleSend();
+                    return;
+                  }
                   void (async () => {
                     const collected = await attemptReconcileTurn(
                       pending.message,
@@ -528,6 +543,19 @@ export function AiFacilitatorPanel({
                 }}
               >
                 {reconciling ? "Checking…" : "Retry"}
+              </Button>
+            ) : null}
+            {onWriteYourself &&
+            (manualFallbackOffer ||
+              (error != null && isLeanAiManualFallbackError(error))) ? (
+              <Button
+                type="button"
+                variant="outline"
+                data-testid="lean-ai-write-yourself"
+                disabled={loading || reconciling}
+                onClick={() => onWriteYourself(draft)}
+              >
+                Write it yourself
               </Button>
             ) : null}
           </div>
