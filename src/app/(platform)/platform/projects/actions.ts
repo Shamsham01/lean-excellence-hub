@@ -452,6 +452,7 @@ export async function createCiProjectMethodologyDraft(input: {
     },
   );
   revalidatePath("/platform/projects/methodologies");
+  revalidatePath(`/platform/projects/methodologies/${methodologyId}`);
   return methodologyId;
 }
 

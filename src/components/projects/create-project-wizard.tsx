@@ -5,6 +5,7 @@ import { useState } from "react";
 import { createImprovementProject } from "@/app/(platform)/platform/projects/actions";
 import { OrganisationalUnitSelect } from "@/components/organisation/organisational-unit-select";
 import { PersonSelect } from "@/components/people/person-select";
+import { AppLink } from "@/components/ui/app-link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -278,6 +279,18 @@ export function CreateProjectWizard({
                   ))
                 )}
               </select>
+              {methodologies.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  Publish a methodology first, then return to this step.{" "}
+                  <AppLink
+                    href="/platform/projects/methodologies"
+                    className="underline underline-offset-2"
+                    data-testid="wizard-methodologies-link"
+                  >
+                    Open Methodologies
+                  </AppLink>
+                </p>
+              ) : null}
             </label>
           ) : null}
 
