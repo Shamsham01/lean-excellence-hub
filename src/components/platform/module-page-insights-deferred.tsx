@@ -21,6 +21,7 @@ type ModulePageInsightsDeferredProps = {
   showAgeingTable?: boolean;
   donutCenterLabel?: string;
   trendVariant?: ModuleAnalyticsTrendVariant;
+  trendDescription?: string;
 };
 
 export function ModulePageInsightsDeferred({
@@ -31,6 +32,7 @@ export function ModulePageInsightsDeferred({
   showAgeingTable = true,
   donutCenterLabel = "Total",
   trendVariant = "line",
+  trendDescription,
 }: ModulePageInsightsDeferredProps) {
   const [snapshot, setSnapshot] = useState<ModuleAnalyticsSnapshot | null>(
     null,
@@ -82,6 +84,7 @@ export function ModulePageInsightsDeferred({
           showAgeingTable={showAgeingTable}
           donutCenterLabel={donutCenterLabel}
           trendVariant={trendVariant}
+          {...(trendDescription ? { trendDescription } : {})}
         />
       ) : null}
     </AnalyticsInsightsCollapsible>

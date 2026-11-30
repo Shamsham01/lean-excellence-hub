@@ -7,6 +7,7 @@ export const MODULE_INSIGHTS_KEYS = [
   "five-s",
   "gemba",
   "problem-solving",
+  "projects",
   "skills",
   "suggestions",
   "training",
