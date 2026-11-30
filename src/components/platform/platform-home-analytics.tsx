@@ -9,13 +9,17 @@ import {
 
 import { ChartCard } from "@/components/charts/chart-card";
 import { LehAreaLineChart } from "@/components/charts/leh-area-line-chart";
+import { LehBarChart } from "@/components/charts/leh-bar-chart";
 import { LehDonutChart } from "@/components/charts/leh-donut-chart";
 import { AnalyticsAgeingTable } from "@/components/platform/analytics-ageing-table";
 import { AnalyticsInsightsCollapsible } from "@/components/platform/analytics-insights-collapsible";
 import { AnalyticsDateRangeToolbar } from "@/components/platform/analytics-date-range-toolbar";
 import { KpiStatCard } from "@/components/platform/kpi-stat-card";
 import { KpiStatGrid } from "@/components/platform/kpi-stat-grid";
-import type { HomeAnalyticsBundle } from "@/modules/platform-analytics/home";
+import {
+  homeTrendDescription,
+  type HomeAnalyticsBundle,
+} from "@/modules/platform-analytics/home";
 import { DEFAULT_KPI_POLARITY } from "@/modules/platform-analytics/types";
 
 const HOME_ICONS: Record<string, LucideIcon> = {
@@ -76,15 +80,39 @@ export function PlatformHomeAnalytics({ data }: { data: HomeAnalyticsBundle }) {
           testId="platform-home-analytics-insights"
         >
           <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-            {data.combinedTrend.length > 0 ? (
+            {data.combinedTrend.length > 0 &&
+            data.combinedTrendGranularity === "daily" ? (
               <ChartCard
                 title="Activity trend"
-                description="Combined opens and submissions"
+                description={homeTrendDescription(
+                  data.combinedTrendSource,
+                  "daily",
+                )}
                 testId="home-chart-area-line"
               >
                 <LehAreaLineChart
                   data={data.combinedTrend}
                   ariaLabel="Home activity trend"
+                  height={220}
+                />
+              </ChartCard>
+            ) : null}
+            {data.combinedTrend.length > 0 &&
+            data.combinedTrendGranularity === "monthly" ? (
+              <ChartCard
+                title="Monthly volume"
+                description={homeTrendDescription(
+                  data.combinedTrendSource,
+                  "monthly",
+                )}
+                testId="home-chart-monthly-bar"
+              >
+                <LehBarChart
+                  data={data.combinedTrend.map(({ label, value }) => ({
+                    label,
+                    value,
+                  }))}
+                  ariaLabel="Home monthly volume bar chart"
                   height={220}
                 />
               </ChartCard>

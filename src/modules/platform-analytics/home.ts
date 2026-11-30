@@ -14,9 +14,73 @@ import type {
   KpiStat,
 } from "./types";
 
+/**
+ * Granularity of the Home activity trend series (FORGE masterplan W1-C).
+ * Daily series render as an area line; monthly series (Problem Solving uses
+ * `bucketMonthlyCounts`) render as calendar-month bars so monthly points are
+ * never joined into a misleading continuous line.
+ */
+export type HomeTrendGranularity = "daily" | "monthly";
+
+export type HomeTrendSource = "actions" | "problem-solving" | "kaizen" | "5s";
+
+export type HomeTrendSelection = {
+  points: AnalyticsSeriesPoint[];
+  granularity: HomeTrendGranularity;
+  source: HomeTrendSource | null;
+};
+
+type TrendInput = { trend: AnalyticsSeriesPoint[] } | null | undefined;
+
+/**
+ * Pick the Home trend series in priority order (Actions, Problem Solving,
+ * Kaizen, 5S) and report its granularity. Problem Solving is bucketed by
+ * calendar month; the other modules are bucketed daily. A module whose
+ * analytics failed or is hidden (null) is skipped.
+ */
+export function selectHomeTrend(sources: {
+  actions?: TrendInput;
+  problemSolving?: TrendInput;
+  suggestions?: TrendInput;
+  fiveS?: TrendInput;
+}): HomeTrendSelection {
+  const ordered: Array<[HomeTrendSource, TrendInput, HomeTrendGranularity]> = [
+    ["actions", sources.actions, "daily"],
+    ["problem-solving", sources.problemSolving, "monthly"],
+    ["kaizen", sources.suggestions, "daily"],
+    ["5s", sources.fiveS, "daily"],
+  ];
+  for (const [source, input, granularity] of ordered) {
+    if (input) {
+      return { points: input.trend, granularity, source };
+    }
+  }
+  return { points: [], granularity: "daily", source: null };
+}
+
+const HOME_TREND_SOURCE_LABEL: Record<HomeTrendSource, string> = {
+  actions: "Actions created",
+  "problem-solving": "Problem-solving cases opened",
+  kaizen: "Kaizen ideas submitted",
+  "5s": "5S audits completed",
+};
+
+/** Card description naming the trend source and its granularity. */
+export function homeTrendDescription(
+  source: HomeTrendSource | null,
+  granularity: HomeTrendGranularity,
+): string {
+  const base = source ? HOME_TREND_SOURCE_LABEL[source] : "Activity";
+  return granularity === "monthly"
+    ? `${base} per calendar month in selected period`
+    : `${base} per day in selected period`;
+}
+
 export type HomeAnalyticsBundle = {
   stats: KpiStat[];
   combinedTrend: AnalyticsSeriesPoint[];
+  combinedTrendGranularity: HomeTrendGranularity;
+  combinedTrendSource: HomeTrendSource | null;
   workloadDonut: AnalyticsDonutSegment[];
   ageingRows: AnalyticsAgeingRow[];
   hasData: boolean;
@@ -82,8 +146,13 @@ export async function loadPlatformHomeAnalytics(
     );
   }
 
-  const combinedTrend =
-    actions?.trend ?? pps?.trend ?? suggestions?.trend ?? fiveS?.trend ?? [];
+  const homeTrend = selectHomeTrend({
+    actions,
+    problemSolving: pps,
+    suggestions,
+    fiveS,
+  });
+  const combinedTrend = homeTrend.points;
 
   const workloadDonut: AnalyticsDonutSegment[] = [];
   if (actions) {
@@ -125,6 +194,8 @@ export async function loadPlatformHomeAnalytics(
   return {
     stats: stats.slice(0, 8),
     combinedTrend,
+    combinedTrendGranularity: homeTrend.granularity,
+    combinedTrendSource: homeTrend.source,
     workloadDonut: workloadDonut.filter((s) => s.value > 0),
     ageingRows,
     hasData,
