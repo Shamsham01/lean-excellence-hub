@@ -16,6 +16,7 @@ import {
 } from "./founding-onboarding";
 import { completeStructureFirstFoundationSetup } from "./structure-first-onboarding";
 import { chooseFirstApplicableUnit } from "./applicable-units";
+import { expandDesktopSidebarIfCollapsed } from "./platform-sidebar";
 
 const e2eOrigin = "http://127.0.0.1:3000";
 
@@ -408,6 +409,7 @@ export async function deployFiveSQuickStartDraft(page: Page) {
   await expect(page.getByTestId("five-s-quick-start-page")).toBeVisible({
     timeout: 30_000,
   });
+  await expandDesktopSidebarIfCollapsed(page);
   const siteSwitcher = page.getByTestId("site-context-switcher");
   if ((await siteSwitcher.count()) > 0) {
     const firstSite = siteSwitcher

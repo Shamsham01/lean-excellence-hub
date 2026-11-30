@@ -22,9 +22,12 @@ describe("shared platform shell mobile layout", () => {
 
   it("keeps the platform shell root and main workspace within the viewport width", () => {
     const shell = readComponent("src/components/platform/platform-shell.tsx");
+    const frame = readComponent(
+      "src/components/platform/platform-shell-frame.tsx",
+    );
 
-    expect(shell).toContain("h-dvh max-h-dvh min-w-0 flex-col overflow-hidden");
-    expect(shell).toContain("lg:flex-row");
+    expect(frame).toContain("h-dvh max-h-dvh min-w-0 flex-col overflow-hidden");
+    expect(frame).toContain("lg:flex-row");
     // Main column locks vertical overflow; nested platform-main-viewport scrolls.
     expect(shell).toContain('data-testid="platform-main"');
     expect(shell).toContain(
@@ -36,7 +39,7 @@ describe("shared platform shell mobile layout", () => {
     );
     expect(shell).toContain("platform-main-inner");
     expect(shell).toContain(
-      "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background lg:ml-[290px]",
+      "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background transition-[margin-left] duration-200 ease-out lg:ml-[var(--platform-sidebar-width)]",
     );
     expect(shell).toContain("MobilePlatformNavigation");
     expect(shell).toContain("PlatformTopbar");

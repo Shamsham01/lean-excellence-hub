@@ -32,7 +32,7 @@ describe("platform sidebar layout", () => {
     expect(footer).toContain("platform-nav-profile");
     expect(sidebar).toContain("h-dvh");
     expect(sidebar).toContain("min-h-0");
-    expect(sidebar).toContain("w-[290px]");
+    expect(sidebar).toContain("w-[var(--platform-sidebar-width)]");
   });
 
   it("constrains the mobile drawer to the dynamic viewport with a scrollable nav region", () => {

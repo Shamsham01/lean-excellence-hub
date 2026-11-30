@@ -87,6 +87,11 @@
   aspect-ratio: 1779 / 355;
 }
 
+.leh-brand--platform-sidebar[data-variant="icon"] {
+  width: auto;
+  --leh-brand-mark: 2rem;
+}
+
 /* Official horizontal PNG lockups in a fixed slot: object-fit contain, no crop math. */
 .leh-brand-auth-shell .leh-brand[data-variant="full"] {
   --leh-brand-lockup: min(100%, 24.375rem);

@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { AppLink } from "@/components/ui/app-link";
 
 import { PlatformNavIconComponent } from "@/components/platform/platform-nav-icons";
+import { PlatformSidebarTooltip } from "@/components/platform/platform-sidebar-tooltip";
 import {
   isNavItemActive,
   type PlatformNavItem,
@@ -14,16 +15,18 @@ import { cn } from "@/lib/utils";
 type PlatformNavItemLinkProps = {
   item: PlatformNavItem;
   onNavigate?: () => void;
+  collapsed?: boolean;
 };
 
 export function PlatformNavItemLink({
   item,
   onNavigate,
+  collapsed = false,
 }: PlatformNavItemLinkProps) {
   const pathname = usePathname();
   const active = isNavItemActive(pathname, item);
 
-  return (
+  const link = (
     <AppLink
       href={item.href}
       data-testid={`platform-nav-${item.icon}`}
@@ -33,19 +36,24 @@ export function PlatformNavItemLink({
         active
           ? "leh-menu-item-active font-semibold"
           : "leh-menu-item-inactive",
+        collapsed && "justify-center gap-0 px-0",
       )}
       aria-current={active ? "page" : undefined}
+      aria-label={collapsed ? item.label : undefined}
     >
       <PlatformNavIconComponent
         icon={item.icon}
         className="size-[18px] shrink-0"
       />
-      <span className="min-w-0 flex-1 truncate">{item.label}</span>
-      {item.navBadge ? (
-        <span className="font-mono-data rounded-md bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-primary uppercase">
-          {item.navBadge}
-        </span>
-      ) : null}
+      <span className={cn("min-w-0 flex-1 truncate", collapsed && "sr-only")}>
+        {item.label}
+      </span>
     </AppLink>
+  );
+
+  return (
+    <PlatformSidebarTooltip label={item.label} enabled={collapsed}>
+      {link}
+    </PlatformSidebarTooltip>
   );
 }

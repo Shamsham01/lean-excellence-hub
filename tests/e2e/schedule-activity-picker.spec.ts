@@ -8,10 +8,12 @@ import { ALL_SITES_COOKIE_VALUE } from "@/modules/organisation/site-context";
 
 import { signInAsDemoUser } from "./helpers/demo-auth";
 import { loginAsCookieWorksPersona } from "./helpers/cookieworks-auth";
+import { expandDesktopSidebarIfCollapsed } from "./helpers/platform-sidebar";
 
 const hasSupabaseE2e = process.env.E2E_WITH_SUPABASE === "1";
 
 async function selectActiveSite(page: Page, label: string) {
+  await expandDesktopSidebarIfCollapsed(page);
   const switcher = page.getByTestId("site-context-switcher");
   await expect(switcher).toBeVisible();
   const value = await switcher
