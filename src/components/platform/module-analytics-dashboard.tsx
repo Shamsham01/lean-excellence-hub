@@ -31,6 +31,7 @@ export async function ModuleAnalyticsDashboard({
   donutCenterLabel = "Total",
   showSectionHeading = true,
   trendVariant = "line",
+  trendDescription,
 }: {
   snapshot: ModuleAnalyticsSnapshot;
   icons: Record<string, LucideIcon>;
@@ -40,6 +41,8 @@ export async function ModuleAnalyticsDashboard({
   donutCenterLabel?: string;
   showSectionHeading?: boolean;
   trendVariant?: ModuleAnalyticsTrendVariant;
+  /** Card description naming the trend source and period. */
+  trendDescription?: string;
 }) {
   const donutTotal = snapshot.statusBreakdown.reduce(
     (sum, row) => sum + row.value,
@@ -110,7 +113,9 @@ export async function ModuleAnalyticsDashboard({
         {trendVariant === "monthly-bar" && snapshot.trend.length > 0 ? (
           <ChartCard
             title="Monthly volume"
-            description="Opened per calendar month in selected period"
+            description={
+              trendDescription ?? "Opened per calendar month in selected period"
+            }
             testId={`${testId}-monthly-trend`}
           >
             <LehBarChart

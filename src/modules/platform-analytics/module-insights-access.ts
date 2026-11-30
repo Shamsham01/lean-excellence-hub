@@ -5,6 +5,7 @@ import {
   BENEFITS_PERMISSIONS,
   FIVE_S_PERMISSIONS,
   GEMBA_PERMISSIONS,
+  PROJECTS_PERMISSIONS,
   SKILLS_PERMISSIONS,
   TRAINING_PERMISSIONS,
 } from "@/modules/operational/permissions";
@@ -29,6 +30,8 @@ export async function canFetchModulePageInsights(
       return currentMemberHasPermission(GEMBA_PERMISSIONS.read);
     case "problem-solving":
       return currentMemberHasPermission("problem_solving.view");
+    case "projects":
+      return currentMemberHasPermission(PROJECTS_PERMISSIONS.read);
     case "skills":
       return currentMemberHasPermission(SKILLS_PERMISSIONS.read);
     case "suggestions": {

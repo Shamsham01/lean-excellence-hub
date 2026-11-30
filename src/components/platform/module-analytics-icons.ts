@@ -83,3 +83,11 @@ export const SKILLS_ANALYTICS_ICONS: Record<string, LucideIcon> = {
   gap: AlertTriangle,
   default: BarChart3,
 };
+
+export const PROJECTS_ANALYTICS_ICONS: Record<string, LucideIcon> = {
+  active: Factory,
+  created: ClipboardList,
+  past_target: Timer,
+  completed: CheckCircle2,
+  default: Factory,
+};

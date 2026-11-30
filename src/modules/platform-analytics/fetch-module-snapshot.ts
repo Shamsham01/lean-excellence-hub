@@ -15,6 +15,7 @@ import {
   type ModuleInsightsKey,
 } from "./module-insights-request";
 import { loadProblemSolvingAnalytics } from "./problem-solving";
+import { loadProjectsAnalytics } from "./projects";
 import { loadSkillsAnalytics } from "./skills";
 import { loadSuggestionsAnalytics } from "./suggestions";
 import { loadTrainingAnalytics } from "./training";
@@ -50,6 +51,8 @@ export async function fetchModulePageInsightsSnapshot(
       return loadGembaAnalytics(supabase, range);
     case "problem-solving":
       return loadProblemSolvingAnalytics(supabase, range);
+    case "projects":
+      return loadProjectsAnalytics(supabase, range);
     case "skills":
       return loadSkillsAnalytics(supabase);
     case "suggestions":

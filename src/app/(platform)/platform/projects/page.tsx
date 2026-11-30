@@ -2,19 +2,22 @@ import { Suspense } from "react";
 
 import { ProjectsPortfolioBody } from "@/app/(platform)/platform/projects/projects-portfolio-body";
 import { ProjectsPortfolioSkeleton } from "@/app/(platform)/platform/projects/projects-portfolio-skeleton";
+import { ModulePageInsightsDeferred } from "@/components/platform/module-page-insights-deferred";
 import { WorkplaceSharedRecords } from "@/components/workplace/workplace-shared-records";
 import { PageHeader } from "@/components/platform/page-header";
 import { ModulePortfolioNewLink } from "@/components/billing/module-portfolio-actions";
 import { AppLink } from "@/components/ui/app-link";
 import { Button } from "@/components/ui/button";
 import { PROJECTS_PERMISSIONS } from "@/modules/operational/permissions";
+import { parseAnalyticsRangeDays } from "@/modules/platform-analytics/date-range";
+import { PROJECTS_TREND_DESCRIPTION } from "@/modules/platform-analytics/projects";
 import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
 import { loadWorkplaceModuleView } from "@/modules/workplace/access";
 
 export default async function ProjectsPortfolioPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string; search?: string }>;
+  searchParams: Promise<{ status?: string; search?: string; range?: string }>;
 }) {
   const params = await searchParams;
   const workplaceView = await loadWorkplaceModuleView({
@@ -62,6 +65,13 @@ export default async function ProjectsPortfolioPage({
           canManage={canManage}
         />
       </Suspense>
+      <ModulePageInsightsDeferred
+        module="projects"
+        rangeDays={parseAnalyticsRangeDays(params.range)}
+        testId="projects-analytics"
+        trendVariant="monthly-bar"
+        trendDescription={PROJECTS_TREND_DESCRIPTION}
+      />
       <WorkplaceSharedRecords module="projects" title="Projects" />
     </div>
   );

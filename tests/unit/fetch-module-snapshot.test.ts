@@ -42,6 +42,9 @@ vi.mock("@/modules/platform-analytics/gemba", () => ({
 vi.mock("@/modules/platform-analytics/problem-solving", () => ({
   loadProblemSolvingAnalytics: vi.fn(),
 }));
+vi.mock("@/modules/platform-analytics/projects", () => ({
+  loadProjectsAnalytics: vi.fn(),
+}));
 vi.mock("@/modules/platform-analytics/skills", () => ({
   loadSkillsAnalytics: vi.fn(),
 }));
