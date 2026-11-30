@@ -62,6 +62,12 @@ import {
   resolveViewStage,
 } from "@/lib/problem-solving/guided-flow";
 import type { CasePendingAiProposal } from "@/lib/problem-solving/load-case-pending-ai-proposals";
+import {
+  annotatePendingCauseProposal,
+  existingItemsFromCauseAnalysis,
+  latestCauseAnalysisMutationAt,
+  staleCauseProposalMessage,
+} from "@/lib/problem-solving/proposal-near-duplicate";
 import type { PinnedMethodVersionContext } from "@/lib/problem-solving/load-case-workspace-data";
 import {
   sortMethodStages,
@@ -387,21 +393,43 @@ export function CaseWorkspace(props: CaseWorkspaceProps) {
     [pendingProposals, stageKey],
   );
 
-  const unifiedStagePendingProposals = useMemo(
-    () =>
-      mergeServerAndChatPendingProposals(
-        stagePendingAiProposals,
-        stageChatProposals.map((row) => ({
-          ...row,
-          ai_session_id: "",
-        })),
-      ).filter(
+  const unifiedStagePendingProposals = useMemo(() => {
+    const existing = existingItemsFromCauseAnalysis(analyses, analysisNodes);
+    const latestMutationAt = latestCauseAnalysisMutationAt(
+      analyses,
+      analysisNodes,
+    );
+    return mergeServerAndChatPendingProposals(
+      stagePendingAiProposals,
+      stageChatProposals.map((row) => ({
+        ...row,
+        ai_session_id: "",
+      })),
+    )
+      .filter(
         (proposal) =>
           proposal.status === "pending" &&
           !resolvedProposalIds.includes(proposal.id),
-      ),
-    [stagePendingAiProposals, stageChatProposals, resolvedProposalIds],
-  );
+      )
+      .map((proposal) => {
+        const annotation = annotatePendingCauseProposal(proposal, {
+          existing,
+          latestMutationAt,
+        });
+        return {
+          ...proposal,
+          stale: annotation.stale,
+          staleReason: annotation.staleReason,
+          staleMessage: staleCauseProposalMessage(annotation.staleReason),
+        };
+      });
+  }, [
+    stagePendingAiProposals,
+    stageChatProposals,
+    resolvedProposalIds,
+    analyses,
+    analysisNodes,
+  ]);
 
   const hasProblemData = Boolean(
     (detail.problem_statement && detail.problem_statement.trim().length > 0) ||

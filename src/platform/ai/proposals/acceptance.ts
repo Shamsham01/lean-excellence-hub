@@ -5,8 +5,35 @@ import { currentMemberHasPermission } from "@/modules/platform-shell/permissions
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { normalizeFishboneCategory } from "@/lib/problem-solving/hypothesis";
+import {
+  existingItemsFromCauseAnalysis,
+  NEAR_DUPLICATE_ACCEPT_MESSAGE,
+  proposalConflictsWithExisting,
+} from "@/lib/problem-solving/proposal-near-duplicate";
 import type { AiProposalType } from "@/platform/ai/types";
 import { proposalPayloadSchemas } from "@/platform/ai/proposals/contracts";
+import { loadCaseCauseAnalysis } from "@/platform/ai/tools/problem-solving-cause-analysis";
+
+async function assertCauseProposalIsNotNearDuplicate(
+  supabase: SupabaseClient,
+  caseId: string,
+  proposalType: string,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const loaded = await loadCaseCauseAnalysis(supabase, caseId);
+  const existing = existingItemsFromCauseAnalysis(
+    loaded.analyses,
+    loaded.analysis_nodes,
+  );
+  if (
+    proposalConflictsWithExisting(
+      { proposal_type: proposalType, payload },
+      existing,
+    )
+  ) {
+    throw new Error(NEAR_DUPLICATE_ACCEPT_MESSAGE);
+  }
+}
 
 async function requirePermission(permission: string): Promise<void> {
   const allowed = await currentMemberHasPermission(permission);
@@ -313,6 +340,12 @@ export async function acceptAiProposal(
     case "five_why_chain": {
       await requirePermission(PROBLEM_SOLVING_PERMISSIONS.manage);
       const chain = proposalPayloadSchemas.five_why_chain.parse(editedPayload);
+      await assertCauseProposalIsNotNearDuplicate(
+        supabase,
+        caseId,
+        "five_why_chain",
+        chain as unknown as Record<string, unknown>,
+      );
       const title = chain.title ?? "5 Why analysis";
       const { data: analysisId, error: analysisError } = await supabase.rpc(
         "create_analysis",
@@ -372,6 +405,12 @@ export async function acceptAiProposal(
     case "fishbone_cause": {
       await requirePermission(PROBLEM_SOLVING_PERMISSIONS.manage);
       const fb = proposalPayloadSchemas.fishbone_cause.parse(editedPayload);
+      await assertCauseProposalIsNotNearDuplicate(
+        supabase,
+        caseId,
+        "fishbone_cause",
+        fb as unknown as Record<string, unknown>,
+      );
       const category = normalizeFishboneCategory(fb.category);
       let analysisId = fb.analysis_id ?? null;
       if (!analysisId) {

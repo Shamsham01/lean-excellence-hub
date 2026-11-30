@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createSourceAllowlist } from "@/platform/ai/source-allowlist";
 import { ProblemSolvingProposalBuffer } from "@/platform/ai/tools/proposal-tool-buffer";
 import {
+  CAUSE_ANALYSIS_DO_NOT_REPEAT_INSTRUCTION,
   formatCauseAnalysisSnapshot,
   loadCaseCauseAnalysis,
   orderedCauseChainNodes,
@@ -209,6 +210,7 @@ describe("formatCauseAnalysisSnapshot", () => {
     expect(snapshot).toContain(
       "Authorised cause analysis already saved on this case",
     );
+    expect(snapshot).toContain(CAUSE_ANALYSIS_DO_NOT_REPEAT_INSTRUCTION);
     expect(snapshot).toContain(
       "[five_whys] Changeover dough waste — preliminary why chain",
     );

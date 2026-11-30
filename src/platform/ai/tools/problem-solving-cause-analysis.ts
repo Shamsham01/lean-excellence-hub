@@ -4,6 +4,9 @@ export const CAUSE_ANALYSIS_ANALYSES_LIMIT = 20;
 export const CAUSE_ANALYSIS_NODES_LIMIT = 100;
 const SNAPSHOT_LABEL_MAX = 180;
 
+export const CAUSE_ANALYSIS_DO_NOT_REPEAT_INSTRUCTION =
+  "Do not repeat these existing items. Do not propose a 5 Why chain or fishbone cause that only rewords an item already listed above. Propose only genuinely new lines of inquiry. If nothing new is warranted, queue no cause-analysis proposal and say so in the message.";
+
 export type CauseAnalysisRecord = {
   id: string;
   analysis_type: string;
@@ -181,6 +184,7 @@ export function formatCauseAnalysisSnapshot(
     }
   }
 
+  lines.push(CAUSE_ANALYSIS_DO_NOT_REPEAT_INSTRUCTION);
   return lines.join("\n");
 }
 

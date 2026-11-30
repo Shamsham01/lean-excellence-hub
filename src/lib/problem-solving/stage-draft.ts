@@ -192,7 +192,7 @@ export function buildStageAutoDraftPrompt(
     DEFINE: `Call ${primary} with an improved problem statement based on authorised case data. You may use at most one overview read first. Do not only ask a question — queue at least one proposal.`,
     CURRENT_CONDITION: `Call ${primary} with observation or measured-fact drafts from authorised data. At most one overview read first. Queue at least one proposal.`,
     TARGET_CONDITION: `Call ${primary} with concise, observable target-condition wording (desired state—not the solution). At most one overview read first. Queue at least one proposal. Do not only ask a question.`,
-    ROOT_CAUSE_ANALYSIS: `Without more than one overview read, call ${toolList} to queue at least one draft (prefer ${primary} plus fishbone or hypothesis when useful). Do not verify root cause. Do not finish without a write tool.`,
+    ROOT_CAUSE_ANALYSIS: `Without more than one overview read, call get_cause_analysis if existing analysis is not already in context, then call ${toolList} to queue at least one draft only if it is not a rewording of an existing why step or fishbone cause (prefer ${primary} plus fishbone or hypothesis when useful). Prefer extending an existing chain over starting a near-duplicate chain. Do not verify root cause. Do not finish with only a reworded duplicate.`,
     COUNTERMEASURES: `Call ${primary} tied to leading hypotheses. Queue at least one countermeasure proposal.`,
     IMPLEMENTATION: `Call ${primary} with context_role countermeasure for work to execute. Queue at least one action proposal.`,
     EFFECTIVENESS_CHECK: `Call ${primary} with measurable criteria versus baseline. Queue at least one effectiveness check proposal.`,

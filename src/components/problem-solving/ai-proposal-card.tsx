@@ -13,6 +13,9 @@ export type AiProposalCardModel = {
   proposal_type: string;
   payload_json: Record<string, unknown>;
   human_explanation: string;
+  stale?: boolean;
+  staleReason?: "analysis_changed" | "near_duplicate" | null;
+  staleMessage?: string | null;
 };
 
 type AiProposalCardProps = {
@@ -41,6 +44,14 @@ export function AiProposalCard({
 
   const body = (
     <>
+      {proposal.stale && proposal.staleMessage ? (
+        <p
+          className="text-xs text-amber-900 dark:text-amber-200"
+          data-testid="ai-proposal-stale"
+        >
+          {proposal.staleMessage}
+        </p>
+      ) : null}
       <p className="min-w-0 text-sm leading-relaxed break-words text-foreground">
         {preview}
       </p>

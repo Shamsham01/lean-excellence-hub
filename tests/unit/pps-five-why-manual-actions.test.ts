@@ -30,25 +30,42 @@ vi.mock("@/platform/supabase/server", () => ({
   })),
 }));
 
-function nodeQueryChain(row: Record<string, unknown> | null) {
-  return {
+function nodeQueryChain(
+  row: Record<string, unknown> | null,
+  list?: Record<string, unknown>[],
+) {
+  const rows = list ?? (row ? [row] : []);
+  const chain = {
     select: vi.fn().mockReturnThis(),
     eq: vi.fn().mockReturnThis(),
+    in: vi.fn().mockReturnThis(),
     maybeSingle: vi.fn(async () => ({ data: row, error: null })),
     order: vi.fn().mockReturnThis(),
-    limit: vi.fn(async () => ({ data: row ? [row] : [], error: null })),
+    limit: vi.fn(async () => ({ data: rows, error: null })),
+    then: (
+      resolve: (value: { data: unknown; error: unknown }) => unknown,
+      reject?: (reason: unknown) => unknown,
+    ) => Promise.resolve({ data: rows, error: null }).then(resolve, reject),
   };
+  return chain;
 }
 
-function analysisQueryChain(found: boolean) {
+function analysisQueryChain(found: boolean, rows?: Record<string, unknown>[]) {
+  const list =
+    rows ?? (found ? [{ id: "analysis-1", analysis_type: "five_whys" }] : []);
   return {
     select: vi.fn().mockReturnThis(),
     eq: vi.fn().mockReturnThis(),
     maybeSingle: vi.fn(async () => ({
-      data: found ? { id: "analysis-1", analysis_type: "five_whys" } : null,
+      data: list[0] ?? null,
       error: null,
     })),
     order: vi.fn().mockReturnThis(),
+    limit: vi.fn(async () => ({ data: list, error: null })),
+    then: (
+      resolve: (value: { data: unknown; error: unknown }) => unknown,
+      reject?: (reason: unknown) => unknown,
+    ) => Promise.resolve({ data: list, error: null }).then(resolve, reject),
   };
 }
 
@@ -231,26 +248,62 @@ describe("manual 5 Why server actions", () => {
     );
   });
 
-  it("startWhyChainFromFishboneCause seeds a chain from the cause label", async () => {
+  function mockAskWhyTables(options?: {
+    existingWhy?: { id: string; display_metadata: Record<string, unknown> };
+  }) {
+    const bone = {
+      id: "bone-1",
+      label: "No standard changeover scrap weigh-off",
+      category: "method",
+      linked_hypothesis_id: null,
+      analysis_id: "fishbone-1",
+    };
     untypedFromMock.mockImplementation((_client, table: string) => {
       if (table === "problem_solving_analysis_nodes") {
-        return nodeQueryChain({
-          id: "bone-1",
-          label: "No standard changeover scrap weigh-off",
-          category: "method",
-          linked_hypothesis_id: null,
-          analysis_id: "fishbone-1",
-        });
+        if (options?.existingWhy) {
+          return nodeQueryChain(bone, [
+            bone,
+            {
+              id: "why-root",
+              analysis_id: options.existingWhy.id,
+              display_metadata: options.existingWhy.display_metadata,
+            },
+          ]);
+        }
+        return nodeQueryChain(bone);
       }
+      // First analyses query is assertFishboneNodeInCase (maybeSingle).
+      // Later queries are the five_whys lookup (limit/then).
       return {
         select: vi.fn().mockReturnThis(),
         eq: vi.fn().mockReturnThis(),
         maybeSingle: vi.fn(async () => ({
-          data: { id: "fishbone-1" },
+          data: { id: "fishbone-1", analysis_type: "fishbone" },
           error: null,
         })),
+        order: vi.fn().mockReturnThis(),
+        limit: vi.fn(async () => ({
+          data: options?.existingWhy
+            ? [{ id: options.existingWhy.id, analysis_type: "five_whys" }]
+            : [],
+          error: null,
+        })),
+        then: (
+          resolve: (value: { data: unknown; error: unknown }) => unknown,
+          reject?: (reason: unknown) => unknown,
+        ) =>
+          Promise.resolve({
+            data: options?.existingWhy
+              ? [{ id: options.existingWhy.id, analysis_type: "five_whys" }]
+              : [],
+            error: null,
+          }).then(resolve, reject),
       };
     });
+  }
+
+  it("startWhyChainFromFishboneCause seeds a chain from the cause label", async () => {
+    mockAskWhyTables();
     rpcMock
       .mockResolvedValueOnce({ data: "analysis-2", error: null })
       .mockResolvedValueOnce({ data: "node-1", error: null });
@@ -271,6 +324,43 @@ describe("manual 5 Why server actions", () => {
       target_label: "No standard changeover scrap weigh-off",
       target_sort_order: 0,
       target_display_metadata: { fishbone_node_id: "bone-1" },
+    });
+  });
+
+  it("startWhyChainFromFishboneCause returns the existing chain when the cause is already linked", async () => {
+    mockAskWhyTables({
+      existingWhy: {
+        id: "why-existing",
+        display_metadata: { fishbone_node_id: "bone-1" },
+      },
+    });
+    const { startWhyChainFromFishboneCause } =
+      await import("@/app/(platform)/platform/problem-solving/actions");
+    const result = await startWhyChainFromFishboneCause({
+      caseId: "case-1",
+      nodeId: "bone-1",
+    });
+    expect(result).toEqual({
+      ok: true,
+      id: "why-existing",
+      alreadyExisted: true,
+    });
+    expect(rpcMock).not.toHaveBeenCalled();
+  });
+
+  it("deleteAnalysis removes a 5 Why chain", async () => {
+    mockCaseTables(null, true);
+    rpcMock.mockResolvedValueOnce({ data: true, error: null });
+    const { deleteAnalysis } =
+      await import("@/app/(platform)/platform/problem-solving/actions");
+    const result = await deleteAnalysis({
+      caseId: "case-1",
+      analysisId: "analysis-1",
+      analysisType: "five_whys",
+    });
+    expect(result).toEqual({ ok: true });
+    expect(rpcMock).toHaveBeenCalledWith("delete_analysis", {
+      target_analysis_id: "analysis-1",
     });
   });
 });

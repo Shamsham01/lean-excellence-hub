@@ -112,4 +112,42 @@ describe("CaseHeader", () => {
 
     expect(screen.getByTestId("problem-solving-no-methods")).toBeVisible();
   });
+
+  it("does not show a repeated Active eyebrow or Current stage line on an active case", () => {
+    render(
+      <CaseHeader
+        detail={{
+          ...baseDetail,
+          status: "active",
+          title: "Excessive Dough Waste During Changeovers on Bread Line 2",
+          unit_name: "Prod Line 2",
+          case_number: null,
+        }}
+        ownerName="Aisha Rahman"
+        facilitatorName="Przemyslaw Rzasa"
+        methodLabel="5 Why Analysis"
+        canManage
+        canClose
+        methods={[sampleMethod]}
+        pinnedMethodVersion={null}
+        displayedCurrentStageTitle="Ask Why (Iterative)"
+      />,
+    );
+
+    expect(
+      screen.queryByTestId("problem-solving-header-eyebrow"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("problem-solving-current-stage"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Current stage:/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", {
+        name: "Excessive Dough Waste During Changeovers on Bread Line 2",
+      }),
+    ).toBeVisible();
+    expect(screen.getByText("Active")).toBeVisible();
+    expect(screen.getByText(/Unit: Prod Line 2/)).toBeVisible();
+    expect(screen.getByText(/Method: 5 Why Analysis/)).toBeVisible();
+  });
 });

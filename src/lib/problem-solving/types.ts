@@ -306,6 +306,7 @@ export type ProblemSolvingAnalysis = {
   status: string;
   created_by_membership_id: string;
   created_at: string;
+  updated_at?: string;
 };
 
 export type ProblemSolvingAnalysisNode = {
@@ -317,6 +318,8 @@ export type ProblemSolvingAnalysisNode = {
   sort_order: number;
   linked_hypothesis_id: string | null;
   created_at: string;
+  updated_at?: string;
+  display_metadata?: Record<string, unknown> | null;
 };
 
 export type ProblemSolvingHypothesisTest = {

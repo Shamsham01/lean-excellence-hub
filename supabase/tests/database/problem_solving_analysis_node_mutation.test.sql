@@ -1,6 +1,6 @@
 begin;
 
-select plan(42);
+select plan(49);
 
 insert into auth.users (
   id, email, email_confirmed_at, created_at, updated_at,
@@ -654,15 +654,156 @@ select 'non_fishbone_node', public.add_analysis_node(
   1
 );
 
-select throws_ok(
-  format(
-    'select public.update_analysis_node(%L::uuid, %L)',
+select ok(
+  public.update_analysis_node(
     (select id from ps_node_mutation_ids where key = 'non_fishbone_node'),
     'Five why edit attempt'
   ),
+  'manager can update a 5 Why step'
+);
+
+insert into ps_node_mutation_ids (key, id)
+select 'unsupported_analysis', public.create_analysis(
+  (select id from ps_node_mutation_ids where key = 'delete_parent_case'),
+  'cause_tree',
+  'Unsupported analysis type guard'
+);
+
+insert into ps_node_mutation_ids (key, id)
+select 'unsupported_node', public.add_analysis_node(
+  (select id from ps_node_mutation_ids where key = 'unsupported_analysis'),
+  'Cause tree step',
+  null,
+  'problem',
+  1
+);
+
+select throws_ok(
+  format(
+    'select public.update_analysis_node(%L::uuid, %L)',
+    (select id from ps_node_mutation_ids where key = 'unsupported_node'),
+    'Cause tree edit attempt'
+  ),
   '55000',
-  'only fishbone causes can be changed here',
-  'non-fishbone update rejected'
+  'only fishbone causes and 5 Why steps can be changed here',
+  'unsupported analysis type update rejected'
+);
+
+insert into ps_node_mutation_ids (key, id)
+select 'why_delete_analysis', public.create_analysis(
+  (select id from ps_node_mutation_ids where key = 'delete_parent_case'),
+  'five_whys',
+  'Why chain for leaf delete'
+);
+
+insert into ps_node_mutation_ids (key, id)
+select 'why_parent', public.add_analysis_node(
+  (select id from ps_node_mutation_ids where key = 'why_delete_analysis'),
+  'Why 1',
+  null,
+  null,
+  0
+);
+
+insert into ps_node_mutation_ids (key, id)
+select 'why_leaf', public.add_analysis_node(
+  (select id from ps_node_mutation_ids where key = 'why_delete_analysis'),
+  'Why 2',
+  (select id from ps_node_mutation_ids where key = 'why_parent'),
+  null,
+  1
+);
+
+select throws_ok(
+  format(
+    'select public.delete_analysis_node(%L::uuid)',
+    (select id from ps_node_mutation_ids where key = 'why_parent')
+  ),
+  '55000',
+  'remove child causes before deleting this node',
+  '5 Why parent delete blocked while children exist'
+);
+
+select ok(
+  public.delete_analysis_node(
+    (select id from ps_node_mutation_ids where key = 'why_leaf')
+  ),
+  'manager can delete a 5 Why leaf step'
+);
+
+insert into ps_node_mutation_ids (key, id)
+select 'why_chain_to_remove', public.create_analysis(
+  (select id from ps_node_mutation_ids where key = 'delete_parent_case'),
+  'five_whys',
+  'Why chain to delete wholesale'
+);
+
+insert into ps_node_mutation_ids (key, id)
+select 'why_chain_step_1', public.add_analysis_node(
+  (select id from ps_node_mutation_ids where key = 'why_chain_to_remove'),
+  'Why step 1',
+  null,
+  null,
+  0
+);
+
+insert into ps_node_mutation_ids (key, id)
+select 'why_chain_step_2', public.add_analysis_node(
+  (select id from ps_node_mutation_ids where key = 'why_chain_to_remove'),
+  'Why step 2',
+  (select id from ps_node_mutation_ids where key = 'why_chain_step_1'),
+  null,
+  1
+);
+
+select ok(
+  public.delete_analysis(
+    (select id from ps_node_mutation_ids where key = 'why_chain_to_remove')
+  ),
+  'manager can delete a whole 5 Why chain'
+);
+
+select is(
+  (
+    select count(*)::integer
+    from public.problem_solving_analysis_nodes n
+    where n.analysis_id = (select id from ps_node_mutation_ids where key = 'why_chain_to_remove')
+  ),
+  0,
+  'deleted 5 Why chain has no remaining nodes'
+);
+
+insert into ps_node_mutation_ids (key, id)
+select 'fishbone_to_remove', public.create_analysis(
+  (select id from ps_node_mutation_ids where key = 'delete_parent_case'),
+  'fishbone',
+  'Fishbone to delete wholesale'
+);
+
+insert into ps_node_mutation_ids (key, id)
+select 'fishbone_remove_cause', public.add_analysis_node(
+  (select id from ps_node_mutation_ids where key = 'fishbone_to_remove'),
+  'Temporary fishbone for wholesale delete',
+  null,
+  'method',
+  0
+);
+
+select ok(
+  public.delete_analysis(
+    (select id from ps_node_mutation_ids where key = 'fishbone_to_remove')
+  ),
+  'manager can delete a whole fishbone analysis'
+);
+
+select throws_ok(
+  format(
+    'select public.delete_analysis(%L::uuid)',
+    (select id from ps_node_mutation_ids where key = 'active_analysis')
+  ),
+  '55000',
+  'promoted fishbone causes cannot be removed; edit the hypothesis instead',
+  'fishbone with a promoted cause cannot be deleted wholesale'
 );
 
 insert into ps_node_mutation_ids (key, id)

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 
 import {
   addWhyStep,
+  deleteAnalysis,
   markWhyAsRootCauseCandidate,
   removeWhyStep,
   startWhyChain,
@@ -64,6 +65,9 @@ export function FiveWhyGuidedChain({
   const [removeConfirmNodeId, setRemoveConfirmNodeId] = useState<string | null>(
     null,
   );
+  const [removeConfirmAnalysisId, setRemoveConfirmAnalysisId] = useState<
+    string | null
+  >(null);
   const [appliedFocusToken, setAppliedFocusToken] = useState(0);
   if (focusToken > appliedFocusToken) {
     setAppliedFocusToken(focusToken);
@@ -204,6 +208,25 @@ export function FiveWhyGuidedChain({
     router.refresh();
   }
 
+  async function handleRemoveChain(analysisId: string) {
+    if (!canEdit || loading) return;
+    clearAlerts();
+    setLoading(true);
+    const result = await deleteAnalysis({
+      caseId,
+      analysisId,
+      analysisType: "five_whys",
+    });
+    setLoading(false);
+    if (result.error) {
+      setError(result.error);
+      return;
+    }
+    setRemoveConfirmAnalysisId(null);
+    setMessage("5 Why chain removed.");
+    router.refresh();
+  }
+
   async function handleMarkRootCause(nodeId: string) {
     if (!canEdit || loading) return;
     clearAlerts();
@@ -340,7 +363,53 @@ export function FiveWhyGuidedChain({
             data-analysis-id={analysis.id}
           >
             <CardHeader className="pb-2">
-              <CardTitle className="text-base">{analysis.title}</CardTitle>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <CardTitle className="text-base">{analysis.title}</CardTitle>
+                {canEdit ? (
+                  removeConfirmAnalysisId === analysis.id ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-muted-foreground">
+                        Remove this 5 Why chain?
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="destructive"
+                        disabled={loading}
+                        onClick={() => void handleRemoveChain(analysis.id)}
+                        data-testid="pps-five-why-remove-chain-confirm"
+                      >
+                        Confirm remove
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={loading}
+                        onClick={() => setRemoveConfirmAnalysisId(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-auto px-0 text-xs text-destructive hover:text-destructive"
+                      disabled={loading}
+                      onClick={() => {
+                        setRemoveConfirmAnalysisId(analysis.id);
+                        setRemoveConfirmNodeId(null);
+                        clearAlerts();
+                      }}
+                      data-testid="pps-five-why-remove-chain"
+                    >
+                      Remove chain
+                    </Button>
+                  )
+                ) : null}
+              </div>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
               {chain.length === 0 ? (

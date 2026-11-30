@@ -62,7 +62,14 @@ import { sanitizeEnvelopeProposals } from "@/platform/ai/proposals/contracts";
 import { executeOperationalRetrievalTool } from "@/platform/ai/tools/operational-retrieval-executors";
 import { isOperationalRetrievalTool } from "@/platform/ai/tools/operational-retrieval-schemas";
 import { buildProblemSolvingFacilitatorProviderTools } from "@/platform/ai/problem-solving-facilitator-request";
-import { loadCauseAnalysisSnapshot } from "@/platform/ai/tools/problem-solving-cause-analysis";
+import {
+  loadCaseCauseAnalysis,
+  loadCauseAnalysisSnapshot,
+} from "@/platform/ai/tools/problem-solving-cause-analysis";
+import {
+  existingItemsFromCauseAnalysis,
+  filterNearDuplicateCauseProposals,
+} from "@/lib/problem-solving/proposal-near-duplicate";
 import { executeProblemSolvingTool } from "@/platform/ai/tools/problem-solving-executors";
 import { ProblemSolvingProposalBuffer } from "@/platform/ai/tools/proposal-tool-buffer";
 import {
@@ -473,6 +480,39 @@ export async function runAiTurn(
       ...envelope.proposals,
       ...toolProposals,
     ]);
+
+    try {
+      const loaded = await loadCaseCauseAnalysis(input.supabase, input.caseId);
+      const existing = existingItemsFromCauseAnalysis(
+        loaded.analyses,
+        loaded.analysis_nodes,
+      );
+      const { data: pendingRows } = await input.supabase
+        .from("ai_proposals")
+        .select("proposal_type, payload_json")
+        .eq("problem_solving_case_id", input.caseId)
+        .eq("status", "pending");
+      const pending = (
+        (pendingRows ?? []) as Array<{
+          proposal_type: string;
+          payload_json: Record<string, unknown> | null;
+        }>
+      ).map((row) => ({
+        proposal_type: row.proposal_type,
+        payload: (row.payload_json ?? {}) as Record<string, unknown>,
+      }));
+      const filtered = filterNearDuplicateCauseProposals({
+        incoming: envelope.proposals.map((proposal) => ({
+          ...proposal,
+          payload: proposal.payload as Record<string, unknown>,
+        })),
+        existing,
+        pending,
+      });
+      envelope.proposals = filtered.kept;
+    } catch {
+      // Best-effort filter; never block the turn if the snapshot read fails.
+    }
 
     const sourceRefsDb = envelope.source_refs.map((item) =>
       toDbSourceRef(item.ref),

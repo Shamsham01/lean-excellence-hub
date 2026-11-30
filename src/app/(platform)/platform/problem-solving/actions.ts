@@ -7,6 +7,7 @@ import { evaluateVerifyEligibility } from "@/lib/problem-solving/hypothesis-veri
 import { loadHypothesisForVerification } from "@/lib/problem-solving/load-hypothesis-for-verification";
 import { normalizeFishboneCategory } from "@/lib/problem-solving/hypothesis";
 import { WHY_STEP_LABEL_MAX_LENGTH } from "@/lib/problem-solving/five-why-chain";
+import { existingWhyChainIdForFishboneCause } from "@/lib/problem-solving/why-chain-from-cause";
 import {
   CLOSED_CASE_FISHBONE_MUTATION_MESSAGE,
   FISHBONE_CAUSE_LABEL_MAX_LENGTH,
@@ -23,7 +24,12 @@ import { assertPlanModuleWrite } from "@/modules/billing/assert-module-write";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
 type RpcArgs = Record<string, unknown>;
-type ActionResult = { error?: string; ok?: true; id?: string };
+type ActionResult = {
+  error?: string;
+  ok?: true;
+  id?: string;
+  alreadyExisted?: boolean;
+};
 
 async function callRpc<T = unknown>(fn: string, args?: RpcArgs): Promise<T> {
   const moduleGate = await assertPlanModuleWrite("problem_solving");
@@ -777,6 +783,12 @@ function mapWhyWorkRpcError(message: string): string {
   ) {
     return "5 Why step not found on this case.";
   }
+  if (lower.includes("only fishbone causes and 5 why steps")) {
+    return "Only fishbone causes and 5 Why steps can be changed here.";
+  }
+  if (lower.includes("only fishbone analyses and 5 why chains")) {
+    return "Only a fishbone or a 5 Why chain can be removed here.";
+  }
   return message;
 }
 
@@ -799,6 +811,51 @@ async function loadFishboneAnalysisNode(nodeId: string) {
     linked_hypothesis_id: string | null;
     analysis_id: string;
   } | null;
+}
+
+async function findExistingWhyChainIdForFishboneCause(
+  caseId: string,
+  fishboneNodeId: string,
+): Promise<string | null> {
+  const supabase = await createServerSupabaseClient();
+  const { data: analysisRows, error: analysisError } = await untypedFrom(
+    supabase,
+    "problem_solving_analyses",
+  )
+    .select("id, analysis_type")
+    .eq("problem_solving_case_id", caseId)
+    .eq("analysis_type", "five_whys")
+    .order("created_at", { ascending: true })
+    .limit(50);
+  if (analysisError) {
+    throw analysisError;
+  }
+  const analyses = (analysisRows ?? []) as Array<{
+    id: string;
+    analysis_type: string;
+  }>;
+  if (analyses.length === 0) {
+    return null;
+  }
+  const analysisIds = analyses.map((row) => row.id);
+  const { data: nodeRows, error: nodeError } = await untypedFrom(
+    supabase,
+    "problem_solving_analysis_nodes",
+  )
+    .select("id, analysis_id, display_metadata")
+    .in("analysis_id", analysisIds)
+    .limit(200);
+  if (nodeError) {
+    throw nodeError;
+  }
+  return existingWhyChainIdForFishboneCause(
+    fishboneNodeId,
+    analyses,
+    (nodeRows ?? []) as Array<{
+      analysis_id: string;
+      display_metadata?: unknown;
+    }>,
+  );
 }
 
 async function assertFishboneNodeInCase(
@@ -843,6 +900,12 @@ function mapCauseWorkRpcError(message: string): string {
   }
   if (lower.includes("not authorised") || lower.includes("not authorized")) {
     return "You do not have permission to change this case.";
+  }
+  if (lower.includes("only fishbone analyses and 5 why chains")) {
+    return "Only a fishbone or a 5 Why chain can be removed here.";
+  }
+  if (lower.includes("only fishbone causes and 5 why steps")) {
+    return "Only fishbone causes and 5 Why steps can be changed here.";
   }
   if (lower.includes("only fishbone")) {
     return "Only fishbone causes can be changed here.";
@@ -1202,6 +1265,13 @@ export async function startWhyChainFromFishboneCause(input: {
       return { error: "Fishbone cause not found." };
     }
     await assertFishboneNodeInCase(input.caseId, node.analysis_id);
+    const existingId = await findExistingWhyChainIdForFishboneCause(
+      input.caseId,
+      input.nodeId,
+    );
+    if (existingId) {
+      return { ok: true, id: existingId, alreadyExisted: true };
+    }
     const title = `Ask why: ${node.label.trim()}`.slice(0, 120);
     const analysisId = await callRpc<string>("create_analysis", {
       target_problem_solving_case_id: input.caseId,
@@ -1364,6 +1434,52 @@ export async function removeWhyStep(input: {
     return {
       error: mapWhyWorkRpcError(
         rpcThrownMessage(error, "Could not remove this Why step"),
+      ),
+    };
+  }
+}
+
+export async function deleteAnalysis(input: {
+  caseId: string;
+  analysisId: string;
+  analysisType?: "five_whys" | "fishbone";
+}): Promise<ActionResult> {
+  const analysisType = input.analysisType ?? "five_whys";
+  const notFoundMessage =
+    analysisType === "fishbone"
+      ? "Fishbone analysis not found on this case."
+      : "5 Why chain not found on this case.";
+  try {
+    const access = await assertCanEditCaseDefinition(input.caseId);
+    if ("error" in access) {
+      return { error: access.error };
+    }
+    const caseOpen = await assertCaseOpenForCauseWork(input.caseId);
+    if ("error" in caseOpen) {
+      return { error: caseOpen.error };
+    }
+    await assertAnalysisInCase(
+      input.caseId,
+      input.analysisId,
+      analysisType,
+      notFoundMessage,
+    );
+    await callRpc("delete_analysis", {
+      target_analysis_id: input.analysisId,
+    });
+    revalidateCasePaths(input.caseId);
+    return { ok: true };
+  } catch (error) {
+    const map =
+      analysisType === "fishbone" ? mapCauseWorkRpcError : mapWhyWorkRpcError;
+    return {
+      error: map(
+        rpcThrownMessage(
+          error,
+          analysisType === "fishbone"
+            ? "Could not remove this fishbone"
+            : "Could not remove this 5 Why chain",
+        ),
       ),
     };
   }

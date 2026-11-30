@@ -10,6 +10,10 @@ export type CasePendingAiProposal = {
   status: string;
   ai_session_id: string;
   semantic_stage_key?: string | null;
+  created_at?: string | null;
+  stale?: boolean;
+  staleReason?: "analysis_changed" | "near_duplicate" | null;
+  staleMessage?: string | null;
 };
 
 function canDisplayProposal(
@@ -30,7 +34,7 @@ export async function loadCasePendingAiProposals(
   const { data, error } = await supabase
     .from("ai_proposals")
     .select(
-      "id, proposal_type, payload_json, human_explanation, status, display_permission_key, ai_session_id, semantic_stage_key",
+      "id, proposal_type, payload_json, human_explanation, status, display_permission_key, ai_session_id, semantic_stage_key, created_at",
     )
     .eq("problem_solving_case_id", caseId)
     .eq("status", "pending")
@@ -52,5 +56,6 @@ export async function loadCasePendingAiProposals(
     status: row.status,
     ai_session_id: row.ai_session_id,
     semantic_stage_key: row.semantic_stage_key ?? null,
+    created_at: row.created_at ?? null,
   }));
 }
