@@ -11,6 +11,10 @@ import {
   startWhyChain,
   updateWhyStep,
 } from "@/app/(platform)/platform/problem-solving/actions";
+import {
+  PS_TOUCH_ACTION_CLASS,
+  PS_TOUCH_ACTION_GAP_CLASS,
+} from "@/components/problem-solving/guided/touch-target";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -314,7 +318,8 @@ export function FiveWhyGuidedChain({
             <Button
               type="button"
               size="sm"
-              variant="ghost"
+              variant="outline"
+              className={PS_TOUCH_ACTION_CLASS}
               disabled={loading}
               onClick={() => {
                 setStartingChain(false);
@@ -412,14 +417,17 @@ export function FiveWhyGuidedChain({
                   </div>
                   {canEdit ? (
                     removeConfirmAnalysisId === analysis.id ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs text-muted-foreground">
+                      <div
+                        className={`flex flex-wrap items-center ${PS_TOUCH_ACTION_GAP_CLASS}`}
+                      >
+                        <span className="text-sm text-muted-foreground">
                           Remove this 5 Why chain?
                         </span>
                         <Button
                           type="button"
                           size="sm"
                           variant="destructive"
+                          className={PS_TOUCH_ACTION_CLASS}
                           disabled={loading}
                           onClick={() => void handleRemoveChain(analysis.id)}
                           data-testid="pps-five-why-remove-chain-confirm"
@@ -429,7 +437,8 @@ export function FiveWhyGuidedChain({
                         <Button
                           type="button"
                           size="sm"
-                          variant="ghost"
+                          variant="outline"
+                          className={PS_TOUCH_ACTION_CLASS}
                           disabled={loading}
                           onClick={() => setRemoveConfirmAnalysisId(null)}
                         >
@@ -440,8 +449,8 @@ export function FiveWhyGuidedChain({
                       <Button
                         type="button"
                         size="sm"
-                        variant="ghost"
-                        className="h-auto px-0 text-xs text-destructive hover:text-destructive"
+                        variant="destructive"
+                        className={PS_TOUCH_ACTION_CLASS}
                         disabled={loading}
                         onClick={() => {
                           setRemoveConfirmAnalysisId(analysis.id);
@@ -492,10 +501,13 @@ export function FiveWhyGuidedChain({
                             }
                             data-testid="pps-five-why-edit-input"
                           />
-                          <div className="flex flex-wrap gap-2">
+                          <div
+                            className={`flex flex-wrap ${PS_TOUCH_ACTION_GAP_CLASS}`}
+                          >
                             <Button
                               type="button"
                               size="sm"
+                              className={PS_TOUCH_ACTION_CLASS}
                               disabled={loading}
                               onClick={() => void handleSaveEdit(node.id)}
                             >
@@ -504,7 +516,8 @@ export function FiveWhyGuidedChain({
                             <Button
                               type="button"
                               size="sm"
-                              variant="ghost"
+                              variant="outline"
+                              className={PS_TOUCH_ACTION_CLASS}
                               disabled={loading}
                               onClick={() => {
                                 setEditingNodeId(null);
@@ -519,12 +532,14 @@ export function FiveWhyGuidedChain({
                         <>
                           <p className="text-sm font-medium">{node.label}</p>
                           {canEdit ? (
-                            <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <div
+                              className={`mt-3 flex flex-wrap items-center ${PS_TOUCH_ACTION_GAP_CLASS}`}
+                            >
                               <Button
                                 type="button"
                                 size="sm"
-                                variant="ghost"
-                                className="h-auto px-0 text-xs"
+                                variant="outline"
+                                className={PS_TOUCH_ACTION_CLASS}
                                 disabled={loading}
                                 onClick={() => {
                                   setEditingNodeId(node.id);
@@ -539,14 +554,17 @@ export function FiveWhyGuidedChain({
                               </Button>
                               {isLeaf ? (
                                 removeConfirmNodeId === node.id ? (
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <span className="text-xs text-muted-foreground">
+                                  <div
+                                    className={`flex flex-wrap items-center ${PS_TOUCH_ACTION_GAP_CLASS}`}
+                                  >
+                                    <span className="text-sm text-muted-foreground">
                                       Remove this Why step?
                                     </span>
                                     <Button
                                       type="button"
                                       size="sm"
                                       variant="destructive"
+                                      className={PS_TOUCH_ACTION_CLASS}
                                       disabled={loading}
                                       onClick={() => void handleRemove(node.id)}
                                     >
@@ -555,7 +573,8 @@ export function FiveWhyGuidedChain({
                                     <Button
                                       type="button"
                                       size="sm"
-                                      variant="ghost"
+                                      variant="outline"
+                                      className={PS_TOUCH_ACTION_CLASS}
                                       disabled={loading}
                                       onClick={() =>
                                         setRemoveConfirmNodeId(null)
@@ -568,8 +587,8 @@ export function FiveWhyGuidedChain({
                                   <Button
                                     type="button"
                                     size="sm"
-                                    variant="ghost"
-                                    className="h-auto px-0 text-xs text-destructive hover:text-destructive"
+                                    variant="destructive"
+                                    className={PS_TOUCH_ACTION_CLASS}
                                     disabled={loading}
                                     onClick={() => {
                                       setRemoveConfirmNodeId(node.id);
@@ -591,8 +610,8 @@ export function FiveWhyGuidedChain({
                                 <Button
                                   type="button"
                                   size="sm"
-                                  variant="ghost"
-                                  className="h-auto px-0 text-xs"
+                                  variant="secondary"
+                                  className={PS_TOUCH_ACTION_CLASS}
                                   disabled={loading}
                                   onClick={() =>
                                     void handleMarkRootCause(node.id)
