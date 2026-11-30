@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   annotatePendingCauseProposal,
   existingItemsFromCauseAnalysis,
+  existingWhyChainsFromCauseAnalysis,
   filterNearDuplicateCauseProposals,
   isNearDuplicateText,
+  nearDuplicateDropNote,
   proposalConflictsWithExisting,
 } from "@/lib/problem-solving/proposal-near-duplicate";
 
@@ -192,5 +194,99 @@ describe("annotatePendingCauseProposal", () => {
       stale: true,
       staleReason: "analysis_changed",
     });
+  });
+});
+
+describe("distinct next whys (#455 first-step concern)", () => {
+  const existing = existingItemsFromCauseAnalysis(analyses, nodes);
+
+  it("does not treat a new mechanism that shares the symptom as a duplicate", () => {
+    expect(
+      isNearDuplicateText(
+        "Why is usable dough discarded during changeovers?",
+        "Why is usable dough discarded during changeovers because the SOP has no scrape-down and recovery step?",
+      ),
+    ).toBe(false);
+  });
+
+  it("keeps an extension whose new why is distinct", () => {
+    const extension = {
+      proposal_type: "five_why_chain",
+      payload: {
+        extends_analysis_id: "why-1",
+        steps: [
+          {
+            label:
+              "Why can dough in the equipment not be recovered? The changeover SOP has no scrape-down step and operators are not trained on one.",
+          },
+        ],
+      },
+    };
+    expect(proposalConflictsWithExisting(extension, existing)).toBe(false);
+  });
+
+  it("drops an extension that only rewords existing whys", () => {
+    const extension = {
+      proposal_type: "five_why_chain",
+      payload: {
+        extends_analysis_id: "why-1",
+        steps: [
+          {
+            label:
+              "Why is usable dough discarded? Possible explanation: dough remaining in equipment cannot be recovered during changeover.",
+          },
+        ],
+      },
+    };
+    expect(proposalConflictsWithExisting(extension, existing)).toBe(true);
+  });
+
+  it("rewrites a draft that restates a chain and continues it into an extension", () => {
+    const chains = existingWhyChainsFromCauseAnalysis(analyses, nodes);
+    const { kept, dropped, rewritten } = filterNearDuplicateCauseProposals({
+      incoming: [
+        {
+          proposal_type: "five_why_chain",
+          payload: {
+            title: "Changeover dough waste — continued",
+            steps: [
+              {
+                label:
+                  "Why is usable dough discarded during changeovers? Determine where and when it is discarded.",
+              },
+              {
+                label:
+                  "Why is dough left in the hopper at run-out? The mixer batch size is not reduced for the last batch before a changeover.",
+                evidence: "Hypothesis — verify by: compare batch sheets",
+              },
+            ],
+          },
+          explanation: "Continue the chain",
+        },
+      ],
+      existing,
+      pending: [],
+      existingChains: chains,
+    });
+    expect(dropped).toHaveLength(0);
+    expect(rewritten).toBe(1);
+    // Both Harbourfield chains open with the same why; either is a valid parent.
+    expect(["why-1", "why-2"]).toContain(
+      (kept[0]?.payload as Record<string, unknown>).extends_analysis_id,
+    );
+    expect(kept[0]?.payload.steps).toEqual([
+      {
+        label:
+          "Why is dough left in the hopper at run-out? The mixer batch size is not reduced for the last batch before a changeover.",
+        evidence: "Hypothesis — verify by: compare batch sheets",
+      },
+    ]);
+    expect((kept[0]?.payload as Record<string, unknown>).title).toBeUndefined();
+  });
+
+  it("explains held-back drafts instead of staying silent", () => {
+    expect(nearDuplicateDropNote(0)).toBeNull();
+    expect(nearDuplicateDropNote(1)).toMatch(/held back one draft/);
+    expect(nearDuplicateDropNote(2)).toMatch(/held back 2 drafts/);
   });
 });

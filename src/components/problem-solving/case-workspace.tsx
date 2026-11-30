@@ -178,7 +178,6 @@ export function CaseWorkspace(props: CaseWorkspaceProps) {
     [],
   );
   const [proposalBusy, setProposalBusy] = useState(false);
-  const [editDraft, setEditDraft] = useState<string | undefined>();
   const [writeYourselfFocus, setWriteYourselfFocus] = useState(0);
   const [writeYourselfPrefill, setWriteYourselfPrefill] = useState("");
 
@@ -652,8 +651,6 @@ export function CaseWorkspace(props: CaseWorkspaceProps) {
       pendingProposals={stageChatProposals}
       visibleStagePendingCount={unifiedStagePendingProposals.length}
       onPendingProposalsChange={syncChatPendingProposals}
-      {...(editDraft !== undefined ? { draftOverride: editDraft } : {})}
-      onDraftOverrideConsumed={() => setEditDraft(undefined)}
       onWriteYourself={requestWriteYourself}
     />
   );
@@ -784,11 +781,6 @@ export function CaseWorkspace(props: CaseWorkspaceProps) {
                   busy={proposalBusy}
                   onAccept={handleAcceptProposal}
                   onReject={handleRejectProposal}
-                  onEdit={(proposal) =>
-                    setEditDraft(
-                      `Adjust this proposal: ${proposal.human_explanation}`,
-                    )
-                  }
                 />
               ) : null}
               <PpsStageBodyErrorBoundary

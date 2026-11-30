@@ -8,6 +8,7 @@ import { normalizeFishboneCategory } from "@/lib/problem-solving/hypothesis";
 import {
   existingItemsFromCauseAnalysis,
   NEAR_DUPLICATE_ACCEPT_MESSAGE,
+  orderWhyChainNodes,
   proposalConflictsWithExisting,
 } from "@/lib/problem-solving/proposal-near-duplicate";
 import type { AiProposalType } from "@/platform/ai/types";
@@ -33,6 +34,38 @@ async function assertCauseProposalIsNotNearDuplicate(
   ) {
     throw new Error(NEAR_DUPLICATE_ACCEPT_MESSAGE);
   }
+}
+
+export const EXTEND_CHAIN_MISSING_MESSAGE =
+  "The 5 Why chain this draft continues is no longer on the case. Reject it or ask Lean AI for a fresh draft.";
+
+/** Resolves the tail of an existing 5 Why chain on this case for an extension draft. */
+async function loadExtendableWhyChain(
+  supabase: SupabaseClient,
+  caseId: string,
+  analysisId: string,
+): Promise<{
+  analysisId: string;
+  tailNodeId: string | null;
+  nextSortOrder: number;
+}> {
+  const loaded = await loadCaseCauseAnalysis(supabase, caseId);
+  const analysis = loaded.analyses.find(
+    (row) => row.id === analysisId && row.analysis_type === "five_whys",
+  );
+  if (!analysis) {
+    throw new Error(EXTEND_CHAIN_MISSING_MESSAGE);
+  }
+  const ordered = orderWhyChainNodes(analysis.id, loaded.analysis_nodes);
+  const tail = ordered[ordered.length - 1] ?? null;
+  const maxSort = loaded.analysis_nodes
+    .filter((node) => node.analysis_id === analysis.id)
+    .reduce((max, node) => Math.max(max, node.sort_order), -1);
+  return {
+    analysisId: analysis.id,
+    tailNodeId: tail?.id ?? null,
+    nextSortOrder: maxSort + 1,
+  };
 }
 
 async function requirePermission(permission: string): Promise<void> {
@@ -346,18 +379,34 @@ export async function acceptAiProposal(
         "five_why_chain",
         chain as unknown as Record<string, unknown>,
       );
-      const title = chain.title ?? "5 Why analysis";
-      const { data: analysisId, error: analysisError } = await supabase.rpc(
-        "create_analysis",
-        {
-          target_problem_solving_case_id: caseId,
-          target_analysis_type: "five_whys",
-          target_title: title,
-        },
-      );
-      if (analysisError) throw analysisError;
+      let analysisId: string;
       let parentNodeId: string | null = null;
-      for (const [index, step] of chain.steps.entries()) {
+      let sortOffset = 0;
+      if (chain.extends_analysis_id) {
+        // Continue an existing chain: append the new whys after its last step.
+        const target = await loadExtendableWhyChain(
+          supabase,
+          caseId,
+          chain.extends_analysis_id,
+        );
+        analysisId = target.analysisId;
+        parentNodeId = target.tailNodeId;
+        sortOffset = target.nextSortOrder;
+      } else {
+        const title = chain.title ?? "5 Why analysis";
+        const { data: createdId, error: analysisError } = await supabase.rpc(
+          "create_analysis",
+          {
+            target_problem_solving_case_id: caseId,
+            target_analysis_type: "five_whys",
+            target_title: title,
+          },
+        );
+        if (analysisError) throw analysisError;
+        analysisId = createdId as string;
+      }
+      for (const [stepIndex, step] of chain.steps.entries()) {
+        const index = sortOffset + stepIndex;
         const metadata =
           step.evidence && step.evidence.length > 0
             ? { evidence: step.evidence }
@@ -397,7 +446,7 @@ export async function acceptAiProposal(
         problem_solving_case_id: caseId,
       });
       return {
-        resultId: analysisId as string,
+        resultId: analysisId,
         resultType: proposal.proposal_type,
       };
     }

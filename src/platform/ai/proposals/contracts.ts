@@ -98,6 +98,7 @@ export const proposalPayloadSchemas = {
     .strict(),
   five_why_chain: z
     .object({
+      extends_analysis_id: z.string().uuid().optional(),
       title: z.string().trim().min(1).max(200).optional(),
       steps: z
         .array(

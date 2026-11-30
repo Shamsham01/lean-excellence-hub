@@ -76,9 +76,12 @@ describe("problem solving facilitator provider request", () => {
       expectsStructuredOutput: true,
     });
     const requestBytes = JSON.stringify(params).length;
-    expect(requestBytes).toBeLessThanOrEqual(19_000);
+    // v10 adds ~1.3k bytes (~330 tokens) of expert root-cause guidance over v9
+    // (18.6k). The per-turn case brief replaces read-tool hops, which cost far
+    // more of the ADR-0019 budget than the extra prompt prefill.
+    expect(requestBytes).toBeLessThanOrEqual(20_500);
     expect(prepared.maxOutputTokens).toBe(3_000);
     expect(prepared.reasoningEffort).toBe("low");
-    expect(PROMPT_VERSION).toBe("v9");
+    expect(PROMPT_VERSION).toBe("v10");
   });
 });

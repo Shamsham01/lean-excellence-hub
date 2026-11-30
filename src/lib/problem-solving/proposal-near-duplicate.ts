@@ -16,6 +16,13 @@ export type ExistingCauseItem = {
   category?: string | null;
 };
 
+/** An existing 5 Why chain with its steps in chain order. */
+export type ExistingWhyChain = {
+  analysisId: string;
+  title: string;
+  steps: string[];
+};
+
 export type PendingCauseAnnotation = {
   stale: boolean;
   staleReason: "analysis_changed" | "near_duplicate" | null;
@@ -24,6 +31,58 @@ export type PendingCauseAnnotation = {
 const JACCARD_THRESHOLD = 0.65;
 const PREFIX_TOKEN_COUNT = 8;
 const PREFIX_JACCARD_THRESHOLD = 0.8;
+/**
+ * Prefix (shared-stem) matches only count as duplicates when the first sentences
+ * add fewer than this many new content words. A next why that restates the same
+ * symptom but names a new mechanism ("…because the SOP has no recovery step") is
+ * a genuinely new step, not a rewording.
+ */
+const PREFIX_NOVEL_CONTENT_LIMIT = 3;
+
+const STOPWORDS = new Set([
+  "a",
+  "an",
+  "and",
+  "are",
+  "as",
+  "at",
+  "be",
+  "because",
+  "by",
+  "can",
+  "could",
+  "do",
+  "does",
+  "for",
+  "from",
+  "has",
+  "have",
+  "in",
+  "into",
+  "is",
+  "it",
+  "its",
+  "may",
+  "might",
+  "not",
+  "of",
+  "on",
+  "or",
+  "so",
+  "that",
+  "the",
+  "there",
+  "this",
+  "to",
+  "was",
+  "were",
+  "what",
+  "when",
+  "where",
+  "which",
+  "why",
+  "with",
+]);
 
 export function isCauseProposalType(
   proposalType: string,
@@ -64,6 +123,17 @@ function firstSentence(value: string): string {
   return cut === -1 ? trimmed : trimmed.slice(0, cut);
 }
 
+function novelContentTokenCount(source: string[], against: string[]): number {
+  const againstSet = new Set(against);
+  const novel = new Set(
+    source.filter(
+      (token) =>
+        token.length > 2 && !STOPWORDS.has(token) && !againstSet.has(token),
+    ),
+  );
+  return novel.size;
+}
+
 export function isNearDuplicateText(left: string, right: string): boolean {
   const a = normalizeComparableText(left);
   const b = normalizeComparableText(right);
@@ -77,8 +147,17 @@ export function isNearDuplicateText(left: string, right: string): boolean {
   const tokensA = tokens(left);
   const tokensB = tokens(right);
   if (jaccard(tokensA, tokensB) >= JACCARD_THRESHOLD) return true;
-  const prefixA = tokens(firstSentence(left)).slice(0, PREFIX_TOKEN_COUNT);
-  const prefixB = tokens(firstSentence(right)).slice(0, PREFIX_TOKEN_COUNT);
+  const sentenceA = tokens(firstSentence(left));
+  const sentenceB = tokens(firstSentence(right));
+  const sentenceNovelty = Math.max(
+    novelContentTokenCount(sentenceA, sentenceB),
+    novelContentTokenCount(sentenceB, sentenceA),
+  );
+  if (sentenceNovelty >= PREFIX_NOVEL_CONTENT_LIMIT) {
+    return false;
+  }
+  const prefixA = sentenceA.slice(0, PREFIX_TOKEN_COUNT);
+  const prefixB = sentenceB.slice(0, PREFIX_TOKEN_COUNT);
   if (
     prefixA.length >= 4 &&
     prefixB.length >= 4 &&
@@ -112,6 +191,99 @@ function chainSteps(payload: Record<string, unknown>): string[] {
 function chainComparableText(payload: Record<string, unknown>): string {
   const title = typeof payload.title === "string" ? payload.title.trim() : "";
   return [title, ...chainSteps(payload)].filter(Boolean).join(" \n ");
+}
+
+type ChainNodeLike = {
+  id?: string;
+  analysis_id: string;
+  label: string;
+  parent_node_id?: string | null;
+  sort_order?: number;
+};
+
+/** Orders one chain's nodes root → leaf (falls back to sort_order). */
+export function orderWhyChainNodes<T extends ChainNodeLike>(
+  analysisId: string,
+  nodes: T[],
+): T[] {
+  const forAnalysis = nodes
+    .filter((node) => node.analysis_id === analysisId)
+    .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+  const hasIds = forAnalysis.every((node) => typeof node.id === "string");
+  if (!hasIds) return forAnalysis;
+  const root = forAnalysis.find((node) => !node.parent_node_id);
+  const chain: T[] = [];
+  const seen = new Set<string>();
+  let cursor: T | undefined = root;
+  while (cursor && cursor.id && !seen.has(cursor.id)) {
+    chain.push(cursor);
+    seen.add(cursor.id);
+    const parentId: string = cursor.id;
+    cursor = forAnalysis.find((node) => node.parent_node_id === parentId);
+  }
+  return chain.length > 0 ? chain : forAnalysis;
+}
+
+export function existingWhyChainsFromCauseAnalysis(
+  analyses: Array<{ id: string; analysis_type: string; title?: string }>,
+  nodes: ChainNodeLike[],
+): ExistingWhyChain[] {
+  return analyses
+    .filter((analysis) => analysis.analysis_type === "five_whys")
+    .map((analysis) => ({
+      analysisId: analysis.id,
+      title: analysis.title?.trim() ?? "",
+      steps: orderWhyChainNodes(analysis.id, nodes)
+        .map((node) => node.label.trim())
+        .filter(Boolean),
+    }));
+}
+
+function extendsAnalysisId(payload: Record<string, unknown>): string | null {
+  const value = payload.extends_analysis_id;
+  return typeof value === "string" && value.trim().length > 0
+    ? value.trim()
+    : null;
+}
+
+/**
+ * A new 5 Why draft that restates an existing chain's steps (in order) and then
+ * adds new whys is really a continuation. Rewrite it as an extension of that
+ * chain carrying only the new steps, instead of dropping the whole draft
+ * (the #455 reviewer's first-step concern). Returns null when no rewrite applies.
+ */
+export function rewriteChainProposalAsExtension<
+  T extends { proposal_type: string; payload: Record<string, unknown> },
+>(proposal: T, chains: ExistingWhyChain[]): T | null {
+  if (proposal.proposal_type !== "five_why_chain") return null;
+  if (extendsAnalysisId(proposal.payload)) return null;
+  const rawSteps = Array.isArray(proposal.payload.steps)
+    ? (proposal.payload.steps as unknown[])
+    : [];
+  const labels = chainSteps(proposal.payload);
+  if (labels.length === 0 || labels.length !== rawSteps.length) return null;
+  for (const chain of chains) {
+    if (chain.steps.length === 0) continue;
+    let matched = 0;
+    while (
+      matched < chain.steps.length &&
+      matched < labels.length &&
+      isNearDuplicateText(labels[matched] ?? "", chain.steps[matched] ?? "")
+    ) {
+      matched += 1;
+    }
+    // Must restate the whole existing chain, then continue past its last why.
+    if (matched === 0 || matched !== chain.steps.length) continue;
+    if (matched >= labels.length) continue;
+    const payload: Record<string, unknown> = {
+      ...proposal.payload,
+      extends_analysis_id: chain.analysisId,
+      steps: rawSteps.slice(matched),
+    };
+    delete payload.title;
+    return { ...proposal, payload };
+  }
+  return null;
 }
 
 export function existingItemsFromCauseAnalysis(
@@ -200,6 +372,25 @@ export function proposalConflictsWithExisting(
   }
 
   const steps = chainSteps(proposal.payload);
+  if (extendsAnalysisId(proposal.payload)) {
+    // Extension: only the new steps matter. Each must add something that is not
+    // already a why step on the case (or in another pending draft).
+    if (steps.length === 0) return true;
+    const againstSteps = [
+      ...existing.filter((item) => item.kind === "five_why_step"),
+      ...otherProposals
+        .filter((item) => item.proposal_type === "five_why_chain")
+        .flatMap((item) =>
+          chainSteps(item.payload).map((text) => ({
+            kind: "five_why_step" as const,
+            text,
+          })),
+        ),
+    ];
+    return steps.every((step) =>
+      againstSteps.some((item) => isNearDuplicateText(step, item.text)),
+    );
+  }
   const firstStep = steps[0] ?? "";
   const whole = chainComparableText(proposal.payload);
   const againstChains = [
@@ -243,14 +434,21 @@ export function filterNearDuplicateCauseProposals<
   incoming: T[];
   existing: ExistingCauseItem[];
   pending: CauseProposalLike[];
-}): { kept: T[]; dropped: T[] } {
+  existingChains?: ExistingWhyChain[];
+}): { kept: T[]; dropped: T[]; rewritten: number } {
   const kept: T[] = [];
   const dropped: T[] = [];
-  for (const proposal of input.incoming) {
-    if (!isCauseProposalType(proposal.proposal_type)) {
-      kept.push(proposal);
+  let rewritten = 0;
+  for (const incoming of input.incoming) {
+    if (!isCauseProposalType(incoming.proposal_type)) {
+      kept.push(incoming);
       continue;
     }
+    const extension = input.existingChains
+      ? rewriteChainProposalAsExtension(incoming, input.existingChains)
+      : null;
+    if (extension) rewritten += 1;
+    const proposal = extension ?? incoming;
     const conflicts = proposalConflictsWithExisting(proposal, input.existing, [
       ...input.pending,
       ...kept,
@@ -261,7 +459,7 @@ export function filterNearDuplicateCauseProposals<
       kept.push(proposal);
     }
   }
-  return { kept, dropped };
+  return { kept, dropped, rewritten };
 }
 
 export function latestCauseAnalysisMutationAt(
@@ -327,3 +525,11 @@ export function staleCauseProposalMessage(
 
 export const NEAR_DUPLICATE_ACCEPT_MESSAGE =
   "This draft repeats or only rewords an analysis already on the case. Reject it or edit it so it adds something new.";
+
+/** Tells the user when a draft was held back so the filter is never silent. */
+export function nearDuplicateDropNote(droppedCount: number): string | null {
+  if (droppedCount <= 0) return null;
+  return droppedCount === 1
+    ? "_I held back one draft because it only restated an item already on the case._"
+    : `_I held back ${droppedCount} drafts because they only restated items already on the case._`;
+}

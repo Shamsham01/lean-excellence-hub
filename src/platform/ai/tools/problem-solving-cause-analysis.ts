@@ -5,7 +5,7 @@ export const CAUSE_ANALYSIS_NODES_LIMIT = 100;
 const SNAPSHOT_LABEL_MAX = 180;
 
 export const CAUSE_ANALYSIS_DO_NOT_REPEAT_INSTRUCTION =
-  "Do not repeat these existing items. Do not propose a 5 Why chain or fishbone cause that only rewords an item already listed above. Propose only genuinely new lines of inquiry. If nothing new is warranted, queue no cause-analysis proposal and say so in the message.";
+  "Existing items are listed above. Refer to them by name and build on them; do not propose rewordings of them. To continue a 5 Why chain, call propose_five_why_chain with extends_analysis_id set to that chain's analysis_id and only the NEW why steps. If your idea overlaps an existing item, say which one and extend it rather than restating it. Unverified earlier links are not a reason to stop: propose the best next why as a hypothesis with a verification check.";
 
 export type CauseAnalysisRecord = {
   id: string;
@@ -157,7 +157,7 @@ export function formatCauseAnalysisSnapshot(
   for (const analysis of analyses) {
     const type = analysis.analysis_type || "analysis";
     const title = truncateLabel(analysis.title || "Untitled analysis");
-    lines.push(`[${type}] ${title}`);
+    lines.push(`[${type}] ${title} (analysis_id ${analysis.id})`);
 
     if (type === "five_whys") {
       const chain = orderedCauseChainNodes(analysis.id, nodes);
