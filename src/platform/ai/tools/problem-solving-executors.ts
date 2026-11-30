@@ -7,6 +7,7 @@ import type { ProblemSolvingToolName } from "@/platform/ai/tools/problem-solving
 import { parseToolArgs } from "@/platform/ai/tools/problem-solving-schemas";
 import type { ToolExecutionResult, TypedSourceRef } from "@/platform/ai/types";
 import type { SourceAllowlist } from "@/platform/ai/source-allowlist";
+import { loadCaseCauseAnalysis } from "@/platform/ai/tools/problem-solving-cause-analysis";
 
 type CaseDetail = Record<string, unknown>;
 
@@ -179,14 +180,15 @@ export async function executeProblemSolvingTool(
         };
       }
       case "get_cause_analysis": {
-        const detail = await loadCaseDetail(ctx);
+        const loaded = await loadCaseCauseAnalysis(ctx.supabase, ctx.caseId);
+        seedCaseRef(ctx);
         return {
           status: "succeeded",
           resultMetadata: {
-            analyses: (detail.analyses as unknown[]) ?? [],
-            analysis_nodes: (detail.analysis_nodes as unknown[]) ?? [],
+            analyses: loaded.analyses,
+            analysis_nodes: loaded.analysis_nodes,
           },
-          sourceRefsAdded: [],
+          sourceRefsAdded: [{ problem_solving_case_id: ctx.caseId }],
         };
       }
       case "get_case_actions": {

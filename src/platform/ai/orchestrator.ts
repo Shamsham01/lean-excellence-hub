@@ -62,6 +62,7 @@ import { sanitizeEnvelopeProposals } from "@/platform/ai/proposals/contracts";
 import { executeOperationalRetrievalTool } from "@/platform/ai/tools/operational-retrieval-executors";
 import { isOperationalRetrievalTool } from "@/platform/ai/tools/operational-retrieval-schemas";
 import { buildProblemSolvingFacilitatorProviderTools } from "@/platform/ai/problem-solving-facilitator-request";
+import { loadCauseAnalysisSnapshot } from "@/platform/ai/tools/problem-solving-cause-analysis";
 import { executeProblemSolvingTool } from "@/platform/ai/tools/problem-solving-executors";
 import { ProblemSolvingProposalBuffer } from "@/platform/ai/tools/proposal-tool-buffer";
 import {
@@ -273,6 +274,13 @@ export async function runAiTurn(
   const allowlist = createSourceAllowlist();
   addCaseToAllowlist(allowlist, input.caseId);
   const proposalBuffer = new ProblemSolvingProposalBuffer();
+  const causeSnapshot = await loadCauseAnalysisSnapshot(
+    input.supabase,
+    input.caseId,
+  );
+  const systemPromptWithContext = causeSnapshot
+    ? `${systemPrompt}\n\n${causeSnapshot}`
+    : systemPrompt;
 
   const messages = [
     ...input.conversationHistory,
@@ -315,7 +323,7 @@ export async function runAiTurn(
         configuredPerCallTimeoutMs,
         prepared,
         expectsStructuredOutput,
-        systemPrompt,
+        systemPrompt: systemPromptWithContext,
         messages,
         hopIndex: iteration,
         ...(isStageDraft
