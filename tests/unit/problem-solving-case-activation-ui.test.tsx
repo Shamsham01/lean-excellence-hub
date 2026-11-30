@@ -1,5 +1,11 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { activateProblemSolvingCase } from "@/app/(platform)/platform/problem-solving/actions";
 import { CaseHeader } from "@/components/problem-solving/case-header";
@@ -82,6 +88,10 @@ describe("CaseHeader activation UX", () => {
     activateCase.mockReset();
   });
 
+  afterEach(() => {
+    cleanup();
+  });
+
   it("shows a locked method label for pinned drafts and keeps errors local", async () => {
     activateCase.mockResolvedValueOnce({ error: "Activation failed" });
 
@@ -129,5 +139,68 @@ describe("CaseHeader activation UX", () => {
     });
     expect(routerMocks.refresh).not.toHaveBeenCalled();
     expect(activateCase).toHaveBeenCalledWith("case-1", "method-a3");
+  });
+
+  it("does not default the activate method to methods[0] and explains the chosen method", async () => {
+    activateCase.mockResolvedValueOnce({ ok: true });
+    const fiveWhy = {
+      id: "method-5w",
+      name: "5 Why Analysis",
+      code: "five-why",
+      description: null,
+      is_builtin: true,
+      status: "active",
+      created_at: "2026-01-01T00:00:00.000Z",
+      current_version: {
+        id: "version-5w",
+        version_number: 1,
+        status: "published",
+        stages: [],
+      },
+    };
+    const a3 = {
+      id: "method-a3",
+      name: "A3 / 8-Step Structured Problem Solving",
+      code: "a3-structured",
+      description: null,
+      is_builtin: true,
+      status: "active",
+      created_at: "2026-01-01T00:00:00.000Z",
+      current_version: {
+        id: "version-a3",
+        version_number: 1,
+        status: "published",
+        stages: [],
+      },
+    };
+
+    render(
+      <CaseHeader
+        detail={{ ...baseDetail, method_version_id: null }}
+        canManage
+        canClose={false}
+        methods={[fiveWhy, a3]}
+        pinnedMethodVersion={null}
+      />,
+    );
+
+    const activate = screen.getByTestId("problem-solving-activate-button");
+    expect(screen.getByTestId("activate-method-select")).toHaveValue("");
+    expect(activate).toBeDisabled();
+    fireEvent.click(activate);
+    expect(activateCase).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByTestId("activate-method-select"), {
+      target: { value: "method-a3" },
+    });
+    expect(screen.getByTestId("activate-method-explainer")).toHaveTextContent(
+      /A3 \/ 8-step/i,
+    );
+    expect(activate).toBeEnabled();
+    fireEvent.click(activate);
+    await waitFor(() => {
+      expect(activateCase).toHaveBeenCalledWith("case-1", "method-a3");
+    });
+    expect(activateCase).not.toHaveBeenCalledWith("case-1", "method-5w");
   });
 });

@@ -26,7 +26,10 @@ import {
   resolvedClosureBlockedByEffectiveness,
 } from "@/lib/problem-solving/closure";
 import type { PinnedMethodVersionContext } from "@/lib/problem-solving/load-case-workspace-data";
-import { resolveDraftMethodActivationView } from "@/lib/problem-solving/method-activation";
+import {
+  problemSolvingMethodActivationSummary,
+  resolveDraftMethodActivationView,
+} from "@/lib/problem-solving/method-activation";
 import {
   problemSolvingStatusBadgeVariant,
   problemSolvingStatusLabel,
@@ -155,8 +158,12 @@ export function CaseHeader({
     [detail.method_version_id, methods, pinnedMethodVersion],
   );
   const [selectedMethodId, setSelectedMethodId] = useState(
-    pinnedMethodView?.methodId ?? methods[0]?.id ?? "",
+    pinnedMethodView?.methodId ?? "",
   );
+  const selectedMethodExplainer = useMemo(() => {
+    const method = methods.find((item) => item.id === selectedMethodId);
+    return method ? problemSolvingMethodActivationSummary(method) : null;
+  }, [methods, selectedMethodId]);
   const [activateFeedback, setActivateFeedback] = useState<{
     tone: "success" | "error";
     text: string;
@@ -187,9 +194,13 @@ export function CaseHeader({
   }
 
   async function handleActivate() {
-    const methodId =
-      pinnedMethodView?.methodId || selectedMethodId || methods[0]?.id;
-    if (!methodId) return;
+    const methodId = pinnedMethodView?.methodId || selectedMethodId;
+    if (!methodId) {
+      const message = "Select a method before activating this case.";
+      setActivateFeedback({ tone: "error", text: message });
+      onMessage?.(message, "error");
+      return;
+    }
     setLoading(true);
     setActivateFeedback(null);
     const result = await activateProblemSolvingCase(detail.id, methodId);
@@ -552,6 +563,7 @@ export function CaseHeader({
                       onChange={(e) => setSelectedMethodId(e.target.value)}
                       data-testid="activate-method-select"
                     >
+                      <option value="">Select a method</option>
                       {methods.map((method) => (
                         <option key={method.id} value={method.id}>
                           {method.name}
@@ -559,6 +571,19 @@ export function CaseHeader({
                       ))}
                     </select>
                   </label>
+                  {selectedMethodExplainer ? (
+                    <p
+                      className="text-xs text-muted-foreground"
+                      data-testid="activate-method-explainer"
+                    >
+                      {selectedMethodExplainer}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      Choose a method to pin at activation. The first method in
+                      the list is not selected automatically.
+                    </p>
+                  )}
                   <p className="text-xs text-muted-foreground">
                     Activation pins the latest published version of the selected
                     method and opens the first stage.
@@ -568,7 +593,9 @@ export function CaseHeader({
               <Button
                 className="min-h-11 w-full lg:w-auto"
                 onClick={handleActivate}
-                disabled={loading}
+                disabled={
+                  loading || (!pinnedMethodView?.methodId && !selectedMethodId)
+                }
                 data-testid="problem-solving-activate-button"
               >
                 Activate case

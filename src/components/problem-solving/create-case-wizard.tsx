@@ -27,6 +27,7 @@ import {
   SEVERITIES,
   severityLabel,
 } from "@/lib/problem-solving/status";
+import { problemSolvingMethodActivationSummary } from "@/lib/problem-solving/method-activation";
 import type { ProblemSolvingMethod } from "@/lib/problem-solving/types";
 import type { ProjectSelectorOption } from "@/lib/projects/types";
 import { navigateTo } from "@/lib/navigation/navigate";
@@ -89,6 +90,16 @@ export function CreateCaseWizard({
   function prevStep() {
     setStep((current) => Math.max(current - 1, 0));
   }
+
+  const selectedMethod = methods.find(
+    (method) => method.current_version?.id === methodVersionId,
+  );
+  const selectedMethodExplainer = selectedMethod
+    ? problemSolvingMethodActivationSummary(selectedMethod)
+    : null;
+  const selectedMethodLabel = selectedMethod?.current_version
+    ? `${selectedMethod.name} (v${selectedMethod.current_version.version_number})`
+    : "Select later on activation";
 
   function isStepComplete(stepIndex: number) {
     if (stepIndex === 0) {
@@ -371,6 +382,19 @@ export function CreateCaseWizard({
                   )}
                 </select>
               </label>
+              {selectedMethodExplainer ? (
+                <p
+                  className="text-xs text-muted-foreground"
+                  data-testid="create-case-method-explainer"
+                >
+                  {selectedMethodExplainer}
+                </p>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  Choose a method now, or select later when you activate the
+                  case. Activation will not pick one for you.
+                </p>
+              )}
               <ProjectSelect
                 options={projects}
                 value={linkedProjectId}
@@ -394,6 +418,23 @@ export function CreateCaseWizard({
               <div>
                 <dt className="text-muted-foreground">Title</dt>
                 <dd className="font-medium">{title || "—"}</dd>
+              </div>
+              <div data-testid="create-case-review-method">
+                <dt className="text-muted-foreground">Method</dt>
+                <dd className="font-medium">{selectedMethodLabel}</dd>
+                {selectedMethodExplainer ? (
+                  <p
+                    className="mt-1 text-xs text-muted-foreground"
+                    data-testid="create-case-review-method-explainer"
+                  >
+                    {selectedMethodExplainer}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    No method is pinned yet. You will need to choose one
+                    explicitly before activation.
+                  </p>
+                )}
               </div>
               <div>
                 <dt className="text-muted-foreground">Problem statement</dt>
