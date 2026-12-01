@@ -6,6 +6,7 @@ import { assertCanEditCaseDefinition } from "@/lib/problem-solving/assert-can-ed
 import { evaluateVerifyEligibility } from "@/lib/problem-solving/hypothesis-verification-rules";
 import { loadHypothesisForVerification } from "@/lib/problem-solving/load-hypothesis-for-verification";
 import { normalizeFishboneCategory } from "@/lib/problem-solving/hypothesis";
+import { hypothesisTestDeleteErrorMessage } from "@/lib/problem-solving/hypothesis-test-delete-error";
 import { WHY_STEP_LABEL_MAX_LENGTH } from "@/lib/problem-solving/five-why-chain";
 import { existingWhyChainIdForFishboneCause } from "@/lib/problem-solving/why-chain-from-cause";
 import {
@@ -1603,12 +1604,7 @@ export async function deleteHypothesisTest(input: {
     revalidateCasePaths(input.caseId);
     return { ok: true };
   } catch (error) {
-    return {
-      error:
-        error instanceof Error
-          ? error.message
-          : "Hypothesis test delete failed",
-    };
+    return { error: hypothesisTestDeleteErrorMessage(error) };
   }
 }
 

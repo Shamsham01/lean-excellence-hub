@@ -1,6 +1,6 @@
 begin;
 
-select plan(44);
+select plan(48);
 
 insert into auth.users (
   id, email, email_confirmed_at, created_at, updated_at,
@@ -431,6 +431,139 @@ select throws_ok(
   '55000',
   'hypothesis test has linked evidence or AI provenance and cannot be deleted',
   'delete rejects hypothesis test with AI source reference'
+);
+
+-- A pending test created by accepting a LeanAI proposal has acceptance
+-- provenance only; it must still be deletable, and the provenance is kept but
+-- re-pointed to the case.
+insert into pps_408_ids (key, id)
+select 'ai_accepted_test', public.create_hypothesis_test(
+  (select id from pps_408_ids where key = 'hypothesis'),
+  'LeanAI-accepted pending test',
+  null,
+  'Observation',
+  null,
+  null,
+  'pps-408-ai-accepted-delete'
+);
+
+reset role;
+
+insert into pps_408_ids (key, id)
+values ('ai_session_fixture', gen_random_uuid()),
+       ('ai_run_fixture', gen_random_uuid()),
+       ('ai_proposal_fixture', gen_random_uuid()),
+       ('ai_provenance_fixture', gen_random_uuid());
+
+insert into public.ai_sessions (
+  id, organisation_id, created_by_membership_id, mode, context_type,
+  problem_solving_case_id
+)
+values (
+  (select id from pps_408_ids where key = 'ai_session_fixture'),
+  (select id from pps_408_ids where key = 'organisation'),
+  (select id from pps_408_ids where key = 'membership'),
+  'facilitate',
+  'problem_solving',
+  (select id from pps_408_ids where key = 'case')
+);
+
+insert into public.ai_runs (
+  id, organisation_id, ai_session_id, requested_by_membership_id,
+  provider, model, prompt_key, prompt_version, prompt_hash, status
+)
+values (
+  (select id from pps_408_ids where key = 'ai_run_fixture'),
+  (select id from pps_408_ids where key = 'organisation'),
+  (select id from pps_408_ids where key = 'ai_session_fixture'),
+  (select id from pps_408_ids where key = 'membership'),
+  'fake', 'fake-model', 'problem_solving_facilitator', 'v1', 'pps-408-hash',
+  'completed'
+);
+
+insert into public.ai_proposals (
+  id, organisation_id, ai_session_id, ai_run_id, proposal_type, payload_json,
+  human_explanation, problem_solving_case_id, status
+)
+values (
+  (select id from pps_408_ids where key = 'ai_proposal_fixture'),
+  (select id from pps_408_ids where key = 'organisation'),
+  (select id from pps_408_ids where key = 'ai_session_fixture'),
+  (select id from pps_408_ids where key = 'ai_run_fixture'),
+  'hypothesis_test',
+  '{}'::jsonb,
+  'Test whether recovery criteria are missing.',
+  (select id from pps_408_ids where key = 'case'),
+  'accepted'
+);
+
+insert into public.ai_acceptance_provenance (
+  id, organisation_id, ai_proposal_id, accepted_by_membership_id, ai_run_id,
+  hypothesis_test_id
+)
+values (
+  (select id from pps_408_ids where key = 'ai_provenance_fixture'),
+  (select id from pps_408_ids where key = 'organisation'),
+  (select id from pps_408_ids where key = 'ai_proposal_fixture'),
+  (select id from pps_408_ids where key = 'membership'),
+  (select id from pps_408_ids where key = 'ai_run_fixture'),
+  (select id from pps_408_ids where key = 'ai_accepted_test')
+);
+
+set local role authenticated;
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"b2a00000-0000-0000-0000-000000000001","role":"authenticated","session_id":"b2a10000-0000-0000-0000-000000000001","email":"pps-408-owner@example.test"}',
+  true
+);
+
+select ok(
+  public.delete_hypothesis_test((select id from pps_408_ids where key = 'ai_accepted_test')),
+  'delete succeeds for pending test with only LeanAI acceptance provenance'
+);
+
+reset role;
+
+select is(
+  (
+    select count(*)::integer
+    from public.problem_solving_hypothesis_tests
+    where id = (select id from pps_408_ids where key = 'ai_accepted_test')
+  ),
+  0,
+  'LeanAI-accepted pending test row is removed'
+);
+
+select is(
+  (
+    select row(prov.hypothesis_test_id, prov.problem_solving_case_id, prov.ai_proposal_id)
+    from public.ai_acceptance_provenance prov
+    where prov.id = (select id from pps_408_ids where key = 'ai_provenance_fixture')
+  ),
+  row(
+    null::uuid,
+    (select id from pps_408_ids where key = 'case'),
+    (select id from pps_408_ids where key = 'ai_proposal_fixture')
+  ),
+  'acceptance provenance is kept and re-pointed to the case'
+);
+
+select is(
+  (
+    select (audit_row.metadata ->> 'ai_provenance_reassigned_to_case')::integer
+    from public.business_audit_events audit_row
+    where audit_row.event_action = 'hypothesis_test.deleted'
+      and audit_row.metadata ->> 'test_id' = (select id from pps_408_ids where key = 'ai_accepted_test')::text
+  ),
+  1,
+  'delete audit records the re-pointed provenance count'
+);
+
+set local role authenticated;
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"b2a00000-0000-0000-0000-000000000001","role":"authenticated","session_id":"b2a10000-0000-0000-0000-000000000001","email":"pps-408-owner@example.test"}',
+  true
 );
 
 insert into pps_408_ids (key, id)
