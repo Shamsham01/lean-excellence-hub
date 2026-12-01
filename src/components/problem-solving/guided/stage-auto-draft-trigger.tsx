@@ -57,6 +57,14 @@ export function StageAutoDraftTrigger({
   const [message, setMessage] = useState<string | null>(null);
   const inFlight = useRef(false);
   const pendingTurnRef = useRef<{ idempotencyKey: string } | null>(null);
+  // Aborted on unmount so in-flight re-collect polling stops.
+  const unmountAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    unmountAbortRef.current = controller;
+    return () => controller.abort();
+  }, []);
 
   const stageLabel = stageTitle ?? stageKey;
   const caseOpenForAiDraft = isProblemSolvingCaseOpenForAiDraft(caseStatus);
@@ -79,6 +87,7 @@ export function StageAutoDraftTrigger({
       pendingTurnRef.current?.idempotencyKey ??
       `stage-draft-${caseId}-${stageKey}-${crypto.randomUUID()}`;
     pendingTurnRef.current = { idempotencyKey };
+    const signal = unmountAbortRef.current?.signal;
 
     try {
       const result = await invokeProblemSolvingTurnAction({
@@ -98,7 +107,13 @@ export function StageAutoDraftTrigger({
             stageKey,
             viewStageKey: viewStageKey ?? stageKey,
           }),
+        wait: { signal },
       });
+
+      // An aborted wait (unmounted) returns a sentinel; drop it silently.
+      if (signal?.aborted) {
+        return;
+      }
 
       if (result.error || !result.data) {
         setMessage(result.error ?? "Could not run stage draft.");

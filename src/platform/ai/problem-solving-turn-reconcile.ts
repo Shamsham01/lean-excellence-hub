@@ -8,12 +8,7 @@ import {
 } from "@/platform/ai/ai-turn-messages";
 import { reconcileFailureMessage } from "@/platform/ai/reconcile-failure-message";
 import { reconcileCompletedAiRunTurn } from "@/platform/ai/ai-run-reconciliation";
-import {
-  AI_STALE_RUN_AFTER_MS,
-  AI_TURN_FINALIZE_BUFFER_MS,
-  resolveAiTurnWallClockMs,
-} from "@/platform/ai/run-deadline";
-import { getAiEnvironment, AI_DEFAULTS } from "@/platform/ai/config";
+import { AI_STALE_RUN_AFTER_MS } from "@/platform/ai/run-deadline";
 import {
   AiProviderError,
   AI_PROVIDER_ERROR_CODES,
@@ -32,14 +27,6 @@ export type ProblemSolvingTurnReconcileResult =
   | { state: "in_progress"; message: string }
   | { state: "failed"; message: string; runId: string | null };
 
-function resolveTurnBudgetStaleMs(): number {
-  const env = getAiEnvironment();
-  const wallClockMs = resolveAiTurnWallClockMs(
-    env.AI_TURN_WALL_CLOCK_MS ?? AI_DEFAULTS.turnWallClockMs,
-  );
-  return wallClockMs + AI_TURN_FINALIZE_BUFFER_MS + 2_000;
-}
-
 export async function reconcileProblemSolvingAiTurnByIdempotencyKey(
   supabase: SupabaseClient,
   input: {
@@ -48,16 +35,15 @@ export async function reconcileProblemSolvingAiTurnByIdempotencyKey(
     idempotencyKey: string;
   },
 ): Promise<ProblemSolvingTurnReconcileResult> {
+  // Re-collect is polled by the client while a turn may still be live, so it
+  // only settles rows past the 65s stale window (host limit + grace). The
+  // shorter turn-budget cleanup (~49.5s) stays in the orchestrator, which runs
+  // it only for its own run after that run has already failed.
   await recoverProblemSolvingAiRunsForCase(supabase, input.caseId);
   await recoverStaleAiRunsForSession(
     supabase,
     input.sessionId,
     AI_STALE_RUN_AFTER_MS,
-  );
-  await recoverStaleAiRunsForSession(
-    supabase,
-    input.sessionId,
-    resolveTurnBudgetStaleMs(),
   );
 
   const { data: runRow, error } = await supabase
