@@ -9,7 +9,10 @@ import {
   reconcileProblemSolvingAiTurn,
   sendProblemSolvingAiMessage,
 } from "@/app/(platform)/platform/problem-solving/ai/actions";
-import { invokeProblemSolvingTurnAction } from "@/lib/problem-solving/problem-solving-ai-turn-client";
+import {
+  invokeProblemSolvingTurnAction,
+  waitForProblemSolvingTurn,
+} from "@/lib/problem-solving/problem-solving-ai-turn-client";
 import { resolveFacilitatorTurnPayload } from "@/lib/problem-solving/resolve-facilitator-turn";
 import type { InlineAiProposal } from "@/components/problem-solving/inline-ai-proposals";
 import { LeanAiMarkdown } from "@/components/leanai/leanai-markdown";
@@ -18,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  AI_TURN_STILL_WORKING_MESSAGE,
   problemSolvingClientTurnError,
   retainProblemSolvingTurnKey,
 } from "@/platform/ai/ai-turn-messages";
@@ -172,11 +176,21 @@ export function AiFacilitatorPanel({
     setReconciling(true);
     try {
       const activeSessionId = sessionId ?? (await ensureSession());
-      const result = await reconcileProblemSolvingAiTurn({
-        caseId,
-        sessionId: activeSessionId,
-        idempotencyKey: pending.idempotencyKey,
-      });
+      // Read-only re-collect of the same idempotency key: keeps waiting while
+      // the turn is still running, never starts a second provider call.
+      const result = await waitForProblemSolvingTurn(
+        () =>
+          reconcileProblemSolvingAiTurn({
+            caseId,
+            sessionId: activeSessionId,
+            idempotencyKey: pending.idempotencyKey,
+          }),
+        { checkImmediately: true },
+      );
+      if (result.error === AI_TURN_STILL_WORKING_MESSAGE) {
+        setError(AI_TURN_STILL_WORKING_MESSAGE);
+        return true;
+      }
       if (result.error || !result.data) {
         return false;
       }
@@ -310,7 +324,11 @@ export function AiFacilitatorPanel({
       if (isLeanAiManualFallbackError(displayMessage)) {
         setManualFallbackOffer(true);
       }
-      if (userMessage && retainProblemSolvingTurnKey(message)) {
+      if (
+        userMessage &&
+        retainProblemSolvingTurnKey(message) &&
+        message !== AI_TURN_STILL_WORKING_MESSAGE
+      ) {
         const collected = await attemptReconcileTurn(userMessage);
         if (collected) {
           return;
