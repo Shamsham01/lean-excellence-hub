@@ -106,7 +106,11 @@ export function AiFacilitatorPanel({
   const pendingTurnRef = useRef<{
     message: string;
     idempotencyKey: string;
+    /** When the user last pressed Send for this turn (ms epoch). */
+    sentAt: number;
   } | null>(null);
+  // Aborted on unmount so in-flight re-collect polling stops.
+  const unmountAbortRef = useRef<AbortController | null>(null);
   const [reconciling, setReconciling] = useState(false);
   const [hasPendingTurn, setHasPendingTurn] = useState(false);
   const [manualFallbackOffer, setManualFallbackOffer] = useState(false);
@@ -137,6 +141,12 @@ export function AiFacilitatorPanel({
     }
     return messages;
   }, [messages, activeGreeting]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    unmountAbortRef.current = controller;
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     // block: "nearest" keeps scroll inside the copilot transcript; the default "start"
@@ -176,8 +186,10 @@ export function AiFacilitatorPanel({
     setReconciling(true);
     try {
       const activeSessionId = sessionId ?? (await ensureSession());
-      // Read-only re-collect of the same idempotency key: keeps waiting while
-      // the turn is still running, never starts a second provider call.
+      // Re-collect the same idempotency key: keeps waiting while the turn is
+      // still running and never starts a second provider call. The wait cap
+      // counts from the original Send, not from this second wait.
+      const signal = unmountAbortRef.current?.signal;
       const result = await waitForProblemSolvingTurn(
         () =>
           reconcileProblemSolvingAiTurn({
@@ -185,8 +197,12 @@ export function AiFacilitatorPanel({
             sessionId: activeSessionId,
             idempotencyKey: pending.idempotencyKey,
           }),
-        { checkImmediately: true },
+        { checkImmediately: true, startedAt: pending.sentAt, signal },
       );
+      // An aborted wait (unmounted) returns a sentinel; drop it silently.
+      if (signal?.aborted) {
+        return true;
+      }
       if (result.error === AI_TURN_STILL_WORKING_MESSAGE) {
         setError(AI_TURN_STILL_WORKING_MESSAGE);
         return true;
@@ -245,6 +261,8 @@ export function AiFacilitatorPanel({
     setLoading(true);
     setError(null);
     setManualFallbackOffer(false);
+    const sentAt = Date.now();
+    const signal = unmountAbortRef.current?.signal;
     try {
       const activeSessionId = await ensureSession();
       if (
@@ -254,8 +272,13 @@ export function AiFacilitatorPanel({
         pendingTurnRef.current = {
           message: userMessage,
           idempotencyKey: `${activeSessionId}-${crypto.randomUUID()}`,
+          sentAt,
         };
         setHasPendingTurn(true);
+      } else {
+        // A resend of the same turn re-collects the same key; its wait cap
+        // starts again from this Send.
+        pendingTurnRef.current.sentAt = sentAt;
       }
       const idempotencyKey = pendingTurnRef.current.idempotencyKey;
 
@@ -283,7 +306,13 @@ export function AiFacilitatorPanel({
             sessionId: activeSessionId,
             idempotencyKey,
           }),
+        wait: { startedAt: sentAt, signal },
       });
+
+      // An aborted wait (unmounted) returns a sentinel; drop it silently.
+      if (signal?.aborted) {
+        return;
+      }
 
       if (result.error || !result.data) {
         throw new Error(result.error ?? "Lean AI failed");

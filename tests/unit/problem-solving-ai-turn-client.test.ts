@@ -9,6 +9,7 @@ import {
 import {
   invokeProblemSolvingTurnAction,
   isProblemSolvingTurnPending,
+  PROBLEM_SOLVING_TURN_WAIT_ABORTED,
   waitForProblemSolvingTurn,
   normalizeProblemSolvingTurnFailure,
   shouldRetainProblemSolvingTurnKey,
@@ -207,6 +208,80 @@ describe("problem-solving-ai-turn-client", () => {
 
       expect(result.data).toMatchObject({ state: "completed" });
       expect(clock.sleep).toHaveBeenCalledTimes(1);
+    });
+
+    it("counts a second wait from the original send, not from when it starts", async () => {
+      const clock = fakeClock();
+      const reconcile = vi
+        .fn()
+        .mockResolvedValue({ error: AI_TURN_IN_PROGRESS_MESSAGE });
+
+      // Original send at t=0; the second wait begins at t=60s.
+      await clock.sleep(60_000);
+      const result = await waitForProblemSolvingTurn(reconcile, {
+        now: clock.now,
+        sleep: clock.sleep,
+        startedAt: 0,
+        capMs: 75_000,
+        checkImmediately: true,
+      });
+
+      expect(result.error).toBe(AI_TURN_STILL_WORKING_MESSAGE);
+      expect(clock.now()).toBeLessThanOrEqual(75_000);
+      // Immediate check always runs, then only the time left before the cap.
+      expect(reconcile.mock.calls.length).toBeGreaterThanOrEqual(1);
+      expect(reconcile.mock.calls.length).toBeLessThan(6);
+    });
+
+    it("runs the immediate check even when the cap has already passed", async () => {
+      const clock = fakeClock();
+      await clock.sleep(80_000);
+      const reconcile = vi.fn().mockResolvedValue({
+        ok: true as const,
+        data: { state: "completed" },
+      });
+
+      const result = await waitForProblemSolvingTurn(reconcile, {
+        now: clock.now,
+        sleep: clock.sleep,
+        startedAt: 0,
+        checkImmediately: true,
+      });
+
+      expect(reconcile).toHaveBeenCalledOnce();
+      expect(result.data).toMatchObject({ state: "completed" });
+    });
+
+    it("stops polling once aborted (e.g. on unmount)", async () => {
+      const clock = fakeClock();
+      const controller = new AbortController();
+      const reconcile = vi.fn(async () => {
+        controller.abort();
+        return { error: AI_TURN_IN_PROGRESS_MESSAGE };
+      });
+
+      const result = await waitForProblemSolvingTurn(reconcile, {
+        now: clock.now,
+        sleep: clock.sleep,
+        signal: controller.signal,
+      });
+
+      expect(result.error).toBe(PROBLEM_SOLVING_TURN_WAIT_ABORTED);
+      expect(reconcile).toHaveBeenCalledOnce();
+    });
+
+    it("an aborted wait does not check at all and real sleeps end early", async () => {
+      const controller = new AbortController();
+      const reconcile = vi.fn();
+      const pending = waitForProblemSolvingTurn(reconcile, {
+        signal: controller.signal,
+        delaysMs: [60_000],
+      });
+      controller.abort();
+      const result = await pending;
+
+      expect(result.error).toBe(PROBLEM_SOLVING_TURN_WAIT_ABORTED);
+      expect(reconcile).not.toHaveBeenCalled();
     });
 
     it("does not poll when no reconcile is supplied", async () => {

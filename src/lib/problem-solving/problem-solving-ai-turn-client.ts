@@ -42,6 +42,12 @@ export function isProblemSolvingTurnPending(
   );
 }
 
+/**
+ * Returned when the caller aborted the wait (e.g. the panel unmounted). The
+ * turn keeps its idempotency key; callers should drop the result silently.
+ */
+export const PROBLEM_SOLVING_TURN_WAIT_ABORTED = "__leanai_turn_wait_aborted__";
+
 export type TurnWaitOptions = {
   /** When the turn was first sent (ms epoch). Defaults to now. */
   startedAt?: number;
@@ -49,44 +55,71 @@ export type TurnWaitOptions = {
   delaysMs?: readonly number[];
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
-  /** Run the first check without waiting (e.g. a user-pressed Retry). */
+  /**
+   * Run the first check without waiting (e.g. a user-pressed Retry). That first
+   * check always runs, even when the cap has already passed.
+   */
   checkImmediately?: boolean;
+  /** Stops polling (no further checks) once aborted, e.g. on unmount. */
+  signal?: AbortSignal | undefined;
 };
 
-const defaultSleep = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 /**
  * Re-collect an in-flight turn by idempotency key until it settles or the cap
- * passes. `reconcile` must be read-only (it never calls the provider), so this
- * cannot create a second ai_run or a second bill.
+ * passes. `reconcile` must never call the provider, so this cannot create a
+ * second ai_run or a second bill. It is not strictly read-only: each check may
+ * settle the caller's own abandoned `running` rows older than the 65s stale
+ * window (AI_STALE_RUN_AFTER_MS) via `fail_ai_run`.
  */
 export async function waitForProblemSolvingTurn<T>(
   reconcile: () => Promise<ActionResult<T>>,
   options: TurnWaitOptions = {},
 ): Promise<ActionResult<T>> {
   const now = options.now ?? Date.now;
-  const sleep = options.sleep ?? defaultSleep;
   const capMs = options.capMs ?? PROBLEM_SOLVING_TURN_WAIT_CAP_MS;
   const delays = options.delaysMs ?? PROBLEM_SOLVING_TURN_POLL_DELAYS_MS;
+  const sleep =
+    options.sleep ?? ((ms: number) => abortableSleep(ms, options.signal));
   const startedAt = options.startedAt ?? now();
+  const aborted = () => options.signal?.aborted === true;
 
   for (let attempt = 0; ; attempt += 1) {
-    const delay =
-      attempt === 0 && options.checkImmediately
-        ? 0
-        : (delays[Math.min(attempt, delays.length - 1)] ?? 2_000);
-    if (now() + delay - startedAt > capMs) {
+    if (aborted()) return { error: PROBLEM_SOLVING_TURN_WAIT_ABORTED };
+    const immediate = attempt === 0 && options.checkImmediately === true;
+    const delay = immediate
+      ? 0
+      : (delays[Math.min(attempt, delays.length - 1)] ?? 2_000);
+    if (!immediate && now() + delay - startedAt > capMs) {
       return { error: AI_TURN_STILL_WORKING_MESSAGE };
     }
     if (delay > 0) await sleep(delay);
+    if (aborted()) return { error: PROBLEM_SOLVING_TURN_WAIT_ABORTED };
     let result: ActionResult<T>;
     try {
       result = await reconcile();
     } catch {
-      // Transport blip on a read-only check: keep waiting within the cap.
+      // Transport blip on a check: keep waiting within the cap.
       continue;
     }
+    if (aborted()) return { error: PROBLEM_SOLVING_TURN_WAIT_ABORTED };
     if (!isProblemSolvingTurnPending(result)) {
       return result.error
         ? { error: normalizeProblemSolvingTurnFailure(result.error) }
