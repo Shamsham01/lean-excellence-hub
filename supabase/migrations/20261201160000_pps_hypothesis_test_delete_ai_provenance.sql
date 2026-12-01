@@ -15,6 +15,11 @@
 -- payload, so the proposal -> deleted test link is never lost. Linked evidence
 -- and LeanAI source references still block deletion (message reworded to drop
 -- "AI provenance", which no longer blocks).
+--
+-- Also fixes the HypothesisTestDeleted outbox idempotency key: it reused the
+-- bare test id (already taken by HypothesisTestCreated), so the delete event
+-- was never enqueued. Hosted has no delete events or audits yet (verified
+-- read-only 1 Dec 2026), so no backfill is needed.
 
 create or replace function private.delete_hypothesis_test(
   target_test_id uuid
@@ -154,7 +159,9 @@ begin
     org_id,
     test_row.problem_solving_case_id,
     'HypothesisTestDeleted',
-    target_test_id::text,
+    -- Distinct key: the bare test id is already used by HypothesisTestCreated,
+    -- so ON CONFLICT DO NOTHING silently dropped every delete event.
+    'HypothesisTestDeleted:' || target_test_id::text,
     jsonb_build_object(
       'test_id', target_test_id,
       'hypothesis_id', test_row.hypothesis_id,
