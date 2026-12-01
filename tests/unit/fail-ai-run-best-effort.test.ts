@@ -92,4 +92,27 @@ describe("failAiRunBestEffort", () => {
       ),
     });
   });
+  it("settles a provider per-call timeout as timeout, not billing uncertainty", async () => {
+    const from = vi.fn();
+    const supabase = { from, rpc: rpcMock };
+    const message =
+      "LeanAI timed out before the provider finished. Please retry with a narrower request.";
+
+    await failAiRunBestEffort(
+      supabase as never,
+      "run-provider-timeout",
+      new AiProviderError(AI_PROVIDER_ERROR_CODES.RESPONSE_TIMEOUT, message, {
+        provider: "openai",
+        model: "gpt-6.1-terra",
+        providerCallTimedOut: true,
+      }),
+    );
+
+    expect(from).not.toHaveBeenCalled();
+    expect(rpcMock).toHaveBeenCalledWith("fail_ai_run", {
+      target_ai_run_id: "run-provider-timeout",
+      target_error_category: "timeout",
+      target_final_output: message,
+    });
+  });
 });

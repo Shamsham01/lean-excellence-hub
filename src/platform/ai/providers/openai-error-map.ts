@@ -113,7 +113,7 @@ export function mapOpenAiSdkError(
     return mapped(
       AI_PROVIDER_ERROR_CODES.RESPONSE_TIMEOUT,
       "LeanAI timed out before the provider finished. Please retry with a narrower request.",
-      base,
+      { ...base, providerCallTimedOut: true },
     );
   }
 
@@ -228,7 +228,7 @@ export function mapOpenAiSdkError(
     return mapped(
       AI_PROVIDER_ERROR_CODES.RESPONSE_TIMEOUT,
       "LeanAI timed out before the provider finished. Please retry with a narrower request.",
-      base,
+      { ...base, providerCallTimedOut: true },
     );
   }
 

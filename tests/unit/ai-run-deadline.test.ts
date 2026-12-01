@@ -44,18 +44,38 @@ describe("ai run wall-clock deadline", () => {
     );
   });
 
-  it("reserves continuation budget on later hops", () => {
+  it("gives a post-tool hop the full remaining budget minus finalize buffer", () => {
+    vi.useFakeTimers();
     const deadline = createAiRunDeadline(45_000);
+    vi.advanceTimersByTime(5_000);
     const laterHopTimeout = deadline.providerTimeoutMs(
       45_000,
       "openai",
       "gpt-test",
       { hopIndex: 1 },
     );
+    expect(laterHopTimeout).toBe(45_000 - 5_000 - AI_TURN_FINALIZE_BUFFER_MS);
+    vi.useRealTimers();
+  });
+
+  it("reserves continuation budget only when a caller opts in", () => {
+    const deadline = createAiRunDeadline(45_000);
+    const laterHopTimeout = deadline.providerTimeoutMs(
+      45_000,
+      "openai",
+      "gpt-test",
+      { hopIndex: 1, reserveContinuation: true },
+    );
     const expectedLaterHop =
       45_000 - AI_TURN_FINALIZE_BUFFER_MS - AI_TURN_CONTINUATION_RESERVE_MS;
     expect(laterHopTimeout).toBeGreaterThanOrEqual(expectedLaterHop - 1);
     expect(laterHopTimeout).toBeLessThanOrEqual(expectedLaterHop);
+    expect(
+      deadline.providerTimeoutMs(45_000, "openai", "gpt-test", {
+        hopIndex: 0,
+        reserveContinuation: true,
+      }),
+    ).toBeGreaterThanOrEqual(45_000 - AI_TURN_FINALIZE_BUFFER_MS - 1);
   });
 
   it("allows a 30s first-hop provider call inside a fresh 45s turn", async () => {

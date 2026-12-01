@@ -161,10 +161,17 @@ export type CreateResponseInput = {
   reasoningEffort?: AiReasoningEffort;
   expectsStructuredOutput?: boolean;
   structuredOutputFormat?: StructuredOutputFormat;
+  /**
+   * Responses API tool_choice. "none" forces a final text/structured answer
+   * (used on the hop after tool results so a turn is capped at two hops).
+   */
+  toolChoice?: "auto" | "none";
 };
 
 export type CreateResponseResult = {
   responseId?: string;
+  /** Provider HTTP request id (x-request-id) when the SDK exposes it. */
+  requestId?: string;
   outputText: string;
   structuredOutput?: FacilitatorEnvelope;
   parsedJson?: Record<string, unknown>;
