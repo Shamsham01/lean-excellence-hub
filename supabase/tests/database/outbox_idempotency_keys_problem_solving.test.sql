@@ -1,6 +1,6 @@
 begin;
 
-select plan(19);
+select plan(21);
 
 -- SENTINEL F1: every later domain event for a problem-solving resource must
 -- reach the outbox. Before the key fix, the bare resource id used by the
@@ -323,6 +323,33 @@ select is(
   )::int,
   1,
   'hypothesis_test.deleted audit row exists for the deleted plain test'
+);
+
+select is(
+  (
+    select row(
+      event_row.payload -> 'ai_provenance_ids',
+      event_row.payload -> 'ai_proposal_ids'
+    )
+    from private.domain_event_outbox event_row
+    where event_row.organisation_id = (select id from outbox_ps_ids where key = 'organisation')
+      and event_row.event_type = 'HypothesisTestDeleted'
+      and event_row.payload ->> 'test_id' = (select id from outbox_ps_ids where key = 'plain_test')::text
+  ),
+  row('[]'::jsonb, '[]'::jsonb),
+  'HypothesisTestDeleted payload has empty provenance and proposal id arrays when the test had no AI provenance'
+);
+
+select is(
+  (
+    select audit_row.metadata -> 'ai_provenance_reassigned_to_case'
+    from public.business_audit_events audit_row
+    where audit_row.organisation_id = (select id from outbox_ps_ids where key = 'organisation')
+      and audit_row.event_action = 'hypothesis_test.deleted'
+      and audit_row.metadata ->> 'test_id' = (select id from outbox_ps_ids where key = 'plain_test')::text
+  ),
+  '0'::jsonb,
+  'hypothesis_test.deleted audit metadata records zero provenance reassignments'
 );
 
 select * from finish();
