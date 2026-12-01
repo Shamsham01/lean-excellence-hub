@@ -23,7 +23,16 @@ export async function failAiRunBestEffort(
         ? error.message.slice(0, 500)
         : "Lean AI encountered an error.";
 
-  if (
+  const providerCallTimedOut =
+    error instanceof AiProviderError &&
+    error.diagnostics.providerCallTimedOut === true;
+
+  if (providerCallTimedOut) {
+    // The provider call hit its own per-call timeout: a known timeout, not an
+    // unknown interruption. The request id is usually absent because no
+    // response headers arrived, so it must not imply "lost contact".
+    category = "timeout";
+  } else if (
     category === "timeout" ||
     (error instanceof AiProviderError &&
       error.code === AI_PROVIDER_ERROR_CODES.RESPONSE_TIMEOUT)

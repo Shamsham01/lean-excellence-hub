@@ -139,6 +139,7 @@ describe("mapOpenAiSdkError", () => {
     );
     expect(timeout.code).toBe(AI_PROVIDER_ERROR_CODES.RESPONSE_TIMEOUT);
     expect(aiRunFailureCategory(timeout)).toBe("timeout");
+    expect(timeout.diagnostics.providerCallTimedOut).toBe(true);
 
     const temporary = mapOpenAiSdkError(
       apiError(503, {

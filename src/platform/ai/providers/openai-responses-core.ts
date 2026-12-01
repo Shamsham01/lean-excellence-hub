@@ -39,6 +39,13 @@ function serializeConversationMessage(message: {
   };
 }
 
+/** SDK attaches the x-request-id header as a non-enumerable `_request_id`. */
+export function providerRequestIdOf(response: unknown): string | undefined {
+  if (!response || typeof response !== "object") return undefined;
+  const value = (response as { _request_id?: unknown })._request_id;
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
 export function buildResponsesCreateParams(
   input: CreateResponseInput,
 ): OpenAI.Responses.ResponseCreateParamsNonStreaming {
@@ -71,6 +78,7 @@ export function buildResponsesCreateParams(
       ...input.messages.map(serializeConversationMessage),
     ],
     tools: input.tools as unknown as OpenAI.Responses.Tool[],
+    ...(input.toolChoice ? { tool_choice: input.toolChoice } : {}),
     max_output_tokens: input.maxOutputTokens,
     ...(input.reasoningEffort
       ? { reasoning: { effort: input.reasoningEffort } }
@@ -128,11 +136,28 @@ export class OpenAIResponsesProvider implements AIProvider {
     }
 
     const formatName = prepared.structuredOutputFormat?.name;
-    return parseStructuredOpenAiResponse(response as OpenAiResponseSnapshot, {
-      provider: this.name,
-      model: prepared.model,
-      maxOutputTokens: prepared.maxOutputTokens,
-      ...(formatName ? { formatName } : {}),
-    });
+    const requestId = providerRequestIdOf(response);
+    let parsed: CreateResponseResult;
+    try {
+      parsed = parseStructuredOpenAiResponse(
+        response as OpenAiResponseSnapshot,
+        {
+          provider: this.name,
+          model: prepared.model,
+          maxOutputTokens: prepared.maxOutputTokens,
+          ...(formatName ? { formatName } : {}),
+        },
+      );
+    } catch (error) {
+      if (
+        requestId &&
+        error instanceof AiProviderError &&
+        !error.diagnostics.requestId
+      ) {
+        error.diagnostics.requestId = requestId;
+      }
+      throw error;
+    }
+    return requestId ? { ...parsed, requestId } : parsed;
   }
 }

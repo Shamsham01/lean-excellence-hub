@@ -19,9 +19,11 @@ export const AI_TURN_FINALIZE_BUFFER_MS = 2_500;
 export const AI_TURN_MIN_PROVIDER_TIMEOUT_MS = 1_000;
 
 /**
- * Reserve budget so a facilitator turn can complete a tool round-trip and a
- * second provider call before finalisation (v7 typical ~22–26s across two hops).
- * Applied only after the first provider hop.
+ * Optional reserve for callers that explicitly plan another provider hop after
+ * this one (`reserveContinuation: true`). Not applied by default: the hop after
+ * tool results is the final answer hop (tool_choice "none"), so reserving here
+ * capped the answer-writing call at ~17s while ~37s of the turn remained
+ * (production incident 30 Nov 2026: every failure at ~24s total).
  */
 export const AI_TURN_CONTINUATION_RESERVE_MS = 18_000;
 
@@ -54,6 +56,12 @@ export const AI_STALE_RUN_AFTER_MS =
 export type ProviderTimeoutHop = {
   hopIndex?: number;
   isFirstHop?: boolean;
+  /**
+   * Reserve AI_TURN_CONTINUATION_RESERVE_MS for a planned further hop. Only
+   * honoured on non-first hops. Default false: a post-tool hop gets the full
+   * remaining budget minus the finalisation buffer.
+   */
+  reserveContinuation?: boolean;
 };
 
 export type AiRunDeadline = {
@@ -120,6 +128,7 @@ export function createAiRunDeadline(wallClockMs: number): AiRunDeadline {
       const isFirstHop = resolveFirstProviderHop(hop);
       const reservedForContinuation =
         !isFirstHop &&
+        hop?.reserveContinuation === true &&
         remaining >
           AI_TURN_CONTINUATION_RESERVE_MS + AI_TURN_MIN_PROVIDER_TIMEOUT_MS
           ? AI_TURN_CONTINUATION_RESERVE_MS

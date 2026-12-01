@@ -74,6 +74,7 @@ import {
   nearDuplicateDropNote,
 } from "@/lib/problem-solving/proposal-near-duplicate";
 import { loadProblemSolvingCaseBrief } from "@/platform/ai/problem-solving-case-brief";
+import { earlyStopEnvelope } from "@/platform/ai/proposal-turn-summary";
 import { executeProblemSolvingTool } from "@/platform/ai/tools/problem-solving-executors";
 import { ProblemSolvingProposalBuffer } from "@/platform/ai/tools/proposal-tool-buffer";
 import {
@@ -333,38 +334,83 @@ export async function runAiTurn(
         model,
         { hopIndex: iteration },
       );
-      const response = await invokeProblemSolvingProviderResponse({
-        supabase: input.supabase,
-        runId,
-        mode: input.mode,
-        deadline,
-        provider,
-        model,
-        configuredPerCallTimeoutMs,
-        prepared,
-        expectsStructuredOutput,
-        systemPrompt: systemPromptWithContext,
-        messages,
-        hopIndex: iteration,
-        ...(isStageDraft
-          ? {
-              stageDraftTools: buildOpenAiToolsForStage(facilitationStageKey),
-            }
-          : {}),
-      });
-      providerHopRecords.push({
+      // Conversational turns are capped at two hops: after tool results the
+      // model must answer (tool_choice "none") with the full remaining budget.
+      // Stage drafts keep their bounded multi-hop proposal loop.
+      const isFinalHop = !isStageDraft && iteration > 0;
+      const toolChoice = isFinalHop ? ("none" as const) : undefined;
+      const hopRecord: Record<string, unknown> = {
         hop_index: iteration,
-        duration_ms: Date.now() - hopStartedAt,
+        dispatched_at: new Date(hopStartedAt).toISOString(),
         timeout_ms: hopTimeoutMs,
         model,
         reasoning_effort: prepared.reasoningEffort,
-      });
+        tool_choice: toolChoice ?? "auto",
+      };
+      providerHopRecords.push(hopRecord);
+      let response: Awaited<
+        ReturnType<typeof invokeProblemSolvingProviderResponse>
+      >;
+      try {
+        response = await invokeProblemSolvingProviderResponse({
+          supabase: input.supabase,
+          runId,
+          mode: input.mode,
+          deadline,
+          provider,
+          model,
+          configuredPerCallTimeoutMs,
+          prepared,
+          expectsStructuredOutput,
+          systemPrompt: systemPromptWithContext,
+          messages,
+          hopIndex: iteration,
+          ...(toolChoice ? { toolChoice } : {}),
+          ...(isStageDraft
+            ? {
+                stageDraftTools: buildOpenAiToolsForStage(facilitationStageKey),
+              }
+            : {}),
+        });
+      } catch (hopError) {
+        hopRecord.status = "failed";
+        hopRecord.duration_ms = Date.now() - hopStartedAt;
+        hopRecord.error_category = aiRunFailureCategory(hopError);
+        if (hopError instanceof AiProviderError) {
+          if (hopError.diagnostics.requestId) {
+            hopRecord.request_id = hopError.diagnostics.requestId;
+          }
+          if (hopError.diagnostics.providerCallTimedOut) {
+            hopRecord.provider_call_timed_out = true;
+          }
+          if (hopError.diagnostics.abortedByTurnDeadline) {
+            hopRecord.aborted_by_turn_deadline = true;
+          }
+        }
+        throw hopError;
+      }
+      hopRecord.status = "completed";
+      hopRecord.duration_ms = Date.now() - hopStartedAt;
+      if (response.requestId) hopRecord.request_id = response.requestId;
+      if (response.responseId) hopRecord.response_id = response.responseId;
+      hopRecord.tool_call_count = response.toolCalls.length;
 
       providerRequestId = response.responseId ?? providerRequestId;
       totalUsage.inputTokens += response.usage.inputTokens;
       totalUsage.outputTokens += response.usage.outputTokens;
       totalUsage.cachedInputTokens += response.usage.cachedInputTokens;
       totalUsage.reasoningTokens += response.usage.reasoningTokens;
+
+      if (isFinalHop && response.toolCalls.length > 0) {
+        // tool_choice "none" should prevent this; never start a third hop.
+        envelope =
+          response.structuredOutput ??
+          earlyStopEnvelope(
+            proposalBuffer.drain(),
+            "Lean AI could not complete this turn. Please retry.",
+          );
+        break;
+      }
 
       if (response.toolCalls.length === 0) {
         if (expectsStructuredOutput) {
@@ -461,15 +507,21 @@ export async function runAiTurn(
       });
 
       if (shouldFinalizePartialContinuation(deadline)) {
-        outputText = AI_TURN_PARTIAL_CONTINUATION_MESSAGE;
-        envelope = fallbackEnvelope(outputText);
+        envelope = earlyStopEnvelope(
+          proposalBuffer.drain(),
+          AI_TURN_PARTIAL_CONTINUATION_MESSAGE,
+        );
+        outputText = envelope.message;
         break;
       }
 
       if (totalToolCalls >= maxToolCalls) {
-        outputText =
-          "I reached the tool limit for this turn. Please ask a narrower follow-up.";
-        envelope = fallbackEnvelope(outputText);
+        // Never replace prepared proposals with a "tool limit" notice.
+        envelope = earlyStopEnvelope(
+          proposalBuffer.drain(),
+          "I reached the tool limit for this turn. Please ask a narrower follow-up.",
+        );
+        outputText = envelope.message;
         break;
       }
     }
@@ -609,6 +661,7 @@ export async function runAiTurn(
         elapsed_ms: Date.now() - startedAt,
         tool_calls: totalToolCalls,
         error_category: aiRunFailureCategory(error),
+        provider_hops: providerHopRecords,
       }),
     );
     const completed = await reconcileCompletedAiRunTurn(input.supabase, runId);
@@ -703,6 +756,7 @@ async function invokeProblemSolvingProviderResponse(input: {
   messages: Array<{ role: "user" | "assistant"; content: string }>;
   stageDraftTools?: Array<Record<string, unknown>>;
   hopIndex: number;
+  toolChoice?: "none";
 }) {
   const tools = buildProblemSolvingFacilitatorProviderTools(
     input.stageDraftTools
@@ -724,6 +778,7 @@ async function invokeProblemSolvingProviderResponse(input: {
       ),
       maxRetries: 0,
       reasoningEffort: input.prepared.reasoningEffort,
+      ...(input.toolChoice ? { toolChoice: input.toolChoice } : {}),
       ...(input.expectsStructuredOutput
         ? { expectsStructuredOutput: true }
         : {}),

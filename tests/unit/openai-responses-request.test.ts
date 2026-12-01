@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { facilitatorEnvelopeJsonSchema } from "@/platform/ai/providers/openai-transport";
-import { buildResponsesCreateParams } from "@/platform/ai/providers/openai-responses-core";
+import {
+  buildResponsesCreateParams,
+  providerRequestIdOf,
+} from "@/platform/ai/providers/openai-responses-core";
 
 describe("buildResponsesCreateParams", () => {
   const baseInput = {
@@ -35,6 +38,28 @@ describe("buildResponsesCreateParams", () => {
 
     const withoutSearch = buildResponsesCreateParams(baseInput);
     expect(withoutSearch.include).toBeUndefined();
+  });
+
+  it("sends tool_choice only when the caller sets it", () => {
+    expect(buildResponsesCreateParams(baseInput)).not.toHaveProperty(
+      "tool_choice",
+    );
+    const finalHop = buildResponsesCreateParams({
+      ...baseInput,
+      toolChoice: "none",
+    });
+    expect(finalHop.tool_choice).toBe("none");
+    expect(finalHop.tools).toEqual(baseInput.tools);
+  });
+
+  it("reads the SDK request id when present", () => {
+    const withId = Object.defineProperty({}, "_request_id", {
+      value: "req_123",
+      enumerable: false,
+    });
+    expect(providerRequestIdOf(withId)).toBe("req_123");
+    expect(providerRequestIdOf({})).toBeUndefined();
+    expect(providerRequestIdOf(null)).toBeUndefined();
   });
 
   it("sends configured reasoning effort", () => {

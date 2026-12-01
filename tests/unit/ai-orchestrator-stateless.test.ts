@@ -19,6 +19,12 @@ const { getAiEnvironment } = vi.hoisted(() => ({
 const createResponseCalls: CreateResponseInput[] = [];
 let providerShouldTimeout = false;
 let providerShouldHang = false;
+let firstHopToolCalls: Array<{
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}> | null = null;
+let secondHopDelayMs = 0;
 
 class TrackingOpenAiProvider implements AIProvider {
   readonly name = "openai";
@@ -43,8 +49,9 @@ class TrackingOpenAiProvider implements AIProvider {
     if (createResponseCalls.length === 1) {
       return {
         responseId: "resp_tool_turn",
+        requestId: "req_tool_turn",
         outputText: "",
-        toolCalls: [
+        toolCalls: firstHopToolCalls ?? [
           {
             id: "call-1",
             name: "get_problem_solving_case_overview",
@@ -58,6 +65,10 @@ class TrackingOpenAiProvider implements AIProvider {
           reasoningTokens: 10,
         },
       };
+    }
+
+    if (secondHopDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, secondHopDelayMs));
     }
 
     const structuredOutput: FacilitatorEnvelope = {
@@ -173,6 +184,8 @@ describe("runAiTurn stateless tool continuation", () => {
     createResponseCalls.length = 0;
     providerShouldTimeout = false;
     providerShouldHang = false;
+    firstHopToolCalls = null;
+    secondHopDelayMs = 0;
     vi.mocked(recoverStaleAiRunsForSession).mockClear();
     executeProblemSolvingToolMock.mockReset();
     failAiRunBestEffortMock.mockClear();
@@ -228,6 +241,10 @@ describe("runAiTurn stateless tool continuation", () => {
     expect(createResponseCalls[0]?.reasoningEffort).toBe("low");
     expect(createResponseCalls[0]?.timeoutMs).toBeGreaterThanOrEqual(41_000);
     expect(createResponseCalls[1]?.timeoutMs).toBeLessThanOrEqual(45_000);
+    // Post-tool hop is the final answer hop: full remaining budget, no tools.
+    expect(createResponseCalls[1]?.timeoutMs).toBeGreaterThanOrEqual(40_000);
+    expect(createResponseCalls[0]?.toolChoice).toBeUndefined();
+    expect(createResponseCalls[1]?.toolChoice).toBe("none");
     const toolNames = (createResponseCalls[0]?.tools ?? []).map(
       (tool) => (tool as { name?: string }).name,
     );
@@ -707,5 +724,131 @@ describe("runAiTurn stateless tool continuation", () => {
       ([, toolName]) => String(toolName).startsWith("propose_"),
     );
     expect(writeToolCalls.length).toBeLessThanOrEqual(6);
+  });
+  it("lets a 20s final-answer hop finish after a tool hop (30 Nov incident)", async () => {
+    vi.useFakeTimers();
+    try {
+      secondHopDelayMs = 20_000;
+      const finishPayloads: Array<Record<string, unknown>> = [];
+      const supabase = {
+        from: sessionLookup("case-1"),
+        rpc: vi.fn().mockImplementation((name: string, args: unknown) => {
+          if (name === "claim_ai_run_execution") {
+            return Promise.resolve({ data: "claimed", error: null });
+          }
+          if (name === "start_ai_run") {
+            return Promise.resolve({ data: "run-slow-final", error: null });
+          }
+          if (name === "finish_ai_run") {
+            finishPayloads.push(args as Record<string, unknown>);
+            return Promise.resolve({ data: "assistant-slow", error: null });
+          }
+          return Promise.resolve({ data: null, error: null });
+        }),
+      };
+
+      const turn = runAiTurn({
+        supabase: supabase as never,
+        sessionId: "session-slow",
+        caseId: "case-1",
+        mode: "facilitate",
+        stageKey: "ROOT_CAUSE_ANALYSIS",
+        userMessage: "Can you facilitate 5 Why analysis please?",
+        idempotencyKey: "idem-slow",
+        conversationHistory: [],
+      });
+      await vi.advanceTimersByTimeAsync(21_000);
+      const result = await turn;
+
+      expect(createResponseCalls).toHaveLength(2);
+      expect(createResponseCalls[1]?.timeoutMs).toBeGreaterThan(20_000);
+      expect(failAiRunBestEffortMock).not.toHaveBeenCalled();
+      expect(result.envelope.proposals).toHaveLength(1);
+      const manifest = finishPayloads[0]?.target_manifest_json as {
+        provider_hops: Array<Record<string, unknown>>;
+      };
+      expect(manifest.provider_hops).toHaveLength(2);
+      expect(manifest.provider_hops[0]).toMatchObject({
+        hop_index: 0,
+        status: "completed",
+        tool_choice: "auto",
+        request_id: "req_tool_turn",
+        response_id: "resp_tool_turn",
+      });
+      expect(manifest.provider_hops[1]).toMatchObject({
+        hop_index: 1,
+        status: "completed",
+        tool_choice: "none",
+      });
+      expect(typeof manifest.provider_hops[1]?.dispatched_at).toBe("string");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("summarises prepared proposals instead of the tool-limit notice", async () => {
+    getAiEnvironment.mockReturnValue({
+      AI_MODEL_DEFAULT: "gpt-test",
+      AI_MODEL_REASONING: "low",
+      AI_MAX_TOOL_CALLS: 1,
+    });
+    firstHopToolCalls = [
+      {
+        id: "call-propose",
+        name: "propose_hypothesis",
+        arguments: {},
+      },
+    ];
+    executeProblemSolvingToolMock.mockImplementation(
+      async (context: {
+        proposalBuffer: {
+          queue: (type: string, payload: unknown, why: string) => unknown;
+        };
+      }) => {
+        context.proposalBuffer.queue(
+          "hypothesis",
+          {
+            statement: "Seal seats shift as the housing heats up.",
+            category: "technical",
+            rationale: "Leaks cluster after long hot runs.",
+          },
+          "Next why: heat cycling moves the seal seat.",
+        );
+        return { status: "succeeded", resultMetadata: {}, sourceRefsAdded: [] };
+      },
+    );
+    const supabase = {
+      from: sessionLookup("case-1"),
+      rpc: vi.fn().mockImplementation((name: string) => {
+        if (name === "claim_ai_run_execution") {
+          return Promise.resolve({ data: "claimed", error: null });
+        }
+        if (name === "start_ai_run") {
+          return Promise.resolve({ data: "run-limit", error: null });
+        }
+        if (name === "finish_ai_run") {
+          return Promise.resolve({ data: "assistant-limit", error: null });
+        }
+        return Promise.resolve({ data: null, error: null });
+      }),
+    };
+
+    const result = await runAiTurn({
+      supabase: supabase as never,
+      sessionId: "session-limit",
+      caseId: "case-1",
+      mode: "facilitate",
+      stageKey: "ROOT_CAUSE_ANALYSIS",
+      userMessage: "Propose the next why.",
+      idempotencyKey: "idem-limit",
+      conversationHistory: [],
+    });
+
+    expect(createResponseCalls).toHaveLength(1);
+    expect(result.envelope.message).not.toContain("tool limit");
+    expect(result.envelope.message).toContain("1 proposal for your review");
+    expect(result.envelope.message).toContain("heat cycling");
+    expect(result.envelope.proposals).toHaveLength(1);
+    expect(result.envelope.proposals[0]?.proposal_type).toBe("hypothesis");
   });
 });

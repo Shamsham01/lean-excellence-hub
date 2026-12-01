@@ -20,6 +20,11 @@ export type AiProviderDiagnostics = {
   model: string;
   /** True when the app turn wall clock aborted the provider wait (not an SDK/network drop). */
   abortedByTurnDeadline?: boolean;
+  /**
+   * True when the provider call hit its own per-call timeout (SDK
+   * APIConnectionTimeoutError). A known timeout, not an unknown interruption.
+   */
+  providerCallTimedOut?: boolean;
   responseId?: string;
   responseStatus?: string;
   incompleteReason?: string;
