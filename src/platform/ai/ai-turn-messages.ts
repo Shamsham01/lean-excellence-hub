@@ -10,6 +10,23 @@ export const AI_TURN_FAILED_RETRY_MESSAGE =
 export const AI_TURN_IN_PROGRESS_MESSAGE =
   "Lean AI is still finishing this request. Wait a moment, then send the same message again to collect the result.";
 
+/**
+ * Shown only after the client has kept re-collecting an in-flight turn for the
+ * full wait cap. The turn may still finish; Retry re-collects the same
+ * idempotency key and never starts a second provider call.
+ */
+export const AI_TURN_STILL_WORKING_MESSAGE =
+  "Lean AI is taking longer than usual. Your request is still running — use Retry in a moment to collect the result.";
+
+const IN_PROGRESS_PATTERN = /still finishing|taking longer than usual/i;
+
+/** True when a server message means the same turn is still running. */
+export function isProblemSolvingTurnInProgressMessage(
+  message: string,
+): boolean {
+  return IN_PROGRESS_PATTERN.test(message);
+}
+
 export const AI_TURN_INTERRUPTED_BILLING_MESSAGE =
   "Lean AI lost contact with the provider before this turn finished. External usage may still apply. Nothing was applied to your case — retry when ready.";
 
