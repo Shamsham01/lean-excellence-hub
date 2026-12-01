@@ -24,7 +24,7 @@ export function hypothesisTestDeleteErrorMessage(error: unknown): string {
   const { message, code } = readRpcError(error);
   const text = message.toLowerCase();
 
-  if (text.includes("linked evidence or ai provenance")) {
+  if (text.includes("linked evidence or leanai source references")) {
     return "This test has linked evidence or is cited by LeanAI, so it can't be deleted. Remove the evidence link first.";
   }
   if (text.includes("only pending hypothesis tests can be deleted")) {
@@ -39,5 +39,15 @@ export function hypothesisTestDeleteErrorMessage(error: unknown): string {
   if (code === "42501" || text.includes("not authorised")) {
     return "You don't have permission to delete this test, or it no longer exists. Refresh the page and try again.";
   }
-  return message.trim() || HYPOTHESIS_TEST_DELETE_FALLBACK_MESSAGE;
+  // Unknown failures never echo the raw database text to the browser; the
+  // server action logs the detail instead.
+  return HYPOTHESIS_TEST_DELETE_FALLBACK_MESSAGE;
+}
+
+/** Code and message for server-side logging only (never shown to users). */
+export function hypothesisTestDeleteErrorDetail(error: unknown): {
+  code: string;
+  message: string;
+} {
+  return readRpcError(error);
 }

@@ -9,9 +9,12 @@
 -- Change: provenance no longer blocks deletion. The provenance row is kept
 -- (proposal, run, accepter, accepted_at stay intact) and re-pointed to the
 -- owning case via the existing case-level column, satisfying the
--- exactly-one-target check and the ON DELETE RESTRICT FK. The count is
--- recorded in the hypothesis_test.deleted audit metadata. Linked evidence and
--- AI source references still block deletion with the same message.
+-- exactly-one-target check and the ON DELETE RESTRICT FK. The re-pointed
+-- provenance ids and proposal ids (plus a count) are recorded in the immutable
+-- hypothesis_test.deleted audit metadata and the HypothesisTestDeleted event
+-- payload, so the proposal -> deleted test link is never lost. Linked evidence
+-- and LeanAI source references still block deletion (message reworded to drop
+-- "AI provenance", which no longer blocks).
 
 create or replace function private.delete_hypothesis_test(
   target_test_id uuid
@@ -27,7 +30,8 @@ declare
   actor_membership_id uuid := private.current_membership_id(org_id);
   test_row public.problem_solving_hypothesis_tests%rowtype;
   hypothesis_row public.problem_solving_hypotheses%rowtype;
-  reassigned_provenance_count integer := 0;
+  reassigned_provenance_ids uuid[] := '{}'::uuid[];
+  reassigned_proposal_ids uuid[] := '{}'::uuid[];
 begin
   if org_id is null or actor_membership_id is null then
     raise exception 'hypothesis test deletion is not authorised'
@@ -98,20 +102,28 @@ begin
       and ref_row.hypothesis_test_id = target_test_id
   )
   then
-    raise exception 'hypothesis test has linked evidence or AI provenance and cannot be deleted'
+    raise exception 'hypothesis test has linked evidence or LeanAI source references and cannot be deleted'
       using errcode = '55000';
   end if;
 
   -- A pending test that came from an accepted LeanAI proposal keeps its
   -- acceptance provenance (who accepted which proposal from which run), but the
   -- provenance is re-pointed to the case so the FK no longer pins the test.
-  update public.ai_acceptance_provenance prov_row
-  set hypothesis_test_id = null,
-      problem_solving_case_id = test_row.problem_solving_case_id
-  where prov_row.organisation_id = org_id
-    and prov_row.hypothesis_test_id = target_test_id;
-
-  get diagnostics reassigned_provenance_count = row_count;
+  -- The re-pointed provenance and proposal ids are written to the immutable
+  -- audit row and the domain event so the proposal -> test link survives.
+  with moved as (
+    update public.ai_acceptance_provenance prov_row
+    set hypothesis_test_id = null,
+        problem_solving_case_id = test_row.problem_solving_case_id
+    where prov_row.organisation_id = org_id
+      and prov_row.hypothesis_test_id = target_test_id
+    returning prov_row.id, prov_row.ai_proposal_id
+  )
+  select
+    coalesce(array_agg(moved.id order by moved.id), '{}'::uuid[]),
+    coalesce(array_agg(moved.ai_proposal_id order by moved.id), '{}'::uuid[])
+  into reassigned_provenance_ids, reassigned_proposal_ids
+  from moved;
 
   delete from public.problem_solving_client_mutations mutation_row
   where mutation_row.organisation_id = org_id
@@ -132,7 +144,9 @@ begin
       'test_id', target_test_id,
       'hypothesis_id', test_row.hypothesis_id,
       'case_id', test_row.problem_solving_case_id,
-      'ai_provenance_reassigned_to_case', reassigned_provenance_count
+      'ai_provenance_reassigned_to_case', cardinality(reassigned_provenance_ids),
+      'ai_provenance_ids', to_jsonb(reassigned_provenance_ids),
+      'ai_proposal_ids', to_jsonb(reassigned_proposal_ids)
     )
   );
 
@@ -144,7 +158,9 @@ begin
     jsonb_build_object(
       'test_id', target_test_id,
       'hypothesis_id', test_row.hypothesis_id,
-      'case_id', test_row.problem_solving_case_id
+      'case_id', test_row.problem_solving_case_id,
+      'ai_provenance_ids', to_jsonb(reassigned_provenance_ids),
+      'ai_proposal_ids', to_jsonb(reassigned_proposal_ids)
     )
   );
 
@@ -158,3 +174,6 @@ revoke all on function private.delete_hypothesis_test(uuid)
   from public, anon, authenticated, service_role;
 
 grant execute on function private.delete_hypothesis_test(uuid) to lean_hub_private_owner;
+
+comment on column public.ai_acceptance_provenance.problem_solving_case_id is
+  'Case-level acceptance target (problem statement, target condition, graph analyses). Rows whose proposal has proposal_type = ''hypothesis_test'' are former test-level acceptances re-pointed here when the pending hypothesis test was deleted; the original test id and these provenance/proposal ids are recorded in the hypothesis_test.deleted business audit event and the HypothesisTestDeleted domain event.';

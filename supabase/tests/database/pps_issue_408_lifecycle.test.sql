@@ -1,6 +1,6 @@
 begin;
 
-select plan(48);
+select plan(51);
 
 insert into auth.users (
   id, email, email_confirmed_at, created_at, updated_at,
@@ -429,7 +429,7 @@ select throws_ok(
     (select id from pps_408_ids where key = 'provenance_test')
   ),
   '55000',
-  'hypothesis test has linked evidence or AI provenance and cannot be deleted',
+  'hypothesis test has linked evidence or LeanAI source references and cannot be deleted',
   'delete rejects hypothesis test with AI source reference'
 );
 
@@ -557,6 +557,45 @@ select is(
   ),
   1,
   'delete audit records the re-pointed provenance count'
+);
+
+select is(
+  (
+    select audit_row.metadata -> 'ai_provenance_ids'
+    from public.business_audit_events audit_row
+    where audit_row.event_action = 'hypothesis_test.deleted'
+      and audit_row.metadata ->> 'test_id' = (select id from pps_408_ids where key = 'ai_accepted_test')::text
+  ),
+  jsonb_build_array((select id from pps_408_ids where key = 'ai_provenance_fixture')),
+  'delete audit records the re-pointed provenance ids'
+);
+
+select is(
+  (
+    select audit_row.metadata -> 'ai_proposal_ids'
+    from public.business_audit_events audit_row
+    where audit_row.event_action = 'hypothesis_test.deleted'
+      and audit_row.metadata ->> 'test_id' = (select id from pps_408_ids where key = 'ai_accepted_test')::text
+  ),
+  jsonb_build_array((select id from pps_408_ids where key = 'ai_proposal_fixture')),
+  'delete audit records the accepted proposal ids linked to the deleted test'
+);
+
+select is(
+  (
+    select row(
+      event_row.payload -> 'ai_provenance_ids',
+      event_row.payload -> 'ai_proposal_ids'
+    )
+    from private.domain_event_outbox event_row
+    where event_row.event_type = 'HypothesisTestDeleted'
+      and event_row.payload ->> 'test_id' = (select id from pps_408_ids where key = 'ai_accepted_test')::text
+  ),
+  row(
+    jsonb_build_array((select id from pps_408_ids where key = 'ai_provenance_fixture')),
+    jsonb_build_array((select id from pps_408_ids where key = 'ai_proposal_fixture'))
+  ),
+  'HypothesisTestDeleted event payload carries provenance and proposal ids'
 );
 
 set local role authenticated;
