@@ -356,8 +356,17 @@ select is(
       and outbox_row.event_type = 'SuggestionReviewStarted'
       and outbox_row.resource_record_id = (select id from s2d_event_ids where key = 'suggestion')
   ),
-  'SuggestionReviewStarted:' || (select id::text from s2d_event_ids where key = 'suggestion'),
-  'review-started idempotency key is event-qualified suggestion id'
+  (
+    select 'SuggestionReviewStarted:'
+      || (select id::text from s2d_event_ids where key = 'suggestion')
+      || ':'
+      || audit_row.id::text
+    from public.business_audit_events audit_row
+    where audit_row.organisation_id = (select id from s2d_event_ids where key = 'organisation')
+      and audit_row.event_action = 'suggestion.review_started'
+      and audit_row.resource_record_id = (select id from s2d_event_ids where key = 'suggestion')
+  ),
+  'review-started idempotency key is event-qualified suggestion id plus audit id'
 );
 
 -- Unauthorized begin review emits nothing

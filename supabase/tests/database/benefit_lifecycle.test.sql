@@ -1,6 +1,6 @@
 begin;
 
-select plan(19);
+select plan(20);
 
 insert into auth.users (
   id, email, email_confirmed_at, created_at, updated_at,
@@ -286,6 +286,29 @@ select is(
   ),
   'draft',
   'return to draft reopens submitted forecast version'
+);
+
+reset role;
+
+select is(
+  (
+    select event_row.idempotency_key
+    from private.domain_event_outbox event_row
+    where event_row.organisation_id = (select id from lifecycle_ids where key = 'organisation')
+      and event_row.event_type = 'BenefitReturnedToDraft'
+      and event_row.resource_record_id = (select id from lifecycle_ids where key = 'return_benefit')
+  ),
+  (
+    select 'BenefitReturnedToDraft:'
+      || (select id from lifecycle_ids where key = 'return_benefit')::text
+      || ':'
+      || audit_row.id::text
+    from public.business_audit_events audit_row
+    where audit_row.organisation_id = (select id from lifecycle_ids where key = 'organisation')
+      and audit_row.event_action = 'benefit.returned_to_draft'
+      and audit_row.resource_record_id = (select id from lifecycle_ids where key = 'return_benefit')
+  ),
+  'return_benefit_to_draft enqueues BenefitReturnedToDraft keyed by benefit id and audit id'
 );
 
 select * from finish();

@@ -1,6 +1,6 @@
 begin;
 
-select plan(65);
+select plan(67);
 
 select is(
   relacl::text,
@@ -637,5 +637,45 @@ select throws_ok(
 );
 
 reset role;
+
+-- SENTINEL F1: a project that loops through submit, return to draft, submit,
+-- approve, start, hold, resume and complete must enqueue every transition. The
+-- bare project id (used by CiProjectCreated) used to swallow all of them.
+select is(
+  (
+    select string_agg(counted.event_type || '=' || counted.event_count, ',' order by counted.event_type)
+    from (
+      select event_row.event_type, count(*) as event_count
+      from private.domain_event_outbox event_row
+      where event_row.organisation_id = (select id from project_ids where key = 'organisation')
+        and event_row.resource_record_id = (select id from project_ids where key = 'project')
+        and event_row.event_type in (
+          'CiProjectSubmitted',
+          'CiProjectReturnedToDraft',
+          'CiProjectApproved',
+          'CiProjectStarted',
+          'CiProjectHeld',
+          'CiProjectResumed',
+          'CiProjectCompleted'
+        )
+      group by event_row.event_type
+    ) counted
+  ),
+  'CiProjectApproved=1,CiProjectCompleted=1,CiProjectHeld=1,CiProjectResumed=1,CiProjectReturnedToDraft=1,CiProjectStarted=1,CiProjectSubmitted=2',
+  'every CI project transition is enqueued, including the second submit'
+);
+
+select is(
+  (
+    select count(distinct event_row.idempotency_key)
+    from private.domain_event_outbox event_row
+    where event_row.organisation_id = (select id from project_ids where key = 'organisation')
+      and event_row.resource_record_id = (select id from project_ids where key = 'project')
+      and event_row.event_type = 'CiProjectSubmitted'
+  )::int,
+  2,
+  'the two CiProjectSubmitted events carry distinct idempotency keys'
+);
+
 select * from finish();
 rollback;
