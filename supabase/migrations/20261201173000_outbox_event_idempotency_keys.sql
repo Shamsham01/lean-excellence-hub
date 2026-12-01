@@ -22,6 +22,11 @@
 --         observation delete, training requirement update): a random uuid is
 --         appended, because each call is a distinct occurrence and none of
 --         them is replayed by the caller.
+--   * Wrapper creates that call an inner create in the same transaction:
+--     the inner creation event keeps its bare new-row id; the wrapper key is
+--     '<EventType>:' || <new row id> so both events land. Covers
+--     SuggestionProjectCreated, BenefitCreatedFromCiProject and
+--     BenefitCreatedFromSuggestion (review of #463).
 --
 -- Only the idempotency key argument of private.enqueue_domain_event changes,
 -- plus, for the audit-id keys, one declared variable and capturing the return
@@ -29,6 +34,8 @@
 -- function is as currently deployed (CREATE OR REPLACE keeps owner, grants,
 -- SECURITY DEFINER and the empty search_path). CRLF line endings that two
 -- functions carried were normalised to LF; this is whitespace only.
+-- The three wrapper creates above were added after independent review of #463;
+-- they follow the same mechanical rule.
 -- No data backfill here: events already dropped are not recreated by this
 -- migration.
 
@@ -3189,5 +3196,253 @@ begin
   );
 
   return true;
+end;
+$function$;
+
+CREATE OR REPLACE FUNCTION private.create_improvement_project_from_suggestion(target_suggestion_id uuid)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  org_id uuid := private.current_organisation_id();
+  actor_membership_id uuid := private.current_membership_id(org_id);
+  suggestion_row public.improvement_suggestions%rowtype;
+  new_project_id uuid;
+begin
+  if org_id is null or actor_membership_id is null then
+    raise exception 'project creation from suggestion is not authorised' using errcode = '42501';
+  end if;
+  perform private.assert_current_organisation_module_entitled('projects');
+
+  select suggestion_table.* into suggestion_row from public.improvement_suggestions suggestion_table
+  where suggestion_table.organisation_id = org_id and suggestion_table.id = target_suggestion_id;
+  if not found then raise exception 'suggestion not found' using errcode = 'P0002'; end if;
+  if suggestion_row.status not in ('accepted', 'implementing') then
+    raise exception 'suggestion is not eligible for project creation' using errcode = '55000';
+  end if;
+  if not private.can_read_improvement_suggestion(org_id, target_suggestion_id) then
+    raise exception 'project creation from suggestion is not authorised' using errcode = '42501';
+  end if;
+  new_project_id := private.create_improvement_project(
+    suggestion_row.title,
+    suggestion_row.review_jurisdiction_unit_id,
+    suggestion_row.problem_or_opportunity,
+    suggestion_row.proposed_idea,
+    suggestion_row.expected_benefit_summary,
+    target_suggestion_id
+  );
+  insert into public.suggestion_implementation_links (
+    organisation_id, suggestion_id, implementation_resource_id, implementation_role, created_by_membership_id
+  ) values (org_id, target_suggestion_id, new_project_id, 'ci_project', actor_membership_id);
+  perform private.enqueue_domain_event(org_id, target_suggestion_id, 'SuggestionProjectCreated', 'SuggestionProjectCreated:' || new_project_id::text, '{}'::jsonb);
+  return new_project_id;
+end; $function$;
+
+CREATE OR REPLACE FUNCTION private.create_benefit_from_ci_project(target_project_id uuid, target_benefit_class text, target_title text DEFAULT NULL::text, target_description text DEFAULT NULL::text, target_financial_type text DEFAULT NULL::text, target_non_financial_type text DEFAULT NULL::text, target_category_id uuid DEFAULT NULL::uuid, target_organisational_unit_id uuid DEFAULT NULL::uuid, target_owner_membership_id uuid DEFAULT NULL::uuid)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  org_id uuid := private.current_organisation_id();
+  actor_membership_id uuid := private.current_membership_id(org_id);
+  project_row public.ci_projects%rowtype;
+  resolved_unit_id uuid;
+  resolved_title text;
+  resolved_description text;
+  resolved_owner_membership_id uuid;
+  new_benefit_id uuid;
+begin
+  if org_id is null or actor_membership_id is null then
+    raise exception 'benefit creation from project is not authorised'
+      using errcode = '42501';
+  end if;
+
+  perform private.assert_current_organisation_module_entitled('benefits');
+
+  if not private.can_read_ci_project(org_id, target_project_id) then
+    raise exception 'benefit creation from project is not authorised'
+      using errcode = '42501';
+  end if;
+
+  select project_table.*
+  into project_row
+  from public.ci_projects project_table
+  where project_table.organisation_id = org_id
+    and project_table.id = target_project_id;
+
+  if not found then
+    raise exception 'project not found'
+      using errcode = 'P0002';
+  end if;
+
+  resolved_unit_id := coalesce(target_organisational_unit_id, project_row.unit_id);
+
+  if not private.can_create_benefit_in_unit(org_id, resolved_unit_id) then
+    raise exception 'benefit creation from project is not authorised'
+      using errcode = '42501';
+  end if;
+
+  resolved_title := coalesce(nullif(btrim(target_title), ''), project_row.title);
+  resolved_description := coalesce(
+    target_description,
+    private.build_benefit_description_from_ci_project(
+      project_row.problem_statement,
+      project_row.objective,
+      project_row.expected_impact_summary
+    )
+  );
+  resolved_owner_membership_id := coalesce(
+    target_owner_membership_id,
+    project_row.created_by_membership_id
+  );
+
+  new_benefit_id := private.create_benefit_draft(
+    resolved_title,
+    resolved_unit_id,
+    target_benefit_class,
+    resolved_description,
+    target_financial_type,
+    target_non_financial_type,
+    target_category_id,
+    resolved_owner_membership_id,
+    false,
+    target_project_id
+  );
+
+  perform private.append_business_audit(
+    org_id,
+    'benefit.created_from_ci_project',
+    new_benefit_id,
+    'succeeded',
+    jsonb_build_object(
+      'benefit_id', new_benefit_id,
+      'project_id', target_project_id
+    )
+  );
+
+  perform private.enqueue_domain_event(
+    org_id,
+    new_benefit_id,
+    'BenefitCreatedFromCiProject',
+    'BenefitCreatedFromCiProject:' || new_benefit_id::text,
+    jsonb_build_object(
+      'benefit_id', new_benefit_id,
+      'project_id', target_project_id
+    )
+  );
+
+  return new_benefit_id;
+end;
+$function$;
+
+CREATE OR REPLACE FUNCTION private.create_benefit_from_suggestion(target_suggestion_id uuid, target_benefit_class text, target_title text DEFAULT NULL::text, target_description text DEFAULT NULL::text, target_financial_type text DEFAULT NULL::text, target_non_financial_type text DEFAULT NULL::text, target_category_id uuid DEFAULT NULL::uuid, target_organisational_unit_id uuid DEFAULT NULL::uuid, target_owner_membership_id uuid DEFAULT NULL::uuid)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  org_id uuid := private.current_organisation_id();
+  actor_membership_id uuid := private.current_membership_id(org_id);
+  suggestion_row public.improvement_suggestions%rowtype;
+  resolved_unit_id uuid;
+  resolved_title text;
+  resolved_description text;
+  resolved_owner_membership_id uuid;
+  new_benefit_id uuid;
+begin
+  if org_id is null or actor_membership_id is null then
+    raise exception 'benefit creation from suggestion is not authorised'
+      using errcode = '42501';
+  end if;
+
+  perform private.assert_current_organisation_module_entitled('benefits');
+
+  if not private.can_read_improvement_suggestion(org_id, target_suggestion_id) then
+    raise exception 'benefit creation from suggestion is not authorised'
+      using errcode = '42501';
+  end if;
+
+  select suggestion_table.*
+  into suggestion_row
+  from public.improvement_suggestions suggestion_table
+  where suggestion_table.organisation_id = org_id
+    and suggestion_table.id = target_suggestion_id;
+
+  if not found then
+    raise exception 'suggestion not found'
+      using errcode = 'P0002';
+  end if;
+
+  if suggestion_row.status not in ('accepted', 'implementing', 'implemented') then
+    raise exception 'suggestion is not eligible for benefit creation'
+      using errcode = '55000';
+  end if;
+
+  resolved_unit_id := coalesce(
+    target_organisational_unit_id,
+    suggestion_row.target_unit_id,
+    suggestion_row.origin_unit_id
+  );
+
+  if not private.can_create_benefit_in_unit(org_id, resolved_unit_id) then
+    raise exception 'benefit creation from suggestion is not authorised'
+      using errcode = '42501';
+  end if;
+
+  resolved_title := coalesce(nullif(btrim(target_title), ''), suggestion_row.title);
+  resolved_description := coalesce(
+    target_description,
+    private.build_benefit_description_from_suggestion(
+      suggestion_row.problem_or_opportunity,
+      suggestion_row.proposed_idea,
+      suggestion_row.expected_benefit_summary
+    )
+  );
+  resolved_owner_membership_id := coalesce(
+    target_owner_membership_id,
+    suggestion_row.author_membership_id
+  );
+
+  new_benefit_id := private.create_benefit_draft(
+    resolved_title,
+    resolved_unit_id,
+    target_benefit_class,
+    resolved_description,
+    target_financial_type,
+    target_non_financial_type,
+    target_category_id,
+    resolved_owner_membership_id,
+    false,
+    target_suggestion_id
+  );
+
+  perform private.append_business_audit(
+    org_id,
+    'benefit.created_from_suggestion',
+    new_benefit_id,
+    'succeeded',
+    jsonb_build_object(
+      'benefit_id', new_benefit_id,
+      'suggestion_id', target_suggestion_id
+    )
+  );
+
+  perform private.enqueue_domain_event(
+    org_id,
+    new_benefit_id,
+    'BenefitCreatedFromSuggestion',
+    'BenefitCreatedFromSuggestion:' || new_benefit_id::text,
+    jsonb_build_object(
+      'benefit_id', new_benefit_id,
+      'suggestion_id', target_suggestion_id
+    )
+  );
+
+  return new_benefit_id;
 end;
 $function$;
