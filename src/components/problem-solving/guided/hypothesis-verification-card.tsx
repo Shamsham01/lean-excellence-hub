@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Ellipsis } from "lucide-react";
+import { Ellipsis, LockKeyhole } from "lucide-react";
 
 import {
   cancelHypothesisTest,
@@ -31,10 +31,12 @@ import {
   hypothesisTestConclusionLabel,
 } from "@/lib/problem-solving/hypothesis";
 import {
+  DIFFERENT_CAUSE_REVIEWER_MESSAGE,
   evaluateVerifyEligibility,
   HYPOTHESIS_VERIFICATION_METHODS,
   hypothesisTestMethodLabel,
   isPendingHypothesisTest,
+  requiresDifferentCauseReviewer,
 } from "@/lib/problem-solving/hypothesis-verification-rules";
 import { labelForMembershipId } from "@/lib/identity/membership-display-label";
 import type {
@@ -44,6 +46,8 @@ import type {
 
 type HypothesisVerificationCardProps = {
   caseId: string;
+  severity: string | null;
+  currentMembershipId: string | null;
   hypothesis: ProblemSolvingHypothesis;
   tests: ProblemSolvingHypothesisTest[];
   canContribute: boolean;
@@ -80,6 +84,8 @@ const defaultTestForm = (): TestFormState => ({
 
 export function HypothesisVerificationCard({
   caseId,
+  severity,
+  currentMembershipId,
   hypothesis,
   tests,
   canEditCaseDefinition,
@@ -122,8 +128,14 @@ export function HypothesisVerificationCard({
     [hypothesis.evidence_links, hypothesis.status, tests],
   );
 
+  const differentReviewerRequired = requiresDifferentCauseReviewer({
+    tests,
+    severity,
+    currentMembershipId,
+  });
   const showVerifyControls =
-    canVerifyCause && ["testing", "supported"].includes(hypothesis.status);
+    ["testing", "supported"].includes(hypothesis.status) &&
+    (canVerifyCause || verifyEligibility.allowed || differentReviewerRequired);
   const canReject =
     canEditCaseDefinition &&
     ["proposed", "testing", "supported"].includes(hypothesis.status);
@@ -395,7 +407,7 @@ export function HypothesisVerificationCard({
             const canCancel =
               canRunTestWorkflow && isPendingHypothesisTest(test);
             const canVoid =
-              canEditCaseDefinition &&
+              canRunTestWorkflow &&
               Boolean(test.completed_date) &&
               !dispositionAt;
             return (
@@ -405,10 +417,9 @@ export function HypothesisVerificationCard({
                     {test.test_question}
                     {" · "}
                     {hypothesisTestMethodLabel(test.method)}
-                    {" — "}
-                    {test.completed_date
-                      ? hypothesisTestConclusionLabel(test.conclusion)
-                      : "Pending"}
+                    {!dispositionAt
+                      ? ` — ${test.completed_date ? hypothesisTestConclusionLabel(test.conclusion) : "Pending"}`
+                      : null}
                     {test.actual_result ? ` · ${test.actual_result}` : null}
                   </span>
                   {dispositionAt ? (
@@ -635,7 +646,25 @@ export function HypothesisVerificationCard({
 
       {showVerifyControls ? (
         <div className="mt-2 flex flex-col gap-2">
-          {!verifyEligibility.allowed ? (
+          {!canVerifyCause || differentReviewerRequired ? (
+            <div
+              className="rounded-md border border-border p-3 text-sm"
+              data-testid={`verify-cause-blocked-${hypothesis.id}`}
+            >
+              <p className="flex items-center gap-2 font-medium">
+                <LockKeyhole className="size-4" aria-hidden="true" />
+                Verification requirements
+              </p>
+              <ul className="mt-1 list-disc space-y-0.5 pl-5 text-muted-foreground">
+                {!canVerifyCause ? (
+                  <li>Ask someone with permission to verify this cause.</li>
+                ) : null}
+                {differentReviewerRequired ? (
+                  <li>{DIFFERENT_CAUSE_REVIEWER_MESSAGE}</li>
+                ) : null}
+              </ul>
+            </div>
+          ) : !verifyEligibility.allowed ? (
             <p
               className="text-xs text-muted-foreground"
               data-testid={`verify-cause-blocked-${hypothesis.id}`}

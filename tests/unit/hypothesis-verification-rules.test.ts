@@ -19,6 +19,7 @@ function testRow(
     method: "Direct observation",
     conclusion: null,
     actual_result: null,
+    completed_by_membership_id: null,
     completed_date: null,
     cancelled_at: null,
     cancelled_by_membership_id: null,

@@ -1,6 +1,6 @@
 begin;
 
-select plan(51);
+select plan(47);
 
 insert into auth.users (
   id, email, email_confirmed_at, created_at, updated_at,
@@ -218,8 +218,8 @@ select 'pending_test', public.create_hypothesis_test(
 );
 
 select ok(
-  public.delete_hypothesis_test((select id from pps_408_ids where key = 'pending_test')),
-  'pending hypothesis test deleted'
+  public.cancel_hypothesis_test((select id from pps_408_ids where key = 'pending_test'), 'Replace the test plan'),
+  'pending hypothesis test cancelled'
 );
 
 select is(
@@ -227,9 +227,10 @@ select is(
     select count(*)
     from public.problem_solving_hypothesis_tests test_row
     where test_row.id = (select id from pps_408_ids where key = 'pending_test')
+      and test_row.cancelled_at is not null
   )::int,
-  0,
-  'deleted test row removed'
+  1,
+  'cancelled test row remains in the history'
 );
 
 insert into pps_408_ids (key, id)
@@ -246,17 +247,17 @@ select ok(
     'Runout within tolerance after adjustment',
     'refutes'
   ),
-  'hypothesis test completed for delete guard'
+  'hypothesis test completed for cancellation guard'
 );
 
 select throws_ok(
   format(
-    'select public.delete_hypothesis_test(%L::uuid)',
+    'select public.cancel_hypothesis_test(%L::uuid, ''Fixture cancelled'')',
     (select id from pps_408_ids where key = 'completed_test')
   ),
   '55000',
-  'only pending hypothesis tests can be deleted',
-  'completed test cannot be deleted'
+  'only pending hypothesis tests can be cancelled',
+  'completed test cannot be cancelled'
 );
 
 insert into pps_408_ids (key, id)
@@ -301,9 +302,11 @@ select public.switch_organisation((select id from pps_408_ids where key = 'organ
 
 insert into pps_408_ids (key, id)
 select 'stale_node', public.add_analysis_node((select id from pps_408_ids where key = 'fishbone'), 'Stale node', null, 'Machine', 1, '{}'::jsonb, 'pps-408-stale-node');
+reset role;
 set local role lean_hub_private_owner;
 update public.problem_solving_client_mutations set resource_id = gen_random_uuid()
 where organisation_id = (select id from pps_408_ids where key = 'organisation') and mutation_key = 'pps-408-stale-node';
+reset role;
 set local role authenticated;
 select throws_ok(
   format('select public.add_analysis_node(%L::uuid, %L, null, %L, 1, %L::jsonb, %L)',
@@ -372,7 +375,7 @@ insert into pps_408_ids (key, id)
 select 'stale_test', public.create_hypothesis_test(
   (select id from pps_408_ids where key = 'hypothesis'),
   'Stale mapping question',
-  null,
+  'The current reading is above the baseline',
   'Observation',
   null,
   null,
@@ -380,21 +383,22 @@ select 'stale_test', public.create_hypothesis_test(
 );
 
 select ok(
-  public.delete_hypothesis_test((select id from pps_408_ids where key = 'stale_test')),
-  'stale mapping test deleted to clear resource'
+  public.cancel_hypothesis_test((select id from pps_408_ids where key = 'stale_test'), 'Replace the test plan'),
+  'mutation-key fixture is soft cancelled'
 );
 
-select ok(
+select is(
   public.create_hypothesis_test(
     (select id from pps_408_ids where key = 'hypothesis'),
-    'Stale mapping recreate',
-    null,
+    'Stale mapping question',
+    'The current reading is above the baseline',
     'Observation',
     null,
     null,
     'pps-408-stale-mutation'
-  ) is not null,
-  'mutation key can create a new resource after prior delete'
+  ),
+  (select id from pps_408_ids where key = 'stale_test'),
+  'mutation key replays the original test ID after cancellation'
 );
 
 insert into pps_408_ids (key, id)
@@ -408,6 +412,7 @@ select 'provenance_test', public.create_hypothesis_test(
   'pps-408-provenance-block'
 );
 
+reset role;
 set local role lean_hub_private_owner;
 
 insert into public.ai_source_references (organisation_id, hypothesis_test_id)
@@ -416,6 +421,7 @@ values (
   (select id from pps_408_ids where key = 'provenance_test')
 );
 
+reset role;
 set local role authenticated;
 select set_config(
   'request.jwt.claims',
@@ -423,19 +429,14 @@ select set_config(
   true
 );
 
-select throws_ok(
-  format(
-    'select public.delete_hypothesis_test(%L::uuid)',
-    (select id from pps_408_ids where key = 'provenance_test')
+select ok(
+  public.cancel_hypothesis_test(
+    (select id from pps_408_ids where key = 'provenance_test'), 'Source-reference fixture finished'
   ),
-  '55000',
-  'hypothesis test has linked evidence or LeanAI source references and cannot be deleted',
-  'delete rejects hypothesis test with AI source reference'
+  'a pending test with a LeanAI source reference can be cancelled'
 );
 
--- A pending test created by accepting a LeanAI proposal has acceptance
--- provenance only; it must still be deletable, and the provenance is kept but
--- re-pointed to the case.
+-- Cancelling a pending test preserves its LeanAI acceptance provenance.
 insert into pps_408_ids (key, id)
 select 'ai_accepted_test', public.create_hypothesis_test(
   (select id from pps_408_ids where key = 'hypothesis'),
@@ -518,20 +519,20 @@ select set_config(
 );
 
 select ok(
-  public.delete_hypothesis_test((select id from pps_408_ids where key = 'ai_accepted_test')),
-  'delete succeeds for pending test with only LeanAI acceptance provenance'
+  public.cancel_hypothesis_test((select id from pps_408_ids where key = 'ai_accepted_test'), 'Recovery test no longer needed'),
+  'cancel succeeds for a pending test with LeanAI acceptance provenance'
 );
 
 reset role;
 
-select is(
-  (
-    select count(*)::integer
+select ok(
+  exists (
+    select 1
     from public.problem_solving_hypothesis_tests
     where id = (select id from pps_408_ids where key = 'ai_accepted_test')
+      and cancelled_at is not null
   ),
-  0,
-  'LeanAI-accepted pending test row is removed'
+  'LeanAI-accepted pending test stays in the history'
 );
 
 select is(
@@ -541,61 +542,11 @@ select is(
     where prov.id = (select id from pps_408_ids where key = 'ai_provenance_fixture')
   ),
   row(
+    (select id from pps_408_ids where key = 'ai_accepted_test'),
     null::uuid,
-    (select id from pps_408_ids where key = 'case'),
     (select id from pps_408_ids where key = 'ai_proposal_fixture')
   ),
-  'acceptance provenance is kept and re-pointed to the case'
-);
-
-select is(
-  (
-    select (audit_row.metadata ->> 'ai_provenance_reassigned_to_case')::integer
-    from public.business_audit_events audit_row
-    where audit_row.event_action = 'hypothesis_test.deleted'
-      and audit_row.metadata ->> 'test_id' = (select id from pps_408_ids where key = 'ai_accepted_test')::text
-  ),
-  1,
-  'delete audit records the re-pointed provenance count'
-);
-
-select is(
-  (
-    select audit_row.metadata -> 'ai_provenance_ids'
-    from public.business_audit_events audit_row
-    where audit_row.event_action = 'hypothesis_test.deleted'
-      and audit_row.metadata ->> 'test_id' = (select id from pps_408_ids where key = 'ai_accepted_test')::text
-  ),
-  jsonb_build_array((select id from pps_408_ids where key = 'ai_provenance_fixture')),
-  'delete audit records the re-pointed provenance ids'
-);
-
-select is(
-  (
-    select audit_row.metadata -> 'ai_proposal_ids'
-    from public.business_audit_events audit_row
-    where audit_row.event_action = 'hypothesis_test.deleted'
-      and audit_row.metadata ->> 'test_id' = (select id from pps_408_ids where key = 'ai_accepted_test')::text
-  ),
-  jsonb_build_array((select id from pps_408_ids where key = 'ai_proposal_fixture')),
-  'delete audit records the accepted proposal ids linked to the deleted test'
-);
-
-select is(
-  (
-    select row(
-      event_row.payload -> 'ai_provenance_ids',
-      event_row.payload -> 'ai_proposal_ids'
-    )
-    from private.domain_event_outbox event_row
-    where event_row.event_type = 'HypothesisTestDeleted'
-      and event_row.payload ->> 'test_id' = (select id from pps_408_ids where key = 'ai_accepted_test')::text
-  ),
-  row(
-    jsonb_build_array((select id from pps_408_ids where key = 'ai_provenance_fixture')),
-    jsonb_build_array((select id from pps_408_ids where key = 'ai_proposal_fixture'))
-  ),
-  'HypothesisTestDeleted event payload carries provenance and proposal ids'
+  'acceptance provenance remains attached to the original test'
 );
 
 set local role authenticated;
@@ -645,10 +596,10 @@ select is(
 );
 
 select throws_ok(
-  $$ select public.delete_hypothesis_test('00000000-0000-0000-0000-000000000099'::uuid) $$,
+  $$ select public.cancel_hypothesis_test('00000000-0000-0000-0000-000000000099'::uuid, 'Fixture cancelled') $$,
   '42501',
-  'hypothesis test deletion is not authorised',
-  'delete hypothesis test rejects unknown id with 42501'
+  'hypothesis test change is not authorised',
+  'cancel hypothesis test rejects unknown id with 42501'
 );
 
 insert into pps_408_ids (key, id)
@@ -733,12 +684,12 @@ select throws_ok(
 
 select throws_ok(
   format(
-    'select public.delete_hypothesis_test(%L::uuid)',
+    'select public.cancel_hypothesis_test(%L::uuid, ''Fixture cancelled'')',
     (select id from pps_408_ids where key = 'closed_guard_test')
   ),
   '55000',
   'case is closed; hypothesis cannot be changed',
-  'delete_hypothesis_test rejects closed case'
+  'cancel_hypothesis_test rejects closed case'
 );
 
 -- anon/authenticated inherit PUBLIC; check PUBLIC ACL directly as well.
@@ -748,7 +699,7 @@ select ok(not exists (
   where n.nspname = 'private' and p.oid in (
     'private.upsert_problem_solving_sustain_plan(uuid,text,uuid,text,date)'::regprocedure,
     'private.create_problem_solving_action(text,uuid,text,uuid,uuid,uuid,text,text,timestamptz,uuid,text)'::regprocedure,
-    'private.delete_hypothesis_test(uuid)'::regprocedure,
+    'private.cancel_hypothesis_test(uuid,text)'::regprocedure,
     'private.add_analysis_node(uuid,text,uuid,text,integer,jsonb,text)'::regprocedure,
     'private.create_hypothesis_test(uuid,text,text,text,uuid,date,text)'::regprocedure
   ) and acl.grantee = 0 and acl.privilege_type = 'EXECUTE'
@@ -756,7 +707,7 @@ select ok(not exists (
   select 1 from unnest(array[
     'private.upsert_problem_solving_sustain_plan(uuid,text,uuid,text,date)',
     'private.create_problem_solving_action(text,uuid,text,uuid,uuid,uuid,text,text,timestamptz,uuid,text)',
-    'private.delete_hypothesis_test(uuid)',
+    'private.cancel_hypothesis_test(uuid,text)',
     'private.add_analysis_node(uuid,text,uuid,text,integer,jsonb,text)',
     'private.create_hypothesis_test(uuid,text,text,text,uuid,date,text)'
   ]) f(signature) cross join unnest(array['anon','authenticated']) r(role_name)
@@ -775,10 +726,10 @@ select ok(
 select ok(
   not has_function_privilege(
     'authenticated',
-    'private.delete_hypothesis_test(uuid)',
+    'private.cancel_hypothesis_test(uuid,text)',
     'execute'
   ),
-  'authenticated cannot execute private delete_hypothesis_test'
+  'authenticated cannot execute private cancel_hypothesis_test'
 );
 
 select ok(
@@ -802,19 +753,19 @@ select ok(
 select ok(
   not has_function_privilege(
     'service_role',
-    'public.delete_hypothesis_test(uuid)',
+    'public.cancel_hypothesis_test(uuid,text)',
     'execute'
   ),
-  'service_role cannot execute delete_hypothesis_test'
+  'service_role cannot execute cancel_hypothesis_test'
 );
 
 select ok(
   not has_function_privilege(
     'anon',
-    'private.delete_hypothesis_test(uuid)',
+    'private.cancel_hypothesis_test(uuid,text)',
     'execute'
   ),
-  'anon cannot execute private delete_hypothesis_test'
+  'anon cannot execute private cancel_hypothesis_test'
 );
 
 select set_config(
@@ -829,6 +780,7 @@ select set_config(
   true
 );
 
+reset role;
 set local role anon;
 select throws_ok(
   format(
@@ -843,14 +795,15 @@ select throws_ok(
 
 select throws_ok(
   format(
-    'select public.delete_hypothesis_test(%L::uuid)',
+    'select public.cancel_hypothesis_test(%L::uuid, ''Fixture cancelled'')',
     current_setting('pps_408.completed_test_id')::uuid
   ),
   '42501',
   null,
-  'anon cannot delete hypothesis test'
+  'anon cannot cancel a hypothesis test'
 );
 
+reset role;
 set local role authenticated;
 select set_config(
   'request.jwt.claims',
@@ -863,6 +816,7 @@ select ok(
   'authenticated restored after anon checks'
 );
 
+reset role;
 set local role lean_hub_private_owner;
 
 select ok(
@@ -882,10 +836,11 @@ select ok(
     from public.business_audit_events audit_row
     where audit_row.organisation_id = (select id from pps_408_ids where key = 'organisation')
       and audit_row.resource_record_id = (select id from pps_408_ids where key = 'case')
-      and audit_row.event_action = 'hypothesis_test.deleted'
+      and audit_row.event_action = 'hypothesis_test.cancelled'
   ),
-  'hypothesis test deletion recorded in business audit'
+  'hypothesis test cancellation recorded in business audit'
 );
 
+reset role;
 select * from finish();
 rollback;

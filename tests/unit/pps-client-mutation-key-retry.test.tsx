@@ -106,6 +106,8 @@ describe("client mutation keys on retry", () => {
 
     render(
       <HypothesisVerificationCard
+        severity={null}
+        currentMembershipId={null}
         caseId="case-1"
         hypothesis={hypothesis}
         tests={[]}
@@ -152,6 +154,8 @@ describe("client mutation keys on retry", () => {
     createHypothesisTestMock.mockResolvedValue({ error: "network timeout" });
     render(
       <HypothesisVerificationCard
+        severity={null}
+        currentMembershipId={null}
         caseId="case-1"
         hypothesis={hypothesis}
         tests={[]}

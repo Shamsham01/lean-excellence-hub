@@ -330,6 +330,7 @@ export type ProblemSolvingHypothesisTest = {
   method: string | null;
   conclusion: string | null;
   actual_result: string | null;
+  completed_by_membership_id: string | null;
   completed_date: string | null;
   cancelled_at: string | null;
   cancelled_by_membership_id: string | null;

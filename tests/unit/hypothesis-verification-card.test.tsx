@@ -7,21 +7,14 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const {
-  completeTest,
-  updateStatus,
-  refresh,
-  cancelTest,
-  voidTest,
-  deleteTest,
-} = vi.hoisted(() => ({
-  completeTest: vi.fn(),
-  updateStatus: vi.fn(),
-  refresh: vi.fn(),
-  cancelTest: vi.fn(),
-  voidTest: vi.fn(),
-  deleteTest: vi.fn(),
-}));
+const { completeTest, updateStatus, refresh, cancelTest, voidTest } =
+  vi.hoisted(() => ({
+    completeTest: vi.fn(),
+    updateStatus: vi.fn(),
+    refresh: vi.fn(),
+    cancelTest: vi.fn(),
+    voidTest: vi.fn(),
+  }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh }),
@@ -31,7 +24,6 @@ vi.mock("@/app/(platform)/platform/problem-solving/actions", () => ({
   completeHypothesisTest: completeTest,
   updateHypothesisStatus: updateStatus,
   createHypothesisTest: vi.fn(),
-  deleteHypothesisTest: deleteTest,
   cancelHypothesisTest: cancelTest,
   voidHypothesisTest: voidTest,
   discardHypothesis: vi.fn(),
@@ -66,6 +58,7 @@ const pendingTest: ProblemSolvingHypothesisTest = {
   test_question: "Does the seal move?",
   expected_result: "The seal moves under load",
   method: "Direct observation",
+  completed_by_membership_id: null,
   completed_date: null,
   cancelled_at: null,
   cancelled_by_membership_id: null,
@@ -82,10 +75,13 @@ const pendingTest: ProblemSolvingHypothesisTest = {
 function card(
   status: string,
   tests: ProblemSolvingHypothesisTest[] = [pendingTest],
+  severity: string | null = null,
 ) {
   return (
     <HypothesisVerificationCard
       caseId="case-1"
+      severity={severity}
+      currentMembershipId="m1"
       hypothesis={{ ...hypothesis, status }}
       tests={tests}
       canContribute
@@ -233,11 +229,57 @@ describe("test disposition", () => {
         caseId: "case-1",
         reason: "It used the wrong procedure.",
       });
-      expect(deleteTest).not.toHaveBeenCalled();
       fireEvent.click(submit);
       await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
     },
   );
+
+  it.each(["verified", "rejected", "superseded", "discarded"])(
+    "hides test disposition on a %s hypothesis",
+    (status) => {
+      render(
+        card(status, [
+          pendingTest,
+          {
+            ...pendingTest,
+            id: "test-2",
+            completed_date: "2026-01-03",
+            actual_result: "The seal moved by 2 mm",
+            conclusion: "supports",
+          },
+        ]),
+      );
+      expect(screen.getByTestId("hypothesis-test-test-2")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /actions for test/i }),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("shows a locked checklist to the member who recorded support on a major case", () => {
+    render(
+      card(
+        "supported",
+        [
+          {
+            ...pendingTest,
+            created_by_membership_id: "planner",
+            completed_by_membership_id: "m1",
+            completed_date: "2026-01-03",
+            actual_result: "The seal moved by 2 mm",
+            conclusion: "supports",
+          },
+        ],
+        "major",
+      ),
+    );
+    expect(
+      screen.getByText("A different reviewer must verify this cause."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Verify cause" }),
+    ).not.toBeInTheDocument();
+  });
 
   it("keeps a cancelled test visible with its reason and actor", () => {
     render(
@@ -251,6 +293,9 @@ describe("test disposition", () => {
       ]),
     );
     expect(screen.getByText("Cancelled")).toBeInTheDocument();
+    expect(screen.getByTestId("hypothesis-test-test-1")).not.toHaveTextContent(
+      "Pending",
+    );
     expect(
       screen.getByText(/Sam.*Used the wrong procedure/),
     ).toBeInTheDocument();

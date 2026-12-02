@@ -210,8 +210,8 @@ select ok(
 );
 
 select ok(
-  public.delete_hypothesis_test((select id from outbox_ps_ids where key = 'plain_test')),
-  'a pending test with no provenance deletes successfully (SENTINEL F2)'
+  public.cancel_hypothesis_test((select id from outbox_ps_ids where key = 'plain_test'), 'Replace the test plan'),
+  'a pending test with no provenance cancels successfully'
 );
 
 select ok(
@@ -291,14 +291,14 @@ select is(
           'ProblemSolvingCaseActivated',
           'HypothesisCreated',
           'HypothesisTestCreated',
-          'HypothesisTestDeleted',
+          'HypothesisTestCancelled',
           'ProblemSolvingCaseCancelled'
         )
       group by event_row.event_type
     ) counted
   ),
-  'HypothesisCreated=1,HypothesisTestCreated=1,HypothesisTestDeleted=1,ProblemSolvingCaseActivated=1,ProblemSolvingCaseCancelled=1',
-  'case 2: test delete (no provenance) and case cancel both reach the outbox'
+  'HypothesisCreated=1,HypothesisTestCancelled=1,HypothesisTestCreated=1,ProblemSolvingCaseActivated=1,ProblemSolvingCaseCancelled=1',
+  'case 2: test cancel and case cancel both reach the outbox'
 );
 
 select is(
@@ -306,11 +306,11 @@ select is(
     select count(*)
     from private.domain_event_outbox event_row
     where event_row.organisation_id = (select id from outbox_ps_ids where key = 'organisation')
-      and event_row.event_type = 'HypothesisTestDeleted'
+      and event_row.event_type = 'HypothesisTestCancelled'
       and event_row.payload ->> 'test_id' = (select id from outbox_ps_ids where key = 'plain_test')::text
   )::int,
   1,
-  'HypothesisTestDeleted row exists for the deleted plain test'
+  'HypothesisTestCancelled row exists for the cancelled plain test'
 );
 
 select is(
@@ -318,38 +318,35 @@ select is(
     select count(*)
     from public.business_audit_events audit_row
     where audit_row.organisation_id = (select id from outbox_ps_ids where key = 'organisation')
-      and audit_row.event_action = 'hypothesis_test.deleted'
+      and audit_row.event_action = 'hypothesis_test.cancelled'
       and audit_row.metadata ->> 'test_id' = (select id from outbox_ps_ids where key = 'plain_test')::text
   )::int,
   1,
-  'hypothesis_test.deleted audit row exists for the deleted plain test'
+  'hypothesis_test.cancelled audit row exists for the cancelled plain test'
 );
 
 select is(
   (
-    select row(
-      event_row.payload -> 'ai_provenance_ids',
-      event_row.payload -> 'ai_proposal_ids'
-    )
+    select event_row.idempotency_key
     from private.domain_event_outbox event_row
     where event_row.organisation_id = (select id from outbox_ps_ids where key = 'organisation')
-      and event_row.event_type = 'HypothesisTestDeleted'
+      and event_row.event_type = 'HypothesisTestCancelled'
       and event_row.payload ->> 'test_id' = (select id from outbox_ps_ids where key = 'plain_test')::text
   ),
-  row('[]'::jsonb, '[]'::jsonb),
-  'HypothesisTestDeleted payload has empty provenance and proposal id arrays when the test had no AI provenance'
+  'HypothesisTestCancelled:' || (select id from outbox_ps_ids where key = 'plain_test')::text,
+  'HypothesisTestCancelled uses a typed key distinct from creation'
 );
 
 select is(
   (
-    select audit_row.metadata -> 'ai_provenance_reassigned_to_case'
+    select audit_row.metadata ->> 'reason'
     from public.business_audit_events audit_row
     where audit_row.organisation_id = (select id from outbox_ps_ids where key = 'organisation')
-      and audit_row.event_action = 'hypothesis_test.deleted'
+      and audit_row.event_action = 'hypothesis_test.cancelled'
       and audit_row.metadata ->> 'test_id' = (select id from outbox_ps_ids where key = 'plain_test')::text
   ),
-  '0'::jsonb,
-  'hypothesis_test.deleted audit metadata records zero provenance reassignments'
+  'Replace the test plan',
+  'hypothesis_test.cancelled audit metadata records the reason'
 );
 
 select * from finish();

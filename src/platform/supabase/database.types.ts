@@ -8608,6 +8608,7 @@ export type Database = {
           cancelled_at: string | null
           cancelled_by_membership_id: string | null
           cancelled_reason: string | null
+          completed_by_membership_id: string | null
           completed_date: string | null
           conclusion: string | null
           created_at: string
@@ -8631,6 +8632,7 @@ export type Database = {
           cancelled_at?: string | null
           cancelled_by_membership_id?: string | null
           cancelled_reason?: string | null
+          completed_by_membership_id?: string | null
           completed_date?: string | null
           conclusion?: string | null
           created_at?: string
@@ -8654,6 +8656,7 @@ export type Database = {
           cancelled_at?: string | null
           cancelled_by_membership_id?: string | null
           cancelled_reason?: string | null
+          completed_by_membership_id?: string | null
           completed_date?: string | null
           conclusion?: string | null
           created_at?: string
@@ -8704,6 +8707,13 @@ export type Database = {
           {
             foreignKeyName: "ps_hypothesis_tests_cancelled_by_fkey"
             columns: ["organisation_id", "cancelled_by_membership_id"]
+            isOneToOne: false
+            referencedRelation: "organisation_memberships"
+            referencedColumns: ["organisation_id", "id"]
+          },
+          {
+            foreignKeyName: "ps_hypothesis_tests_completed_by_fkey"
+            columns: ["organisation_id", "completed_by_membership_id"]
             isOneToOne: false
             referencedRelation: "organisation_memberships"
             referencedColumns: ["organisation_id", "id"]
@@ -14509,10 +14519,6 @@ export type Database = {
       delete_gemba_observations: {
         Args: { target_observation_ids: string[]; target_walk_id: string }
         Returns: number
-      }
-      delete_hypothesis_test: {
-        Args: { target_test_id: string }
-        Returns: boolean
       }
       delete_maturity_criterion: {
         Args: { target_criterion_id: string }

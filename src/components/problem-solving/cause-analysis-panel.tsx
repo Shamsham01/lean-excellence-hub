@@ -323,7 +323,15 @@ export function CauseAnalysisPanel({
 
       <Card>
         <CardHeader>
-          <CardTitle>Hypotheses ({detail.hypotheses.length})</CardTitle>
+          <CardTitle>
+            Hypotheses (
+            {
+              detail.hypotheses.filter(
+                (hypothesis) => hypothesis.status !== "discarded",
+              ).length
+            }
+            )
+          </CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-2 text-sm">
           {detail.hypotheses.length === 0 ? (

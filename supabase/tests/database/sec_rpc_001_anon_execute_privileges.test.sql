@@ -62,12 +62,14 @@ values
   ('public.upsert_gemba_walk_answer(uuid,uuid,boolean,text,numeric,date,jsonb)'),
   ('public.withdraw_suggestion(uuid,text)'),
   ('public.upsert_problem_solving_sustain_plan(uuid,text,uuid,text,date)'),
-  ('public.delete_hypothesis_test(uuid)');
+  ('public.cancel_hypothesis_test(uuid,text)'),
+  ('public.void_hypothesis_test(uuid,text)'),
+  ('public.discard_hypothesis(uuid,text)');
 
 select is(
   (select count(*) from sec_rpc_restricted_sigs),
-  54::bigint,
-  'SEC-RPC-001 operational revoke inventory has 54 signatures'
+  56::bigint,
+  'SEC-RPC-001 operational revoke inventory has 56 signatures'
 );
 
 select is(

@@ -83,6 +83,7 @@ type AnalysisNodeView = ProblemSolvingAnalysisNode & {
 type UnifiedCauseAnalysisProps = {
   caseId: string;
   detail: ProblemSolvingCaseDetail;
+  currentMembershipId?: string | null;
   analyses: ProblemSolvingAnalysis[];
   analysisNodes: ProblemSolvingAnalysisNode[];
   hypothesisTests: ProblemSolvingHypothesisTest[];
@@ -123,6 +124,7 @@ function useStageCanvasWidth(): number | null {
 export function UnifiedCauseAnalysis({
   caseId,
   detail,
+  currentMembershipId = null,
   analyses,
   analysisNodes,
   hypothesisTests,
@@ -904,6 +906,8 @@ export function UnifiedCauseAnalysis({
                 <HypothesisVerificationCard
                   key={hypothesis.id}
                   caseId={caseId}
+                  severity={detail.severity}
+                  currentMembershipId={currentMembershipId}
                   hypothesis={hypothesis}
                   tests={tests}
                   canContribute={canContribute}
