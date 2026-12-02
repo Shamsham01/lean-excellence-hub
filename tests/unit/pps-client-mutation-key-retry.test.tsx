@@ -25,7 +25,9 @@ vi.mock("@/app/(platform)/platform/problem-solving/actions", () => ({
   updateHypothesisStatus: vi.fn(),
   createHypothesisTest: createHypothesisTestMock,
   completeHypothesisTest: vi.fn(),
-  deleteHypothesisTest: vi.fn(),
+  cancelHypothesisTest: vi.fn(),
+  voidHypothesisTest: vi.fn(),
+  discardHypothesis: vi.fn(),
   verifyCauseHypothesis: vi.fn(),
   rejectCauseHypothesis: vi.fn(),
 }));

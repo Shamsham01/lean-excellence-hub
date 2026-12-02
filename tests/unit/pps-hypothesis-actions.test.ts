@@ -13,9 +13,12 @@ vi.mock("@/platform/supabase/server", () => ({
 }));
 
 import {
+  cancelHypothesisTest,
   completeHypothesisTest,
   createHypothesisTest,
+  discardHypothesis,
   updateHypothesisStatus,
+  voidHypothesisTest,
 } from "@/app/(platform)/platform/problem-solving/actions";
 
 describe("hypothesis server actions", () => {
@@ -57,6 +60,42 @@ describe("hypothesis server actions", () => {
     });
     expect(await action()).toEqual({ error: message });
   });
+
+  it.each([
+    ["cancel_hypothesis_test", "target_test_id", cancelHypothesisTest],
+    ["void_hypothesis_test", "target_test_id", voidHypothesisTest],
+    ["discard_hypothesis", "target_hypothesis_id", discardHypothesis],
+  ] as const)(
+    "validates the reason and calls %s",
+    async (rpc, target, action) => {
+      const input = {
+        testId: "test-1",
+        hypothesisId: "hypothesis-1",
+        caseId: "case-1",
+      };
+      expect(await action({ ...input, reason: "  " })).toEqual({
+        error: "A reason is required.",
+      });
+      expect(rpcMock).not.toHaveBeenCalled();
+      const message = "case is closed; hypothesis cannot be changed";
+      rpcMock.mockResolvedValueOnce({
+        data: null,
+        error: { code: "55000", message },
+      });
+      expect(await action({ ...input, reason: "  Duplicate work  " })).toEqual({
+        error: message,
+      });
+      expect(rpcMock).toHaveBeenCalledWith(rpc, {
+        [target]:
+          target === "target_test_id" ? input.testId : input.hypothesisId,
+        target_reason: "Duplicate work",
+      });
+      rpcMock.mockResolvedValueOnce({ data: true, error: null });
+      expect(await action({ ...input, reason: "Duplicate work" })).toEqual({
+        ok: true,
+      });
+    },
+  );
 
   it("uses a fallback when the RPC supplies no message", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "55000" } });

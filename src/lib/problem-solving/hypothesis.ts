@@ -5,6 +5,7 @@ export const HYPOTHESIS_STATUSES = [
   "verified",
   "rejected",
   "superseded",
+  "discarded",
 ] as const;
 
 export type HypothesisStatus = (typeof HYPOTHESIS_STATUSES)[number];
@@ -16,6 +17,7 @@ const STATUS_LABELS: Record<HypothesisStatus, string> = {
   verified: "Verified cause",
   rejected: "Rejected",
   superseded: "Superseded",
+  discarded: "Discarded",
 };
 
 const STATUS_BADGE_VARIANTS: Record<
@@ -28,6 +30,7 @@ const STATUS_BADGE_VARIANTS: Record<
   verified: "default",
   rejected: "destructive",
   superseded: "secondary",
+  discarded: "secondary",
 };
 
 export const HYPOTHESIS_CATEGORIES = [

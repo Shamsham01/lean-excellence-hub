@@ -15,11 +15,21 @@ export type HypothesisVerificationMethod =
 export const HYPOTHESIS_INTERVIEW_METHOD: HypothesisVerificationMethod =
   "Interview";
 
+export function isPendingHypothesisTest(
+  test: ProblemSolvingHypothesisTest,
+): boolean {
+  return test.completed_date == null && test.cancelled_at == null;
+}
+
 function completedTests(
   tests: ProblemSolvingHypothesisTest[],
 ): ProblemSolvingHypothesisTest[] {
   return tests.filter(
-    (test) => test.completed_date != null && test.conclusion != null,
+    (test) =>
+      test.completed_date != null &&
+      test.conclusion != null &&
+      test.cancelled_at == null &&
+      test.voided_at == null,
   );
 }
 

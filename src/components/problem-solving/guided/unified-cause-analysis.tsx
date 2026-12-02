@@ -211,7 +211,9 @@ export function UnifiedCauseAnalysis({
     startTransition(() => setOpenOverrides(stored));
   }, [caseId]);
 
-  const hypotheses = detail.hypotheses ?? [];
+  const hypotheses = (detail.hypotheses ?? []).filter(
+    (hypothesis) => hypothesis.status !== "discarded",
+  );
   const caseOpen = ["draft", "active"].includes(detail.status);
   const canEditFishbone = canEditCaseDefinition && caseOpen;
   const canAddManualHypothesis = canEditCaseDefinition && caseOpen;

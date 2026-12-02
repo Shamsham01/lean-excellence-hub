@@ -290,9 +290,32 @@ export async function loadCaseWorkspaceData(
     }>(attachmentsResult, "attachments"),
   ]);
 
+  const testDispositionActorIds = hypothesisTests
+    .flatMap((test) => [
+      test.cancelled_by_membership_id,
+      test.voided_by_membership_id,
+    ])
+    .filter((id): id is string => Boolean(id));
+  let testDispositionNames: Record<string, string> = {};
+  if (testDispositionActorIds.length > 0) {
+    const { data, error } = await callProblemSolvingRpc<Record<string, string>>(
+      supabase,
+      "get_hypothesis_test_disposition_names",
+      { target_case_id: caseId },
+    );
+    if (error) {
+      await resolveProblemSolvingLoadError(
+        error,
+        "get_hypothesis_test_disposition_names",
+      );
+    }
+    testDispositionNames = data ?? {};
+  }
+
   const membershipNameById = resolveMembershipNameById({
-    membershipIds,
+    membershipIds: [...membershipIds, ...testDispositionActorIds],
     authorisedLabels: {
+      ...testDispositionNames,
       ...(detail.membership_display_names ?? {}),
       [detail.owner_membership_id]:
         detail.owner_display_name ??

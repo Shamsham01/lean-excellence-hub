@@ -8605,6 +8605,9 @@ export type Database = {
       problem_solving_hypothesis_tests: {
         Row: {
           actual_result: string | null
+          cancelled_at: string | null
+          cancelled_by_membership_id: string | null
+          cancelled_reason: string | null
           completed_date: string | null
           conclusion: string | null
           created_at: string
@@ -8619,9 +8622,15 @@ export type Database = {
           problem_solving_case_id: string
           test_question: string
           updated_at: string
+          voided_at: string | null
+          voided_by_membership_id: string | null
+          voided_reason: string | null
         }
         Insert: {
           actual_result?: string | null
+          cancelled_at?: string | null
+          cancelled_by_membership_id?: string | null
+          cancelled_reason?: string | null
           completed_date?: string | null
           conclusion?: string | null
           created_at?: string
@@ -8636,9 +8645,15 @@ export type Database = {
           problem_solving_case_id: string
           test_question: string
           updated_at?: string
+          voided_at?: string | null
+          voided_by_membership_id?: string | null
+          voided_reason?: string | null
         }
         Update: {
           actual_result?: string | null
+          cancelled_at?: string | null
+          cancelled_by_membership_id?: string | null
+          cancelled_reason?: string | null
           completed_date?: string | null
           conclusion?: string | null
           created_at?: string
@@ -8653,6 +8668,9 @@ export type Database = {
           problem_solving_case_id?: string
           test_question?: string
           updated_at?: string
+          voided_at?: string | null
+          voided_by_membership_id?: string | null
+          voided_reason?: string | null
         }
         Relationships: [
           {
@@ -8679,6 +8697,20 @@ export type Database = {
           {
             foreignKeyName: "problem_solving_hypothesis_tests_owner_fkey"
             columns: ["organisation_id", "owner_membership_id"]
+            isOneToOne: false
+            referencedRelation: "organisation_memberships"
+            referencedColumns: ["organisation_id", "id"]
+          },
+          {
+            foreignKeyName: "ps_hypothesis_tests_cancelled_by_fkey"
+            columns: ["organisation_id", "cancelled_by_membership_id"]
+            isOneToOne: false
+            referencedRelation: "organisation_memberships"
+            referencedColumns: ["organisation_id", "id"]
+          },
+          {
+            foreignKeyName: "ps_hypothesis_tests_voided_by_fkey"
+            columns: ["organisation_id", "voided_by_membership_id"]
             isOneToOne: false
             referencedRelation: "organisation_memberships"
             referencedColumns: ["organisation_id", "id"]
@@ -13495,6 +13527,10 @@ export type Database = {
         Args: { target_benefit_id: string; target_reason?: string }
         Returns: boolean
       }
+      cancel_hypothesis_test: {
+        Args: { target_reason: string; target_test_id: string }
+        Returns: boolean
+      }
       cancel_maturity_assessment: {
         Args: { target_assessment_id: string; target_reason?: string }
         Returns: boolean
@@ -14532,6 +14568,10 @@ export type Database = {
         Args: { target_standard_version_id: string }
         Returns: boolean
       }
+      discard_hypothesis: {
+        Args: { target_hypothesis_id: string; target_reason: string }
+        Returns: boolean
+      }
       discard_skill_setup_bundle: {
         Args: { target_bundle_id: string }
         Returns: Json
@@ -14832,6 +14872,10 @@ export type Database = {
       get_delegatable_access_offers: { Args: never; Returns: Json }
       get_eligible_benefit_validators: {
         Args: { target_benefit_id: string }
+        Returns: Json
+      }
+      get_hypothesis_test_disposition_names: {
+        Args: { target_case_id: string }
         Returns: Json
       }
       get_leanai_contextual_snapshot: { Args: never; Returns: Json }
@@ -16806,6 +16850,10 @@ export type Database = {
       }
       verify_current_condition_item: {
         Args: { target_item_id: string; target_verification_rationale?: string }
+        Returns: boolean
+      }
+      void_hypothesis_test: {
+        Args: { target_reason: string; target_test_id: string }
         Returns: boolean
       }
       withdraw_benefit: {
