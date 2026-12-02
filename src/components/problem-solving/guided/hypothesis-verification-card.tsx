@@ -78,12 +78,16 @@ export function HypothesisVerificationCard({
   const [completeForm, setCompleteForm] = useState<
     Pick<TestFormState, "actual" | "conclusion">
   >({ actual: "", conclusion: "supports" });
+  const [savedSupportTestId, setSavedSupportTestId] = useState<string | null>(
+    null,
+  );
   const createTestMutationKeyRef = useRef<{
     fingerprint: string;
     key: string;
   } | null>(null);
 
   const pendingTest = tests.find((test) => !test.completed_date);
+  const completionTestId = savedSupportTestId ?? pendingTest?.id;
   const canRunTestWorkflow =
     canEditCaseDefinition &&
     ["proposed", "testing", "supported"].includes(hypothesis.status);
@@ -166,18 +170,24 @@ export function HypothesisVerificationCard({
     if (!completeForm.actual.trim()) return;
     setActionError(null);
     setLoading(true);
-    const result = await completeHypothesisTest({
-      testId,
-      caseId,
-      actualResult: completeForm.actual.trim(),
-      conclusion: completeForm.conclusion,
-    });
-    if (result.error) {
-      setLoading(false);
-      setActionError(result.error);
-      return;
+    if (savedSupportTestId !== testId) {
+      const result = await completeHypothesisTest({
+        testId,
+        caseId,
+        actualResult: completeForm.actual.trim(),
+        conclusion: completeForm.conclusion,
+      });
+      if (result.error) {
+        setLoading(false);
+        setActionError(result.error);
+        return;
+      }
     }
-    if (completeForm.conclusion === "supports") {
+    if (
+      completeForm.conclusion === "supports" &&
+      hypothesis.status !== "supported"
+    ) {
+      setSavedSupportTestId(testId);
       const statusResult = await updateHypothesisStatus(
         hypothesis.id,
         caseId,
@@ -190,6 +200,7 @@ export function HypothesisVerificationCard({
         return;
       }
     }
+    setSavedSupportTestId(null);
     setCompleteForm({ actual: "", conclusion: "supports" });
     setLoading(false);
     router.refresh();
@@ -368,12 +379,12 @@ export function HypothesisVerificationCard({
         </Button>
       ) : null}
 
-      {canRunTestWorkflow ? (
+      {canRunTestWorkflow || savedSupportTestId ? (
         <div className="mt-3 flex flex-col gap-2 rounded-md border border-dashed border-border p-3">
           <p className="text-xs font-medium text-muted-foreground">
             Hypothesis test
           </p>
-          {!pendingTest ? (
+          {!completionTestId ? (
             <>
               <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
                 Test question
@@ -449,6 +460,7 @@ export function HypothesisVerificationCard({
                   }
                   data-testid={`hypothesis-test-actual-${hypothesis.id}`}
                   aria-label="Actual result"
+                  readOnly={Boolean(savedSupportTestId)}
                 />
               </label>
               <select
@@ -462,6 +474,7 @@ export function HypothesisVerificationCard({
                 }
                 data-testid={`hypothesis-test-conclusion-${hypothesis.id}`}
                 aria-label="Test conclusion"
+                disabled={Boolean(savedSupportTestId)}
               >
                 <option value="supports">Supports</option>
                 <option value="refutes">Refutes</option>
@@ -471,10 +484,10 @@ export function HypothesisVerificationCard({
                 type="button"
                 size="sm"
                 disabled={loading}
-                onClick={() => handleCompleteTest(pendingTest.id)}
+                onClick={() => handleCompleteTest(completionTestId)}
                 data-testid={`complete-hypothesis-test-${hypothesis.id}`}
               >
-                Complete test
+                {savedSupportTestId ? "Retry status update" : "Complete test"}
               </Button>
             </>
           )}
