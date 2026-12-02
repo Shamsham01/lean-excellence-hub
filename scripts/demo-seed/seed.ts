@@ -945,6 +945,7 @@ async function resolveProblemSolvingMethodId(
 
 async function seedDemoProblemSolvingCase(
   managerClient: SupabaseClient,
+  reviewerClient: SupabaseClient,
   operationsUnitId: string,
   managerMembershipId: string,
   operatorMembershipId: string | undefined,
@@ -1218,7 +1219,7 @@ async function seedDemoProblemSolvingCase(
       "Pressure trace test supports pressure variation hypothesis.",
   });
 
-  await expectRpc(managerClient, "verify_cause_hypothesis", {
+  await expectRpc(reviewerClient, "verify_cause_hypothesis", {
     target_hypothesis_id: pressureHypothesisId,
     target_verification_rationale:
       "Completed pressure test and maintenance review confirm regulator-induced sealing jaw pressure instability as the verified cause.",
@@ -1410,6 +1411,7 @@ async function ensureM11Demo(
 
   await seedDemoProblemSolvingCase(
     managerClient,
+    adminClient,
     operationsUnitId,
     managerMembership.id,
     operatorMembership?.id,
