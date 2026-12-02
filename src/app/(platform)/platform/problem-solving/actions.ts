@@ -1550,10 +1550,7 @@ export async function updateHypothesisStatus(
     return { ok: true };
   } catch (error) {
     return {
-      error:
-        error instanceof Error
-          ? error.message
-          : "Hypothesis status update failed",
+      error: rpcThrownMessage(error, "Hypothesis status update failed"),
     };
   }
 }
@@ -1588,10 +1585,7 @@ export async function createHypothesisTest(input: {
     return { ok: true, id };
   } catch (error) {
     return {
-      error:
-        error instanceof Error
-          ? error.message
-          : "Hypothesis test create failed",
+      error: rpcThrownMessage(error, "Hypothesis test create failed"),
     };
   }
 }
@@ -1634,10 +1628,7 @@ export async function completeHypothesisTest(input: {
     return { ok: true };
   } catch (error) {
     return {
-      error:
-        error instanceof Error
-          ? error.message
-          : "Hypothesis test completion failed",
+      error: rpcThrownMessage(error, "Hypothesis test completion failed"),
     };
   }
 }

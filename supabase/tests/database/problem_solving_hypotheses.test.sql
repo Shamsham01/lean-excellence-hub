@@ -1,6 +1,6 @@
 begin;
 
-select plan(10);
+select plan(18);
 
 insert into auth.users (
   id, email, email_confirmed_at, created_at, updated_at,
@@ -94,6 +94,28 @@ select throws_ok(
   '55000'
 );
 
+select ok(
+  public.update_hypothesis_status(
+    (select id from ps_hypothesis_ids where key = 'proposed_hypothesis'), 'testing'
+  ),
+  'proposed hypothesis moves to testing'
+);
+
+select ok(
+  public.update_hypothesis_status(
+    (select id from ps_hypothesis_ids where key = 'proposed_hypothesis'), 'testing'
+  ),
+  'testing to testing succeeds'
+);
+
+select is(
+  (select count(*) from public.problem_solving_hypothesis_status_history
+   where hypothesis_id = (select id from ps_hypothesis_ids where key = 'proposed_hypothesis')
+     and to_status = 'testing'),
+  1::bigint,
+  'testing to testing does not append history'
+);
+
 insert into ps_hypothesis_ids (key, id)
 select 'supported_hypothesis', public.create_hypothesis(
   (select id from ps_hypothesis_ids where key = 'case'),
@@ -146,12 +168,58 @@ select is(
   'completed test alone does not verify hypothesis'
 );
 
+create temporary table supported_hypothesis_before_repeat on commit drop as
+select h.updated_at,
+  (select count(*) from public.problem_solving_hypothesis_status_history history
+   where history.hypothesis_id = h.id) as history_count
+from public.problem_solving_hypotheses h
+where h.id = (select id from ps_hypothesis_ids where key = 'supported_hypothesis');
+
+select ok(
+  public.update_hypothesis_status(
+    (select id from ps_hypothesis_ids where key = 'supported_hypothesis'),
+    'supported',
+    'Second supporting result'
+  ),
+  'supported to supported succeeds'
+);
+
+select is(
+  (select count(*) from public.problem_solving_hypothesis_status_history
+   where hypothesis_id = (select id from ps_hypothesis_ids where key = 'supported_hypothesis')),
+  (select history_count from supported_hypothesis_before_repeat),
+  'supported to supported does not append history'
+);
+
+select is(
+  (select updated_at from public.problem_solving_hypotheses
+   where id = (select id from ps_hypothesis_ids where key = 'supported_hypothesis')),
+  (select updated_at from supported_hypothesis_before_repeat),
+  'supported to supported preserves updated_at'
+);
+
+select throws_ok(
+  format('select public.update_hypothesis_status(%L::uuid, %L)',
+    (select id from ps_hypothesis_ids where key = 'supported_hypothesis'), 'testing'),
+  '55000',
+  'only proposed hypotheses can move to testing',
+  'supported hypothesis cannot move back to testing'
+);
+
 select ok(
   public.verify_cause_hypothesis(
     (select id from ps_hypothesis_ids where key = 'supported_hypothesis'),
     'Supporting test confirms fixture wear drives misalignment'
   ),
   'supported hypothesis verifies after supporting test'
+);
+
+select throws_ok(
+  format('select public.update_hypothesis_status(%L::uuid, %L)',
+    (select id from ps_hypothesis_ids where key = 'supported_hypothesis'), 'supported'),
+  '55000',
+  'only proposed or testing hypotheses can move to supported',
+  'verified hypothesis cannot move to supported'
 );
 
 insert into ps_hypothesis_ids (key, id)

@@ -29,6 +29,7 @@ import type {
   ProblemSolvingAnalysis,
   ProblemSolvingAnalysisNode,
   ProblemSolvingCaseDetail,
+  ProblemSolvingHypothesis,
   ProblemSolvingHypothesisTest,
 } from "@/lib/problem-solving/types";
 
@@ -171,8 +172,11 @@ export function CauseAnalysisPanel({
     router.refresh();
   }
 
-  async function handleCompleteTest(testId: string, hypothesisId: string) {
-    const form = testFormFor(hypothesisId);
+  async function handleCompleteTest(
+    testId: string,
+    hypothesis: ProblemSolvingHypothesis,
+  ) {
+    const form = testFormFor(hypothesis.id);
     if (!form.actual.trim()) return;
     setLoading(true);
     const result = await completeHypothesisTest({
@@ -181,17 +185,23 @@ export function CauseAnalysisPanel({
       actualResult: form.actual.trim(),
       conclusion: form.conclusion,
     });
-    if (!result.error && form.conclusion === "supports") {
-      await updateHypothesisStatus(
-        hypothesisId,
+    let error = result.error;
+    if (
+      !error &&
+      form.conclusion === "supports" &&
+      hypothesis.status !== "supported"
+    ) {
+      const statusResult = await updateHypothesisStatus(
+        hypothesis.id,
         caseId,
         "supported",
         "Test supports hypothesis",
       );
+      error = statusResult.error;
     }
-    setMessage(result.error ?? "Hypothesis test completed");
+    setMessage(error ?? "Hypothesis test completed");
     setLoading(false);
-    router.refresh();
+    if (!error) router.refresh();
   }
 
   async function handleVerify(hypothesisId: string) {
@@ -439,7 +449,7 @@ export function CauseAnalysisPanel({
                             size="sm"
                             disabled={loading}
                             onClick={() =>
-                              handleCompleteTest(pendingTest.id, hypothesis.id)
+                              handleCompleteTest(pendingTest.id, hypothesis)
                             }
                             data-testid={`complete-hypothesis-test-${hypothesis.id}`}
                           >
