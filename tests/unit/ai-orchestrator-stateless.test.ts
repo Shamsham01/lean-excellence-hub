@@ -84,6 +84,11 @@ class TrackingOpenAiProvider implements AIProvider {
             statement: "Thermal expansion shifts seal alignment.",
             category: "technical",
             rationale: "Defects cluster after sustained hot runs.",
+            first_test: {
+              test_question: "Does seal alignment shift after heating?",
+              expected_result: "The seal shifts by 2 mm after heating.",
+              method: "Measurement / data",
+            },
           },
           explanation: "Testable technical hypothesis.",
         },
@@ -158,25 +163,43 @@ vi.mock("@/platform/ai/tools/problem-solving-executors", () => ({
   executeProblemSolvingTool: executeProblemSolvingToolMock,
 }));
 
+vi.mock("@/platform/ai/load-hypothesis-proposal-context", () => ({
+  loadHypothesisProposalContext: vi
+    .fn()
+    .mockResolvedValue({ hypotheses: [], tests: [] }),
+}));
+
 import { reconcileCompletedAiRunTurn } from "@/platform/ai/ai-run-reconciliation";
 import { runAiTurn } from "@/platform/ai/orchestrator";
 import { AI_STALE_RUN_AFTER_MS } from "@/platform/ai/run-deadline";
 import { recoverStaleAiRunsForSession } from "@/platform/ai/stale-ai-run-recovery";
 
 function sessionLookup(caseId: string) {
-  return vi.fn(() => ({
-    select: () => ({
-      eq: () => ({
-        maybeSingle: async () => ({
-          data: {
-            problem_solving_case_id: caseId,
-            context_type: "problem_solving",
-          },
-          error: null,
+  return vi.fn((table?: string) => {
+    if (table === "ai_proposals") {
+      const result = { data: [], error: null };
+      const builder = {
+        eq: () => builder,
+        order: () => builder,
+        limit: async () => result,
+        then: Promise.resolve(result).then.bind(Promise.resolve(result)),
+      };
+      return { select: () => builder };
+    }
+    return {
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({
+            data: {
+              problem_solving_case_id: caseId,
+              context_type: "problem_solving",
+            },
+            error: null,
+          }),
         }),
       }),
-    }),
-  }));
+    };
+  });
 }
 
 describe("runAiTurn stateless tool continuation", () => {
@@ -811,6 +834,11 @@ describe("runAiTurn stateless tool continuation", () => {
             statement: "Seal seats shift as the housing heats up.",
             category: "technical",
             rationale: "Leaks cluster after long hot runs.",
+            first_test: {
+              test_question: "Does the seal seat shift after heating?",
+              expected_result: "The seat shifts by 2 mm after heating.",
+              method: "Measurement / data",
+            },
           },
           "Next why: heat cycling moves the seal seat.",
         );

@@ -296,7 +296,7 @@ describe("Problem Solving facilitator prompt", () => {
   const prompt = buildSystemPrompt("facilitate", "ROOT_CAUSE_ANALYSIS");
 
   it("is the expert facilitator version", () => {
-    expect(PROMPT_VERSION).toBe("v10");
+    expect(PROMPT_VERSION).toBe("v11");
     expect(prompt).toContain(
       "seasoned continuous-improvement and lean problem-solving expert",
     );

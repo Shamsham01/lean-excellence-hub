@@ -26,6 +26,22 @@ type FieldSpec = {
   multiline?: boolean;
 };
 
+const TEST_PLAN_FIELDS: FieldSpec[] = [
+  {
+    key: "test_question",
+    label: "Test question",
+    required: true,
+    multiline: true,
+  },
+  {
+    key: "expected_result",
+    label: "Expected result",
+    required: true,
+    multiline: true,
+  },
+  { key: "method", label: "Verification method", required: true },
+];
+
 const TEXT_FIELDS: Record<string, FieldSpec[]> = {
   problem_statement: [
     {
@@ -50,14 +66,7 @@ const TEXT_FIELDS: Record<string, FieldSpec[]> = {
     { key: "statement", label: "Hypothesis", required: true, multiline: true },
     { key: "rationale", label: "Rationale / how to test", multiline: true },
   ],
-  hypothesis_test: [
-    {
-      key: "test_question",
-      label: "Test question",
-      required: true,
-      multiline: true,
-    },
-  ],
+  hypothesis_test: TEST_PLAN_FIELDS,
   containment: [
     {
       key: "description",
@@ -160,6 +169,22 @@ export function editableProposalFields(
     required: spec.required ?? false,
     multiline: spec.multiline ?? false,
   }));
+  if (
+    proposalType === "hypothesis" &&
+    payload.first_test &&
+    typeof payload.first_test === "object"
+  ) {
+    const firstTest = payload.first_test as Record<string, unknown>;
+    fields.push(
+      ...TEST_PLAN_FIELDS.map((spec) => ({
+        path: `first_test.${spec.key}`,
+        label: spec.label,
+        value: asText(firstTest[spec.key]),
+        required: spec.required ?? false,
+        multiline: spec.multiline ?? false,
+      })),
+    );
+  }
   if (proposalType === "fishbone_cause") {
     fields.push({
       path: "category",
@@ -195,6 +220,11 @@ export function applyProposalEdits(
       return { ok: false, error: `${field.label} can't be empty.` };
     }
     const parts = field.path.split(".");
+    if (parts.length === 2 && parts[0] === "first_test") {
+      const test = next.first_test as Record<string, unknown>;
+      test[parts[1] as string] = value;
+      continue;
+    }
     if (parts.length === 3 && parts[0] === "steps") {
       const steps = next.steps as Array<Record<string, unknown>>;
       const step = steps[Number(parts[1])];

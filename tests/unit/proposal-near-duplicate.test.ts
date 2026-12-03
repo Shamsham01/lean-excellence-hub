@@ -5,6 +5,8 @@ import {
   existingItemsFromCauseAnalysis,
   existingWhyChainsFromCauseAnalysis,
   filterNearDuplicateCauseProposals,
+  limitHypothesisProposals,
+  type HypothesisProposalContext,
   isNearDuplicateText,
   nearDuplicateDropNote,
   proposalConflictsWithExisting,
@@ -288,5 +290,128 @@ describe("distinct next whys (#455 first-step concern)", () => {
     expect(nearDuplicateDropNote(0)).toBeNull();
     expect(nearDuplicateDropNote(1)).toMatch(/held back one draft/);
     expect(nearDuplicateDropNote(2)).toMatch(/held back 2 drafts/);
+  });
+});
+
+describe("hypothesis proposals", () => {
+  const idea = {
+    id: "why-3",
+    statement: "Changeover procedure may lack a defined dough recovery step",
+    status: "supported",
+    evidence_links: [],
+  };
+  const existingTest: HypothesisProposalContext["tests"][number] = {
+    id: "test-1",
+    hypothesis_id: idea.id,
+    test_question:
+      "Does the changeover procedure have a defined dough recovery step?",
+    expected_result: "The procedure has no explicit dough recovery step.",
+    method: "Review / observation",
+    completed_date: "2026-12-02",
+    actual_result: "The procedure omits the recovery step.",
+    conclusion: "supports",
+    cancelled_at: null,
+    cancelled_by_membership_id: null,
+    cancelled_reason: null,
+    voided_at: null,
+    voided_by_membership_id: null,
+    voided_reason: null,
+    created_by_membership_id: "member-1",
+    created_at: "2026-12-02T08:00:00Z",
+  };
+  const newHypothesis = (statement: string) => ({
+    proposal_type: "hypothesis",
+    payload: {
+      statement,
+      first_test: {
+        test_question: "Compare the two lines",
+        expected_result: "Their settings differ",
+        method: "Measurement / data",
+      },
+    },
+  });
+  const test = (test_question: string) => ({
+    proposal_type: "hypothesis_test",
+    payload: { hypothesis_id: idea.id, test_question },
+  });
+  function filter(
+    incoming: Array<ReturnType<typeof newHypothesis> | ReturnType<typeof test>>,
+    tests: HypothesisProposalContext["tests"],
+    pending: Parameters<
+      typeof filterNearDuplicateCauseProposals
+    >[0]["pending"] = [],
+  ) {
+    return filterNearDuplicateCauseProposals({
+      incoming,
+      existing: [],
+      pending,
+      hypothesisContext: { hypotheses: [idea], tests },
+    });
+  }
+
+  it("keeps no repeats after revisiting existing Bread Line 2 evidence", () => {
+    const result = filter(
+      [
+        newHypothesis(
+          "The changeover procedure lacks a defined dough recovery step.",
+        ),
+        test(
+          "Is there a defined dough recovery step in the changeover procedure?",
+        ),
+      ],
+      [existingTest],
+    );
+    expect(result.kept).toEqual([]);
+    expect(result.covered.map((item) => item.coveredBy.id)).toEqual([
+      "why-3",
+      "test-1",
+    ]);
+  });
+
+  it("offers a genuinely new test when only interview support exists", () => {
+    expect(
+      filter(
+        [test("Weigh the leftover dough after the second changeover")],
+        [{ ...existingTest, method: "Interview" }],
+      ).kept,
+    ).toHaveLength(1);
+  });
+
+  it("drops tests for eligible hypotheses, hypotheses with pending tests, and pending drafts", () => {
+    const next = test("Weigh leftover dough after the second changeover");
+    expect(filter([next], [existingTest]).covered[0]?.coveredBy.id).toBe(
+      "why-3",
+    );
+    expect(
+      filter(
+        [next],
+        [
+          {
+            ...existingTest,
+            completed_date: null,
+            actual_result: null,
+            conclusion: null,
+          },
+        ],
+      ).covered[0]?.coveredBy.id,
+    ).toBe("test-1");
+    expect(
+      filter([next], [], [{ ...next, id: "draft-1" }]).covered[0]?.coveredBy.id,
+    ).toBe("draft-1");
+    expect(
+      filter([next], [{ ...existingTest, voided_at: "2026-12-02T10:00:00Z" }])
+        .kept,
+    ).toHaveLength(1);
+  });
+
+  it("caps hypothesis cards at three while counting each combined idea once", () => {
+    const inputs = [
+      newHypothesis("Check heating"),
+      newHypothesis("Check calibration"),
+      newHypothesis("Check the hopper"),
+      newHypothesis("Check staff coverage"),
+      test("Compare setup"),
+    ];
+    expect(limitHypothesisProposals(inputs)).toEqual(inputs.slice(0, 3));
   });
 });

@@ -142,9 +142,16 @@ export class FakeAIProvider implements AIProvider {
             category: "technical",
             rationale:
               "Defect rate rises after sustained hot runs in similar cases.",
+            first_test: {
+              test_question:
+                "Does seal alignment shift after sustained hot running?",
+              expected_result:
+                "Seal alignment shifts by more than 2 mm between startup and hot running.",
+              method: "Measurement / data",
+            },
           },
           explanation:
-            "This is a testable technical hypothesis, not a verified root cause.",
+            "For the thermal drift Why. The test checks whether heat shifts seal alignment.",
         },
       );
     }

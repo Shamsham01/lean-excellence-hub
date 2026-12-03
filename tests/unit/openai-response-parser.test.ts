@@ -54,6 +54,11 @@ function validTransportJson() {
           statement: "Thermal expansion shifts seal alignment.",
           category: "technical",
           rationale: "Defects cluster after sustained hot runs.",
+          first_test: {
+            test_question: "Does the seal move after heat soak?",
+            expected_result: "The seal moves by 2 mm.",
+            method: "Measurement / data",
+          },
           parent_hypothesis_id: null,
           explanation: "Testable technical hypothesis.",
         },
@@ -271,6 +276,11 @@ describe("parseStructuredOpenAiResponse", () => {
         statement: "Thermal expansion shifts seal alignment.",
         category: "technical",
         rationale: "Defects cluster after sustained hot runs.",
+        first_test: {
+          test_question: "Does the seal move after heat soak?",
+          expected_result: "The seal moves by 2 mm.",
+          method: "Measurement / data",
+        },
       },
       explanation: "Testable technical hypothesis.",
     });

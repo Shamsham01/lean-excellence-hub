@@ -76,3 +76,80 @@ describe("AiProposalCard inline Edit", () => {
     expect(screen.getByTestId("ai-proposal-accept")).toBeTruthy();
   });
 });
+
+describe("hypothesis and first test card", () => {
+  const proposal = {
+    id: "prop-4",
+    proposal_type: "hypothesis",
+    payload_json: {
+      statement: "Heat shifts the seal.",
+      first_test: {
+        test_question: "Does the seal move after heat soak?",
+        expected_result: "The seal moves by 2 mm.",
+        method: "Measurement / data",
+      },
+    },
+    human_explanation:
+      "For Why 3. Check how far the seal moves during a heat soak.",
+  };
+
+  it("displays and edits the hypothesis and its first test on one card", () => {
+    const onAccept = vi.fn();
+    render(
+      <AiProposalCard
+        proposal={proposal}
+        onAccept={onAccept}
+        onReject={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Hypothesis and first test")).toBeVisible();
+    expect(screen.getByText(/The seal moves by 2 mm/)).toBeVisible();
+    expect(screen.getByText(/For Why 3/)).toBeVisible();
+
+    fireEvent.click(screen.getByTestId("ai-proposal-edit"));
+    const expected = screen.getByRole("textbox", { name: /Expected result/ });
+    fireEvent.change(expected, {
+      target: { value: "The seal moves by 2.5 mm." },
+    });
+    fireEvent.click(screen.getByTestId("ai-proposal-save-accept"));
+    expect(onAccept).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payload_json: {
+          ...proposal.payload_json,
+          first_test: {
+            ...proposal.payload_json.first_test,
+            expected_result: "The seal moves by 2.5 mm.",
+          },
+        },
+      }),
+    );
+  });
+
+  it("links a covered card to the existing test and hides acceptance", () => {
+    const onAccept = vi.fn();
+    render(
+      <AiProposalCard
+        proposal={{
+          ...proposal,
+          coveredBy: {
+            kind: "hypothesis-test",
+            id: "test-1",
+            text: "Existing hot run check?",
+          },
+        }}
+        onAccept={onAccept}
+        onReject={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/Already covered by:/)).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "Existing hot run check?" }),
+    ).toHaveAttribute("href", "#hypothesis-test-test-1");
+    expect(
+      screen.queryByRole("button", { name: "Accept" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Edit" }),
+    ).not.toBeInTheDocument();
+  });
+});

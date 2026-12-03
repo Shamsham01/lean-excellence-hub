@@ -66,6 +66,8 @@ import type { CasePendingAiProposal } from "@/lib/problem-solving/load-case-pend
 import {
   annotatePendingCauseProposal,
   existingItemsFromCauseAnalysis,
+  hypothesisProposalCoverage,
+  type CauseProposalLike,
   latestCauseAnalysisMutationAt,
   staleCauseProposalMessage,
 } from "@/lib/problem-solving/proposal-near-duplicate";
@@ -402,6 +404,12 @@ export function CaseWorkspace(props: CaseWorkspaceProps) {
       analyses,
       analysisNodes,
     );
+    const hypothesisContext = {
+      hypotheses: detail.hypotheses,
+      tests: hypothesisTests,
+      nodes: analysisNodes,
+    };
+    const earlierProposals: Array<CauseProposalLike & { id: string }> = [];
     return mergeServerAndChatPendingProposals(
       stagePendingAiProposals,
       stageChatProposals.map((row) => ({
@@ -415,12 +423,24 @@ export function CaseWorkspace(props: CaseWorkspaceProps) {
           !resolvedProposalIds.includes(proposal.id),
       )
       .map((proposal) => {
+        const comparable = {
+          id: proposal.id,
+          proposal_type: proposal.proposal_type,
+          payload: proposal.payload_json,
+        };
+        const coveredBy = hypothesisProposalCoverage(
+          comparable,
+          hypothesisContext,
+          earlierProposals,
+        );
+        if (!coveredBy) earlierProposals.push(comparable);
         const annotation = annotatePendingCauseProposal(proposal, {
           existing,
           latestMutationAt,
         });
         return {
           ...proposal,
+          coveredBy,
           stale: annotation.stale,
           staleReason: annotation.staleReason,
           staleMessage: staleCauseProposalMessage(annotation.staleReason),
@@ -430,6 +450,8 @@ export function CaseWorkspace(props: CaseWorkspaceProps) {
     stagePendingAiProposals,
     stageChatProposals,
     resolvedProposalIds,
+    detail.hypotheses,
+    hypothesisTests,
     analyses,
     analysisNodes,
   ]);
@@ -529,7 +551,7 @@ export function CaseWorkspace(props: CaseWorkspaceProps) {
   };
 
   async function handleAcceptProposal(proposal: PendingProposal) {
-    if (!stageAllowsAi || proposalBusy) return;
+    if (!stageAllowsAi || proposalBusy || proposal.coveredBy) return;
     setProposalBusy(true);
     const result = await acceptProblemSolvingAiProposal({
       caseId: detail.id,

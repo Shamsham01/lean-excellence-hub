@@ -13082,6 +13082,20 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      accept_ai_hypothesis_with_first_test: {
+        Args: {
+          target_ai_proposal_id: string
+          target_analysis_node_id?: string
+          target_category?: string
+          target_expected_result: string
+          target_method: string
+          target_parent_hypothesis_id?: string
+          target_rationale?: string
+          target_statement: string
+          target_test_question: string
+        }
+        Returns: string
+      }
       accept_organisation_invitation: {
         Args: { invitation_token_digest: string }
         Returns: string

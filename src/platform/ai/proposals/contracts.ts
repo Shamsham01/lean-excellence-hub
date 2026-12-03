@@ -7,6 +7,25 @@ import {
 import { CURRENT_CONDITION_CATEGORIES } from "@/lib/problem-solving/types";
 import type { AiProposalType } from "@/platform/ai/types";
 
+export const hypothesisTestPlanSchema = z
+  .object({
+    test_question: z.string().trim().min(1).max(2000),
+    expected_result: z.string().trim().min(1).max(2000),
+    method: z.string().trim().min(1).max(4000),
+  })
+  .strict();
+
+export const HYPOTHESIS_TEST_PLAN_JSON_SCHEMA = {
+  type: "object",
+  properties: {
+    test_question: { type: "string" },
+    expected_result: { type: "string" },
+    method: { type: "string" },
+  },
+  required: ["test_question", "expected_result", "method"],
+  additionalProperties: false,
+} as const;
+
 export const proposalPayloadSchemas = {
   current_condition_item: z
     .object({
@@ -16,21 +35,18 @@ export const proposalPayloadSchemas = {
     .strict(),
   hypothesis: z
     .object({
-      statement: z.string().min(1),
+      statement: z.string().trim().min(1).max(2000),
       category: z.string().optional(),
       rationale: z.string().optional(),
       parent_hypothesis_id: z.string().uuid().optional(),
       analysis_node_id: z.string().uuid().optional(),
+      // Persisted proposals from before the combined card can still be reviewed.
+      first_test: hypothesisTestPlanSchema.optional(),
     })
     .strict(),
-  hypothesis_test: z
-    .object({
-      hypothesis_id: z.string().uuid(),
-      test_question: z.string().min(1),
-      expected_result: z.string().min(1).optional(),
-      method: z.string().min(1),
-    })
-    .strict(),
+  hypothesis_test: hypothesisTestPlanSchema.extend({
+    hypothesis_id: z.string().uuid(),
+  }),
   containment: z
     .object({
       description: z.string().min(1),
@@ -149,6 +165,18 @@ export function safeValidateProposalPayload<T extends AiProposalType>(
   return proposalPayloadSchemas[proposalType].safeParse(payload);
 }
 
+export const hypothesisWithFirstTestSchema =
+  proposalPayloadSchemas.hypothesis.required({ first_test: true });
+
+export function safeValidateDraftProposalPayload(
+  proposalType: AiProposalType,
+  payload: unknown,
+) {
+  return proposalType === "hypothesis"
+    ? hypothesisWithFirstTestSchema.safeParse(payload)
+    : safeValidateProposalPayload(proposalType, payload);
+}
+
 export const PROPOSAL_VALIDATION_USER_MESSAGE =
   "This AI proposal no longer matches the required case format. Please regenerate or edit the proposal.";
 
@@ -157,6 +185,18 @@ export function formatProposalAcceptanceError(error: unknown): string {
     return PROPOSAL_VALIDATION_USER_MESSAGE;
   }
   if (error instanceof Error) {
+    return error.message;
+  }
+  if (
+    error &&
+    typeof error === "object" &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    ["55000", "22023", "42501", "P0002"].includes(error.code) &&
+    "message" in error &&
+    typeof error.message === "string" &&
+    error.message.trim()
+  ) {
     return error.message;
   }
   return "Could not accept proposal.";
@@ -180,7 +220,7 @@ export function sanitizeEnvelopeProposals(
   }> = [];
 
   for (const proposal of proposals) {
-    const result = safeValidateProposalPayload(
+    const result = safeValidateDraftProposalPayload(
       proposal.proposal_type,
       proposal.payload,
     );

@@ -6,13 +6,20 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { normalizeFishboneCategory } from "@/lib/problem-solving/hypothesis";
 import {
+  acceptsAdditionalAiTest,
   existingItemsFromCauseAnalysis,
+  hypothesisProposalCoverage,
+  isNearDuplicateHypothesisText,
   NEAR_DUPLICATE_ACCEPT_MESSAGE,
   orderWhyChainNodes,
   proposalConflictsWithExisting,
 } from "@/lib/problem-solving/proposal-near-duplicate";
 import type { AiProposalType } from "@/platform/ai/types";
-import { proposalPayloadSchemas } from "@/platform/ai/proposals/contracts";
+import {
+  hypothesisWithFirstTestSchema,
+  proposalPayloadSchemas,
+} from "@/platform/ai/proposals/contracts";
+import { loadHypothesisProposalContext } from "@/platform/ai/load-hypothesis-proposal-context";
 import { loadCaseCauseAnalysis } from "@/platform/ai/tools/problem-solving-cause-analysis";
 
 async function assertCauseProposalIsNotNearDuplicate(
@@ -97,6 +104,7 @@ export async function acceptAiProposal(
     problem_solving_case_id: string;
     ai_session_id: string;
     ai_run_id: string;
+    payload_json?: Record<string, unknown> | null;
   };
 
   if (proposal.status !== "pending") {
@@ -127,7 +135,39 @@ export async function acceptAiProposal(
 
     case "hypothesis": {
       await requirePermission(PROBLEM_SOLVING_PERMISSIONS.manage);
-      const hyp = proposalPayloadSchemas.hypothesis.parse(editedPayload);
+      const hyp = (
+        proposal.payload_json?.first_test
+          ? hypothesisWithFirstTestSchema
+          : proposalPayloadSchemas.hypothesis
+      ).parse(editedPayload);
+      if (hyp.first_test) {
+        const context = await loadHypothesisProposalContext(supabase, caseId);
+        const coveredBy = hypothesisProposalCoverage(
+          { proposal_type: "hypothesis", payload: hyp },
+          context,
+        );
+        if (coveredBy) throw new Error("Already covered by: " + coveredBy.text);
+        const { data: id, error } = await supabase.rpc(
+          "accept_ai_hypothesis_with_first_test",
+          {
+            target_ai_proposal_id: proposal.id,
+            target_statement: hyp.statement,
+            target_test_question: hyp.first_test.test_question,
+            target_expected_result: hyp.first_test.expected_result,
+            target_method: hyp.first_test.method,
+            ...(hyp.analysis_node_id
+              ? { target_analysis_node_id: hyp.analysis_node_id }
+              : {}),
+            ...(hyp.parent_hypothesis_id
+              ? { target_parent_hypothesis_id: hyp.parent_hypothesis_id }
+              : {}),
+            ...(hyp.category ? { target_category: hyp.category } : {}),
+            ...(hyp.rationale ? { target_rationale: hyp.rationale } : {}),
+          },
+        );
+        if (error) throw error;
+        return { resultId: id as string, resultType: proposal.proposal_type };
+      }
       if (hyp.analysis_node_id) {
         await assertAnalysisNodeInCase(supabase, caseId, hyp.analysis_node_id);
       }
@@ -155,16 +195,36 @@ export async function acceptAiProposal(
     case "hypothesis_test": {
       await requirePermission(PROBLEM_SOLVING_PERMISSIONS.manage);
       const test = proposalPayloadSchemas.hypothesis_test.parse(editedPayload);
-      await assertHypothesisInCase(supabase, caseId, test.hypothesis_id);
+      const context = await loadHypothesisProposalContext(supabase, caseId);
+      const hypothesis = context.hypotheses.find(
+        (row) => row.id === test.hypothesis_id,
+      );
+      if (!hypothesis)
+        throw new Error("Referenced hypothesis is not valid for this case.");
+      const priorTests = context.tests.filter(
+        (row) => row.hypothesis_id === hypothesis.id,
+      );
+      if (!acceptsAdditionalAiTest(hypothesis, priorTests)) {
+        throw new Error("Already covered by: " + hypothesis.statement);
+      }
+      const similarResult = priorTests.find(
+        (row) =>
+          row.completed_date != null &&
+          row.cancelled_at == null &&
+          row.test_question.trim().toLowerCase() !==
+            test.test_question.toLowerCase() &&
+          isNearDuplicateHypothesisText(test.test_question, row.test_question),
+      );
+      if (similarResult)
+        throw new Error("Already covered by: " + similarResult.test_question);
       const { data: testId, error: testError } = await supabase.rpc(
         "create_hypothesis_test",
         {
           target_hypothesis_id: test.hypothesis_id,
           target_test_question: test.test_question,
-          ...(test.expected_result?.trim()
-            ? { target_expected_result: test.expected_result.trim() }
-            : {}),
+          target_expected_result: test.expected_result,
           target_method: test.method,
+          target_mutation_key: "ai-hypothesis-test:" + proposal.id,
         },
       );
       if (testError) throw testError;

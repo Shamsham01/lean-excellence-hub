@@ -245,8 +245,15 @@ export function formatProblemSolvingCaseBrief(
       const testId = str(test.id);
       if (testId) sourceRefs.push({ hypothesis_test_id: testId });
       const result = str(test.conclusion) || str(test.actual_result);
+      const testStatus = test.cancelled_at
+        ? "cancelled"
+        : test.voided_at
+          ? "voided"
+          : test.completed_date
+            ? "completed"
+            : clip(test.status, 30) || "planned";
       hypothesisLines.push(
-        `  Test [${clip(test.status, 30) || "planned"}]: ${clip(test.test_question)}${result ? ` → ${clip(result)}` : ""}`,
+        `  Test [${testStatus}]: ${clip(test.test_question)}${result ? ` → ${clip(result)}` : ""}`,
       );
     }
   }
@@ -468,7 +475,7 @@ async function loadBriefInput(
             supabase
               .from("problem_solving_hypothesis_tests")
               .select(
-                "id, hypothesis_id, test_question, status, conclusion, actual_result, created_at",
+                "id, hypothesis_id, test_question, conclusion, actual_result, completed_date, cancelled_at, voided_at, created_at",
               )
               .in("hypothesis_id", hypothesisIds)
               .order("created_at")
