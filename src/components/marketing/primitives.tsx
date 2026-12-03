@@ -88,13 +88,15 @@ export function MarketingWordmark({
 export function RequestDemoControl({
   size = "default",
   className,
+  href = "/demo",
 }: {
   size?: "default" | "sm";
   className?: string;
+  href?: string;
 }) {
   return (
     <Button asChild size={size} className={cn("marketing-cta", className)}>
-      <Link href="/demo">{DEMO_BOOKING_CTA}</Link>
+      <Link href={href}>{DEMO_BOOKING_CTA}</Link>
     </Button>
   );
 }

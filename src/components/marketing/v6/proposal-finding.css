@@ -1,0 +1,528 @@
+.proposal-finding {
+  --finding-page: #f8fafc;
+  --finding-card: #fff;
+  --finding-border: #e2e8f0;
+  --finding-window: #f5f7fb;
+  --finding-accent: #465fff;
+  --finding-small-accent: #3445d6;
+  --finding-quiet: #4b596c;
+  --finding-shadow: 0 -20px 44px -16px rgb(15 23 42 / 0.2);
+  --finding-panel: #fff;
+  max-inline-size: min(1296px, calc(100% - clamp(32px, 10vw, 144px)));
+  margin-inline: auto;
+  padding-block: clamp(38px, 5vw, 72px);
+  color: var(--ink, #0b1220);
+}
+
+html.dark .proposal-finding {
+  --finding-page: #090e17;
+  --finding-card: #121b2a;
+  --finding-border: #1e2d42;
+  --finding-window: #0a1019;
+  --finding-small-accent: #7b8cff;
+  --finding-quiet: #a9b5c7;
+  --finding-shadow: 0 -22px 50px -14px rgb(0 0 0 / 0.65);
+  --finding-panel: linear-gradient(160deg, #121b2a, #101826);
+}
+
+.proposal-finding__stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(24px, 4vw, 48px);
+  max-inline-size: 650px;
+  margin-inline: auto;
+}
+
+.proposal-finding__intro {
+  min-inline-size: 0;
+}
+
+.proposal-finding__eyebrow,
+.proposal-finding__rail-number {
+  color: var(--finding-small-accent);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.proposal-finding__eyebrow {
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.proposal-finding__headline h2 {
+  max-inline-size: 12ch;
+  margin-block-start: 14px;
+  font-size: clamp(34px, 5vw, 70px);
+  font-weight: 700;
+  line-height: 1.02;
+  letter-spacing: -0.052em;
+  text-wrap: balance;
+}
+
+.proposal-finding__headline h2 span {
+  color: var(--finding-accent);
+}
+
+.proposal-finding__rail {
+  display: none;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.proposal-finding__cards {
+  position: relative;
+  display: grid;
+  gap: 16px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.proposal-finding__card {
+  position: relative;
+  display: grid;
+  grid-template: "visual" auto "heading" auto / minmax(0, 1fr);
+  gap: 12px;
+  min-inline-size: 0;
+  padding: 12px;
+  overflow: hidden;
+  border: 1px solid var(--finding-border);
+  border-radius: 24px;
+  background: var(--finding-card);
+}
+
+.proposal-finding__card-head {
+  grid-area: heading;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px 8px;
+}
+
+.proposal-finding__card-head h3 {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: clamp(24px, 7.2vw, 42px);
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.045em;
+}
+
+.proposal-finding__card-head h3 span {
+  color: var(--finding-accent);
+  font-size: clamp(44px, 14vw, 56px);
+  font-variant-numeric: tabular-nums;
+  line-height: 0.98;
+}
+
+.proposal-finding__chip {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
+  max-inline-size: 56%;
+  min-block-size: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--finding-border);
+  border-radius: 999px;
+  background: var(--finding-window);
+  color: var(--finding-quiet);
+  font-size: clamp(10px, 3vw, 13px);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.proposal-finding__chip svg {
+  flex-shrink: 0;
+  color: var(--finding-small-accent);
+}
+
+.proposal-finding__window {
+  grid-area: visual;
+  display: grid;
+  grid-template-rows: 32px minmax(0, 1fr);
+  min-inline-size: 0;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--finding-border);
+  border-radius: 16px;
+  background: var(--finding-window);
+  box-shadow: 0 8px 22px -18px rgb(15 23 42 / 0.48);
+}
+
+.proposal-finding__chrome {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-inline-size: 0;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--finding-border);
+  color: var(--finding-quiet);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  overflow: hidden;
+}
+
+.proposal-finding__window-dots {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.proposal-finding__window-dots i {
+  inline-size: 4px;
+  block-size: 4px;
+  border-radius: 100%;
+  background: var(--finding-quiet);
+  opacity: 0.65;
+}
+
+.proposal-finding__separator {
+  padding-inline: 4px;
+  color: var(--finding-small-accent);
+}
+
+.proposal-finding__capture {
+  position: relative;
+  min-inline-size: 0;
+  aspect-ratio: var(--finding-ratio, 6 / 4.65);
+  margin: 6px;
+}
+
+.proposal-finding__image {
+  object-fit: contain;
+  object-position: center;
+}
+
+.proposal-finding__image--dark {
+  display: none;
+}
+
+html.dark .proposal-finding__image--light {
+  display: none;
+}
+
+html.dark .proposal-finding__image--dark {
+  display: block;
+}
+
+.proposal-finding[data-stack="sticky"] .proposal-finding__card {
+  position: sticky;
+  top: calc(72px + 12px * var(--finding-index));
+  transform: scale(var(--finding-scale, 1));
+  transform-origin: top center;
+  box-shadow: var(--finding-shadow);
+}
+
+.proposal-finding__card:nth-child(1) {
+  --finding-index: 0;
+  --finding-ratio: 2400 / 1593;
+}
+.proposal-finding__card:nth-child(2) {
+  --finding-index: 1;
+  --finding-ratio: 2400 / 1877;
+}
+.proposal-finding__card:nth-child(3) {
+  --finding-index: 2;
+  --finding-ratio: 2400 / 1259;
+}
+.proposal-finding__card:nth-child(4) {
+  --finding-index: 3;
+  --finding-ratio: 2400 / 992;
+}
+.proposal-finding__card:nth-child(5) {
+  --finding-index: 4;
+  --finding-ratio: 2400 / 1695;
+}
+
+.proposal-finding__card::after {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--finding-page);
+  opacity: 0;
+  content: "";
+}
+
+.proposal-finding:is([data-stack="sticky"], [data-stack="pinned"])
+  .proposal-finding__card::after {
+  opacity: var(--finding-dim, 0);
+}
+
+@media (min-width: 768px) {
+  .proposal-finding__card {
+    grid-template: "heading" auto "visual" auto / minmax(0, 1fr);
+    gap: 16px;
+    padding: clamp(20px, 2.9vw, 40px);
+    border-radius: 28px;
+  }
+
+  .proposal-finding__card-head {
+    align-items: center;
+    padding: 0;
+  }
+
+  .proposal-finding__card-head h3 {
+    flex-direction: row;
+    align-items: baseline;
+    gap: clamp(8px, 1.35vw, 20px);
+    font-size: clamp(27px, 3vw, 42px);
+  }
+
+  .proposal-finding__card-head h3 span {
+    font-size: clamp(52px, 6vw, 84px);
+  }
+
+  .proposal-finding__chip {
+    min-block-size: 32px;
+    max-inline-size: 44%;
+    padding-inline: 10px;
+    font-size: clamp(11px, 1vw, 14px);
+  }
+
+  .proposal-finding__chrome {
+    font-size: 11px;
+  }
+
+  .proposal-finding[data-stack="pinned"] .proposal-finding__track {
+    min-block-size: 600svh;
+  }
+
+  .proposal-finding[data-stack="pinned"] .proposal-finding__stage {
+    position: sticky;
+    top: 64px;
+    align-content: start;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 14px;
+    block-size: calc(100svh - 64px);
+    padding-block: 18px 24px;
+    overflow: clip;
+  }
+
+  .proposal-finding[data-stack="pinned"] .proposal-finding__intro {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    align-items: center;
+    gap: 12px;
+    padding: 18px 24px;
+    border: 1px solid var(--finding-border);
+    border-radius: 28px;
+    background: var(--finding-panel);
+  }
+
+  .proposal-finding[data-stack="pinned"] .proposal-finding__cards {
+    display: block;
+    min-block-size: 0;
+  }
+
+  .proposal-finding[data-stack="pinned"] .proposal-finding__card {
+    position: absolute;
+    inset: 0;
+    grid-template-rows: auto minmax(0, 1fr);
+    min-block-size: 0;
+    transform: translateY(var(--finding-y, 0)) scale(var(--finding-scale, 1));
+    transform-origin: top center;
+    box-shadow: var(--finding-shadow);
+  }
+
+  .proposal-finding[data-stack="pinned"]
+    .proposal-finding__card:not(:first-child):not([data-visible="true"]) {
+    visibility: hidden;
+  }
+
+  /* Fit each frame to its capture instead of suspending wide captures in a
+     tall, empty viewport. Short screens can still shrink the frame. */
+  .proposal-finding[data-stack="pinned"] .proposal-finding__window {
+    align-self: start;
+    max-block-size: 100%;
+  }
+
+  .proposal-finding[data-stack="pinned"] .proposal-finding__capture {
+    min-block-size: 0;
+  }
+
+  .proposal-finding[data-stack="pinned"] .proposal-finding__rail {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .proposal-finding__rail-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--finding-quiet);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.05;
+  }
+
+  .proposal-finding__rail-number {
+    color: inherit;
+  }
+
+  .proposal-finding__rail-module {
+    display: none;
+  }
+
+  .proposal-finding__dot {
+    position: relative;
+    display: inline-block;
+    flex: 0 0 9px;
+    inline-size: 9px;
+    block-size: 9px;
+    border: 1px solid var(--finding-quiet);
+    border-radius: 100%;
+    transition:
+      background-color 200ms,
+      box-shadow 200ms,
+      border-color 200ms;
+  }
+
+  .proposal-finding__rail-row[data-state="current"]
+    .proposal-finding__rail-number {
+    color: var(--finding-small-accent);
+  }
+
+  .proposal-finding__rail-row[data-state="current"]
+    .proposal-finding__rail-name {
+    color: var(--ink, #0b1220);
+  }
+
+  .proposal-finding__rail-row[data-state="current"] .proposal-finding__dot,
+  .proposal-finding__rail-row[data-state="done"] .proposal-finding__dot {
+    border-color: var(--finding-accent);
+    background: var(--finding-accent);
+  }
+
+  .proposal-finding__rail-row[data-state="current"] .proposal-finding__dot {
+    box-shadow: 0 0 0 4px
+      color-mix(in srgb, var(--finding-accent) 26%, transparent);
+  }
+
+  .proposal-finding[data-stack="pinned"] .proposal-finding__headline h2 {
+    max-inline-size: none;
+    margin-block-start: 6px;
+    font-size: clamp(33px, 5.1vw, 50px);
+  }
+}
+
+@media (768px <= width < 1024px) {
+  .proposal-finding[data-stack="pinned"] .proposal-finding__card {
+    inset-block-end: auto;
+    max-block-size: 100%;
+  }
+
+  /* On the single-column deck, let shorter captures end the card naturally.
+     Behind a settled card only the layered top rim should remain visible. */
+  .proposal-finding[data-stack="pinned"]
+    .proposal-finding__card[data-covered="true"] {
+    clip-path: inset(0 0 calc(100% - 32px) round 28px);
+  }
+}
+
+@media (min-width: 1024px) {
+  .proposal-finding[data-stack="pinned"] .proposal-finding__stage {
+    align-content: center;
+    grid-template: minmax(0, 1fr) / repeat(2, minmax(0, 1fr));
+    gap: 24px;
+    max-inline-size: none;
+    padding-block: clamp(27px, 5.333svh, 48px);
+  }
+
+  .proposal-finding[data-stack="pinned"] .proposal-finding__intro {
+    align-content: space-between;
+    align-items: start;
+    padding: clamp(26px, 3.33vw, 48px);
+  }
+
+  .proposal-finding[data-stack="pinned"] .proposal-finding__headline h2 {
+    max-inline-size: 12ch;
+    margin-block-start: 20px;
+    font-size: clamp(45px, 5vw, 70px);
+  }
+
+  .proposal-finding[data-stack="pinned"] .proposal-finding__intro,
+  .proposal-finding[data-stack="pinned"] .proposal-finding__cards {
+    align-self: center;
+    block-size: min(740px, calc(100svh - 160px));
+  }
+
+  .proposal-finding[data-stack="pinned"] .proposal-finding__rail {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .proposal-finding__rail-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: 12px 26px minmax(0, 1fr) auto;
+    gap: clamp(6px, 1vw, 14px);
+    min-block-size: clamp(34px, 6.22svh, 56px);
+  }
+
+  .proposal-finding__rail-row:not(:last-child)::after {
+    position: absolute;
+    top: calc(50% + 5px);
+    bottom: calc(-50% + 5px);
+    left: 5px;
+    inline-size: 1px;
+    background: var(--finding-border);
+    content: "";
+  }
+
+  .proposal-finding__rail-row[data-state="done"]::after {
+    background: var(--finding-accent);
+  }
+
+  .proposal-finding__rail-name {
+    font-size: clamp(18px, 1.66vw, 24px);
+    letter-spacing: -0.025em;
+  }
+
+  .proposal-finding__rail-module {
+    display: block;
+    font-size: clamp(10px, 1vw, 14px);
+    white-space: nowrap;
+    text-align: end;
+  }
+
+  .proposal-finding__dot {
+    inline-size: 11px;
+    block-size: 11px;
+  }
+}
+
+@media (min-width: 1024px) and (max-height: 760px) {
+  .proposal-finding[data-stack="pinned"] .proposal-finding__intro {
+    padding: clamp(22px, 4svh, 34px);
+  }
+
+  .proposal-finding[data-stack="pinned"] .proposal-finding__headline h2 {
+    margin-block-start: 12px;
+    font-size: min(5vw, 7.7svh);
+  }
+
+  .proposal-finding__rail-row {
+    min-block-size: 34px;
+  }
+}
+
+.proposal-finding[data-stack="pinned"]
+  .proposal-finding__card[data-moving="true"] {
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .proposal-finding__dot {
+    transition: none;
+  }
+}
