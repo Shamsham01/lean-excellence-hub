@@ -46,6 +46,7 @@ export function PendingAiProposalsList({
   );
 
   async function defaultAccept(proposal: CasePendingAiProposal) {
+    if (proposal.coveredBy) return;
     setActionMessage(null);
     const result = await acceptProblemSolvingAiProposal({
       caseId,

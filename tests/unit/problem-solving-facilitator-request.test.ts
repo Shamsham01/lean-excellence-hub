@@ -50,7 +50,7 @@ describe("problem solving facilitator provider request", () => {
     }
   });
 
-  it("matches v7 facilitate request bytes without operational schemas", () => {
+  it("keeps the facilitator request within budget with combined proposals", () => {
     const stage = "ROOT_CAUSE_ANALYSIS";
     const prompt = buildSystemPrompt("facilitate", stage, {
       viewStageKey: stage,
@@ -76,12 +76,9 @@ describe("problem solving facilitator provider request", () => {
       expectsStructuredOutput: true,
     });
     const requestBytes = JSON.stringify(params).length;
-    // v10 adds ~1.3k bytes (~330 tokens) of expert root-cause guidance over v9
-    // (18.6k). The per-turn case brief replaces read-tool hops, which cost far
-    // more of the ADR-0019 budget than the extra prompt prefill.
     expect(requestBytes).toBeLessThanOrEqual(20_500);
     expect(prepared.maxOutputTokens).toBe(3_000);
     expect(prepared.reasoningEffort).toBe("low");
-    expect(PROMPT_VERSION).toBe("v10");
+    expect(PROMPT_VERSION).toBe("v11");
   });
 });

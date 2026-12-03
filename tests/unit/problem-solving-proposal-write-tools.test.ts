@@ -6,7 +6,10 @@ import {
   parseToolArgs,
   PROBLEM_SOLVING_WRITE_TOOLS,
 } from "@/platform/ai/tools/problem-solving-schemas";
-import { validateProposalPayload } from "@/platform/ai/proposals/contracts";
+import {
+  hypothesisTestPlanSchema,
+  validateProposalPayload,
+} from "@/platform/ai/proposals/contracts";
 
 describe("problem solving Lean AI write tools", () => {
   it("registers all propose_* tools for the provider", () => {
@@ -23,6 +26,11 @@ describe("problem solving Lean AI write tools", () => {
       category: "machine",
       rationale: null,
       parent_hypothesis_id: null,
+      first_test: {
+        test_question: "Does seal alignment drift after heat soak?",
+        expected_result: "Seal displacement exceeds 2 mm after heating.",
+        method: "Measurement / data",
+      },
       explanation: "Testable machine-side hypothesis for the team to accept.",
     });
     buffer.queue(
@@ -31,6 +39,7 @@ describe("problem solving Lean AI write tools", () => {
         statement: args.statement as string,
         category: args.category as string,
         rationale: args.rationale as string | undefined,
+        first_test: hypothesisTestPlanSchema.parse(args.first_test),
       },
       args.explanation as string,
     );

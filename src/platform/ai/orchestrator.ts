@@ -71,8 +71,11 @@ import {
   existingItemsFromCauseAnalysis,
   existingWhyChainsFromCauseAnalysis,
   filterNearDuplicateCauseProposals,
+  isHypothesisProposalType,
+  limitHypothesisProposals,
   nearDuplicateDropNote,
 } from "@/lib/problem-solving/proposal-near-duplicate";
+import { loadHypothesisProposalContext } from "@/platform/ai/load-hypothesis-proposal-context";
 import { loadProblemSolvingCaseBrief } from "@/platform/ai/problem-solving-case-brief";
 import { earlyStopEnvelope } from "@/platform/ai/proposal-turn-summary";
 import { executeProblemSolvingTool } from "@/platform/ai/tools/problem-solving-executors";
@@ -546,45 +549,106 @@ export async function runAiTurn(
       ...toolProposals,
     ]);
 
+    const hasHypothesisDrafts = envelope.proposals.some((proposal) =>
+      isHypothesisProposalType(proposal.proposal_type),
+    );
     try {
-      const loaded = await loadCaseCauseAnalysis(input.supabase, input.caseId);
-      const existing = existingItemsFromCauseAnalysis(
-        loaded.analyses,
-        loaded.analysis_nodes,
-      );
-      const { data: pendingRows } = await input.supabase
-        .from("ai_proposals")
-        .select("proposal_type, payload_json")
-        .eq("problem_solving_case_id", input.caseId)
-        .eq("status", "pending");
-      const pending = (
-        (pendingRows ?? []) as Array<{
+      const [loaded, pendingResult, hypothesisContext] = await Promise.all([
+        loadCaseCauseAnalysis(input.supabase, input.caseId).catch(() => null),
+        input.supabase
+          .from("ai_proposals")
+          .select("id, proposal_type, payload_json")
+          .eq("problem_solving_case_id", input.caseId)
+          .eq("status", "pending"),
+        hasHypothesisDrafts
+          ? loadHypothesisProposalContext(input.supabase, input.caseId)
+          : null,
+      ]);
+      if (hasHypothesisDrafts && pendingResult.error) throw pendingResult.error;
+      const analyses = loaded?.analyses ?? [];
+      const nodes = loaded?.analysis_nodes ?? [];
+      const pending = (pendingResult.data ?? []).map(
+        (row: {
+          id: string;
           proposal_type: string;
           payload_json: Record<string, unknown> | null;
-        }>
-      ).map((row) => ({
-        proposal_type: row.proposal_type,
-        payload: (row.payload_json ?? {}) as Record<string, unknown>,
-      }));
+        }) => ({
+          id: row.id,
+          proposal_type: row.proposal_type,
+          payload: row.payload_json ?? {},
+        }),
+      );
       const filtered = filterNearDuplicateCauseProposals({
-        incoming: envelope.proposals.map((proposal) => ({
-          ...proposal,
-          payload: proposal.payload as Record<string, unknown>,
-        })),
-        existing,
+        incoming: envelope.proposals,
+        existing: existingItemsFromCauseAnalysis(analyses, nodes),
         pending,
-        existingChains: existingWhyChainsFromCauseAnalysis(
-          loaded.analyses,
-          loaded.analysis_nodes,
-        ),
+        existingChains: existingWhyChainsFromCauseAnalysis(analyses, nodes),
+        hypothesisContext: hypothesisContext
+          ? { ...hypothesisContext, nodes }
+          : undefined,
       });
-      envelope.proposals = filtered.kept;
-      const note = nearDuplicateDropNote(filtered.dropped.length);
-      if (note) {
-        envelope.message = `${envelope.message.trim()}\n\n${note}`;
+
+      envelope.proposals = limitHypothesisProposals(filtered.kept).map(
+        (proposal) => {
+          if (!isHypothesisProposalType(proposal.proposal_type))
+            return proposal;
+          const linkedHypothesisId =
+            proposal.payload.hypothesis_id ??
+            proposal.payload.parent_hypothesis_id;
+          const hypothesis = hypothesisContext?.hypotheses.find(
+            (row) => row.id === linkedHypothesisId,
+          );
+          const node = nodes.find(
+            (row) => row.id === proposal.payload.analysis_node_id,
+          );
+          const nodeAnalysis = analyses.find(
+            (row) => row.id === node?.analysis_id,
+          );
+          const attachesTo = node
+            ? `For the ${nodeAnalysis?.analysis_type === "five_whys" ? "Why" : "fishbone cause"} “${node.label}”.`
+            : hypothesis
+              ? `For the hypothesis “${hypothesis.statement}”.`
+              : "For the case’s Ask Why analysis.";
+          const test = (proposal.payload.first_test ??
+            proposal.payload) as Record<string, unknown>;
+          const gap = `The test asks “${String(test.test_question)}”.`;
+          const explanation = [attachesTo, gap, proposal.explanation.trim()]
+            .filter(Boolean)
+            .join(" ");
+          return {
+            ...proposal,
+            explanation: Array.from(explanation)
+              .slice(0, 4000)
+              .join("")
+              .trimEnd(),
+          };
+        },
+      );
+
+      const droppedHypotheses = filtered.dropped.filter((proposal) =>
+        isHypothesisProposalType(proposal.proposal_type),
+      ).length;
+      const note = nearDuplicateDropNote(
+        filtered.dropped.length - droppedHypotheses,
+      );
+      if (droppedHypotheses && envelope.proposals.length === 0) {
+        envelope.message =
+          "There are no new hypothesis or test plans to review. The case already has coverage for those ideas, or the referenced hypothesis is no longer open.";
+      } else if (droppedHypotheses) {
+        envelope.message = `${envelope.message.trim()}\n\n_I left out hypothesis or test drafts already covered on the case._`;
       }
+      if (note) envelope.message = `${envelope.message.trim()}\n\n${note}`;
     } catch {
-      // Best-effort filter; never block the turn if the snapshot read fails.
+      if (hasHypothesisDrafts) {
+        envelope.proposals = envelope.proposals.filter(
+          (proposal) => !isHypothesisProposalType(proposal.proposal_type),
+        );
+        const message =
+          "I couldn’t check the existing hypotheses, tests and drafts. Ask again to draft a test plan.";
+        envelope.message = envelope.proposals.length
+          ? `${envelope.message.trim()}\n\n${message}`
+          : message;
+      }
     }
 
     const sourceRefsDb = envelope.source_refs.map((item) =>

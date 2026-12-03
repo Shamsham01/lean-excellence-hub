@@ -18,11 +18,14 @@ import {
 } from "@/lib/problem-solving/proposal-display";
 import { cn } from "@/lib/utils";
 
+import type { HypothesisProposalCoverage } from "@/lib/problem-solving/proposal-near-duplicate";
+
 export type AiProposalCardModel = {
   id: string;
   proposal_type: string;
   payload_json: Record<string, unknown>;
   human_explanation: string;
+  coveredBy?: HypothesisProposalCoverage | null;
   stale?: boolean;
   staleReason?: "analysis_changed" | "near_duplicate" | null;
   staleMessage?: string | null;
@@ -49,7 +52,13 @@ export function AiProposalCard({
   onReject,
   onEdit,
 }: AiProposalCardProps) {
-  const label = proposalTypeLabel(proposal.proposal_type);
+  const coveredBy = proposal.coveredBy;
+  const includesFirstTest =
+    proposal.proposal_type === "hypothesis" &&
+    Boolean(proposal.payload_json.first_test);
+  const label = includesFirstTest
+    ? "Hypothesis and first test"
+    : proposalTypeLabel(proposal.proposal_type);
   const preview = formatProposalPreview(
     proposal.proposal_type,
     proposal.payload_json,
@@ -79,6 +88,7 @@ export function AiProposalCard({
   }
 
   async function saveAndAccept() {
+    if (coveredBy) return;
     const result = applyProposalEdits(
       proposal.proposal_type,
       proposal.payload_json,
@@ -194,6 +204,24 @@ export function AiProposalCard({
 
   const body = (
     <>
+      {coveredBy ? (
+        <p
+          className="text-sm text-muted-foreground"
+          data-testid="ai-proposal-covered"
+        >
+          Already covered by:{" "}
+          {coveredBy.id ? (
+            <a
+              className="text-primary underline underline-offset-4"
+              href={`#${coveredBy.kind}-${coveredBy.id}`}
+            >
+              {coveredBy.text}
+            </a>
+          ) : (
+            coveredBy.text
+          )}
+        </p>
+      ) : null}
       {proposal.stale && proposal.staleMessage ? (
         <p
           className="text-xs text-amber-900 dark:text-amber-200"
@@ -202,23 +230,32 @@ export function AiProposalCard({
           {proposal.staleMessage}
         </p>
       ) : null}
-      {editing ? (
+      {editing && !coveredBy ? (
         editor
       ) : (
         <>
           <p className="min-w-0 text-sm leading-relaxed break-words whitespace-pre-line text-foreground">
             {preview}
           </p>
+          {(includesFirstTest ||
+            proposal.proposal_type === "hypothesis_test") &&
+          proposal.human_explanation.trim() ? (
+            <p className="text-xs text-muted-foreground">
+              {proposal.human_explanation}
+            </p>
+          ) : null}
           <div className="flex min-w-0 flex-wrap gap-2">
-            <Button
-              size="sm"
-              data-testid="ai-proposal-accept"
-              disabled={busy}
-              onClick={() => onAccept(proposal)}
-            >
-              Accept
-            </Button>
-            {onEdit || canInlineEdit ? (
+            {!coveredBy ? (
+              <Button
+                size="sm"
+                data-testid="ai-proposal-accept"
+                disabled={busy}
+                onClick={() => onAccept(proposal)}
+              >
+                Accept
+              </Button>
+            ) : null}
+            {!coveredBy && (onEdit || canInlineEdit) ? (
               <Button
                 size="sm"
                 variant="outline"
@@ -247,6 +284,7 @@ export function AiProposalCard({
   if (variant === "inline") {
     return (
       <article
+        id={`ai-proposal-${proposal.id}`}
         data-testid="ai-proposal-card"
         className={cn(
           "max-w-full min-w-0 rounded-xl border-2 border-dashed border-primary/45 bg-primary/5 p-5 shadow-sm",
@@ -261,7 +299,11 @@ export function AiProposalCard({
   }
 
   return (
-    <Card data-testid="ai-proposal-card" className="max-w-full min-w-0">
+    <Card
+      id={`ai-proposal-${proposal.id}`}
+      data-testid="ai-proposal-card"
+      className="max-w-full min-w-0"
+    >
       <CardHeader className="pb-2">
         <CardTitle className="text-sm">{label}</CardTitle>
       </CardHeader>

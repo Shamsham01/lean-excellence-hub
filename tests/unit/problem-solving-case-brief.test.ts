@@ -180,7 +180,7 @@ const briefInput = {
       id: "test-1",
       hypothesis_id: HYP_ID,
       test_question: "Does SOP CO-02 include a recovery step?",
-      status: "planned",
+      completed_date: null,
     },
   ],
   attachments: [{ id: "att-1", filename: "waste-log-nov.xlsx" }],
@@ -224,6 +224,62 @@ describe("formatProblemSolvingCaseBrief", () => {
     expect(brief.text).toContain(CAUSE_ANALYSIS_DO_NOT_REPEAT_INSTRUCTION);
   });
 
+  it("excludes cancelled and voided tests and discarded hypotheses from the brief", () => {
+    const excludedHypothesis = {
+      id: "discarded-idea",
+      statement: "An invalid oven hypothesis",
+      status: "discarded",
+    };
+    const excludedTests = [
+      {
+        id: "cancelled-test",
+        hypothesis_id: HYP_ID,
+        test_question: "Is the cancelled thermometer needed?",
+        cancelled_at: "2026-12-01T10:00:00Z",
+      },
+      {
+        id: "voided-test",
+        hypothesis_id: HYP_ID,
+        test_question: "Did the miscalibrated thermometer read high?",
+        completed_date: "2026-11-30",
+        conclusion: "refutes",
+        voided_at: "2026-12-01T10:00:00Z",
+      },
+    ];
+    const withHistory = formatProblemSolvingCaseBrief({
+      ...briefInput,
+      detail: {
+        ...detail,
+        hypotheses: [...detail.hypotheses, excludedHypothesis],
+        evidence_links: [
+          ...detail.evidence_links,
+          {
+            attachment_id: "att-discarded",
+            hypothesis_id: excludedHypothesis.id,
+            link_rationale: "Reading for the discarded oven hypothesis",
+          },
+        ],
+      },
+      hypothesisTests: [...briefInput.hypothesisTests, ...excludedTests],
+    });
+    expect(withHistory.text).toContain(
+      "Test [planned]: Does SOP CO-02 include a recovery step?",
+    );
+    expect(withHistory.text).not.toContain(excludedHypothesis.statement);
+    expect(withHistory.text).not.toContain(
+      "Reading for the discarded oven hypothesis",
+    );
+    expect(withHistory.sourceRefs).not.toContainEqual({
+      hypothesis_id: excludedHypothesis.id,
+    });
+    for (const test of excludedTests) {
+      expect(withHistory.text).not.toContain(test.test_question);
+      expect(withHistory.sourceRefs).not.toContainEqual({
+        hypothesis_test_id: test.id,
+      });
+    }
+  });
+
   it("returns source refs for cited records", () => {
     expect(brief.sourceRefs).toEqual(
       expect.arrayContaining([
@@ -258,7 +314,7 @@ describe("formatProblemSolvingCaseBrief", () => {
 describe("loadProblemSolvingCaseBrief", () => {
   it("returns null instead of throwing when the detail read fails", async () => {
     const builder: Record<string, unknown> = {};
-    for (const method of ["select", "eq", "in", "order", "limit"]) {
+    for (const method of ["select", "eq", "in", "is", "order", "limit"]) {
       builder[method] = vi.fn(() => builder);
     }
     builder.then = (resolve: (value: unknown) => unknown) =>
@@ -277,7 +333,7 @@ describe("loadProblemSolvingCaseBrief", () => {
       rpc: vi.fn(() => new Promise(() => {})),
       from: vi.fn(() => {
         const builder: Record<string, unknown> = {};
-        for (const method of ["select", "eq", "in", "order", "limit"]) {
+        for (const method of ["select", "eq", "in", "is", "order", "limit"]) {
           builder[method] = vi.fn(() => builder);
         }
         builder.then = () => new Promise(() => {});
@@ -296,11 +352,13 @@ describe("Problem Solving facilitator prompt", () => {
   const prompt = buildSystemPrompt("facilitate", "ROOT_CAUSE_ANALYSIS");
 
   it("is the expert facilitator version", () => {
-    expect(PROMPT_VERSION).toBe("v10");
+    expect(PROMPT_VERSION).toBe("v11");
     expect(prompt).toContain(
       "seasoned continuous-improvement and lean problem-solving expert",
     );
     expect(prompt).toContain("CASE BRIEF");
+    expect(prompt).toContain("Never re-propose a cancelled test.");
+    expect(prompt).toContain("Treat a voided result as if it never happened.");
     expect(prompt).toContain(ROOT_CAUSE_EXPERT_INSTRUCTIONS);
   });
 

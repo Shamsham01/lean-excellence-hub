@@ -69,6 +69,20 @@ function unwrapEnvelope(
   return payload;
 }
 
+function formatTestPlan(test: Record<string, unknown>): string | null {
+  const question = readString(test.test_question);
+  if (!question) return null;
+  const expected = readString(test.expected_result);
+  const method = readString(test.method);
+  return [
+    question,
+    expected ? `Expected result — ${expected}` : null,
+    method ? `Method — ${method}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 function formatStructuredProposal(
   proposalType: AiProposalType | string,
   payload: Record<string, unknown>,
@@ -80,10 +94,17 @@ function formatStructuredProposal(
     case "target_condition":
     case "current_condition_item":
       return readString(data.statement);
-    case "hypothesis":
-      return readString(data.statement);
+    case "hypothesis": {
+      const firstTest = data.first_test;
+      const statement = readString(data.statement);
+      const plan =
+        firstTest && typeof firstTest === "object"
+          ? formatTestPlan(firstTest as Record<string, unknown>)
+          : null;
+      return plan && statement ? `${statement}\n\n${plan}` : statement;
+    }
     case "hypothesis_test":
-      return readString(data.test_question);
+      return formatTestPlan(data);
     case "containment":
     case "countermeasure":
       return (

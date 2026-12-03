@@ -1,3 +1,14 @@
+import {
+  evaluateVerifyEligibility,
+  hasSupportingCompletedTest,
+  isPendingHypothesisTest,
+} from "@/lib/problem-solving/hypothesis-verification-rules";
+import type {
+  ProblemSolvingAnalysisNode,
+  ProblemSolvingHypothesis,
+  ProblemSolvingHypothesisTest,
+} from "@/lib/problem-solving/types";
+
 export const CAUSE_PROPOSAL_TYPES = [
   "five_why_chain",
   "fishbone_cause",
@@ -9,6 +20,150 @@ export type CauseProposalLike = {
   proposal_type: string;
   payload: Record<string, unknown>;
 };
+
+export type HypothesisProposalContext = {
+  hypotheses: Pick<
+    ProblemSolvingHypothesis,
+    "id" | "statement" | "status" | "evidence_links"
+  >[];
+  tests: ProblemSolvingHypothesisTest[];
+  nodes?: Pick<ProblemSolvingAnalysisNode, "id" | "linked_hypothesis_id">[];
+};
+
+export type HypothesisProposalCoverage = {
+  kind: "hypothesis" | "hypothesis-test" | "ai-proposal";
+  id: string | null;
+  text: string;
+};
+
+const OPEN_HYPOTHESIS_STATUSES = new Set(["proposed", "testing", "supported"]);
+
+export function isHypothesisProposalType(type: string): boolean {
+  return type === "hypothesis" || type === "hypothesis_test";
+}
+
+export function acceptsAdditionalAiTest(
+  hypothesis: HypothesisProposalContext["hypotheses"][number],
+  tests: ProblemSolvingHypothesisTest[],
+): boolean {
+  return (
+    OPEN_HYPOTHESIS_STATUSES.has(hypothesis.status) &&
+    !(
+      hasSupportingCompletedTest(tests) &&
+      evaluateVerifyEligibility({
+        tests,
+        evidenceLinkCount: hypothesis.evidence_links?.length ?? 0,
+        status: hypothesis.status,
+      }).allowed
+    )
+  );
+}
+
+function comparableProposalField(
+  proposal: CauseProposalLike,
+  field: string,
+): string {
+  const value = proposal.payload[field];
+  return typeof value === "string" ? value : "";
+}
+
+export function hypothesisProposalCoverage(
+  proposal: CauseProposalLike,
+  context: HypothesisProposalContext,
+  pending: Array<CauseProposalLike & { id?: string }> = [],
+): HypothesisProposalCoverage | null {
+  if (proposal.proposal_type === "hypothesis") {
+    const statement = comparableProposalField(proposal, "statement");
+    const nodeId = comparableProposalField(proposal, "analysis_node_id");
+    const linkedId = context.nodes?.find(
+      (node) => node.id === nodeId,
+    )?.linked_hypothesis_id;
+    const existing = context.hypotheses.find(
+      (row) =>
+        row.status !== "discarded" &&
+        (row.id === linkedId ||
+          (OPEN_HYPOTHESIS_STATUSES.has(row.status) &&
+            Boolean(statement) &&
+            isNearDuplicateHypothesisText(statement, row.statement))),
+    );
+    if (existing)
+      return { kind: "hypothesis", id: existing.id, text: existing.statement };
+
+    const other = pending.find(
+      (row) =>
+        row.proposal_type === "hypothesis" &&
+        ((nodeId &&
+          nodeId === comparableProposalField(row, "analysis_node_id")) ||
+          (statement &&
+            isNearDuplicateHypothesisText(
+              statement,
+              comparableProposalField(row, "statement"),
+            ))),
+    );
+    return other
+      ? {
+          kind: "ai-proposal",
+          id: other.id ?? null,
+          text: comparableProposalField(other, "statement"),
+        }
+      : null;
+  }
+
+  if (proposal.proposal_type !== "hypothesis_test") return null;
+  const hypothesisId = comparableProposalField(proposal, "hypothesis_id");
+  const hypothesis = context.hypotheses.find((row) => row.id === hypothesisId);
+  if (!hypothesis) return null;
+
+  const tests = context.tests.filter(
+    (test) =>
+      test.hypothesis_id === hypothesisId &&
+      test.cancelled_at == null &&
+      test.voided_at == null,
+  );
+  const question = comparableProposalField(proposal, "test_question");
+  const coveringTest =
+    tests.find(
+      (test) =>
+        question && isNearDuplicateHypothesisText(question, test.test_question),
+    ) ?? tests.find(isPendingHypothesisTest);
+  if (coveringTest)
+    return {
+      kind: "hypothesis-test",
+      id: coveringTest.id,
+      text: coveringTest.test_question,
+    };
+
+  if (!acceptsAdditionalAiTest(hypothesis, tests)) {
+    return {
+      kind: "hypothesis",
+      id: hypothesis.id,
+      text: hypothesis.statement,
+    };
+  }
+  const other = pending.find(
+    (row) =>
+      row.proposal_type === "hypothesis_test" &&
+      comparableProposalField(row, "hypothesis_id") === hypothesisId,
+  );
+  return other
+    ? {
+        kind: "ai-proposal",
+        id: other.id ?? null,
+        text: comparableProposalField(other, "test_question"),
+      }
+    : null;
+}
+
+export function limitHypothesisProposals<T extends CauseProposalLike>(
+  proposals: T[],
+): T[] {
+  let hypothesisCount = 0;
+  return proposals.filter(
+    (proposal) =>
+      !isHypothesisProposalType(proposal.proposal_type) ||
+      ++hypothesisCount <= 3,
+  );
+}
 
 export type ExistingCauseItem = {
   kind: "fishbone_cause" | "five_why_step" | "five_why_chain";
@@ -132,6 +287,24 @@ function novelContentTokenCount(source: string[], against: string[]): number {
     ),
   );
   return novel.size;
+}
+
+export function isNearDuplicateHypothesisText(
+  left: string,
+  right: string,
+): boolean {
+  if (isNearDuplicateText(left, right)) return true;
+
+  // Ignore tentative wording and articles around the same concrete mechanism.
+  const content = (value: string) =>
+    tokens(value).filter((token) => !STOPWORDS.has(token) || token === "not");
+  const leftContent = content(left);
+  const rightContent = content(right);
+  return (
+    leftContent.length >= 5 &&
+    rightContent.length >= 5 &&
+    isNearDuplicateText(leftContent.join(" "), rightContent.join(" "))
+  );
 }
 
 export function isNearDuplicateText(left: string, right: string): boolean {
@@ -433,13 +606,44 @@ export function filterNearDuplicateCauseProposals<
 >(input: {
   incoming: T[];
   existing: ExistingCauseItem[];
-  pending: CauseProposalLike[];
+  pending: Array<CauseProposalLike & { id?: string }>;
   existingChains?: ExistingWhyChain[];
-}): { kept: T[]; dropped: T[]; rewritten: number } {
+  hypothesisContext?: HypothesisProposalContext | undefined;
+}): {
+  kept: T[];
+  dropped: T[];
+  rewritten: number;
+  covered: Array<{ proposal: T; coveredBy: HypothesisProposalCoverage }>;
+} {
   const kept: T[] = [];
   const dropped: T[] = [];
+  const covered: Array<{ proposal: T; coveredBy: HypothesisProposalCoverage }> =
+    [];
   let rewritten = 0;
   for (const incoming of input.incoming) {
+    if (
+      input.hypothesisContext &&
+      isHypothesisProposalType(incoming.proposal_type)
+    ) {
+      const coveredBy = hypothesisProposalCoverage(
+        incoming,
+        input.hypothesisContext,
+        [...input.pending, ...kept],
+      );
+      const missingHypothesis =
+        incoming.proposal_type === "hypothesis_test" &&
+        !input.hypothesisContext.hypotheses.some(
+          (row) =>
+            row.id === comparableProposalField(incoming, "hypothesis_id"),
+        );
+      if (coveredBy || missingHypothesis) {
+        dropped.push(incoming);
+        if (coveredBy) covered.push({ proposal: incoming, coveredBy });
+      } else {
+        kept.push(incoming);
+      }
+      continue;
+    }
     if (!isCauseProposalType(incoming.proposal_type)) {
       kept.push(incoming);
       continue;
@@ -459,7 +663,7 @@ export function filterNearDuplicateCauseProposals<
       kept.push(proposal);
     }
   }
-  return { kept, dropped, rewritten };
+  return { kept, dropped, rewritten, covered };
 }
 
 export function latestCauseAnalysisMutationAt(

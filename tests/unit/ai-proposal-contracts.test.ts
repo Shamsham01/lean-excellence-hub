@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  hypothesisWithFirstTestSchema,
   proposalPayloadSchemas,
   safeValidateProposalPayload,
   sanitizeEnvelopeProposals,
@@ -17,6 +18,12 @@ import type { AiProposalType } from "@/platform/ai/types";
 
 const SESSION_ID = "00000000-0000-4000-8000-000000000099";
 const HYPOTHESIS_ID = "00000000-0000-4000-8000-000000000001";
+
+const firstTest = {
+  test_question: "Does the seal move as the housing heats up?",
+  expected_result: "Seal alignment changes by at least 2 mm.",
+  method: "Measurement / data",
+};
 
 function transportWith(
   overrides: Partial<ReturnType<typeof createEmptyProposalsTransport>>,
@@ -81,6 +88,7 @@ describe("proposal contracts for all 11 types", () => {
         statement: "Thermal expansion shifts seal alignment.",
         category: "technical",
         rationale: "Defect rate rises after sustained hot runs.",
+        first_test: firstTest,
         parent_hypothesis_id: null,
         analysis_node_id: null,
         explanation: "Testable technical hypothesis.",
@@ -89,6 +97,7 @@ describe("proposal contracts for all 11 types", () => {
         statement: "Thermal expansion shifts seal alignment.",
         category: "technical",
         rationale: "Defect rate rises after sustained hot runs.",
+        first_test: firstTest,
       },
     },
     {
@@ -420,6 +429,7 @@ describe("sanitizeEnvelopeProposals", () => {
         payload: {
           statement: "Valid hypothesis.",
           category: "technical",
+          first_test: firstTest,
         },
         explanation: "Valid.",
       },
@@ -437,6 +447,7 @@ describe("sanitizeEnvelopeProposals", () => {
     expect(sanitized[0]?.payload).toEqual({
       statement: "Valid hypothesis.",
       category: "technical",
+      first_test: firstTest,
     });
   });
 });
@@ -446,6 +457,7 @@ describe("shared schema authority", () => {
     const payload = {
       statement: "Thermal expansion shifts seal alignment.",
       category: "technical",
+      first_test: firstTest,
     };
 
     const transportResult = normalizeProposalsTransport(
@@ -463,5 +475,25 @@ describe("shared schema authority", () => {
 
     expect(transportResult[0]?.payload).toEqual(payload);
     expect(proposalPayloadSchemas.hypothesis.parse(payload)).toEqual(payload);
+  });
+});
+
+describe("combined hypothesis and first test", () => {
+  it("requires a falsifiable expected result and one grouped model card", () => {
+    expect(
+      hypothesisWithFirstTestSchema.safeParse({
+        statement: "Test it",
+        first_test: { test_question: "Does it move?", method: "Observation" },
+      }).success,
+    ).toBe(false);
+    expect(
+      sanitizeEnvelopeProposals([
+        {
+          proposal_type: "hypothesis",
+          payload: { statement: "Test it" },
+          explanation: "A new idea",
+        },
+      ]),
+    ).toEqual([]);
   });
 });

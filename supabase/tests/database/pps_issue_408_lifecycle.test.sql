@@ -371,6 +371,13 @@ select throws_ok(
   'mutation key rejects different parent on replay'
 );
 
+select public.cancel_hypothesis_test(
+  (select id from public.problem_solving_hypothesis_tests
+   where hypothesis_id = (select id from pps_408_ids where key = 'hypothesis')
+     and test_question = 'Idempotent check question'),
+  'Mutation-key fixture finished'
+);
+
 insert into pps_408_ids (key, id)
 select 'stale_test', public.create_hypothesis_test(
   (select id from pps_408_ids where key = 'hypothesis'),

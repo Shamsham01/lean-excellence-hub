@@ -586,7 +586,11 @@ export function HypothesisVerificationCard({
               Boolean(test.completed_date) &&
               !dispositionAt;
             return (
-              <li key={test.id} data-testid={`hypothesis-test-${test.id}`}>
+              <li
+                key={test.id}
+                id={`hypothesis-test-${test.id}`}
+                data-testid={`hypothesis-test-${test.id}`}
+              >
                 <div className="flex flex-wrap items-center gap-2">
                   <span className={dispositionAt ? "line-through" : undefined}>
                     {test.test_question}
@@ -952,6 +956,7 @@ export function HypothesisVerificationCard({
     return (
       <details
         className="rounded-lg border p-3 text-muted-foreground"
+        id={`hypothesis-${hypothesis.id}`}
         data-testid={testId}
       >
         <summary ref={collapsedRef} className="cursor-pointer">
@@ -965,7 +970,11 @@ export function HypothesisVerificationCard({
     );
   }
   return (
-    <div className="rounded-lg border p-3" data-testid={testId}>
+    <div
+      id={`hypothesis-${hypothesis.id}`}
+      className="rounded-lg border p-3"
+      data-testid={testId}
+    >
       {body}
     </div>
   );

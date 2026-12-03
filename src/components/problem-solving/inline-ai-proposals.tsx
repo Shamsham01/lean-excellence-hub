@@ -2,12 +2,15 @@
 
 import { AiProposalCard } from "@/components/problem-solving/ai-proposal-card";
 
+import type { HypothesisProposalCoverage } from "@/lib/problem-solving/proposal-near-duplicate";
+
 export type InlineAiProposal = {
   id: string;
   proposal_type: string;
   payload_json: Record<string, unknown>;
   human_explanation: string;
   status: string;
+  coveredBy?: HypothesisProposalCoverage | null;
   semantic_stage_key?: string | null;
 };
 
@@ -36,7 +39,9 @@ export function InlineAiProposals({
           proposal={proposal}
           {...(busy ? { busy } : {})}
           variant="inline"
-          onAccept={() => onAccept(proposal)}
+          onAccept={(reviewed) =>
+            onAccept({ ...proposal, payload_json: reviewed.payload_json })
+          }
           onReject={onReject}
           onEdit={() => onEdit(proposal)}
         />

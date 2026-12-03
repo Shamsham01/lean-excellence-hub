@@ -114,7 +114,9 @@ export async function executeProblemSolvingTool(
       }
       case "get_hypotheses": {
         const detail = await loadCaseDetail(ctx);
-        let items = (detail.hypotheses as Array<Record<string, unknown>>) ?? [];
+        let items = (
+          (detail.hypotheses as Array<Record<string, unknown>>) ?? []
+        ).filter((hypothesis) => hypothesis.status !== "discarded");
         if (args.status) {
           items = items.filter((h) => h.status === args.status);
         }
@@ -130,17 +132,26 @@ export async function executeProblemSolvingTool(
         };
       }
       case "get_hypothesis_tests": {
-        const detail = await loadCaseDetail(ctx);
-        const items =
-          (detail.hypothesis_tests as Array<Record<string, unknown>>) ?? [];
-        for (const item of items.slice(0, 50)) {
+        const { data, error } = await ctx.supabase
+          .from("problem_solving_hypothesis_tests")
+          .select(
+            "id, hypothesis_id, test_question, expected_result, method, conclusion, actual_result, completed_date, cancelled_at, voided_at, created_at",
+          )
+          .eq("problem_solving_case_id", ctx.caseId)
+          .is("cancelled_at", null)
+          .is("voided_at", null)
+          .order("created_at", { ascending: false })
+          .limit(50);
+        if (error) throw error;
+        const items = data ?? [];
+        for (const item of items) {
           const ref = { hypothesis_test_id: String(item.id) };
           addToAllowlist(ctx.allowlist, ref);
           sourceRefsAdded.push(ref);
         }
         return {
           status: "succeeded",
-          resultMetadata: { tests: items.slice(0, 50) },
+          resultMetadata: { tests: items },
           sourceRefsAdded,
         };
       }

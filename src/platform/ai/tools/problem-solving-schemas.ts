@@ -6,6 +6,11 @@ import {
 } from "@/lib/problem-solving/hypothesis";
 import { CURRENT_CONDITION_CATEGORIES } from "@/lib/problem-solving/types";
 
+import {
+  HYPOTHESIS_TEST_PLAN_JSON_SCHEMA,
+  hypothesisTestPlanSchema,
+} from "@/platform/ai/proposals/contracts";
+
 export const emptyToolArgsSchema = z.object({}).strict();
 
 const explanationField = z.string().trim().min(1).max(4000);
@@ -92,6 +97,7 @@ const proposeHypothesisSchema = z
     rationale: z.string().trim().max(2000).optional(),
     parent_hypothesis_id: z.string().uuid().optional(),
     analysis_node_id: z.string().uuid().optional(),
+    first_test: hypothesisTestPlanSchema,
     explanation: explanationField,
   })
   .strict();
@@ -266,6 +272,7 @@ export function getOpenAiToolParametersSchema(
           rationale: { type: ["string", "null"] },
           parent_hypothesis_id: { type: ["string", "null"] },
           analysis_node_id: { type: ["string", "null"] },
+          first_test: HYPOTHESIS_TEST_PLAN_JSON_SCHEMA,
           explanation: { type: "string" },
         },
         [
@@ -274,6 +281,7 @@ export function getOpenAiToolParametersSchema(
           "rationale",
           "parent_hypothesis_id",
           "analysis_node_id",
+          "first_test",
           "explanation",
         ],
       );
@@ -525,6 +533,8 @@ const WRITE_TOOL_DESCRIPTIONS: Partial<
 > = {
   propose_target_condition:
     "Queue draft target-condition wording for human approval on the current case. Describes the desired observable operational state—not the solution—and must not be treated as already achieved.",
+  propose_hypothesis:
+    "Queue a new hypothesis and its first test together. State the Why and evidence gap.",
   propose_five_why_chain:
     "Queue a draft 5 Why chain for approval. To continue a chain, set extends_analysis_id to its analysis_id and send only the new steps; null starts a new chain. Put the verification check in each step's evidence.",
 };

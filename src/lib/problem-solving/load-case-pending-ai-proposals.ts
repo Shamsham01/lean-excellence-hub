@@ -2,6 +2,8 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import type { HypothesisProposalCoverage } from "@/lib/problem-solving/proposal-near-duplicate";
+
 export type CasePendingAiProposal = {
   id: string;
   proposal_type: string;
@@ -11,6 +13,7 @@ export type CasePendingAiProposal = {
   ai_session_id: string;
   semantic_stage_key?: string | null;
   created_at?: string | null;
+  coveredBy?: HypothesisProposalCoverage | null;
   stale?: boolean;
   staleReason?: "analysis_changed" | "near_duplicate" | null;
   staleMessage?: string | null;

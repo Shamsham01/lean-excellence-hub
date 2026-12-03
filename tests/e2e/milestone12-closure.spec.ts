@@ -125,7 +125,7 @@ test.describe("Milestone 12 closure", () => {
     await expectGuidedProblemSolvingWorkspace(page);
   }
 
-  test("accepts a valid hypothesis proposal from fake provider", async ({
+  test("accepts a hypothesis and its first test together from the fake provider", async ({
     page,
   }) => {
     await signInAsDemoUser(page, "manager");
@@ -140,6 +140,10 @@ test.describe("Milestone 12 closure", () => {
     await expect(hypothesisProposal).toBeVisible({
       timeout: 30_000,
     });
+    await expect(hypothesisProposal).toContainText("Hypothesis and first test");
+    await expect(hypothesisProposal).toContainText(
+      "Does seal alignment shift after sustained hot running?",
+    );
     await expect(page.getByTestId("pps-inline-proposals")).toHaveCount(0);
     await pendingPanel.getByTestId("ai-proposal-accept").click();
     await expect(page.getByText("Proposal accepted.")).toBeVisible({
@@ -151,8 +155,14 @@ test.describe("Milestone 12 closure", () => {
     await openProblemSolvingStage(page, "ROOT_CAUSE_ANALYSIS");
     const causeAnalysisPanel = page.getByTestId("pps-unified-cause-analysis");
     await expect(causeAnalysisPanel).toBeVisible();
+    const acceptedHypothesis = causeAnalysisPanel
+      .locator('[data-testid^="hypothesis-item-"]')
+      .filter({ hasText: HYPOTHESIS_STATEMENT });
     await expect(
-      causeAnalysisPanel.getByText(HYPOTHESIS_STATEMENT).first(),
+      acceptedHypothesis.getByText("Test planned", { exact: true }),
+    ).toHaveAttribute("aria-current", "step");
+    await expect(
+      acceptedHypothesis.getByRole("button", { name: "Record result" }),
     ).toBeVisible();
   });
 

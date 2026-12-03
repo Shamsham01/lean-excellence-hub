@@ -1,7 +1,8 @@
 import type { AiProposalType } from "@/platform/ai/types";
 import { CURRENT_CONDITION_CATEGORIES } from "@/lib/problem-solving/types";
 import {
-  safeValidateProposalPayload,
+  HYPOTHESIS_TEST_PLAN_JSON_SCHEMA,
+  safeValidateDraftProposalPayload,
   sanitizeEnvelopeProposals,
 } from "@/platform/ai/proposals/contracts";
 
@@ -34,6 +35,7 @@ const hypothesisTransportItemSchema = {
     rationale: nullableString,
     parent_hypothesis_id: nullableString,
     analysis_node_id: nullableString,
+    first_test: HYPOTHESIS_TEST_PLAN_JSON_SCHEMA,
     explanation: explanationField,
   },
   required: [
@@ -42,6 +44,7 @@ const hypothesisTransportItemSchema = {
     "rationale",
     "parent_hypothesis_id",
     "analysis_node_id",
+    "first_test",
     "explanation",
   ],
   additionalProperties: false,
@@ -52,7 +55,7 @@ const hypothesisTestTransportItemSchema = {
   properties: {
     hypothesis_id: { type: "string" },
     test_question: { type: "string" },
-    expected_result: nullableString,
+    expected_result: { type: "string" },
     method: { type: "string" },
     explanation: explanationField,
   },
@@ -257,13 +260,19 @@ export type OpenAiProposalsTransport = {
     category: string | null;
     rationale: string | null;
     parent_hypothesis_id: string | null;
+    analysis_node_id?: string | null;
+    first_test: {
+      test_question: string;
+      expected_result: string;
+      method: string;
+    };
     explanation: string;
   }>;
   hypothesis_tests: Array<{
     hypothesis_id: string;
     test_question: string;
     expected_result: string;
-    method: string | null;
+    method: string;
     explanation: string;
   }>;
   containments: Array<{
@@ -390,7 +399,7 @@ export function flattenValidatedProposalsFromTransport(
         explanation: string;
       };
       const normalizedPayload = normalizeTransportPayloadFields(payloadFields);
-      const validation = safeValidateProposalPayload(
+      const validation = safeValidateDraftProposalPayload(
         mapping.proposalType,
         normalizedPayload,
       );
