@@ -63,8 +63,9 @@ export function listAccessibleSites(
 }
 
 /**
- * Resolve the UX active-site context from accessible (RLS-visible) sites and
- * an untrusted cookie/request value. The result never grants extra sites.
+ * Resolve the active-site view filter from accessible (RLS-visible) sites and
+ * an untrusted cookie/request value. Modules may use it to narrow their
+ * queries, but it never grants access and cannot replace authorisation.
  */
 export function resolveActiveSiteContext(
   sites: AccessibleSite[],
@@ -165,7 +166,7 @@ export function filterUnitOptionsByIds(
 
 /**
  * Compose RLS-visible units → active-site UX filter → exact-unit applicability.
- * Active site remains UX context only; allowedIds never enlarge the candidate set.
+ * Both filters only narrow the authorised candidate set.
  */
 export function buildApplicableSiteScopedUnitOptions(
   units: FlatOrganisationUnit[],

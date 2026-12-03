@@ -194,3 +194,15 @@ or other members. LeanAI must not transfer ownership.
 ## LeanAI
 
 LeanAI may know organisation name, site names, multi-site intent, readiness, and whether a Maturity Framework exists. It is advisory only. It must not create a site, buy capacity, grant permissions, publish standards, invite people, or transfer ownership.
+
+## Problem Solving portfolio
+
+The active site narrows the case list, portfolio summary and Performance
+panel. Cases created in descendant work areas inherit their stored site
+ownership. All sites (or legacy mode without a configured site) preserves the
+member's existing authorised view, including legacy cases without a site.
+Search and portfolio filters apply before pagination and to the portfolio
+summary; Performance keeps its separate reporting date range. The switcher
+does not grant or change access. The separate read-only Workplace projection
+retains its existing sharing rules; the shared-records supplement is shown
+only outside a concrete-site portfolio until that feed supports site filters.
