@@ -1,3 +1,5 @@
+import type { ProblemSolvingCountermeasure } from "@/lib/problem-solving/types";
+
 export const HYPOTHESIS_STATUSES = [
   "proposed",
   "testing",
@@ -149,4 +151,13 @@ export function hypothesisTestConclusionLabel(
     default:
       return conclusion;
   }
+}
+
+export function countLinkedCountermeasures(
+  countermeasures: ProblemSolvingCountermeasure[],
+  hypothesisId: string,
+): number {
+  return countermeasures.filter((item) =>
+    item.cause_links.some((link) => link.hypothesis_id === hypothesisId),
+  ).length;
 }

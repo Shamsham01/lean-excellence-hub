@@ -5,7 +5,9 @@ import {
   interviewOnlySupports,
   isPendingHypothesisTest,
   latestCompletedRefutesWithoutNewerSupport,
+  verifyEligibilityChecklist,
 } from "@/lib/problem-solving/hypothesis-verification-rules";
+import { deriveHypothesisEvidenceState } from "@/lib/problem-solving/hypothesis-evidence-state";
 import type { ProblemSolvingHypothesisTest } from "@/lib/problem-solving/types";
 
 function testRow(
@@ -220,5 +222,72 @@ describe("hypothesis verification rules", () => {
         status: "supported",
       }).allowed,
     ).toBe(true);
+  });
+});
+
+describe("derived hypothesis evidence", () => {
+  const support = testRow({
+    id: "support",
+    completed_date: "2026-01-02",
+    conclusion: "supports",
+  });
+  const refute = testRow({
+    id: "refute",
+    completed_date: "2026-01-03",
+    conclusion: "refutes",
+  });
+  const inconclusive = testRow({
+    id: "inconclusive",
+    completed_date: "2026-01-04",
+    conclusion: "inconclusive",
+  });
+
+  it.each([
+    { tests: [], kind: "idea" },
+    { tests: [support], kind: "supported" },
+    { tests: [refute, support], kind: "conflicts" },
+    { tests: [refute], kind: "refuted" },
+    { tests: [support, refute, inconclusive], kind: "inconclusive" },
+    { tests: [support, testRow({ id: "pending" })], kind: "test-planned" },
+    {
+      tests: [support, { ...refute, voided_at: "2026-01-04" }],
+      kind: "supported",
+    },
+    {
+      tests: [
+        { ...support, voided_at: "2026-01-04" },
+        testRow({ id: "cancelled", cancelled_at: "2026-01-05" }),
+      ],
+      kind: "idea",
+    },
+  ])("derives $kind from active tests", ({ tests, kind }) => {
+    expect(deriveHypothesisEvidenceState("supported", tests).kind).toBe(kind);
+  });
+
+  it("maps eligibility and permissions to checklist items", () => {
+    const checklist = (
+      tests: ProblemSolvingHypothesisTest[],
+      canVerifyCause = true,
+    ) =>
+      verifyEligibilityChecklist(
+        evaluateVerifyEligibility({
+          tests,
+          status: "supported",
+          evidenceLinkCount: 0,
+        }),
+        canVerifyCause,
+      );
+    expect(checklist([{ ...support, method: "Interview" }])).toEqual([
+      "Confirm with observation, data or a trial.",
+    ]);
+    expect(checklist([support, refute])).toEqual([
+      "Record newer supporting evidence.",
+    ]);
+    expect(checklist([])).toEqual([
+      "Record a supporting test or link evidence.",
+    ]);
+    expect(checklist([support], false)).toEqual([
+      "Ask someone with permission to verify this cause.",
+    ]);
   });
 });

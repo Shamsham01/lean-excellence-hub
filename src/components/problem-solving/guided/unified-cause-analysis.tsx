@@ -74,6 +74,7 @@ import type {
   ProblemSolvingCaseDetail,
   ProblemSolvingHypothesisTest,
 } from "@/lib/problem-solving/types";
+import { countLinkedCountermeasures } from "@/lib/problem-solving/hypothesis";
 import { cn } from "@/lib/utils";
 
 type AnalysisNodeView = ProblemSolvingAnalysisNode & {
@@ -92,6 +93,8 @@ type UnifiedCauseAnalysisProps = {
   canVerifyCause: boolean;
   canEditCaseDefinition: boolean;
   membershipNameById: Record<string, string>;
+  onAddCountermeasure?: ((hypothesisId: string) => void) | undefined;
+  countermeasureBlockedReason?: string | undefined;
   writeYourselfFocusToken?: number;
   writeYourselfPrefill?: string;
 };
@@ -133,6 +136,8 @@ export function UnifiedCauseAnalysis({
   canVerifyCause,
   canEditCaseDefinition,
   membershipNameById,
+  onAddCountermeasure,
+  countermeasureBlockedReason,
   writeYourselfFocusToken = 0,
   writeYourselfPrefill = "",
 }: UnifiedCauseAnalysisProps) {
@@ -213,9 +218,7 @@ export function UnifiedCauseAnalysis({
     startTransition(() => setOpenOverrides(stored));
   }, [caseId]);
 
-  const hypotheses = (detail.hypotheses ?? []).filter(
-    (hypothesis) => hypothesis.status !== "discarded",
-  );
+  const hypotheses = detail.hypotheses ?? [];
   const caseOpen = ["draft", "active"].includes(detail.status);
   const canEditFishbone = canEditCaseDefinition && caseOpen;
   const canAddManualHypothesis = canEditCaseDefinition && caseOpen;
@@ -915,6 +918,12 @@ export function UnifiedCauseAnalysis({
                   canVerifyCause={canVerifyCause}
                   canEditCaseDefinition={canEditCaseDefinition}
                   membershipNameById={membershipNameById}
+                  linkedCountermeasureCount={countLinkedCountermeasures(
+                    detail.countermeasures ?? [],
+                    hypothesis.id,
+                  )}
+                  onAddCountermeasure={onAddCountermeasure}
+                  countermeasureBlockedReason={countermeasureBlockedReason}
                 />
               );
             })

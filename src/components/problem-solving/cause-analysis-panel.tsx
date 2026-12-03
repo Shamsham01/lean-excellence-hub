@@ -144,19 +144,6 @@ export function CauseAnalysisPanel({
     router.refresh();
   }
 
-  async function handleStartTesting(hypothesisId: string) {
-    setLoading(true);
-    const result = await updateHypothesisStatus(
-      hypothesisId,
-      caseId,
-      "testing",
-      "Investigation started",
-    );
-    setMessage(result.error ?? "Hypothesis moved to testing");
-    setLoading(false);
-    router.refresh();
-  }
-
   async function handleCreateTest(hypothesisId: string) {
     const form = testFormFor(hypothesisId);
     if (!form.question.trim() || !form.expected.trim()) return;
@@ -382,19 +369,6 @@ export function CauseAnalysisPanel({
                         </li>
                       ))}
                     </ul>
-                  ) : null}
-
-                  {canContribute && hypothesis.status === "proposed" ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="mt-2"
-                      disabled={loading}
-                      onClick={() => handleStartTesting(hypothesis.id)}
-                      data-testid={`start-testing-${hypothesis.id}`}
-                    >
-                      Start testing
-                    </Button>
                   ) : null}
 
                   {canContribute &&

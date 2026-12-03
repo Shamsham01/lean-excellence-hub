@@ -86,10 +86,12 @@ describe("client mutation keys on retry", () => {
       />
     );
     const { rerender } = render(workspace([hypothesis, second]));
+    fireEvent.click(screen.getByTestId("plan-hypothesis-test-hyp-1"));
     fireEvent.change(screen.getByTestId("hypothesis-test-question-hyp-1"), {
       target: { value: "Does the seal move?" },
     });
     rerender(workspace([second, hypothesis]));
+    fireEvent.click(screen.getByTestId("plan-hypothesis-test-hyp-2"));
     expect(screen.getByTestId("hypothesis-test-question-hyp-2")).toHaveValue(
       "",
     );
@@ -119,6 +121,15 @@ describe("client mutation keys on retry", () => {
       />,
     );
 
+    fireEvent.click(
+      screen.getByTestId(`plan-hypothesis-test-${hypothesis.id}`),
+    );
+    fireEvent.change(
+      screen.getByTestId(`hypothesis-test-expected-${hypothesis.id}`),
+      {
+        target: { value: "The gap increases by 2 mm" },
+      },
+    );
     const question = screen.getByTestId(
       `hypothesis-test-question-${hypothesis.id}`,
     );
@@ -165,6 +176,15 @@ describe("client mutation keys on retry", () => {
         canEditCaseDefinition
         membershipNameById={{ m1: "Sam" }}
       />,
+    );
+    fireEvent.click(
+      screen.getByTestId(`plan-hypothesis-test-${hypothesis.id}`),
+    );
+    fireEvent.change(
+      screen.getByTestId(`hypothesis-test-expected-${hypothesis.id}`),
+      {
+        target: { value: "The gap increases by 2 mm" },
+      },
     );
     const question = screen.getByTestId(
       `hypothesis-test-question-${hypothesis.id}`,

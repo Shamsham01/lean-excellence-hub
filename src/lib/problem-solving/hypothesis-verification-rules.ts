@@ -53,7 +53,7 @@ export function isCompletedTestNewerThan(
   return compareCompletedTestsNewestFirst(reference, candidate) > 0;
 }
 
-function sortCompletedNewestFirst(
+export function sortCompletedTestsNewestFirst(
   tests: ProblemSolvingHypothesisTest[],
 ): ProblemSolvingHypothesisTest[] {
   return [...completedTests(tests)].sort(compareCompletedTestsNewestFirst);
@@ -82,7 +82,7 @@ export function interviewOnlySupports(
 export function latestCompletedRefutesWithoutNewerSupport(
   tests: ProblemSolvingHypothesisTest[],
 ): boolean {
-  const newest = sortCompletedNewestFirst(tests)[0];
+  const newest = sortCompletedTestsNewestFirst(tests)[0];
   if (!newest || newest.conclusion !== "refutes") {
     return false;
   }
@@ -92,8 +92,37 @@ export function latestCompletedRefutesWithoutNewerSupport(
   );
 }
 
+const VERIFY_CHECKLIST_ITEMS = {
+  status: "Plan a test to start testing.",
+  interview: "Confirm with observation, data or a trial.",
+  refutes: "Record newer supporting evidence.",
+  evidence: "Record a supporting test or link evidence.",
+} as const;
+
 export type VerifyEligibility =
-  { allowed: true } | { allowed: false; reason: string };
+  | { allowed: true }
+  | {
+      allowed: false;
+      blocker: keyof typeof VERIFY_CHECKLIST_ITEMS;
+      reason: string;
+    };
+
+export function verifyEligibilityChecklist(
+  eligibility: VerifyEligibility,
+  canVerifyCause: boolean,
+  differentReviewerRequired = false,
+): string[] {
+  const missing: string[] = eligibility.allowed
+    ? []
+    : [VERIFY_CHECKLIST_ITEMS[eligibility.blocker]];
+  if (!canVerifyCause) {
+    missing.push("Ask someone with permission to verify this cause.");
+  }
+  if (differentReviewerRequired) {
+    missing.push(DIFFERENT_CAUSE_REVIEWER_MESSAGE);
+  }
+  return missing;
+}
 
 export function evaluateVerifyEligibility(input: {
   tests: ProblemSolvingHypothesisTest[];
@@ -101,12 +130,17 @@ export function evaluateVerifyEligibility(input: {
   status: string;
 }): VerifyEligibility {
   if (!["testing", "supported"].includes(input.status)) {
-    return { allowed: false, reason: "Hypothesis is not ready to verify." };
+    return {
+      allowed: false,
+      blocker: "status",
+      reason: "Hypothesis is not ready to verify.",
+    };
   }
 
   if (interviewOnlySupports(input.tests)) {
     return {
       allowed: false,
+      blocker: "interview",
       reason: "Confirm with observation, data or a trial",
     };
   }
@@ -114,6 +148,7 @@ export function evaluateVerifyEligibility(input: {
   if (latestCompletedRefutesWithoutNewerSupport(input.tests)) {
     return {
       allowed: false,
+      blocker: "refutes",
       reason:
         "The latest completed test refutes this hypothesis. Record a newer supporting test before verifying.",
     };
@@ -125,6 +160,7 @@ export function evaluateVerifyEligibility(input: {
   if (!hasSupports && !hasEvidence) {
     return {
       allowed: false,
+      blocker: "evidence",
       reason:
         "Complete a test that supports this cause, or link evidence on the hypothesis, before verifying.",
     };

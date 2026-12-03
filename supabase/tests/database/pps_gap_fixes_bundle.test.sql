@@ -97,7 +97,7 @@ insert into pps_gap_ids (key, id)
 select 'interview_test', public.create_hypothesis_test(
   (select id from pps_gap_ids where key = 'hypothesis'),
   'Did operators confirm the story?',
-  null,
+  'Operators report the same failure mode',
   'Interview'
 );
 
@@ -130,14 +130,12 @@ select throws_ok(
   'verify blocked for interview-only support at database layer'
 );
 
-select ok(
-  public.create_hypothesis_test(
+select throws_ok(
+  format('select public.create_hypothesis_test(%L, %L, null, %L)',
     (select id from pps_gap_ids where key = 'hypothesis'),
-    'Does measurement data match?',
-    null,
-    'Measurement / data'
-  ) is not null,
-  'create_hypothesis_test allows null expected result when method provided'
+    'Does measurement data match?', 'Measurement / data'),
+  '22023', 'expected result is required',
+  'create_hypothesis_test requires an expected result on new tests'
 );
 
 select throws_ok(

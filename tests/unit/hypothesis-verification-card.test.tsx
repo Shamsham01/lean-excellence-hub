@@ -75,12 +75,12 @@ const pendingTest: ProblemSolvingHypothesisTest = {
 function card(
   status: string,
   tests: ProblemSolvingHypothesisTest[] = [pendingTest],
-  severity: string | null = null,
+  props: Partial<React.ComponentProps<typeof HypothesisVerificationCard>> = {},
 ) {
   return (
     <HypothesisVerificationCard
       caseId="case-1"
-      severity={severity}
+      severity={null}
       currentMembershipId="m1"
       hypothesis={{ ...hypothesis, status }}
       tests={tests}
@@ -89,15 +89,17 @@ function card(
       canVerifyCause
       canEditCaseDefinition
       membershipNameById={{ m1: "Sam" }}
+      {...props}
     />
   );
 }
 
 function recordSupport() {
+  fireEvent.click(screen.getByRole("button", { name: "Record result" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Actual result" }), {
     target: { value: "The seal moved by 2 mm" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Complete test" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save result" }));
 }
 
 describe("recording a hypothesis test result", () => {
@@ -249,7 +251,16 @@ describe("test disposition", () => {
           },
         ]),
       );
-      expect(screen.getByTestId("hypothesis-test-test-2")).toBeInTheDocument();
+      if (status !== "verified") {
+        const cardElement = screen.getByTestId("hypothesis-item-hyp-1");
+        expect(cardElement).not.toHaveAttribute("open");
+        expect(
+          screen.queryByRole("button", { name: /actions for test/i }),
+        ).not.toBeInTheDocument();
+        fireEvent.click(screen.getByText(hypothesis.statement));
+        expect(cardElement).toHaveAttribute("open");
+      }
+      expect(screen.getByTestId("hypothesis-test-test-2")).toBeVisible();
       expect(
         screen.queryByRole("button", { name: /actions for test/i }),
       ).not.toBeInTheDocument();
@@ -270,7 +281,7 @@ describe("test disposition", () => {
             conclusion: "supports",
           },
         ],
-        "major",
+        { severity: "major" },
       ),
     );
     expect(
@@ -305,5 +316,175 @@ describe("test disposition", () => {
     expect(
       screen.queryByRole("textbox", { name: "Actual result" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+const supportingTest = {
+  ...pendingTest,
+  completed_date: "2026-01-03",
+  actual_result: "The seal moved by 2 mm",
+  conclusion: "supports",
+};
+
+const refutingTest = {
+  ...pendingTest,
+  id: "refute-1",
+  completed_date: "2026-01-04",
+  actual_result: "The seal stayed fixed under the same load",
+  conclusion: "refutes",
+};
+
+describe("Ask Why workflow", () => {
+  afterEach(cleanup);
+
+  it("opens the plan form only on demand and requires an expected result", () => {
+    render(card("proposed", []));
+    expect(screen.getByText("Idea", { exact: true })).toHaveAttribute(
+      "aria-current",
+      "step",
+    );
+    expect(
+      screen.queryByRole("textbox", { name: "Test question" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Start testing" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Verify cause" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Plan a test" }));
+    const question = screen.getByRole("textbox", { name: "Test question" });
+    expect(question).toHaveFocus();
+    fireEvent.change(question, { target: { value: "Does the seal move?" } });
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "Verification method" }),
+      { target: { value: "Direct observation" } },
+    );
+    expect(screen.getByRole("button", { name: "Save test" })).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox", { name: "Expected result" }), {
+      target: { value: "It moves 2 mm" },
+    });
+    expect(screen.getByRole("button", { name: "Save test" })).toBeEnabled();
+  });
+
+  it.each(["testing", "supported"])(
+    "offers verification on a %s hypothesis with linked evidence and no tests",
+    (status) => {
+      const hypothesisWithEvidence = {
+        ...hypothesis,
+        status,
+        evidence_links: [
+          {
+            id: "evidence-1",
+            attachment_id: "attachment-1",
+            subject_type: "hypothesis",
+            subject_id: hypothesis.id,
+            created_by_membership_id: "m1",
+            created_at: "2026-01-03T00:00:00Z",
+          },
+        ],
+      };
+      const { rerender } = render(
+        card(status, [], { hypothesis: hypothesisWithEvidence }),
+      );
+      expect(
+        screen.getByRole("button", { name: "Verify cause" }),
+      ).toBeVisible();
+
+      rerender(
+        card(status, [], {
+          hypothesis: hypothesisWithEvidence,
+          canVerifyCause: false,
+        }),
+      );
+      expect(
+        screen.getByText("Ask someone with permission to verify this cause."),
+      ).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Verify cause" })).toBeNull();
+    },
+  );
+
+  it("shows Record result as the only workflow action while a test is pending", () => {
+    render(
+      card("supported", [supportingTest, { ...pendingTest, id: "pending-2" }]),
+    );
+    expect(screen.getByText("Test planned")).toHaveAttribute(
+      "aria-current",
+      "step",
+    );
+    expect(screen.getByRole("button", { name: "Record result" })).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /plan .*test|verify cause/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows verification for eligible support and a checklist for interview-only support", () => {
+    const { rerender } = render(card("supported", [supportingTest]));
+    expect(screen.getByRole("button", { name: "Verify cause" })).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Plan another test" }),
+    ).toBeVisible();
+
+    rerender(card("supported", [{ ...supportingTest, method: "Interview" }]));
+    expect(
+      screen.getByText("Confirm with observation, data or a trial."),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Verify cause" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("prefills rejection for a refuted idea and keeps Plan another test visible", () => {
+    render(card("testing", [refutingTest]));
+    expect(screen.getByText("Evidence in — Refuted")).toHaveAttribute(
+      "aria-current",
+      "step",
+    );
+    expect(
+      screen.getByRole("button", { name: "Plan another test" }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    expect(
+      screen.getByRole("textbox", { name: "What disproved it?" }),
+    ).toHaveValue(refutingTest.actual_result);
+  });
+
+  it("shows a conflict and plans another test without offering Verify", () => {
+    render(card("supported", [supportingTest, refutingTest]));
+    expect(
+      screen.getByText("Evidence in — Evidence conflicts"),
+    ).toHaveAttribute("aria-current", "step");
+    expect(
+      screen.getByRole("button", { name: "Plan another test" }),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Reject" })).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Verify cause" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("moves focus to the locked checklist after a saved result is refreshed", async () => {
+    completeTest.mockResolvedValue({ ok: true });
+    const { rerender } = render(card("supported"));
+    recordSupport();
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    rerender(card("supported", [{ ...supportingTest, method: "Interview" }]));
+    expect(screen.getByTestId("verify-cause-blocked-hyp-1")).toHaveFocus();
+  });
+
+  it("opens the linked countermeasure form for a verified cause", () => {
+    const onAddCountermeasure = vi.fn();
+    render(
+      card("verified", [supportingTest], {
+        linkedCountermeasureCount: 2,
+        onAddCountermeasure,
+      }),
+    );
+    expect(screen.getByText("2 countermeasures linked")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Verify cause" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add countermeasure" }));
+    expect(onAddCountermeasure).toHaveBeenCalledWith("hyp-1");
   });
 });

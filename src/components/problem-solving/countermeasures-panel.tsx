@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { countLinkedCountermeasures } from "@/lib/problem-solving/hypothesis";
 import { countermeasureStatusLabel } from "@/lib/problem-solving/effectiveness";
 import { AppLink } from "@/components/ui/app-link";
 import { actionStatusLabel } from "@/lib/actions/status";
@@ -26,6 +27,7 @@ type CountermeasuresPanelProps = {
   canContribute: boolean;
   canManage: boolean;
   defaultAssigneeMembershipId?: string | null;
+  linkedHypothesisId?: string | null;
 };
 
 export function CountermeasuresPanel({
@@ -35,6 +37,7 @@ export function CountermeasuresPanel({
   canContribute,
   canManage,
   defaultAssigneeMembershipId,
+  linkedHypothesisId,
 }: CountermeasuresPanelProps) {
   const router = useRouter();
   const [title, setTitle] = useState("");
@@ -62,6 +65,20 @@ export function CountermeasuresPanel({
     (row) => row.status === "verified",
   );
 
+  const [proposedCauseId, setProposedCauseId] = useState(
+    () =>
+      verifiedHypotheses.find((row) => row.id === linkedHypothesisId)?.id ?? "",
+  );
+  const selectedVerifiedCause = verifiedHypotheses.find(
+    (row) => row.id === proposedCauseId,
+  );
+  const linkedCount = selectedVerifiedCause
+    ? countLinkedCountermeasures(
+        detail.countermeasures,
+        selectedVerifiedCause.id,
+      )
+    : 0;
+
   async function handleCreate(event: React.FormEvent) {
     event.preventDefault();
     if (loading || !title.trim()) return;
@@ -69,12 +86,16 @@ export function CountermeasuresPanel({
     const result = await createCountermeasure({
       caseId,
       title: title.trim(),
+      ...(selectedVerifiedCause
+        ? { linkedHypothesisId: selectedVerifiedCause.id }
+        : {}),
       ...(description.trim() ? { description: description.trim() } : {}),
     });
+    setLoading(false);
     setMessage(result.error ?? "Countermeasure created");
+    if (result.error) return;
     setTitle("");
     setDescription("");
-    setLoading(false);
     router.refresh();
   }
 
@@ -122,6 +143,30 @@ export function CountermeasuresPanel({
                   onChange={(e) => setDescription(e.target.value)}
                 />
               </label>
+              {verifiedHypotheses.length > 0 ? (
+                <label className="flex flex-col gap-1 text-sm">
+                  Verified cause
+                  <select
+                    className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
+                    value={selectedVerifiedCause?.id ?? ""}
+                    onChange={(event) => setProposedCauseId(event.target.value)}
+                  >
+                    <option value="">Select verified cause</option>
+                    {verifiedHypotheses.map((hypothesis) => (
+                      <option key={hypothesis.id} value={hypothesis.id}>
+                        {hypothesis.statement}
+                      </option>
+                    ))}
+                  </select>
+                  {selectedVerifiedCause ? (
+                    <span className="text-muted-foreground">
+                      {linkedCount}{" "}
+                      {linkedCount === 1 ? "countermeasure" : "countermeasures"}{" "}
+                      linked
+                    </span>
+                  ) : null}
+                </label>
+              ) : null}
               <Button type="submit" size="sm" disabled={loading}>
                 Create countermeasure
               </Button>

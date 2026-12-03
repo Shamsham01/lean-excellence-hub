@@ -495,21 +495,27 @@ export async function createCountermeasure(input: {
   caseId: string;
   title: string;
   description?: string;
+  linkedHypothesisId?: string;
   rationale?: string;
 }): Promise<ActionResult> {
   try {
-    const id = await callRpc<string>("create_countermeasure", {
+    const args = {
       target_case_id: input.caseId,
       target_title: input.title,
       ...(input.description ? { target_description: input.description } : {}),
       ...(input.rationale ? { target_rationale: input.rationale } : {}),
-    });
+    };
+    const id = input.linkedHypothesisId
+      ? await callRpc<string>("create_countermeasure_for_verified_cause", {
+          ...args,
+          target_hypothesis_id: input.linkedHypothesisId,
+        })
+      : await callRpc<string>("create_countermeasure", args);
     revalidateCasePaths(input.caseId);
     return { ok: true, id };
   } catch (error) {
     return {
-      error:
-        error instanceof Error ? error.message : "Countermeasure create failed",
+      error: rpcThrownMessage(error, "Countermeasure create failed"),
     };
   }
 }
@@ -1566,12 +1572,14 @@ export async function createHypothesisTest(input: {
     if (!input.method?.trim()) {
       return { error: "Verification method is required." };
     }
+    const expectedResult = input.expectedResult?.trim();
+    if (!expectedResult) {
+      return { error: "Expected result is required." };
+    }
     const id = await callRpc<string>("create_hypothesis_test", {
       target_hypothesis_id: input.hypothesisId,
       target_test_question: input.testQuestion.trim(),
-      ...(input.expectedResult?.trim()
-        ? { target_expected_result: input.expectedResult.trim() }
-        : {}),
+      target_expected_result: expectedResult,
       target_method: input.method.trim(),
       ...(input.mutationKey?.trim()
         ? { target_mutation_key: input.mutationKey.trim() }

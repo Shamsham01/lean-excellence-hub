@@ -97,6 +97,19 @@ describe("hypothesis server actions", () => {
     },
   );
 
+  it("requires a falsifiable expected result before calling create_hypothesis_test", async () => {
+    expect(
+      await createHypothesisTest({
+        caseId: "case-1",
+        hypothesisId: "hypothesis-1",
+        testQuestion: "Does the seal move?",
+        expectedResult: "  ",
+        method: "Direct observation",
+      }),
+    ).toEqual({ error: "Expected result is required." });
+    expect(rpcMock).not.toHaveBeenCalled();
+  });
+
   it("uses a fallback when the RPC supplies no message", async () => {
     rpcMock.mockResolvedValue({ data: null, error: { code: "55000" } });
     expect(
