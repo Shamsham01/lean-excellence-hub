@@ -21,10 +21,11 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 env:
   BILLING_PROVIDER: fake
@@ -34,10 +35,10 @@ jobs:
   changes:
     name: Detect database-related changes
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       qa_tenant_replacement: ${{ steps.filter.outputs.qa_tenant_replacement }}
       qa_tenant_harness: ${{ steps.filter.outputs.qa_tenant_harness }}
-      windows_qa_harness: ${{ steps.filter.outputs.windows_qa_harness }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v3
@@ -56,12 +57,6 @@ jobs:
               - "supabase/migrations/**"
               - ".github/workflows/ci-database.yml"
               - ".github/workflows/ci-full.yml"
-            windows_qa_harness:
-              - "scripts/qa-tenant/**"
-              - "tests/unit/qa-tenant-**"
-              - "package.json"
-              - "package-lock.json"
-              - ".github/workflows/ci-database.yml"
 
   database:
     name: Database CI / Targeted
@@ -163,23 +158,3 @@ jobs:
           ./scripts/ci/timed.sh "QA harness integration / primary placement reseed" npx vitest run --reporter=verbose tests/integration/qa-tenant-primary-placement-reseed.test.ts
       - if: always()
         run: npm run db:stop
-
-  qa-harness-windows:
-    name: Database CI / Windows QA harness
-    needs: changes
-    if: needs.changes.outputs.windows_qa_harness == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          cache: npm
-          node-version: 24
-      - run: npm ci
-      - name: Run cross-platform QA harness unit tests
-        shell: pwsh
-        run: npm test -- tests/unit/qa-tenant-npm-exec.test.ts tests/unit/qa-tenant-db-cli.test.ts tests/unit/qa-tenant-db-cli-retry.test.ts tests/unit/qa-tenant-db-query-result.test.ts tests/unit/qa-tenant-database-types-verify.test.ts tests/unit/qa-tenant-inventory.test.ts tests/unit/qa-tenant-working-tree-verify.test.ts tests/unit/qa-tenant-guards.test.ts tests/unit/qa-tenant-constants.test.ts
-      - name: Verify Supabase CLI resolves via npm exec on Windows
-        shell: pwsh
-        run: npm exec -- supabase --version

@@ -27,7 +27,7 @@ values
   ),
   (
     'd3000000-0000-4000-8000-0000000000f1',
-    'founder.confirmed@harbourfieldfoods.co.uk',
+    'harbourfield-founder@example.invalid',
     statement_timestamp(), statement_timestamp(), statement_timestamp(),
     '{"provider":"email","providers":["email"]}', '{}', false, false
   );
@@ -287,7 +287,7 @@ select is(
 
 select ok(
   public.prepare_founding_signup_binding(
-    'founder.confirmed@harbourfieldfoods.co.uk'
+    'harbourfield-founder@example.invalid'
   ) is not null,
   'real founder binding can be prepared'
 );
@@ -297,7 +297,7 @@ select ok(
     (
       select binding.id
       from public.founding_signup_bindings binding
-      where binding.canonical_email = 'founder.confirmed@harbourfieldfoods.co.uk'
+      where binding.canonical_email = 'harbourfield-founder@example.invalid'
     ),
     'd3000000-0000-4000-8000-0000000000f1'
   ),
