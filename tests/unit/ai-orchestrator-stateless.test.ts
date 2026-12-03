@@ -26,6 +26,8 @@ let firstHopToolCalls: Array<{
   arguments: Record<string, unknown>;
 }> | null = null;
 let secondHopDelayMs = 0;
+let secondHopToolCalls: NonNullable<typeof firstHopToolCalls> | null = null;
+let finalEnvelopeProposals = true;
 
 class TrackingOpenAiProvider implements AIProvider {
   readonly name = "openai";
@@ -72,28 +74,44 @@ class TrackingOpenAiProvider implements AIProvider {
       await new Promise((resolve) => setTimeout(resolve, secondHopDelayMs));
     }
 
+    if (createResponseCalls.length === 2 && secondHopToolCalls) {
+      return {
+        responseId: "resp_second_tool_turn",
+        outputText: "",
+        toolCalls: secondHopToolCalls,
+        usage: {
+          inputTokens: 140,
+          outputTokens: 24,
+          cachedInputTokens: 0,
+          reasoningTokens: 10,
+        },
+      };
+    }
+
     const structuredOutput: FacilitatorEnvelope = {
       message: "Based on authorised case context, consider a hypothesis test.",
       observations: [],
       questions: [],
       warnings: [],
       source_refs: [],
-      proposals: [
-        {
-          proposal_type: "hypothesis",
-          payload: {
-            statement: "Thermal expansion shifts seal alignment.",
-            category: "technical",
-            rationale: "Defects cluster after sustained hot runs.",
-            first_test: {
-              test_question: "Does seal alignment shift after heating?",
-              expected_result: "The seal shifts by 2 mm after heating.",
-              method: "Measurement / data",
+      proposals: finalEnvelopeProposals
+        ? [
+            {
+              proposal_type: "hypothesis",
+              payload: {
+                statement: "Thermal expansion shifts seal alignment.",
+                category: "technical",
+                rationale: "Defects cluster after sustained hot runs.",
+                first_test: {
+                  test_question: "Does seal alignment shift after heating?",
+                  expected_result: "The seal shifts by 2 mm after heating.",
+                  method: "Measurement / data",
+                },
+              },
+              explanation: "Testable technical hypothesis.",
             },
-          },
-          explanation: "Testable technical hypothesis.",
-        },
-      ],
+          ]
+        : [],
     };
 
     return {
@@ -229,6 +247,8 @@ describe("runAiTurn stateless tool continuation", () => {
     firstHopToolCalls = null;
     vi.mocked(loadCauseAnalysisSnapshot).mockReset().mockResolvedValue(null);
     secondHopDelayMs = 0;
+    secondHopToolCalls = null;
+    finalEnvelopeProposals = true;
     vi.mocked(recoverStaleAiRunsForSession).mockClear();
     executeProblemSolvingToolMock.mockReset();
     failAiRunBestEffortMock.mockClear();
@@ -845,43 +865,167 @@ describe("runAiTurn stateless tool continuation", () => {
     expect(failAiRunBestEffortMock).toHaveBeenCalledTimes(1);
   });
 
-  it("caps tool iterations for stage_draft turns", async () => {
-    createResponseCalls.length = 0;
-    executeProblemSolvingToolMock.mockClear();
-    providerShouldTimeout = false;
-    providerShouldHang = false;
-
-    const supabase = {
-      from: sessionLookup("case-1"),
-      rpc: vi.fn(async (name: string) => {
-        if (name === "start_ai_run") {
-          return { data: "run-stage-draft", error: null };
-        }
-        if (name === "claim_ai_run_execution") {
-          return { data: "claimed", error: null };
-        }
-        if (name === "finish_ai_run") {
-          return { data: "assistant-msg-stage-draft", error: null };
-        }
-        return { data: null, error: null };
-      }),
+  describe("stage draft reserves proposal calls", () => {
+    const reads = [
+      "get_problem_solving_case_overview",
+      "get_current_condition",
+      "get_cause_analysis",
+      "get_hypotheses",
+    ].map((name, index) => ({ id: `read-${index}`, name, arguments: {} }));
+    const proposal = {
+      id: "proposal-1",
+      name: "propose_hypothesis",
+      arguments: {},
     };
 
-    await runAiTurn({
-      supabase: supabase as never,
-      sessionId: "session-1",
-      caseId: "case-1",
-      mode: "facilitate",
-      userMessage: "Draft current condition proposals only.",
-      idempotencyKey: "idem-stage-draft",
-      conversationHistory: [],
-      turnProfile: "stage_draft",
+    function stageTurn({ brief = true } = {}) {
+      const sessionFrom = sessionLookup("case-1");
+      const query = {
+        eq: () => query,
+        order: () => query,
+        limit: async () => ({ data: [], error: null }),
+      };
+      return runAiTurn({
+        supabase: {
+          from: (table: string) =>
+            ["ai_sessions", "ai_proposals", "ai_runs"].includes(table)
+              ? sessionFrom(table)
+              : { select: () => query },
+          rpc: vi.fn(async (name: string) => ({
+            data:
+              name === "start_ai_run"
+                ? "run-stage-draft"
+                : name === "claim_ai_run_execution"
+                  ? "claimed"
+                  : name === "finish_ai_run"
+                    ? "assistant-stage-draft"
+                    : name === "get_problem_solving_detail" && brief
+                      ? { id: "case-1", title: "Seal alignment" }
+                      : null,
+            error: null,
+          })),
+        } as never,
+        sessionId: "session-1",
+        caseId: "case-1",
+        mode: "facilitate",
+        stageKey: "ROOT_CAUSE_ANALYSIS",
+        userMessage: "Draft this stage",
+        idempotencyKey: "idem-stage-draft",
+        conversationHistory: [],
+        turnProfile: "stage_draft",
+      });
+    }
+
+    it.each(["same hop", "next hop"] as const)(
+      "runs a proposal after surplus reads in the %s",
+      async (where) => {
+        finalEnvelopeProposals = false;
+        firstHopToolCalls = where === "same hop" ? [...reads, proposal] : reads;
+        if (where === "next hop") secondHopToolCalls = [...reads, proposal];
+        executeProblemSolvingToolMock.mockImplementation(
+          async (context, name) => {
+            if (name === proposal.name) {
+              (
+                context as {
+                  proposalBuffer: { queue: (...args: unknown[]) => unknown };
+                }
+              ).proposalBuffer.queue(
+                "hypothesis",
+                {
+                  statement: "Seal seats shift as the housing heats up.",
+                  category: "technical",
+                  first_test: {
+                    test_question: "Does the seal seat shift after heating?",
+                    expected_result: "The seat shifts by 2 mm after heating.",
+                    method: "Measurement / data",
+                  },
+                },
+                "Measure seal-seat movement after heating.",
+              );
+            }
+            return {
+              status: "succeeded",
+              resultMetadata: {},
+              sourceRefsAdded: [],
+            };
+          },
+        );
+        const log = vi.spyOn(console, "info").mockImplementation(() => {});
+        try {
+          const result = await stageTurn();
+          expect(
+            executeProblemSolvingToolMock.mock.calls.map(([, name]) => name),
+          ).toEqual([reads[0]?.name, reads[1]?.name, proposal.name]);
+          expect(result.envelope.proposals).toHaveLength(1);
+          expect(createResponseCalls[0]?.systemPrompt).toContain(
+            "CASE BRIEF — authorised case data",
+          );
+          expect(
+            createResponseCalls[1]?.tools.map(({ name }) => name),
+          ).toContain(proposal.name);
+          expect(
+            createResponseCalls[1]?.tools.every(({ name }) =>
+              String(name).startsWith("propose_"),
+            ),
+          ).toBe(true);
+          expect(createResponseCalls).toHaveLength(
+            where === "next hop" ? 3 : 2,
+          );
+          expect(createResponseCalls[2]?.tools ?? []).toEqual([]);
+          const payload = JSON.parse(String(log.mock.calls[0]?.[1]));
+          expect(payload).toMatchObject({
+            context_source: "case_brief",
+            turn_profile: "stage_draft",
+            read_tool_calls_requested: 4,
+          });
+          expect(log.mock.calls[0]?.[1]).not.toContain("Seal alignment");
+        } finally {
+          log.mockRestore();
+        }
+      },
+    );
+
+    it("bounds proposal attempts and gives actionable copy if none were accepted", async () => {
+      firstHopToolCalls = [
+        ...reads,
+        ...Array.from({ length: 6 }, (_, index) => ({
+          ...proposal,
+          id: `proposal-${index}`,
+        })),
+      ];
+      finalEnvelopeProposals = false;
+      executeProblemSolvingToolMock.mockResolvedValue({
+        status: "denied",
+        resultMetadata: {},
+        sourceRefsAdded: [],
+      });
+      const result = await stageTurn({ brief: false });
+      expect(executeProblemSolvingToolMock).toHaveBeenCalledTimes(6);
+      expect(
+        executeProblemSolvingToolMock.mock.calls.filter(
+          ([, name]) => name === proposal.name,
+        ),
+      ).toHaveLength(4);
+      expect(createResponseCalls).toHaveLength(1);
+      expect(result.envelope.proposals).toHaveLength(0);
+      expect(result.envelope.message).toMatch(
+        /couldn’t finish drafting.*try draft this stage again/i,
+      );
     });
 
-    const writeToolCalls = executeProblemSolvingToolMock.mock.calls.filter(
-      ([, toolName]) => String(toolName).startsWith("propose_"),
-    );
-    expect(writeToolCalls.length).toBeLessThanOrEqual(6);
+    it("reserves the only slot for a proposal when configured for one call", async () => {
+      getAiEnvironment.mockReturnValue({ AI_MAX_TOOL_CALLS: 1 });
+      firstHopToolCalls = [...reads, proposal];
+      await stageTurn();
+      expect(
+        executeProblemSolvingToolMock.mock.calls.map(([, name]) => name),
+      ).toEqual([proposal.name]);
+      expect(
+        createResponseCalls[0]?.tools.every(({ name }) =>
+          String(name).startsWith("propose_"),
+        ),
+      ).toBe(true);
+    });
   });
   it("bounds a hung facilitation call and records metrics without case text", async () => {
     vi.useFakeTimers();
