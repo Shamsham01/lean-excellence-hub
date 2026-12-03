@@ -276,7 +276,7 @@ declare
   reason text := btrim(coalesce(target_reason, ''), E' \t\r\n\f');
   test_row public.problem_solving_hypothesis_tests%rowtype;
   event_payload jsonb;
-  evidence_was_blocked boolean := false;
+  evidence_was_blocked boolean;
   status_audit_id uuid;
 begin
   if org_id is null or actor_id is null then
@@ -295,11 +295,9 @@ begin
     raise exception 'only completed hypothesis test results can be voided' using errcode = '55000';
   end if;
 
-  if test_row.conclusion = 'refutes' then
-    evidence_was_blocked := private.hypothesis_verification_evidence_blocker(
-      org_id, test_row.hypothesis_id
-    ) is not null;
-  end if;
+  evidence_was_blocked := private.hypothesis_verification_evidence_blocker(
+    org_id, test_row.hypothesis_id
+  ) is not null;
 
   update public.problem_solving_hypothesis_tests t
   set voided_at = statement_timestamp(), voided_by_membership_id = actor_id, voided_reason = reason
@@ -322,6 +320,10 @@ begin
       where t.organisation_id = org_id and t.hypothesis_id = h.id
         and t.completed_date is not null and t.conclusion = 'supports'
         and t.cancelled_at is null and t.voided_at is null
+    )
+    and not exists (
+      select 1 from public.problem_solving_evidence_links evidence_row
+      where evidence_row.organisation_id = org_id and evidence_row.hypothesis_id = h.id
     );
 
   if found then
@@ -509,6 +511,7 @@ declare
   normalized_method text;
   normalized_mutation_key text;
   mapping_row public.problem_solving_client_mutations%rowtype;
+  replay_is_active boolean;
   new_id uuid;
 begin
   if org_id is null or actor_membership_id is null then
@@ -603,13 +606,19 @@ begin
           using errcode = '23505';
       end if;
 
-      if not exists (
-        select 1
-        from public.problem_solving_hypothesis_tests test_row
-        where test_row.organisation_id = org_id
-          and test_row.id = mapping_row.resource_id
-      ) then
+      select test_row.cancelled_at is null
+      into replay_is_active
+      from public.problem_solving_hypothesis_tests test_row
+      where test_row.organisation_id = org_id
+        and test_row.hypothesis_id = target_hypothesis_id
+        and test_row.id = mapping_row.resource_id;
+
+      if not found then
         raise exception 'mutation already applied; resource was removed'
+          using errcode = '55000';
+      end if;
+      if not replay_is_active then
+        raise exception 'This test was cancelled. Plan a new test instead.'
           using errcode = '55000';
       end if;
 
@@ -977,7 +986,8 @@ begin
           and t.voided_by_membership_id = actor_id)
       )
   ) then
-    raise exception 'a different reviewer must verify this cause' using errcode = '42501';
+    raise exception 'A different reviewer must verify this cause. Add another verifier to the case, or lower the case severity.'
+      using errcode = '42501';
   end if;
 
   evidence_blocker := private.hypothesis_verification_evidence_blocker(

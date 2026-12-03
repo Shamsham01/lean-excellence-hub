@@ -1,6 +1,6 @@
 begin;
 
-select plan(80);
+select plan(95);
 
 insert into auth.users (
   id, email, email_confirmed_at, created_at, updated_at,
@@ -401,6 +401,34 @@ select results_eq(
   'cancel, void and discard each enqueue one event with the subject-specific key'
 );
 
+select results_eq(
+  $$ select actor_membership_id, event_outcome, metadata ->> 'from', metadata ->> 'to', metadata ->> 'reason'
+     from public.business_audit_events
+     where organisation_id = (select id from disposition_ids where key = 'organisation')
+       and resource_record_id = (select id from disposition_ids where key = 'case')
+       and event_action = 'hypothesis.status_updated'
+       and metadata ->> 'hypothesis_id' = (select id::text from disposition_ids where key = 'supported_hypothesis')
+       and metadata ->> 'test_id' = (select id::text from disposition_ids where key = 'completed_test') $$,
+  $$ select (select id from disposition_ids where key = 'membership'),
+            'succeeded'::text, 'supported'::text, 'testing'::text, 'Probe was uncalibrated'::text $$,
+  'voiding the final support writes exactly one rollback audit row'
+);
+
+select is(
+  (select count(*) from private.domain_event_outbox e
+   join public.business_audit_events a on a.organisation_id = e.organisation_id
+     and a.resource_record_id = e.resource_record_id
+     and e.idempotency_key = 'HypothesisStatusUpdated:' || (a.metadata ->> 'hypothesis_id') || ':' || a.id::text
+   where e.organisation_id = (select id from disposition_ids where key = 'organisation')
+     and e.resource_record_id = (select id from disposition_ids where key = 'case')
+     and e.event_type = 'HypothesisStatusUpdated'
+     and a.event_action = 'hypothesis.status_updated'
+     and a.metadata ->> 'test_id' = (select id::text from disposition_ids where key = 'completed_test')
+     and e.payload ->> 'hypothesis_id' = a.metadata ->> 'hypothesis_id'
+     and e.payload ->> 'from_status' = 'supported' and e.payload ->> 'to_status' = 'testing'),
+  1::bigint, 'the rollback event key includes the matching audit event ID'
+);
+
 -- Use separate cases for permission denials, terminal rows, and review scenarios.
 create temporary table disposition_actors on commit drop as
 select actor, gen_random_uuid() user_id, gen_random_uuid() session_id,
@@ -472,19 +500,21 @@ from (values
   ('manager_case', 'Disposition refutes permission'),
   ('major_case', 'Disposition major support'),
   ('critical_case', 'Disposition critical refutes'),
-  ('minor_case', 'Disposition minor support')
+  ('minor_case', 'Disposition minor support'),
+  ('moderate_case', 'Disposition moderate support')
 ) fixture(key, title);
 
 select public.activate_problem_solving_case(id, (select id from disposition_ids where key = 'rapid_method'))
 from disposition_ids
 where key in ('access_case', 'closed_case', 'terminal_case', 'count_case', 'manager_case',
-              'major_case', 'critical_case', 'minor_case');
+              'major_case', 'critical_case', 'minor_case', 'moderate_case');
 
 reset role;
 
 update public.problem_solving_cases c
 set severity = fixture.severity
-from (values ('major_case', 'major'), ('critical_case', 'critical'), ('minor_case', 'minor')) fixture(key, severity)
+from (values ('major_case', 'major'), ('critical_case', 'critical'), ('minor_case', 'minor'),
+             ('moderate_case', 'moderate')) fixture(key, severity)
 join disposition_ids ids using (key)
 where c.id = ids.id;
 
@@ -507,7 +537,14 @@ with fixtures(key, case_key, status) as (values
   ('manager_hypothesis', 'manager_case', 'testing'),
   ('major_hypothesis', 'major_case', 'testing'),
   ('critical_hypothesis', 'critical_case', 'testing'),
-  ('minor_hypothesis', 'minor_case', 'testing')
+  ('minor_hypothesis', 'minor_case', 'testing'),
+  ('moderate_hypothesis', 'moderate_case', 'testing'),
+  ('major_evidence_only', 'major_case', 'testing'),
+  ('major_void_then_verify', 'major_case', 'supported'),
+  ('critical_self_support', 'critical_case', 'testing'),
+  ('critical_legacy_support', 'critical_case', 'testing'),
+  ('manager_interview_hypothesis', 'manager_case', 'supported'),
+  ('replay_hypothesis', 'count_case', 'testing')
 ), inserted as (
   insert into public.problem_solving_hypotheses (
     organisation_id, problem_solving_case_id, statement, status, created_by_membership_id,
@@ -543,7 +580,12 @@ with fixtures(key, hypothesis_key, days_ago, conclusion) as (
     ('major_pending', 'major_hypothesis', null, null),
     ('critical_supports', 'critical_hypothesis', 1, 'supports'),
     ('critical_refutes', 'critical_hypothesis', 0, 'refutes'),
-    ('minor_pending', 'minor_hypothesis', null, null)
+    ('minor_pending', 'minor_hypothesis', null, null),
+    ('moderate_pending', 'moderate_hypothesis', null, null),
+    ('major_void_pending', 'major_void_then_verify', null, null),
+    ('critical_self_pending', 'critical_self_support', null, null),
+    ('critical_legacy_test', 'critical_legacy_support', 1, 'supports'),
+    ('manager_interview_support', 'manager_interview_hypothesis', 1, 'supports')
   union all
   select h.key || '_' || t.suffix, h.key, t.days_ago, t.conclusion
   from disposition_ids h
@@ -555,7 +597,9 @@ with fixtures(key, hypothesis_key, days_ago, conclusion) as (
     organisation_id, problem_solving_case_id, hypothesis_id, test_question, method, expected_result,
     completed_date, actual_result, conclusion, owner_membership_id, created_by_membership_id
   )
-  select h.organisation_id, h.problem_solving_case_id, h.id, f.key, 'Measurement / data', 'Fixture reading',
+  select h.organisation_id, h.problem_solving_case_id, h.id, f.key,
+    case when f.key = 'manager_interview_support' then 'Interview' else 'Measurement / data' end,
+    'Fixture reading',
     current_date - f.days_ago, case when f.conclusion is not null then 'Observed fixture reading' end,
     f.conclusion, h.created_by_membership_id,
     case when f.key = 'major_pending' then (select id from disposition_ids where key = 'reviewer_membership')
@@ -679,6 +723,40 @@ from disposition_denials d
 left join public.problem_solving_hypothesis_tests t on t.id = d.id
 left join public.problem_solving_hypotheses h on h.id = d.id;
 
+-- Link evidence to the hypotheses as the organisation owner.
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"a1720000-0000-0000-0000-000000000001","role":"authenticated","session_id":"a1730000-0000-0000-0000-000000000001","email":"ps-disposition-owner@example.test"}',
+  true
+);
+set local role authenticated;
+select public.switch_organisation((select id from disposition_ids where key = 'organisation'));
+
+insert into disposition_ids (key, id)
+select cases.key || '_evidence_attachment', upload.attachment_id
+from disposition_ids cases
+cross join lateral public.initiate_attachment_upload(
+  cases.id, 'independent-reading.pdf', 'application/pdf', 2048
+) upload
+where cases.key in ('major_case', 'manager_case');
+
+select public.confirm_attachment_upload(id)
+from disposition_ids where key in ('major_case_evidence_attachment', 'manager_case_evidence_attachment');
+
+select public.link_problem_solving_evidence(
+  cases.id, attachments.id, target_hypothesis_id => hypotheses.id
+)
+from (values
+  ('major_case', 'major_evidence_only'),
+  ('major_case', 'major_void_then_verify'),
+  ('manager_case', 'manager_interview_hypothesis')
+) fixtures(case_key, hypothesis_key)
+join disposition_ids cases on cases.key = fixtures.case_key
+join disposition_ids attachments on attachments.key = fixtures.case_key || '_evidence_attachment'
+join disposition_ids hypotheses on hypotheses.key = fixtures.hypothesis_key;
+
+reset role;
+
 select set_config('request.jwt.claims',
   jsonb_build_object('sub', user_id, 'role', 'authenticated', 'session_id', session_id, 'email', email)::text, true)
 from disposition_actors where actor = 'manager';
@@ -702,6 +780,17 @@ select ok(
 select ok(
   public.void_hypothesis_test((select id from disposition_ids where key = 'manager_inconclusive'), 'Unreadable meter'),
   'manager can void an inconclusive result'
+);
+select throws_ok(
+  format('select public.void_hypothesis_test(%L, %L)',
+    (select id from disposition_ids where key = 'manager_interview_support'), 'Interview was unreliable'),
+  '42501', 'verify_cause permission is required',
+  'manager cannot clear the interview-only blocker by voiding the last Supports result'
+);
+select is(
+  (select voided_at from public.problem_solving_hypothesis_tests
+   where id = (select id from disposition_ids where key = 'manager_interview_support')),
+  null::timestamptz, 'denied interview void leaves the Supports result intact'
 );
 
 reset role;
@@ -734,7 +823,8 @@ select public.void_hypothesis_test(
 
 select throws_ok(
   format('select public.verify_cause_hypothesis(%L, %L)', id, 'Verified with measurement'),
-  '42501', 'a different reviewer must verify this cause', 'own evidence blocks verification for ' || key
+  '42501', 'A different reviewer must verify this cause. Add another verifier to the case, or lower the case severity.',
+  'own evidence blocks verification for ' || key
 )
 from disposition_ids where key in ('major_hypothesis', 'critical_hypothesis');
 
@@ -752,6 +842,80 @@ select ok(
     (select id from disposition_ids where key = 'minor_hypothesis'), 'Verified with measurement'
   ),
   'the same member can record support and verify a cause on a minor case'
+);
+
+select public.complete_hypothesis_test(
+  (select id from disposition_ids where key = 'moderate_pending'), 'The reading confirms the cause', 'supports'
+);
+select ok(
+  public.verify_cause_hypothesis((select id from disposition_ids where key = 'moderate_hypothesis'), 'Verified with measurement'),
+  'the same member can record support and verify a cause on a moderate case'
+);
+
+select ok(
+  public.verify_cause_hypothesis((select id from disposition_ids where key = 'major_evidence_only'), 'Linked measurements confirm the cause'),
+  'a major case with no test results can be verified from linked evidence and rationale'
+);
+
+select public.complete_hypothesis_test(
+  (select id from disposition_ids where key = 'major_void_pending'), 'The reading supports the cause', 'supports'
+);
+select ok(
+  public.void_hypothesis_test((select id from disposition_ids where key = 'major_void_pending'), 'Use the independent reading'),
+  'the recorder can void their own supporting result'
+);
+select is(
+  (select status from public.problem_solving_hypotheses
+   where id = (select id from disposition_ids where key = 'major_void_then_verify')),
+  'supported', 'existing hypothesis evidence links prevent a rollback when the final Supports is voided'
+);
+select ok(
+  public.verify_cause_hypothesis((select id from disposition_ids where key = 'major_void_then_verify'), 'Independent reading confirms the cause'),
+  'the recorder can verify from linked evidence after their own Supports is voided'
+);
+
+select public.complete_hypothesis_test(
+  (select id from disposition_ids where key = 'critical_self_pending'), 'The reading confirms the cause', 'supports'
+);
+select throws_ok(
+  format('select public.verify_cause_hypothesis(%L, %L)',
+    (select id from disposition_ids where key = 'critical_self_support'), 'Verified with measurement'),
+  '42501', 'A different reviewer must verify this cause. Add another verifier to the case, or lower the case severity.',
+  'a member cannot verify a critical cause using their own active Supports result'
+);
+select is(
+  (select completed_by_membership_id from public.problem_solving_hypothesis_tests
+   where id = (select id from disposition_ids where key = 'critical_legacy_test')),
+  null::uuid, 'the legacy Supports result has no recorded completion actor'
+);
+select ok(
+  public.verify_cause_hypothesis((select id from disposition_ids where key = 'critical_legacy_support'), 'Reviewed the legacy measurements'),
+  'a legacy Supports result with an unknown recorder does not block critical verification'
+);
+
+insert into disposition_ids (key, id)
+select 'replay_test', public.create_hypothesis_test(
+  (select id from disposition_ids where key = 'replay_hypothesis'),
+  'Does the sample match the reference?', 'Readings agree', 'Measurement / data',
+  target_mutation_key => 'disposition-replay-cancelled'
+);
+select is(
+  public.create_hypothesis_test(
+    (select id from disposition_ids where key = 'replay_hypothesis'),
+    'Does the sample match the reference?', 'Readings agree', 'Measurement / data',
+    target_mutation_key => 'disposition-replay-cancelled'
+  ),
+  (select id from disposition_ids where key = 'replay_test'), 'an active test replays to the original ID'
+);
+select ok(
+  public.cancel_hypothesis_test((select id from disposition_ids where key = 'replay_test'), 'Sample spoiled'),
+  'cancel the keyed test before replay'
+);
+select throws_ok(
+  format('select public.create_hypothesis_test(%L, %L, %L, %L, target_mutation_key => %L)',
+    (select id from disposition_ids where key = 'replay_hypothesis'), 'Does the sample match the reference?',
+    'Readings agree', 'Measurement / data', 'disposition-replay-cancelled'),
+  '55000', 'This test was cancelled. Plan a new test instead.', 'a cancelled test cannot replay as a successful creation'
 );
 
 reset role;
