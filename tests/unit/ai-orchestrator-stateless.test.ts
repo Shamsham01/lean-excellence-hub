@@ -26,7 +26,7 @@ let firstHopToolCalls: Array<{
   arguments: Record<string, unknown>;
 }> | null = null;
 let secondHopDelayMs = 0;
-let secondHopToolCalls: NonNullable<typeof firstHopToolCalls> | null = null;
+let secondHopToolCalls: CreateResponseResult["toolCalls"] | null = null;
 let finalEnvelopeProposals = true;
 
 class TrackingOpenAiProvider implements AIProvider {
