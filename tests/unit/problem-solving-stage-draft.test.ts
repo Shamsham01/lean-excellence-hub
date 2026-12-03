@@ -33,7 +33,12 @@ describe("problem solving stage draft coverage", () => {
       expect(tools.length).toBeGreaterThan(0);
       const prompt = buildStageAutoDraftPrompt(stage);
       expect(prompt).toMatch(/propose_/);
-      expect(prompt.toLowerCase()).toMatch(/queue at least/);
+      if (resolveCanonicalStageKey(stage) === "ROOT_CAUSE_ANALYSIS") {
+        expect(prompt).toMatch(/queue nothing/i);
+        expect(prompt).toMatch(/first test and a falsifiable expected result/i);
+      } else {
+        expect(prompt).toMatch(/queue at least/i);
+      }
       const openAiTools = buildOpenAiToolsForStage(stage);
       for (const writeTool of tools) {
         expect(openAiTools.some((tool) => tool.name === writeTool)).toBe(true);
