@@ -19,6 +19,7 @@ const { getAiEnvironment } = vi.hoisted(() => ({
 const createResponseCalls: CreateResponseInput[] = [];
 let providerShouldTimeout = false;
 let providerShouldHang = false;
+let providerHangMs = 10_000;
 let firstHopToolCalls: Array<{
   id: string;
   name: string;
@@ -38,7 +39,7 @@ class TrackingOpenAiProvider implements AIProvider {
   ): Promise<CreateResponseResult> {
     createResponseCalls.push(structuredClone(input));
     if (providerShouldHang) {
-      await new Promise((resolve) => setTimeout(resolve, 10_000));
+      await new Promise((resolve) => setTimeout(resolve, providerHangMs));
     }
     if (providerShouldTimeout) {
       throw new Error(
@@ -207,6 +208,7 @@ describe("runAiTurn stateless tool continuation", () => {
     createResponseCalls.length = 0;
     providerShouldTimeout = false;
     providerShouldHang = false;
+    providerHangMs = 10_000;
     firstHopToolCalls = null;
     secondHopDelayMs = 0;
     vi.mocked(recoverStaleAiRunsForSession).mockClear();
@@ -262,12 +264,13 @@ describe("runAiTurn stateless tool continuation", () => {
     );
     expect(createResponseCalls[0]?.model).toBe("gpt-6.1-terra");
     expect(createResponseCalls[0]?.reasoningEffort).toBe("low");
-    expect(createResponseCalls[0]?.timeoutMs).toBeGreaterThanOrEqual(41_000);
-    expect(createResponseCalls[1]?.timeoutMs).toBeLessThanOrEqual(45_000);
+    expect(createResponseCalls[0]?.timeoutMs).toBeGreaterThanOrEqual(31_000);
+    expect(createResponseCalls[1]?.timeoutMs).toBeLessThanOrEqual(32_500);
     // Post-tool hop is the final answer hop: full remaining budget, no tools.
-    expect(createResponseCalls[1]?.timeoutMs).toBeGreaterThanOrEqual(40_000);
+    expect(createResponseCalls[1]?.timeoutMs).toBeGreaterThanOrEqual(31_000);
     expect(createResponseCalls[0]?.toolChoice).toBeUndefined();
     expect(createResponseCalls[1]?.toolChoice).toBe("none");
+    expect(createResponseCalls[1]?.tools).toEqual([]);
     const toolNames = (createResponseCalls[0]?.tools ?? []).map(
       (tool) => (tool as { name?: string }).name,
     );
@@ -748,6 +751,90 @@ describe("runAiTurn stateless tool continuation", () => {
     );
     expect(writeToolCalls.length).toBeLessThanOrEqual(6);
   });
+  it("bounds a hung facilitation call and records metrics without case text", async () => {
+    vi.useFakeTimers();
+    const log = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      providerShouldHang = true;
+      const supabase = {
+        from: sessionLookup("case-1"),
+        rpc: vi.fn(async (name: string) => ({
+          data:
+            name === "start_ai_run"
+              ? "run-hung"
+              : name === "claim_ai_run_execution"
+                ? "claimed"
+                : null,
+          error: null,
+        })),
+      };
+      // Hold the synthetic provider beyond the stopgap's deadline.
+      providerHangMs = 40_000;
+      const outcome = runAiTurn({
+        supabase: supabase as never,
+        caseId: "case-1",
+        sessionId: "session-1",
+        idempotencyKey: "key-1",
+        mode: "facilitate",
+        userMessage: "private-case-marker",
+        conversationHistory: [],
+      });
+      const expected = expect(outcome).rejects.toThrow(/took too long.*retry/i);
+      await vi.advanceTimersByTimeAsync(35_000);
+      await expected;
+      expect(createResponseCalls).toHaveLength(1);
+      expect(createResponseCalls[0]?.timeoutMs).toBe(32_500);
+      expect(failAiRunBestEffortMock).toHaveBeenCalledTimes(1);
+      const [name, payload] = log.mock.calls[0] ?? [];
+      expect(name).toBe("[lean-ai:problem-solving-facilitation-hop]");
+      expect(payload).not.toContain("private-case-marker");
+      expect(JSON.parse(String(payload))).toMatchObject({
+        duration_ms: 32_500,
+        status: "failed",
+        tool_call_count: 0,
+        input_chars: expect.any(Number),
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+    } finally {
+      log.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts reads against the facilitation tool cap", async () => {
+    firstHopToolCalls = Array.from({ length: 5 }, (_, index) => ({
+      id: `read-${index}`,
+      name: "get_current_condition",
+      arguments: {},
+    }));
+    const rpc = vi.fn(async (...[name]: [string, unknown]) => ({
+      data:
+        name === "start_ai_run"
+          ? "run-reads"
+          : name === "claim_ai_run_execution"
+            ? "claimed"
+            : name === "finish_ai_run"
+              ? "assistant-reads"
+              : null,
+      error: null,
+    }));
+    await runAiTurn({
+      supabase: { from: sessionLookup("case-1"), rpc } as never,
+      caseId: "case-1",
+      sessionId: "session-1",
+      mode: "facilitate",
+      userMessage: "Facilitate a Why analysis",
+      idempotencyKey: "key-reads",
+      conversationHistory: [],
+    });
+
+    expect(executeProblemSolvingToolMock).toHaveBeenCalledTimes(3);
+    expect(createResponseCalls.length).toBeLessThanOrEqual(2);
+    expect(
+      rpc.mock.calls.find(([name]) => name === "finish_ai_run")?.[1],
+    ).toMatchObject({ target_tool_call_count: 3 });
+  });
+
   it("lets a 20s final-answer hop finish after a tool hop (30 Nov incident)", async () => {
     vi.useFakeTimers();
     try {
@@ -797,6 +884,11 @@ describe("runAiTurn stateless tool continuation", () => {
         tool_choice: "auto",
         request_id: "req_tool_turn",
         response_id: "resp_tool_turn",
+        input_chars: expect.any(Number),
+        input_tokens_estimate: expect.any(Number),
+        context_load_ms: expect.any(Number),
+        tool_call_count: 1,
+        duration_ms: expect.any(Number),
       });
       expect(manifest.provider_hops[1]).toMatchObject({
         hop_index: 1,

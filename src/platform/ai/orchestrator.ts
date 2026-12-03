@@ -39,7 +39,6 @@ import {
   AI_TURN_IN_PROGRESS_MESSAGE,
   AI_TURN_UNCERTAIN_COMPLETION_MESSAGE,
   AI_STALE_RUN_AFTER_MS,
-  AI_TURN_FINALIZE_BUFFER_MS,
   AI_TURN_PARTIAL_CONTINUATION_MESSAGE,
   createAiRunDeadline,
   resolveAiTurnWallClockMs,
@@ -62,6 +61,14 @@ import {
 import { sanitizeEnvelopeProposals } from "@/platform/ai/proposals/contracts";
 import { executeOperationalRetrievalTool } from "@/platform/ai/tools/operational-retrieval-executors";
 import { isOperationalRetrievalTool } from "@/platform/ai/tools/operational-retrieval-schemas";
+import {
+  compactFacilitationHistory,
+  compactFacilitationToolResult,
+  FACILITATION_MAX_PROVIDER_HOPS,
+  FACILITATION_MAX_TOOL_CALLS,
+  FACILITATION_WALL_CLOCK_MS,
+  facilitationInputMetrics,
+} from "@/platform/ai/problem-solving-facilitation-budget";
 import { buildProblemSolvingFacilitatorProviderTools } from "@/platform/ai/problem-solving-facilitator-request";
 import {
   loadCaseCauseAnalysis,
@@ -76,7 +83,10 @@ import {
   nearDuplicateDropNote,
 } from "@/lib/problem-solving/proposal-near-duplicate";
 import { loadHypothesisProposalContext } from "@/platform/ai/load-hypothesis-proposal-context";
-import { loadProblemSolvingCaseBrief } from "@/platform/ai/problem-solving-case-brief";
+import {
+  loadCompactStageDraftCauseFallback,
+  loadProblemSolvingCaseBrief,
+} from "@/platform/ai/problem-solving-case-brief";
 import { earlyStopEnvelope } from "@/platform/ai/proposal-turn-summary";
 import { executeProblemSolvingTool } from "@/platform/ai/tools/problem-solving-executors";
 import { ProblemSolvingProposalBuffer } from "@/platform/ai/tools/proposal-tool-buffer";
@@ -169,21 +179,31 @@ export async function runAiTurn(
   const env = getAiEnvironment();
   const provider = resolveAIProvider();
   const model = selectProblemSolvingModelId(input.mode, env);
+  const workflow = resolveProblemSolvingWorkflow(input.mode);
+  const isFacilitation = workflow === "problem_solving_facilitate";
   const prepared = prepareWorkflowModelCall({
-    workflow: resolveProblemSolvingWorkflow(input.mode),
+    workflow,
     model,
     environment: env,
   });
   const configuredMaxToolCalls =
     env.AI_MAX_TOOL_CALLS ?? AI_DEFAULTS.maxToolCalls;
-  const maxToolCalls =
+  const profileMaxToolCalls =
     input.turnProfile === "stage_draft"
       ? Math.min(AI_DEFAULTS.stageDraftMaxToolCalls, configuredMaxToolCalls)
       : configuredMaxToolCalls;
+  const maxToolCalls = isFacilitation
+    ? Math.min(profileMaxToolCalls, FACILITATION_MAX_TOOL_CALLS)
+    : profileMaxToolCalls;
   const configuredPerCallTimeoutMs =
     env.AI_RUN_TIMEOUT_MS ?? AI_DEFAULTS.runTimeoutMs;
   const wallClockMs = resolveAiTurnWallClockMs(
-    env.AI_TURN_WALL_CLOCK_MS ?? AI_DEFAULTS.turnWallClockMs,
+    isFacilitation
+      ? Math.min(
+          env.AI_TURN_WALL_CLOCK_MS ?? AI_DEFAULTS.turnWallClockMs,
+          FACILITATION_WALL_CLOCK_MS,
+        )
+      : (env.AI_TURN_WALL_CLOCK_MS ?? AI_DEFAULTS.turnWallClockMs),
   );
   const deadline = createAiRunDeadline(wallClockMs);
   const expectsStructuredOutput = provider.name === "openai";
@@ -289,28 +309,45 @@ export async function runAiTurn(
   const allowlist = createSourceAllowlist();
   addCaseToAllowlist(allowlist, input.caseId);
   const proposalBuffer = new ProblemSolvingProposalBuffer();
+  const contextStartedAt = Date.now();
   // Full case brief (one parallel read wave, time-boxed) so Lean AI reasons
   // from the whole case without spending provider hops on read tools.
   const caseBrief = await loadProblemSolvingCaseBrief(
     input.supabase,
     input.caseId,
-    { viewStageKey: facilitationStageKey },
+    { viewStageKey: facilitationStageKey, compact: isFacilitation },
   );
   for (const ref of caseBrief?.sourceRefs ?? []) {
     addToAllowlist(allowlist, ref);
   }
   const contextBlock =
     caseBrief?.text ??
-    (await loadCauseAnalysisSnapshot(input.supabase, input.caseId));
+    (isFacilitation
+      ? isStageDraft
+        ? await loadCompactStageDraftCauseFallback(input.supabase, input.caseId)
+        : null // Chat can still use authorised read tools.
+      : await loadCauseAnalysisSnapshot(input.supabase, input.caseId));
   const systemPromptWithContext = contextBlock
     ? `${systemPrompt}\n\n${contextBlock}`
     : systemPrompt;
 
   const messages = [
-    ...input.conversationHistory,
+    ...(isFacilitation
+      ? compactFacilitationHistory(input.conversationHistory)
+      : input.conversationHistory),
     { role: "user" as const, content: input.userMessage },
   ];
 
+  const contextLoadMs = Date.now() - contextStartedAt;
+  const configuredTools = buildProblemSolvingFacilitatorProviderTools({
+    mode: input.mode,
+    ...(isStageDraft
+      ? { stageDraftTools: buildOpenAiToolsForStage(facilitationStageKey) }
+      : {}),
+  });
+  const maxProviderHops = isFacilitation
+    ? Math.min(maxToolCalls + 1, FACILITATION_MAX_PROVIDER_HOPS)
+    : maxToolCalls + 1;
   const toolCallRecords: Array<Record<string, unknown>> = [];
   const providerHopRecords: Array<Record<string, unknown>> = [];
   let totalToolCalls = 0;
@@ -328,7 +365,7 @@ export async function runAiTurn(
   let turnCompleted = false;
 
   try {
-    for (let iteration = 0; iteration <= maxToolCalls; iteration += 1) {
+    for (let iteration = 0; iteration < maxProviderHops; iteration += 1) {
       deadline.assertWithinBudget(provider.name, model);
       const hopStartedAt = Date.now();
       const hopTimeoutMs = deadline.providerTimeoutMs(
@@ -339,8 +376,13 @@ export async function runAiTurn(
       );
       // Conversational turns are capped at two hops: after tool results the
       // model must answer (tool_choice "none") with the full remaining budget.
+      // The first call also gets all remaining time minus the save buffer.
       // Stage drafts keep their bounded multi-hop proposal loop.
-      const isFinalHop = !isStageDraft && iteration > 0;
+      const isFinalHop =
+        (!isStageDraft && iteration > 0) ||
+        (isFacilitation && iteration === maxProviderHops - 1);
+      // No need to resend function schemas when tool execution is disabled.
+      const tools = isFacilitation && isFinalHop ? [] : configuredTools;
       const toolChoice = isFinalHop ? ("none" as const) : undefined;
       const hopRecord: Record<string, unknown> = {
         hop_index: iteration,
@@ -349,6 +391,18 @@ export async function runAiTurn(
         model,
         reasoning_effort: prepared.reasoningEffort,
         tool_choice: toolChoice ?? "auto",
+        ...(isFacilitation
+          ? {
+              ...facilitationInputMetrics(
+                systemPromptWithContext,
+                messages,
+                tools,
+              ),
+              case_brief_chars: caseBrief?.text.length ?? 0,
+              context_load_ms: contextLoadMs,
+              tool_call_count: 0,
+            }
+          : {}),
       };
       providerHopRecords.push(hopRecord);
       let response: Awaited<
@@ -358,7 +412,6 @@ export async function runAiTurn(
         response = await invokeProblemSolvingProviderResponse({
           supabase: input.supabase,
           runId,
-          mode: input.mode,
           deadline,
           provider,
           model,
@@ -368,12 +421,11 @@ export async function runAiTurn(
           systemPrompt: systemPromptWithContext,
           messages,
           hopIndex: iteration,
+          tools,
+          // The short stopgap budget is for the original call, not another
+          // provider attempt. A transient failure tells the user to retry.
+          allowRetry: !isFacilitation,
           ...(toolChoice ? { toolChoice } : {}),
-          ...(isStageDraft
-            ? {
-                stageDraftTools: buildOpenAiToolsForStage(facilitationStageKey),
-              }
-            : {}),
         });
       } catch (hopError) {
         hopRecord.status = "failed";
@@ -390,6 +442,7 @@ export async function runAiTurn(
             hopRecord.aborted_by_turn_deadline = true;
           }
         }
+        if (isFacilitation) logFacilitationHop(runId, hopRecord);
         throw hopError;
       }
       hopRecord.status = "completed";
@@ -397,6 +450,7 @@ export async function runAiTurn(
       if (response.requestId) hopRecord.request_id = response.requestId;
       if (response.responseId) hopRecord.response_id = response.responseId;
       hopRecord.tool_call_count = response.toolCalls.length;
+      if (isFacilitation) logFacilitationHop(runId, hopRecord);
 
       providerRequestId = response.responseId ?? providerRequestId;
       totalUsage.inputTokens += response.usage.inputTokens;
@@ -433,6 +487,9 @@ export async function runAiTurn(
       const toolResults: string[] = [];
       for (const toolCall of response.toolCalls) {
         if (totalToolCalls >= maxToolCalls) break;
+        // Every requested invocation counts in this profile, including reads
+        // and denials. Otherwise multiple reads bypass the nominal limit.
+        if (isFacilitation) totalToolCalls += 1;
         const toolName = toolCall.name;
         if (
           !isProblemSolvingTool(toolName) &&
@@ -493,13 +550,21 @@ export async function runAiTurn(
         });
 
         toolResults.push(
-          JSON.stringify({
-            tool: toolCall.name,
-            status: result.status,
-            result: result.resultMetadata,
-          }),
+          isFacilitation
+            ? `${toolName} (${result.status}): ${compactFacilitationToolResult(
+                result.resultMetadata,
+                isProblemSolvingWriteTool(toolName) ? null : caseBrief?.text,
+              )}`
+            : JSON.stringify({
+                tool: toolCall.name,
+                status: result.status,
+                result: result.resultMetadata,
+              }),
         );
-        if (isStageDraft || isProblemSolvingWriteTool(toolName)) {
+        if (
+          !isFacilitation &&
+          (isStageDraft || isProblemSolvingWriteTool(toolName))
+        ) {
           totalToolCalls += 1;
         }
       }
@@ -518,7 +583,13 @@ export async function runAiTurn(
         break;
       }
 
-      if (totalToolCalls >= maxToolCalls) {
+      const canSummarizeReads =
+        isFacilitation &&
+        !isStageDraft &&
+        toolCallRecords.every(
+          ({ tool_name }) => !isProblemSolvingWriteTool(String(tool_name)),
+        );
+      if (totalToolCalls >= maxToolCalls && !canSummarizeReads) {
         // Never replace prepared proposals with a "tool limit" notice.
         envelope = earlyStopEnvelope(
           proposalBuffer.drain(),
@@ -740,18 +811,6 @@ export async function runAiTurn(
     if (completedAfterCleanup) {
       return completedAfterCleanup;
     }
-    await recoverStaleAiRunsForSession(
-      input.supabase,
-      input.sessionId,
-      wallClockMs + AI_TURN_FINALIZE_BUFFER_MS + 2_000,
-    );
-    const completedAfterStale = await reconcileCompletedAiRunTurn(
-      input.supabase,
-      runId,
-    );
-    if (completedAfterStale) {
-      return completedAfterStale;
-    }
     const reconciledByKey = await reconcileProblemSolvingAiTurnByIdempotencyKey(
       input.supabase,
       {
@@ -806,10 +865,21 @@ export async function runAiTurn(
   }
 }
 
+function logFacilitationHop(runId: string, hop: Record<string, unknown>) {
+  // This record contains metrics and opaque request IDs, never message text,
+  // tool arguments/results, provider error bodies, or credentials.
+  console.info(
+    "[lean-ai:problem-solving-facilitation-hop]",
+    JSON.stringify({
+      ai_run_id: runId,
+      ...hop,
+    }),
+  );
+}
+
 async function invokeProblemSolvingProviderResponse(input: {
   supabase: RunAiTurnInput["supabase"];
   runId: string;
-  mode: AiSessionMode;
   deadline: ReturnType<typeof createAiRunDeadline>;
   provider: ReturnType<typeof resolveAIProvider>;
   model: string;
@@ -818,21 +888,17 @@ async function invokeProblemSolvingProviderResponse(input: {
   expectsStructuredOutput: boolean;
   systemPrompt: string;
   messages: Array<{ role: "user" | "assistant"; content: string }>;
-  stageDraftTools?: Array<Record<string, unknown>>;
+  tools: Array<Record<string, unknown>>;
+  allowRetry: boolean;
   hopIndex: number;
   toolChoice?: "none";
 }) {
-  const tools = buildProblemSolvingFacilitatorProviderTools(
-    input.stageDraftTools
-      ? { mode: input.mode, stageDraftTools: input.stageDraftTools }
-      : { mode: input.mode },
-  );
   const callProvider = () =>
     input.provider.createResponse({
       model: input.model,
       systemPrompt: input.systemPrompt,
       messages: input.messages,
-      tools,
+      tools: input.tools,
       maxOutputTokens: input.prepared.maxOutputTokens,
       timeoutMs: input.deadline.providerTimeoutMs(
         input.configuredPerCallTimeoutMs,
@@ -848,7 +914,12 @@ async function invokeProblemSolvingProviderResponse(input: {
         : {}),
     });
 
-  await recordAiRunProviderDispatch(input.supabase, input.runId);
+  await runWithinAiTurnBudget(
+    input.deadline,
+    input.provider.name,
+    input.model,
+    () => recordAiRunProviderDispatch(input.supabase, input.runId),
+  );
 
   try {
     return await runWithinAiTurnBudget(
@@ -858,7 +929,7 @@ async function invokeProblemSolvingProviderResponse(input: {
       callProvider,
     );
   } catch (error) {
-    if (!shouldRetryProviderOnce(error, input.deadline)) {
+    if (!input.allowRetry || !shouldRetryProviderOnce(error, input.deadline)) {
       throw error;
     }
     input.deadline.assertWithinBudget(input.provider.name, input.model);
