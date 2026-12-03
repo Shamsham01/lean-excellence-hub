@@ -84,7 +84,7 @@ import {
 } from "@/lib/problem-solving/proposal-near-duplicate";
 import { loadHypothesisProposalContext } from "@/platform/ai/load-hypothesis-proposal-context";
 import {
-  loadCompactStageDraftCauseFallback,
+  loadCompactCauseAnalysisFallback,
   loadProblemSolvingCaseBrief,
 } from "@/platform/ai/problem-solving-case-brief";
 import { earlyStopEnvelope } from "@/platform/ai/proposal-turn-summary";
@@ -323,9 +323,7 @@ export async function runAiTurn(
   const contextBlock =
     caseBrief?.text ??
     (isFacilitation
-      ? isStageDraft
-        ? await loadCompactStageDraftCauseFallback(input.supabase, input.caseId)
-        : null // Chat can still use authorised read tools.
+      ? await loadCompactCauseAnalysisFallback(input.supabase, input.caseId)
       : await loadCauseAnalysisSnapshot(input.supabase, input.caseId));
   const systemPromptWithContext = contextBlock
     ? `${systemPrompt}\n\n${contextBlock}`

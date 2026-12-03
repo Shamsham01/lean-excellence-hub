@@ -612,27 +612,33 @@ export async function loadProblemSolvingCaseBrief(
   }
 }
 
-/** Preserve existing Why IDs for write-only stage drafts if the full brief failed. */
-export async function loadCompactStageDraftCauseFallback(
+export const COMPACT_CAUSE_FALLBACK_MAX_CHARS = 2_000;
+export const COMPACT_CAUSE_FALLBACK_TIMEOUT_MS = 750;
+
+/** Keep existing Why IDs when the brief is unavailable, without delaying the provider. */
+export async function loadCompactCauseAnalysisFallback(
   supabase: SupabaseClient,
   caseId: string,
 ): Promise<string | null> {
   const snapshot = await withTimeout(
-    loadCauseAnalysisSnapshot(supabase, caseId),
-    750,
+    Promise.resolve().then(() => loadCauseAnalysisSnapshot(supabase, caseId)),
+    COMPACT_CAUSE_FALLBACK_TIMEOUT_MS,
   );
-  if (!snapshot) return null;
+  if (!snapshot || snapshot.length <= COMPACT_CAUSE_FALLBACK_MAX_CHARS) {
+    return snapshot;
+  }
   const lines = snapshot.split("\n");
-  const instruction = lines.pop();
+  const instruction = lines.pop() ?? "";
+  const notice = "…(remaining cause records omitted for length)";
+  // Reserve space for both the notice and the original method instructions.
+  const budget =
+    COMPACT_CAUSE_FALLBACK_MAX_CHARS - instruction.length - notice.length - 1;
   const kept: string[] = [];
   let used = 0;
   for (const line of lines) {
-    if (used + line.length + 1 > 1_500) {
-      kept.push("…(remaining cause records omitted for length)");
-      break;
-    }
+    if (used + line.length + 1 > budget) break;
     kept.push(line);
     used += line.length + 1;
   }
-  return [...kept, instruction].join("\n");
+  return [...kept, notice, instruction].join("\n");
 }

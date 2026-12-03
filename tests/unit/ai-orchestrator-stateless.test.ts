@@ -170,8 +170,25 @@ vi.mock("@/platform/ai/load-hypothesis-proposal-context", () => ({
     .mockResolvedValue({ hypotheses: [], tests: [] }),
 }));
 
+vi.mock(
+  import("@/platform/ai/tools/problem-solving-cause-analysis"),
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    loadCauseAnalysisSnapshot: vi.fn(),
+  }),
+);
+
 import { reconcileCompletedAiRunTurn } from "@/platform/ai/ai-run-reconciliation";
 import { runAiTurn } from "@/platform/ai/orchestrator";
+import {
+  COMPACT_CAUSE_FALLBACK_MAX_CHARS,
+  COMPACT_CAUSE_FALLBACK_TIMEOUT_MS,
+} from "@/platform/ai/problem-solving-case-brief";
+import {
+  CAUSE_ANALYSIS_DO_NOT_REPEAT_INSTRUCTION,
+  formatCauseAnalysisSnapshot,
+  loadCauseAnalysisSnapshot,
+} from "@/platform/ai/tools/problem-solving-cause-analysis";
 import { AI_STALE_RUN_AFTER_MS } from "@/platform/ai/run-deadline";
 import { recoverStaleAiRunsForSession } from "@/platform/ai/stale-ai-run-recovery";
 
@@ -210,6 +227,7 @@ describe("runAiTurn stateless tool continuation", () => {
     providerShouldHang = false;
     providerHangMs = 10_000;
     firstHopToolCalls = null;
+    vi.mocked(loadCauseAnalysisSnapshot).mockReset().mockResolvedValue(null);
     secondHopDelayMs = 0;
     vi.mocked(recoverStaleAiRunsForSession).mockClear();
     executeProblemSolvingToolMock.mockReset();
@@ -222,6 +240,120 @@ describe("runAiTurn stateless tool continuation", () => {
     getAiEnvironment.mockReturnValue({
       AI_MODEL_DEFAULT: "gpt-test",
       AI_MODEL_REASONING: "low",
+    });
+  });
+
+  describe("cause context when the brief is unavailable", () => {
+    const snapshot = formatCauseAnalysisSnapshot(
+      [
+        {
+          id: "why-analysis-1",
+          title: "Seal alignment",
+          analysis_type: "five_whys",
+          created_at: "",
+        },
+      ],
+      Array.from({ length: 25 }, (_, index) => ({
+        id: `why-node-${index}`,
+        analysis_id: "why-analysis-1",
+        label:
+          `Observation ${index}: ` +
+          "Seal deflection was recorded after heating. ".repeat(5),
+        parent_node_id: index ? `why-node-${index - 1}` : null,
+        category: null,
+        sort_order: index,
+        linked_hypothesis_id: null,
+      })),
+    )!;
+
+    function run(mode: "facilitate" | "challenge" = "facilitate") {
+      const rpc = vi.fn(async (name: string) => ({
+        // No case brief: get_problem_solving_detail returns no row.
+        data:
+          name === "start_ai_run"
+            ? "run-cause-fallback"
+            : name === "claim_ai_run_execution"
+              ? "claimed"
+              : name === "finish_ai_run"
+                ? "assistant-cause-fallback"
+                : null,
+        error: null,
+      }));
+      return runAiTurn({
+        supabase: { from: sessionLookup("case-1"), rpc } as never,
+        caseId: "case-1",
+        sessionId: "session-1",
+        stageKey: "ROOT_CAUSE_ANALYSIS",
+        mode,
+        userMessage: "Help me continue the 5 Why analysis.",
+        idempotencyKey: "idem-cause-fallback",
+        conversationHistory: [],
+      });
+    }
+
+    it("includes the compact snapshot in the first chat hop and caps the entire fallback", async () => {
+      vi.mocked(loadCauseAnalysisSnapshot).mockResolvedValue(snapshot);
+      await run();
+      const prompt = createResponseCalls[0]?.systemPrompt ?? "";
+      const start = prompt.indexOf("Authorised cause analysis already saved");
+      expect(start).toBeGreaterThanOrEqual(0);
+      const fallback = prompt.slice(start);
+      expect(snapshot.length).toBeGreaterThan(COMPACT_CAUSE_FALLBACK_MAX_CHARS);
+      expect(fallback.length).toBeLessThanOrEqual(
+        COMPACT_CAUSE_FALLBACK_MAX_CHARS,
+      );
+      expect(fallback).toContain("analysis_id why-analysis-1");
+      expect(fallback).toContain("Why 1: Observation 0");
+      expect(fallback).not.toContain("Observation 24");
+      expect(fallback).toContain("omitted for length");
+      expect(fallback).toContain(CAUSE_ANALYSIS_DO_NOT_REPEAT_INSTRUCTION);
+      expect(loadCauseAnalysisSnapshot).toHaveBeenCalledOnce();
+    });
+
+    it.each(["throws", "rejects", "times out"] as const)(
+      "still calls the provider with read tools when the fallback %s",
+      async (failure) => {
+        vi.useFakeTimers();
+        try {
+          const load = vi.mocked(loadCauseAnalysisSnapshot);
+          if (failure === "times out") {
+            load.mockReturnValue(new Promise(() => {}));
+          } else if (failure === "throws") {
+            load.mockImplementation(() => {
+              throw new Error("Fallback unavailable");
+            });
+          } else {
+            load.mockRejectedValue(new Error("Fallback unavailable"));
+          }
+          const turn = run();
+          await vi.advanceTimersByTimeAsync(
+            COMPACT_CAUSE_FALLBACK_TIMEOUT_MS - 1,
+          );
+          if (failure === "times out")
+            expect(createResponseCalls).toHaveLength(0);
+          await vi.advanceTimersByTimeAsync(1);
+          const result = await turn;
+          const providerCall = createResponseCalls[0];
+          expect(load).toHaveBeenCalledOnce();
+          expect(providerCall?.systemPrompt).not.toContain(
+            "Authorised cause analysis already saved",
+          );
+          expect(providerCall?.tools).toContainEqual(
+            expect.objectContaining({ name: "get_cause_analysis" }),
+          );
+          expect(providerCall?.timeoutMs).toBeGreaterThanOrEqual(31_750);
+          expect(result.assistantMessageId).toBe("assistant-cause-fallback");
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    it("leaves the full cause snapshot unchanged for Challenge", async () => {
+      vi.mocked(loadCauseAnalysisSnapshot).mockResolvedValue(snapshot);
+      await run("challenge");
+      expect(createResponseCalls[0]?.systemPrompt).toContain(snapshot);
+      expect(createResponseCalls[0]?.systemPrompt).toContain("Observation 24");
     });
   });
 
