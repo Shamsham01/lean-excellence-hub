@@ -105,8 +105,15 @@ reset role;
 
 insert into pending_guard_ids (key, id)
 values ('ai_session_fixture', gen_random_uuid()),
-       ('ai_run_fixture', gen_random_uuid()),
-       ('ai_proposal_fixture', gen_random_uuid());
+       ('ai_run_fixture', gen_random_uuid());
+
+insert into pending_guard_ids (key, id)
+select 'ai_proposal_fixture', private.register_resource_record(
+  (select id from pending_guard_ids where key = 'organisation'),
+  'ai_proposal',
+  gen_random_uuid(),
+  (select id from pending_guard_ids where key = 'membership')
+);
 
 insert into public.ai_sessions (
   id, organisation_id, created_by_membership_id, mode, context_type,
