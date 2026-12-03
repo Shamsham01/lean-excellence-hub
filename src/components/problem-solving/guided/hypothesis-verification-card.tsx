@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Ellipsis, LockKeyhole } from "lucide-react";
 
@@ -26,18 +26,21 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   hypothesisCategoryLabel,
-  hypothesisStatusBadgeVariant,
-  hypothesisStatusLabel,
   hypothesisTestConclusionLabel,
 } from "@/lib/problem-solving/hypothesis";
 import {
-  DIFFERENT_CAUSE_REVIEWER_MESSAGE,
   evaluateVerifyEligibility,
   HYPOTHESIS_VERIFICATION_METHODS,
   hypothesisTestMethodLabel,
   isPendingHypothesisTest,
   requiresDifferentCauseReviewer,
+  verifyEligibilityChecklist,
 } from "@/lib/problem-solving/hypothesis-verification-rules";
+import {
+  deriveHypothesisEvidenceState,
+  type HypothesisEvidenceState,
+} from "@/lib/problem-solving/hypothesis-evidence-state";
+import { cn } from "@/lib/utils";
 import { labelForMembershipId } from "@/lib/identity/membership-display-label";
 import type {
   ProblemSolvingHypothesis,
@@ -55,6 +58,9 @@ type HypothesisVerificationCardProps = {
   canVerifyCause: boolean;
   canEditCaseDefinition: boolean;
   membershipNameById: Record<string, string>;
+  linkedCountermeasureCount?: number;
+  onAddCountermeasure?: ((hypothesisId: string) => void) | undefined;
+  countermeasureBlockedReason?: string | undefined;
 };
 
 type Disposition =
@@ -66,21 +72,68 @@ const DISPOSITION_LABEL = {
   discard: "Discard",
 };
 
-type TestFormState = {
-  question: string;
-  expected: string;
-  method: string;
-  actual: string;
-  conclusion: string;
-};
+type WorkflowForm = "plan" | "record" | "verify" | "reject";
 
-const defaultTestForm = (): TestFormState => ({
-  question: "",
-  expected: "",
-  method: "",
-  actual: "",
-  conclusion: "supports",
-});
+const emptyPlan = { question: "", expected: "", method: "" };
+const emptyResult = { actual: "", conclusion: "supports" };
+
+const EVIDENCE_LABEL: Partial<Record<HypothesisEvidenceState["kind"], string>> =
+  {
+    supported: "Supported",
+    conflicts: "Evidence conflicts",
+    refuted: "Refuted",
+    inconclusive: "Inconclusive",
+  };
+
+function HypothesisStepper({ state }: { state: HypothesisEvidenceState }) {
+  const evidence = EVIDENCE_LABEL[state.kind];
+  const terminalLabels = {
+    verified: "Verified cause",
+    rejected: "Rejected",
+    discarded: "Discarded",
+    merged: "Merged",
+  };
+  const terminal =
+    state.kind in terminalLabels
+      ? terminalLabels[state.kind as keyof typeof terminalLabels]
+      : null;
+  const current = terminal
+    ? 3
+    : evidence
+      ? 2
+      : state.kind === "test-planned"
+        ? 1
+        : 0;
+  const steps = [
+    "Idea",
+    "Test planned",
+    evidence ? `Evidence in — ${evidence}` : "Evidence in",
+    terminal ?? "Verified",
+  ];
+  return (
+    <ol
+      aria-label="Hypothesis progress"
+      className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4"
+    >
+      {steps.map((step, index) => (
+        <li
+          key={index}
+          aria-current={index === current ? "step" : undefined}
+          className={cn(
+            "border-t-2 border-border pt-1.5 text-muted-foreground",
+            index < current && "border-primary/50",
+            index === current && "border-primary font-semibold text-foreground",
+            index === current &&
+              state.kind === "conflicts" &&
+              "rounded-sm border-[#F59E0B] bg-amber-50 px-1 text-amber-950 dark:bg-amber-950 dark:text-amber-100",
+          )}
+        >
+          {step}
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 export function HypothesisVerificationCard({
   caseId,
@@ -91,6 +144,9 @@ export function HypothesisVerificationCard({
   canEditCaseDefinition,
   canVerifyCause,
   membershipNameById,
+  linkedCountermeasureCount = 0,
+  onAddCountermeasure,
+  countermeasureBlockedReason,
 }: HypothesisVerificationCardProps) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
@@ -99,12 +155,9 @@ export function HypothesisVerificationCard({
   const [actionError, setActionError] = useState<string | null>(null);
   const [verifyRationale, setVerifyRationale] = useState("");
   const [rejectRationale, setRejectRationale] = useState("");
-  const [showVerifyForm, setShowVerifyForm] = useState(false);
-  const [showRejectForm, setShowRejectForm] = useState(false);
-  const [createForm, setCreateForm] = useState<TestFormState>(defaultTestForm);
-  const [completeForm, setCompleteForm] = useState<
-    Pick<TestFormState, "actual" | "conclusion">
-  >({ actual: "", conclusion: "supports" });
+  const [form, setForm] = useState<WorkflowForm | null>(null);
+  const [createForm, setCreateForm] = useState(emptyPlan);
+  const [completeForm, setCompleteForm] = useState(emptyResult);
   const [savedSupportTestId, setSavedSupportTestId] = useState<string | null>(
     null,
   );
@@ -113,8 +166,52 @@ export function HypothesisVerificationCard({
     key: string;
   } | null>(null);
 
-  const pendingTest = tests.find(isPendingHypothesisTest);
+  const evidence = useMemo(
+    () => deriveHypothesisEvidenceState(hypothesis.status, tests),
+    [hypothesis.status, tests],
+  );
+  const pendingTest =
+    evidence.kind === "test-planned" ? evidence.pendingTest : null;
   const completionTestId = savedSupportTestId ?? pendingTest?.id;
+  const snapshot = JSON.stringify([
+    hypothesis.status,
+    tests.map((test) => [
+      test.id,
+      test.completed_date,
+      test.cancelled_at,
+      test.voided_at,
+    ]),
+  ]);
+  const focusAfterSnapshot = useRef<string | null>(null);
+  const primaryRef = useRef<HTMLButtonElement>(null);
+  const checklistRef = useRef<HTMLDivElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const collapsedRef = useRef<HTMLElement>(null);
+
+  useLayoutEffect(() => {
+    if (form || disposition) {
+      formRef.current
+        ?.querySelector<HTMLElement>("input, textarea, select")
+        ?.focus();
+    }
+  }, [form, disposition]);
+
+  useLayoutEffect(() => {
+    if (
+      loading ||
+      form ||
+      disposition ||
+      !focusAfterSnapshot.current ||
+      focusAfterSnapshot.current === snapshot
+    )
+      return;
+    focusAfterSnapshot.current = null;
+    (
+      primaryRef.current ??
+      checklistRef.current ??
+      collapsedRef.current
+    )?.focus();
+  }, [snapshot, loading, form, disposition]);
   const canRunTestWorkflow =
     canEditCaseDefinition &&
     ["proposed", "testing", "supported"].includes(hypothesis.status);
@@ -133,36 +230,47 @@ export function HypothesisVerificationCard({
     severity,
     currentMembershipId,
   });
-  const showVerifyControls =
-    ["testing", "supported"].includes(hypothesis.status) &&
-    (canVerifyCause || verifyEligibility.allowed || differentReviewerRequired);
-  const canReject =
-    canEditCaseDefinition &&
-    ["proposed", "testing", "supported"].includes(hypothesis.status);
+  const missingVerification = verifyEligibilityChecklist(
+    verifyEligibility,
+    canVerifyCause,
+    differentReviewerRequired,
+  );
+  const canVerify =
+    verifyEligibility.allowed &&
+    !pendingTest &&
+    missingVerification.length === 0;
+  const canDiscard = canRunTestWorkflow && tests.length === 0;
+  const refutingTest =
+    evidence.kind === "conflicts" || evidence.kind === "refuted"
+      ? evidence.refutingTest
+      : null;
+  const rejectInMenu =
+    canRunTestWorkflow && !refutingTest && evidence.kind !== "idea";
 
-  function patchCreateForm(patch: Partial<TestFormState>) {
-    setCreateForm((current) => ({ ...current, ...patch }));
-  }
-
-  async function handleStartTesting() {
-    setActionError(null);
-    setLoading(true);
-    const result = await updateHypothesisStatus(
-      hypothesis.id,
-      caseId,
-      "testing",
-      "Investigation started",
-    );
-    setLoading(false);
-    if (result.error) {
-      setActionError(result.error);
-      return;
-    }
+  function refreshAfterSave() {
+    focusAfterSnapshot.current = snapshot;
+    setForm(null);
     router.refresh();
   }
 
+  function openForm(next: WorkflowForm) {
+    setActionError(null);
+    if (next === "reject" && refutingTest) {
+      setRejectRationale(
+        (current) =>
+          current || refutingTest.actual_result || refutingTest.test_question,
+      );
+    }
+    setForm(next);
+  }
+
   async function handleCreateTest() {
-    if (!createForm.question.trim() || !createForm.method.trim()) {
+    if (
+      loading ||
+      !createForm.question.trim() ||
+      !createForm.method.trim() ||
+      !createForm.expected.trim()
+    ) {
       return;
     }
     setActionError(null);
@@ -185,7 +293,7 @@ export function HypothesisVerificationCard({
       hypothesisId: hypothesis.id,
       caseId,
       testQuestion: createForm.question.trim(),
-      ...(trimmedExpected ? { expectedResult: trimmedExpected } : {}),
+      expectedResult: trimmedExpected,
       method: createForm.method.trim(),
       mutationKey: createTestMutationKeyRef.current.key,
     });
@@ -195,12 +303,12 @@ export function HypothesisVerificationCard({
       return;
     }
     createTestMutationKeyRef.current = null;
-    setCreateForm(defaultTestForm());
-    router.refresh();
+    setCreateForm(emptyPlan);
+    refreshAfterSave();
   }
 
   async function handleCompleteTest(testId: string) {
-    if (!completeForm.actual.trim()) return;
+    if (loading || !completeForm.actual.trim()) return;
     setActionError(null);
     setLoading(true);
     if (savedSupportTestId !== testId) {
@@ -234,9 +342,9 @@ export function HypothesisVerificationCard({
       }
     }
     setSavedSupportTestId(null);
-    setCompleteForm({ actual: "", conclusion: "supports" });
+    setCompleteForm(emptyResult);
     setLoading(false);
-    router.refresh();
+    refreshAfterSave();
   }
 
   function openDisposition(next: Disposition) {
@@ -266,11 +374,11 @@ export function HypothesisVerificationCard({
     }
     setDisposition(null);
     setDispositionReason("");
-    router.refresh();
+    refreshAfterSave();
   }
 
   async function handleVerify() {
-    if (!verifyEligibility.allowed || !verifyRationale.trim()) return;
+    if (loading || !canVerify || !verifyRationale.trim()) return;
     setActionError(null);
     setLoading(true);
     const result = await verifyCauseHypothesis(
@@ -283,13 +391,12 @@ export function HypothesisVerificationCard({
       setActionError(result.error);
       return;
     }
-    setShowVerifyForm(false);
     setVerifyRationale("");
-    router.refresh();
+    refreshAfterSave();
   }
 
   async function handleReject() {
-    if (!rejectRationale.trim()) return;
+    if (loading || !rejectRationale.trim()) return;
     setActionError(null);
     setLoading(true);
     const result = await rejectCauseHypothesis(
@@ -302,54 +409,122 @@ export function HypothesisVerificationCard({
       setActionError(result.error);
       return;
     }
-    setShowRejectForm(false);
     setRejectRationale("");
-    router.refresh();
+    refreshAfterSave();
   }
 
-  return (
-    <div
-      className="rounded-lg border p-3"
-      data-testid={`hypothesis-item-${hypothesis.id}`}
-    >
+  function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (disposition) {
+      void handleDisposition();
+      return;
+    }
+    switch (form) {
+      case "plan":
+        void handleCreateTest();
+        break;
+      case "record":
+        if (completionTestId) void handleCompleteTest(completionTestId);
+        break;
+      case "verify":
+        void handleVerify();
+        break;
+      case "reject":
+        void handleReject();
+        break;
+    }
+  }
+
+  const planLabel =
+    evidence.kind === "idea" ? "Plan a test" : "Plan another test";
+  const primary = canVerify
+    ? { label: "Verify cause", form: "verify" as const, testId: "verify-cause" }
+    : !canRunTestWorkflow
+      ? null
+      : evidence.kind === "test-planned"
+        ? {
+            label: "Record result",
+            form: "record" as const,
+            testId: "record-hypothesis-result",
+          }
+        : evidence.kind === "refuted"
+          ? {
+              label: "Reject",
+              form: "reject" as const,
+              testId: "reject-hypothesis",
+            }
+          : evidence.kind !== "supported"
+            ? {
+                label: planLabel,
+                form: "plan" as const,
+                testId: "plan-hypothesis-test",
+              }
+            : null;
+  const showChecklist =
+    !pendingTest &&
+    missingVerification.length > 0 &&
+    (evidence.kind === "supported" || verifyEligibility.allowed);
+  const showPlanLink =
+    canRunTestWorkflow &&
+    (evidence.kind === "supported" || evidence.kind === "refuted");
+  const showForm = disposition || form;
+  const collapsedLabels = {
+    rejected: "Rejected",
+    discarded: "Discarded",
+    merged: "Merged",
+  };
+  const collapsedLabel =
+    evidence.kind in collapsedLabels
+      ? collapsedLabels[evidence.kind as keyof typeof collapsedLabels]
+      : null;
+
+  const body = (
+    <>
       {actionError ? (
         <p className="mb-2 text-sm text-destructive" role="alert">
           {actionError}
         </p>
       ) : null}
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="min-w-0 flex-1 font-medium">{hypothesis.statement}</p>
-        <Badge variant={hypothesisStatusBadgeVariant(hypothesis.status)}>
-          {hypothesisStatusLabel(hypothesis.status)}
-        </Badge>
-        {hypothesis.category ? (
-          <Badge variant="outline">
-            {hypothesisCategoryLabel(hypothesis.category)}
-          </Badge>
-        ) : null}
-        {canRunTestWorkflow && tests.length === 0 ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-11"
-                aria-label="Hypothesis actions"
-              >
-                <Ellipsis aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem
-                onSelect={() => openDisposition({ kind: "discard" })}
-              >
-                Discard
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
-      </div>
+      {!collapsedLabel ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="min-w-0 flex-1 font-medium">{hypothesis.statement}</p>
+          {hypothesis.category ? (
+            <Badge variant="outline">
+              {hypothesisCategoryLabel(hypothesis.category)}
+            </Badge>
+          ) : null}
+          {canDiscard || rejectInMenu ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-11"
+                  aria-label="Hypothesis actions"
+                >
+                  <Ellipsis aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {rejectInMenu ? (
+                  <DropdownMenuItem onSelect={() => openForm("reject")}>
+                    Reject
+                  </DropdownMenuItem>
+                ) : null}
+                {canDiscard ? (
+                  <DropdownMenuItem
+                    onSelect={() => openDisposition({ kind: "discard" })}
+                  >
+                    Discard
+                  </DropdownMenuItem>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+        </div>
+      ) : null}
+      <HypothesisStepper state={evidence} />
 
       {hypothesis.status === "verified" && hypothesis.verification_rationale ? (
         <div
@@ -417,9 +592,11 @@ export function HypothesisVerificationCard({
                     {test.test_question}
                     {" · "}
                     {hypothesisTestMethodLabel(test.method)}
-                    {!dispositionAt
-                      ? ` — ${test.completed_date ? hypothesisTestConclusionLabel(test.conclusion) : "Pending"}`
-                      : null}
+                    {test.completed_date
+                      ? ` — ${hypothesisTestConclusionLabel(test.conclusion)}`
+                      : dispositionAt
+                        ? null
+                        : " — Pending"}
                     {test.actual_result ? ` · ${test.actual_result}` : null}
                   </span>
                   {dispositionAt ? (
@@ -476,103 +653,64 @@ export function HypothesisVerificationCard({
         </ul>
       ) : null}
 
-      {disposition ? (
+      {showForm ? (
         <form
+          ref={formRef}
           className="mt-3 flex flex-col gap-2 rounded-md border p-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void handleDisposition();
-          }}
+          onSubmit={handleSubmit}
         >
-          <label className="flex flex-col gap-1 text-sm font-medium">
-            {DISPOSITION_LABEL[disposition.kind]} reason
-            <Textarea
-              value={dispositionReason}
-              onChange={(event) => setDispositionReason(event.target.value)}
-              maxLength={2000}
-              required
-              rows={2}
-            />
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="submit"
-              size="sm"
-              disabled={loading || !dispositionReason.trim()}
-            >
-              {DISPOSITION_LABEL[disposition.kind]}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={loading}
-              onClick={() => setDisposition(null)}
-            >
-              Back
-            </Button>
-          </div>
-        </form>
-      ) : null}
-
-      {canEditCaseDefinition && hypothesis.status === "proposed" ? (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="mt-2"
-          disabled={loading}
-          onClick={handleStartTesting}
-          data-testid={`start-testing-${hypothesis.id}`}
-        >
-          Start testing
-        </Button>
-      ) : null}
-
-      {canRunTestWorkflow || savedSupportTestId ? (
-        <div className="mt-3 flex flex-col gap-2 rounded-md border border-dashed border-border p-3">
-          <p className="text-xs font-medium text-muted-foreground">
-            Hypothesis test
-          </p>
-          {!completionTestId ? (
+          {disposition ? (
+            <label className="flex flex-col gap-1 text-sm font-medium">
+              {DISPOSITION_LABEL[disposition.kind]} reason
+              <Textarea
+                value={dispositionReason}
+                onChange={(event) => setDispositionReason(event.target.value)}
+                maxLength={2000}
+                required
+                rows={2}
+              />
+            </label>
+          ) : form === "plan" ? (
             <>
-              <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+              <label className="flex flex-col gap-1 text-sm font-medium">
                 Test question
                 <Input
+                  required
                   value={createForm.question}
                   onChange={(event) =>
-                    patchCreateForm({ question: event.target.value })
+                    setCreateForm({
+                      ...createForm,
+                      question: event.target.value,
+                    })
                   }
                   data-testid={`hypothesis-test-question-${hypothesis.id}`}
-                  aria-label="Test question"
                 />
               </label>
-              <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
-                Expected result{" "}
-                <span className="font-normal text-muted-foreground/80">
-                  (recommended for falsifiable tests)
-                </span>
+              <label className="flex flex-col gap-1 text-sm font-medium">
+                Expected result
                 <Input
+                  required
                   value={createForm.expected}
                   onChange={(event) =>
-                    patchCreateForm({ expected: event.target.value })
+                    setCreateForm({
+                      ...createForm,
+                      expected: event.target.value,
+                    })
                   }
                   data-testid={`hypothesis-test-expected-${hypothesis.id}`}
-                  aria-label="Expected result"
                   placeholder="What should happen if the cause is real?"
                 />
               </label>
-              <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+              <label className="flex flex-col gap-1 text-sm font-medium">
                 Verification method
                 <select
-                  className="border-input min-h-11 rounded-md border bg-background px-3 py-2 text-sm font-normal text-foreground"
+                  required
+                  className="border-input min-h-11 rounded-md border bg-background px-3 py-2 text-sm"
                   value={createForm.method}
                   onChange={(event) =>
-                    patchCreateForm({ method: event.target.value })
+                    setCreateForm({ ...createForm, method: event.target.value })
                   }
                   data-testid={`hypothesis-test-method-${hypothesis.id}`}
-                  required
-                  aria-label="Verification method"
                 >
                   <option value="">Select method…</option>
                   {HYPOTHESIS_VERIFICATION_METHODS.map((method) => (
@@ -582,193 +720,253 @@ export function HypothesisVerificationCard({
                   ))}
                 </select>
               </label>
+            </>
+          ) : form === "record" ? (
+            <>
+              {pendingTest ? (
+                <p className="text-sm font-medium">
+                  {pendingTest.test_question}
+                </p>
+              ) : null}
+              <label className="flex flex-col gap-1 text-sm font-medium">
+                Actual result
+                <Input
+                  required
+                  value={completeForm.actual}
+                  onChange={(event) =>
+                    setCompleteForm({
+                      ...completeForm,
+                      actual: event.target.value,
+                    })
+                  }
+                  data-testid={`hypothesis-test-actual-${hypothesis.id}`}
+                  readOnly={Boolean(savedSupportTestId)}
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-sm font-medium">
+                Test conclusion
+                <select
+                  className="border-input min-h-11 rounded-md border bg-background px-3 py-2 text-sm"
+                  value={completeForm.conclusion}
+                  onChange={(event) =>
+                    setCompleteForm({
+                      ...completeForm,
+                      conclusion: event.target.value,
+                    })
+                  }
+                  data-testid={`hypothesis-test-conclusion-${hypothesis.id}`}
+                  disabled={Boolean(savedSupportTestId)}
+                >
+                  <option value="supports">Supports</option>
+                  <option value="refutes">Refutes</option>
+                  <option value="inconclusive">Inconclusive</option>
+                </select>
+              </label>
+            </>
+          ) : form === "verify" ? (
+            <label className="flex flex-col gap-1 text-sm font-medium">
+              Verification rationale
+              <Textarea
+                rows={2}
+                required
+                value={verifyRationale}
+                onChange={(event) => setVerifyRationale(event.target.value)}
+                data-testid="verify-cause-rationale"
+              />
+            </label>
+          ) : (
+            <label className="flex flex-col gap-1 text-sm font-medium">
+              What disproved it?
+              <Textarea
+                rows={2}
+                required
+                value={rejectRationale}
+                onChange={(event) => setRejectRationale(event.target.value)}
+                data-testid={`reject-hypothesis-rationale-${hypothesis.id}`}
+              />
+            </label>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {disposition ? (
               <Button
-                type="button"
+                type="submit"
+                size="sm"
+                disabled={loading || !dispositionReason.trim()}
+              >
+                {DISPOSITION_LABEL[disposition.kind]}
+              </Button>
+            ) : form === "plan" ? (
+              <Button
+                type="submit"
                 size="sm"
                 disabled={
                   loading ||
                   !createForm.question.trim() ||
+                  !createForm.expected.trim() ||
                   !createForm.method.trim()
                 }
-                onClick={handleCreateTest}
                 data-testid={`create-hypothesis-test-${hypothesis.id}`}
               >
-                Create test
+                Save test
               </Button>
-            </>
-          ) : (
-            <>
-              <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
-                Actual result
-                <Input
-                  value={completeForm.actual}
-                  onChange={(event) =>
-                    setCompleteForm((current) => ({
-                      ...current,
-                      actual: event.target.value,
-                    }))
-                  }
-                  data-testid={`hypothesis-test-actual-${hypothesis.id}`}
-                  aria-label="Actual result"
-                  readOnly={Boolean(savedSupportTestId)}
-                />
-              </label>
-              <select
-                className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
-                value={completeForm.conclusion}
-                onChange={(event) =>
-                  setCompleteForm((current) => ({
-                    ...current,
-                    conclusion: event.target.value,
-                  }))
-                }
-                data-testid={`hypothesis-test-conclusion-${hypothesis.id}`}
-                aria-label="Test conclusion"
-                disabled={Boolean(savedSupportTestId)}
-              >
-                <option value="supports">Supports</option>
-                <option value="refutes">Refutes</option>
-                <option value="inconclusive">Inconclusive</option>
-              </select>
+            ) : form === "record" ? (
               <Button
-                type="button"
+                type="submit"
                 size="sm"
-                disabled={loading}
-                onClick={() => handleCompleteTest(completionTestId)}
+                disabled={
+                  loading || !completionTestId || !completeForm.actual.trim()
+                }
                 data-testid={`complete-hypothesis-test-${hypothesis.id}`}
               >
-                {savedSupportTestId ? "Retry status update" : "Complete test"}
+                {savedSupportTestId ? "Retry status update" : "Save result"}
               </Button>
-            </>
-          )}
-        </div>
-      ) : null}
-
-      {showVerifyControls ? (
-        <div className="mt-2 flex flex-col gap-2">
-          {!canVerifyCause || differentReviewerRequired ? (
-            <div
-              className="rounded-md border border-border p-3 text-sm"
-              data-testid={`verify-cause-blocked-${hypothesis.id}`}
-            >
-              <p className="flex items-center gap-2 font-medium">
-                <LockKeyhole className="size-4" aria-hidden="true" />
-                Verification requirements
-              </p>
-              <ul className="mt-1 list-disc space-y-0.5 pl-5 text-muted-foreground">
-                {!canVerifyCause ? (
-                  <li>Ask someone with permission to verify this cause.</li>
-                ) : null}
-                {differentReviewerRequired ? (
-                  <li>{DIFFERENT_CAUSE_REVIEWER_MESSAGE}</li>
-                ) : null}
-              </ul>
-            </div>
-          ) : !verifyEligibility.allowed ? (
-            <p
-              className="text-xs text-muted-foreground"
-              data-testid={`verify-cause-blocked-${hypothesis.id}`}
-            >
-              {verifyEligibility.reason}
-            </p>
-          ) : showVerifyForm ? (
-            <>
-              <label className="flex flex-col gap-1 text-sm font-medium">
-                Verification rationale
-                <Textarea
-                  rows={2}
-                  value={verifyRationale}
-                  onChange={(event) => setVerifyRationale(event.target.value)}
-                  placeholder="Why this cause is verified for the team"
-                  data-testid="verify-cause-rationale"
-                  aria-label="Verification rationale"
-                />
-              </label>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={loading || !verifyRationale.trim()}
-                  onClick={handleVerify}
-                  data-testid="confirm-verify-cause"
-                >
-                  Confirm verified cause
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setShowVerifyForm(false)}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </>
-          ) : (
+            ) : form === "verify" ? (
+              <Button
+                type="submit"
+                size="sm"
+                disabled={loading || !canVerify || !verifyRationale.trim()}
+                data-testid="confirm-verify-cause"
+              >
+                Confirm verified cause
+              </Button>
+            ) : (
+              <Button
+                type="submit"
+                size="sm"
+                disabled={loading || !rejectRationale.trim()}
+                data-testid={`confirm-reject-hypothesis-${hypothesis.id}`}
+              >
+                Confirm reject
+              </Button>
+            )}
             <Button
               type="button"
               size="sm"
+              variant="ghost"
               disabled={loading}
-              onClick={() => setShowVerifyForm(true)}
-              data-testid={`verify-cause-${hypothesis.id}`}
+              onClick={() => {
+                if (disposition) setDisposition(null);
+                else setForm(null);
+              }}
             >
-              Verify cause
+              Back
             </Button>
-          )}
-        </div>
-      ) : null}
-
-      {canReject ? (
-        <div className="mt-2 flex flex-col gap-2">
-          {showRejectForm ? (
-            <>
-              <label className="flex flex-col gap-1 text-sm font-medium">
-                What disproved it?
-                <Textarea
-                  rows={2}
-                  value={rejectRationale}
-                  onChange={(event) => setRejectRationale(event.target.value)}
-                  placeholder="Describe what ruled out this cause"
-                  data-testid={`reject-hypothesis-rationale-${hypothesis.id}`}
-                  aria-label="What disproved it?"
-                  required
-                />
-              </label>
-              <div className="flex flex-wrap gap-2">
+          </div>
+        </form>
+      ) : (
+        <>
+          {showChecklist ? (
+            <div
+              ref={checklistRef}
+              tabIndex={-1}
+              className="mt-3 rounded-md border border-border p-3 text-sm"
+              data-testid={`verify-cause-blocked-${hypothesis.id}`}
+            >
+              <p className="flex items-center gap-2 font-medium">
+                <LockKeyhole className="size-4" aria-hidden="true" />{" "}
+                Verification requirements
+              </p>
+              <ul className="mt-1 list-disc space-y-0.5 pl-5 text-muted-foreground">
+                {missingVerification.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {primary ||
+          showPlanLink ||
+          (evidence.kind === "conflicts" && canRunTestWorkflow) ||
+          evidence.kind === "verified" ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {primary ? (
                 <Button
+                  ref={primaryRef}
                   type="button"
                   size="sm"
-                  variant="outline"
-                  disabled={loading || !rejectRationale.trim()}
-                  onClick={handleReject}
-                  data-testid={`confirm-reject-hypothesis-${hypothesis.id}`}
+                  data-testid={`${primary.testId}-${hypothesis.id}`}
+                  onClick={() => openForm(primary.form)}
                 >
-                  Confirm reject
+                  {primary.label}
                 </Button>
+              ) : null}
+              {showPlanLink ? (
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
-                  onClick={() => setShowRejectForm(false)}
+                  className="text-primary underline-offset-4 hover:underline"
+                  data-testid={`plan-hypothesis-test-${hypothesis.id}`}
+                  onClick={() => openForm("plan")}
                 >
-                  Cancel
+                  Plan another test
                 </Button>
-              </div>
-            </>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={loading}
-              onClick={() => setShowRejectForm(true)}
-              data-testid={`reject-hypothesis-${hypothesis.id}`}
-            >
-              Reject
-            </Button>
-          )}
-        </div>
-      ) : null}
+              ) : null}
+              {evidence.kind === "conflicts" && canRunTestWorkflow ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="text-primary underline-offset-4 hover:underline"
+                  onClick={() => openForm("reject")}
+                >
+                  Reject
+                </Button>
+              ) : null}
+              {evidence.kind === "verified" ? (
+                <>
+                  <Button
+                    ref={primaryRef}
+                    type="button"
+                    size="sm"
+                    disabled={
+                      Boolean(countermeasureBlockedReason) ||
+                      !onAddCountermeasure
+                    }
+                    onClick={() => onAddCountermeasure?.(hypothesis.id)}
+                  >
+                    Add countermeasure
+                  </Button>
+                  <p className="text-sm text-muted-foreground">
+                    {linkedCountermeasureCount}{" "}
+                    {linkedCountermeasureCount === 1
+                      ? "countermeasure"
+                      : "countermeasures"}{" "}
+                    linked
+                  </p>
+                  {countermeasureBlockedReason ? (
+                    <p className="basis-full text-sm text-muted-foreground">
+                      {countermeasureBlockedReason}
+                    </p>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+          ) : null}
+        </>
+      )}
+    </>
+  );
+
+  const testId = `hypothesis-item-${hypothesis.id}`;
+  if (collapsedLabel) {
+    return (
+      <details
+        className="rounded-lg border p-3 text-muted-foreground"
+        data-testid={testId}
+      >
+        <summary ref={collapsedRef} className="cursor-pointer">
+          <span className="font-medium">{hypothesis.statement}</span>
+          <Badge className="ml-2" variant="secondary">
+            {collapsedLabel}
+          </Badge>
+        </summary>
+        {body}
+      </details>
+    );
+  }
+  return (
+    <div className="rounded-lg border p-3" data-testid={testId}>
+      {body}
     </div>
   );
 }

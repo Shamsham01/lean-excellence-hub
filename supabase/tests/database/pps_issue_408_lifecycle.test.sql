@@ -237,7 +237,7 @@ insert into pps_408_ids (key, id)
 select 'completed_test', public.create_hypothesis_test(
   (select id from pps_408_ids where key = 'hypothesis'),
   'Second measurement check',
-  null,
+  'Runout remains within tolerance',
   'Measurement / data'
 );
 
@@ -405,7 +405,7 @@ insert into pps_408_ids (key, id)
 select 'provenance_test', public.create_hypothesis_test(
   (select id from pps_408_ids where key = 'hypothesis'),
   'AI-linked pending test',
-  null,
+  'The first recovery step is absent',
   'Observation',
   null,
   null,
@@ -441,7 +441,7 @@ insert into pps_408_ids (key, id)
 select 'ai_accepted_test', public.create_hypothesis_test(
   (select id from pps_408_ids where key = 'hypothesis'),
   'LeanAI-accepted pending test',
-  null,
+  'Recovery criteria are missing',
   'Observation',
   null,
   null,
@@ -626,7 +626,7 @@ insert into pps_408_ids (key, id)
 select 'closed_guard_test', public.create_hypothesis_test(
   (select id from pps_408_ids where key = 'closed_guard_hypothesis'),
   'Closed-case pending test',
-  null,
+  'Runout remains above tolerance',
   'Observation'
 );
 

@@ -1,6 +1,6 @@
 begin;
 
-select plan(18);
+select plan(28);
 
 insert into auth.users (
   id, email, email_confirmed_at, created_at, updated_at,
@@ -117,6 +117,65 @@ select is(
 );
 
 insert into ps_hypothesis_ids (key, id)
+select 'plan_hypothesis', public.create_hypothesis(
+  (select id from ps_hypothesis_ids where key = 'case'),
+  'Wrong adjustment causes the belt to slip'
+);
+
+select throws_ok(
+  format('select public.create_hypothesis_test(%L, %L, %L, %L)',
+    (select id from ps_hypothesis_ids where key = 'plan_hypothesis'),
+    'Does the belt slip?', '   ', 'Direct observation'),
+  '22023', 'expected result is required',
+  'plan requires a non-blank expected result'
+);
+
+insert into ps_hypothesis_ids (key, id)
+select 'plan_test', public.create_hypothesis_test(
+  (select id from ps_hypothesis_ids where key = 'plan_hypothesis'),
+  'Does the belt slip?', 'The belt slips under load', 'Direct observation',
+  target_mutation_key => 'hypothesis-plan-once'
+);
+
+select is(
+  (select status from public.problem_solving_hypotheses
+   where id = (select id from ps_hypothesis_ids where key = 'plan_hypothesis')),
+  'testing', 'first test moves the hypothesis to testing in the same RPC'
+);
+select is(
+  (select count(*) from public.problem_solving_hypothesis_status_history
+   where hypothesis_id = (select id from ps_hypothesis_ids where key = 'plan_hypothesis')
+     and from_status = 'proposed' and to_status = 'testing' and reason = 'Test planned'),
+  1::bigint, 'first plan appends one testing transition'
+);
+select is(
+  public.create_hypothesis_test(
+    (select id from ps_hypothesis_ids where key = 'plan_hypothesis'),
+    'Does the belt slip?', 'The belt slips under load', 'Direct observation',
+    target_mutation_key => 'hypothesis-plan-once'
+  ),
+  (select id from ps_hypothesis_ids where key = 'plan_test'),
+  'replay returns the original test ID'
+);
+select public.complete_hypothesis_test(
+  (select id from ps_hypothesis_ids where key = 'plan_test'),
+  'Lighting prevented observation', 'inconclusive'
+);
+select ok(
+  public.create_hypothesis_test(
+    (select id from ps_hypothesis_ids where key = 'plan_hypothesis'),
+    'Does a load trial reproduce the slip?', 'Slip reproduces', 'Reproduce / trial (on-off)'
+  ) is not null,
+  'a subsequent test can be planned for a testing hypothesis'
+);
+select is(
+  (select count(*) from public.problem_solving_hypothesis_status_history
+   where hypothesis_id = (select id from ps_hypothesis_ids where key = 'plan_hypothesis')
+     and to_status = 'testing'),
+  1::bigint, 'replay and subsequent tests leave history unchanged'
+);
+
+insert into ps_hypothesis_ids (key, id)
 select 'supported_hypothesis', public.create_hypothesis(
   (select id from ps_hypothesis_ids where key = 'case'),
   'Worn fixture causes misalignment'
@@ -220,6 +279,39 @@ select throws_ok(
   '55000',
   'only proposed or testing hypotheses can move to supported',
   'verified hypothesis cannot move to supported'
+);
+
+insert into ps_hypothesis_ids (key, id)
+select 'linked_countermeasure', public.create_countermeasure_for_verified_cause(
+  (select id from ps_hypothesis_ids where key = 'case'),
+  (select id from ps_hypothesis_ids where key = 'supported_hypothesis'),
+  'Replace worn fixture'
+);
+
+select ok(
+  exists (select 1 from public.problem_solving_countermeasure_cause_links
+    where countermeasure_id = (select id from ps_hypothesis_ids where key = 'linked_countermeasure')
+      and hypothesis_id = (select id from ps_hypothesis_ids where key = 'supported_hypothesis')),
+  'proposed countermeasure links to its verified cause'
+);
+select throws_ok(
+  format('select public.create_countermeasure_for_verified_cause(%L, %L, %L)',
+    (select id from ps_hypothesis_ids where key = 'case'),
+    (select id from ps_hypothesis_ids where key = 'plan_hypothesis'),
+    'Invalid countermeasure'),
+  '22023', 'select a verified cause from this case',
+  'a countermeasure cannot be created for an unverified cause through the linked flow'
+);
+select ok(
+  not exists (select 1 from public.problem_solving_countermeasures
+    where title = 'Invalid countermeasure'),
+  'the failed link rolls back countermeasure creation'
+);
+select is(
+  (select count(*) from public.problem_solving_hypothesis_status_history
+   where hypothesis_id = (select id from ps_hypothesis_ids where key = 'supported_hypothesis')
+     and to_status = 'testing'),
+  0::bigint, 'planning a test on a supported hypothesis does not move it to testing'
 );
 
 insert into ps_hypothesis_ids (key, id)

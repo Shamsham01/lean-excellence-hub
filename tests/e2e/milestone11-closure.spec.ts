@@ -6,6 +6,7 @@ import {
   disableProblemSolvingStageAutoDraft,
   expectGuidedProblemSolvingWorkspace,
   openProblemSolvingStage,
+  planHypothesisTest,
 } from "./helpers/guided-problem-solving-workspace";
 import { DEMO_PROBLEM_SOLVING_CASE } from "../../scripts/demo-seed/constants";
 
@@ -213,18 +214,13 @@ test.describe("Milestone 11 closure", () => {
       .locator('[data-testid^="hypothesis-item-"]')
       .filter({ hasText: refutedStatement });
 
-    await supportedItem.getByRole("button", { name: "Start testing" }).click();
-    await refutedItem.getByRole("button", { name: "Start testing" }).click();
-
-    await supportedItem
-      .getByTestId(/^hypothesis-test-question-/)
-      .fill(
+    await planHypothesisTest(supportedItem, {
+      question:
         "Does sealing jaw pressure remain within validated limits across a full run?",
-      );
-    await supportedItem
-      .getByTestId(/^hypothesis-test-expected-/)
-      .fill("Pressure remains within +/- 5% of setup target.");
-    await supportedItem.getByTestId(/^create-hypothesis-test-/).click();
+      expected: "Pressure remains within +/- 5% of setup target.",
+      method: "Measurement / data",
+    });
+    await supportedItem.getByRole("button", { name: "Record result" }).click();
     await supportedItem
       .getByTestId(/^hypothesis-test-actual-/)
       .fill(
@@ -234,16 +230,16 @@ test.describe("Milestone 11 closure", () => {
       .getByTestId(/^hypothesis-test-conclusion-/)
       .selectOption("supports");
     await supportedItem.getByTestId(/^complete-hypothesis-test-/).click();
-    await expect(supportedItem.getByText("Supports")).toBeVisible();
-    await expect(supportedItem.getByText("Supported")).toBeVisible();
+    await expect(
+      supportedItem.getByText("Evidence in — Supported", { exact: true }),
+    ).toBeVisible();
 
-    await refutedItem
-      .getByTestId(/^hypothesis-test-question-/)
-      .fill("Does film tension correlate with seal defect timing?");
-    await refutedItem
-      .getByTestId(/^hypothesis-test-expected-/)
-      .fill("Defects increase when tension drifts high.");
-    await refutedItem.getByTestId(/^create-hypothesis-test-/).click();
+    await planHypothesisTest(refutedItem, {
+      question: "Does film tension correlate with seal defect timing?",
+      expected: "Defects increase when tension drifts high.",
+      method: "Measurement / data",
+    });
+    await refutedItem.getByRole("button", { name: "Record result" }).click();
     await refutedItem
       .getByTestId(/^hypothesis-test-actual-/)
       .fill("Tension remained stable during defect clusters.");
@@ -252,7 +248,10 @@ test.describe("Milestone 11 closure", () => {
       .selectOption("refutes");
     await refutedItem.getByTestId(/^complete-hypothesis-test-/).click();
     await refutedItem.getByTestId(/^reject-hypothesis-/).click();
-    await expect(refutedItem.getByText("Rejected")).toBeVisible();
+    await refutedItem.getByRole("button", { name: "Confirm reject" }).click();
+    await expect(
+      refutedItem.locator("summary").getByText("Rejected"),
+    ).toBeVisible();
 
     await supportedItem.getByTestId(/^verify-cause-/).click();
     await page

@@ -196,7 +196,7 @@ insert into outbox_ps_ids (key, id)
 select 'plain_test', public.create_hypothesis_test(
   (select id from outbox_ps_ids where key = 'hypothesis2'),
   'Plain pending test with no AI provenance',
-  null,
+  'Defect recurs during the trial',
   'Observation'
 );
 

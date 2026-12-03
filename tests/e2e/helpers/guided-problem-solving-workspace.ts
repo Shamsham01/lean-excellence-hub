@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import { DEMO_PROBLEM_SOLVING_CASE } from "../../../scripts/demo-seed/constants";
 
@@ -181,4 +181,24 @@ export async function activateA3StructuredMethod(page: Page) {
     .getByTestId("activate-method-select")
     .selectOption({ label: A3_STRUCTURED_METHOD_LABEL });
   await page.getByTestId("problem-solving-activate-button").click();
+}
+
+export async function planHypothesisTest(
+  card: Locator,
+  input: { question: string; expected: string; method: string },
+) {
+  await card.getByRole("button", { name: /^Plan (a|another) test$/ }).click();
+  await card
+    .getByRole("textbox", { name: "Test question" })
+    .fill(input.question);
+  await card
+    .getByRole("textbox", { name: "Expected result" })
+    .fill(input.expected);
+  await card
+    .getByRole("combobox", { name: "Verification method" })
+    .selectOption(input.method);
+  await card.getByRole("button", { name: "Save test" }).click();
+  await expect(
+    card.getByRole("button", { name: "Record result" }),
+  ).toBeVisible();
 }

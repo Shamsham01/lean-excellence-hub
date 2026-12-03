@@ -13970,6 +13970,16 @@ export type Database = {
         }
         Returns: string
       }
+      create_countermeasure_for_verified_cause: {
+        Args: {
+          target_case_id: string
+          target_description?: string
+          target_hypothesis_id: string
+          target_rationale?: string
+          target_title: string
+        }
+        Returns: string
+      }
       create_current_condition_item: {
         Args: {
           target_case_id: string

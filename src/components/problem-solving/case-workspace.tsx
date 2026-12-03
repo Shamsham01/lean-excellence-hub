@@ -50,6 +50,7 @@ import {
   isTerminalCaseStatus,
 } from "@/lib/problem-solving/case-lifecycle";
 import {
+  hasVerifiedRootCause,
   PREMATURE_COUNTERMEASURES_NOTICE,
   resolveDisplayedCurrentStage,
 } from "@/lib/problem-solving/derive-case-progress-stage";
@@ -330,9 +331,12 @@ export function CaseWorkspace(props: CaseWorkspaceProps) {
   );
 
   const syncStageToUrl = useCallback(
-    (semanticKey: string) => {
+    (semanticKey: string, linkedHypothesisId?: string) => {
       const params = new URLSearchParams(searchParamsString);
       params.set("stage", semanticKey);
+      if (linkedHypothesisId)
+        params.set("linkedHypothesis", linkedHypothesisId);
+      else params.delete("linkedHypothesis");
       const next = `${pathname}?${params.toString()}`;
       router.replace(next, { scroll: false });
     },
@@ -443,14 +447,46 @@ export function CaseWorkspace(props: CaseWorkspaceProps) {
     viewStageId === progressStageId ||
     (viewStageId == null && progressStageId == null);
 
+  const countermeasureStage = sortedStages.find(
+    (stage) =>
+      stage.semantic_stage_key === "COUNTERMEASURES" ||
+      stage.semantic_stage_key === "COUNTERMEASURE",
+  );
+  const countermeasureBlockedReason =
+    displayedStageDerivation.prematureCountermeasuresNotice
+      ? PREMATURE_COUNTERMEASURES_NOTICE
+      : !countermeasureStage
+        ? "This method has no Countermeasure stage."
+        : detail.status !== "active"
+          ? "Activate the case to propose a countermeasure."
+          : !canContribute && !canManage
+            ? "You need permission to propose a countermeasure."
+            : undefined;
+  const linkedHypothesisId = searchParams.get("linkedHypothesis");
+  const canStartCountermeasures =
+    viewStage?.id === countermeasureStage?.id &&
+    !countermeasureBlockedReason &&
+    hasVerifiedRootCause(detail.hypotheses);
+
   const viewingFutureStage = useMemo(() => {
-    if (!viewStage || !progressStageId || isTerminalCaseStatus(detail.status)) {
+    if (
+      canStartCountermeasures ||
+      !viewStage ||
+      !progressStageId ||
+      isTerminalCaseStatus(detail.status)
+    ) {
       return false;
     }
     const progressRow = sortedStages.find((row) => row.id === progressStageId);
     if (!progressRow) return false;
     return viewStage.display_order > progressRow.display_order;
-  }, [viewStage, progressStageId, detail.status, sortedStages]);
+  }, [
+    canStartCountermeasures,
+    viewStage,
+    progressStageId,
+    detail.status,
+    sortedStages,
+  ]);
 
   const caseAllowsAi =
     canUseAi && caseStatusAllowsLeanAiDrafting(detail.status);
@@ -545,6 +581,15 @@ export function CaseWorkspace(props: CaseWorkspaceProps) {
           canVerifyCause={canEditStage && canVerifyCause}
           canEditCaseDefinition={canEditStage && canEditCaseDefinition}
           membershipNameById={membershipNameById}
+          onAddCountermeasure={(hypothesisId) => {
+            if (countermeasureStage && !countermeasureBlockedReason) {
+              syncStageToUrl(
+                countermeasureStage.semantic_stage_key,
+                hypothesisId,
+              );
+            }
+          }}
+          countermeasureBlockedReason={countermeasureBlockedReason}
           writeYourselfFocusToken={writeYourselfFocus}
           writeYourselfPrefill={writeYourselfPrefill}
         />
@@ -582,6 +627,8 @@ export function CaseWorkspace(props: CaseWorkspaceProps) {
     if (key === "COUNTERMEASURES" || key === "COUNTERMEASURE") {
       return (
         <CountermeasuresPanel
+          key={linkedHypothesisId ?? "countermeasures"}
+          linkedHypothesisId={linkedHypothesisId}
           siteUnitId={projectSiteUnitId}
           caseId={detail.id}
           detail={detail}

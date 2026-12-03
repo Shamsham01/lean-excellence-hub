@@ -5,6 +5,7 @@ import {
   disableProblemSolvingStageAutoDraft,
   expectGuidedProblemSolvingWorkspace,
   openProblemSolvingStage,
+  planHypothesisTest,
 } from "./helpers/guided-problem-solving-workspace";
 import { DEMO_PROBLEM_SOLVING_CASE } from "../../scripts/demo-seed/constants";
 
@@ -49,23 +50,12 @@ test.describe("PPS verify cause and case definition edit", () => {
       .first();
     await expect(hypothesisCard).toBeVisible();
 
-    const startTesting = hypothesisCard.getByRole("button", {
-      name: "Start testing",
+    await planHypothesisTest(hypothesisCard, {
+      question: "Does the evidence support this cause?",
+      expected: "Measured effect matches predicted failure mode.",
+      method: "Measurement / data",
     });
-    if (await startTesting.isVisible()) {
-      await startTesting.click();
-    }
-
-    await hypothesisCard
-      .getByTestId(/^hypothesis-test-question-/)
-      .fill("Does the evidence support this cause?");
-    await hypothesisCard
-      .getByTestId(/^hypothesis-test-expected-/)
-      .fill("Measured effect matches predicted failure mode.");
-    await hypothesisCard
-      .getByTestId(/^hypothesis-test-method-/)
-      .selectOption("Measurement / data");
-    await hypothesisCard.getByTestId(/^create-hypothesis-test-/).click();
+    await hypothesisCard.getByRole("button", { name: "Record result" }).click();
 
     await hypothesisCard
       .getByTestId(/^hypothesis-test-actual-/)
@@ -84,6 +74,18 @@ test.describe("PPS verify cause and case definition edit", () => {
     await expect(
       hypothesisCard.getByText("Verified cause", { exact: true }),
     ).toBeVisible({ timeout: 15_000 });
+    await hypothesisCard
+      .getByRole("button", { name: "Add countermeasure" })
+      .click();
+    await expect(page).toHaveURL(/[?&]stage=COUNTERMEASURES?(&|$)/);
+    const countermeasures = page.getByTestId(
+      "problem-solving-countermeasures-panel",
+    );
+    await expect(
+      countermeasures
+        .getByRole("combobox", { name: /verified cause/i })
+        .first(),
+    ).not.toHaveValue("");
   });
 
   test("case definition edit is usable on mobile", async ({ page }) => {
