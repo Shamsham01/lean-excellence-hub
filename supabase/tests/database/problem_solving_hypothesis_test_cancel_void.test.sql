@@ -497,6 +497,7 @@ from (values
   ('closed_case', 'Disposition closed case'),
   ('terminal_case', 'Disposition terminal hypotheses'),
   ('count_case', 'Disposition list count'),
+  ('replay_case', 'Disposition mutation replay'),
   ('manager_case', 'Disposition refutes permission'),
   ('major_case', 'Disposition major support'),
   ('critical_case', 'Disposition critical refutes'),
@@ -506,7 +507,7 @@ from (values
 
 select public.activate_problem_solving_case(id, (select id from disposition_ids where key = 'rapid_method'))
 from disposition_ids
-where key in ('access_case', 'closed_case', 'terminal_case', 'count_case', 'manager_case',
+where key in ('access_case', 'closed_case', 'terminal_case', 'count_case', 'replay_case', 'manager_case',
               'major_case', 'critical_case', 'minor_case', 'moderate_case');
 
 reset role;
@@ -544,7 +545,7 @@ with fixtures(key, case_key, status) as (values
   ('critical_self_support', 'critical_case', 'testing'),
   ('critical_legacy_support', 'critical_case', 'testing'),
   ('manager_interview_hypothesis', 'manager_case', 'supported'),
-  ('replay_hypothesis', 'count_case', 'testing')
+  ('replay_hypothesis', 'replay_case', 'testing')
 ), inserted as (
   insert into public.problem_solving_hypotheses (
     organisation_id, problem_solving_case_id, statement, status, created_by_membership_id,

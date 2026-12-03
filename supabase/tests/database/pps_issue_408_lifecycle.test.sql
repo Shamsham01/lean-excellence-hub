@@ -387,18 +387,18 @@ select ok(
   'mutation-key fixture is soft cancelled'
 );
 
-select is(
-  public.create_hypothesis_test(
+select throws_ok(
+  format(
+    'select public.create_hypothesis_test(%L::uuid, %L, %L, %L, null, null, %L)',
     (select id from pps_408_ids where key = 'hypothesis'),
     'Stale mapping question',
     'The current reading is above the baseline',
     'Observation',
-    null,
-    null,
     'pps-408-stale-mutation'
   ),
-  (select id from pps_408_ids where key = 'stale_test'),
-  'mutation key replays the original test ID after cancellation'
+  '55000',
+  'This test was cancelled. Plan a new test instead.',
+  'mutation key cannot replay a cancelled test as a successful creation'
 );
 
 insert into pps_408_ids (key, id)
