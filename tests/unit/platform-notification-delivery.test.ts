@@ -25,7 +25,7 @@ const EVENT: PlatformNotificationEvent = {
     stripe_livemode: false,
     api_key: "must-not-render",
   },
-  recipientEmail: "admin.lean.excellence.hub@gmail.com",
+  recipientEmail: "owner@example.invalid",
 };
 
 function authorizedRequest(body: Record<string, unknown> = { batch_size: 10 }) {
