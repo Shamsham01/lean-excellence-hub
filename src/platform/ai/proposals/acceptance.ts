@@ -211,6 +211,7 @@ export async function acceptAiProposal(
         (row) =>
           row.completed_date != null &&
           row.cancelled_at == null &&
+          row.voided_at == null &&
           row.test_question.trim().toLowerCase() !==
             test.test_question.toLowerCase() &&
           isNearDuplicateHypothesisText(test.test_question, row.test_question),

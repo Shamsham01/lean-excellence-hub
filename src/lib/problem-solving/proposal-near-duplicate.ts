@@ -80,10 +80,11 @@ export function hypothesisProposalCoverage(
     )?.linked_hypothesis_id;
     const existing = context.hypotheses.find(
       (row) =>
-        row.id === linkedId ||
-        (OPEN_HYPOTHESIS_STATUSES.has(row.status) &&
-          Boolean(statement) &&
-          isNearDuplicateHypothesisText(statement, row.statement)),
+        row.status !== "discarded" &&
+        (row.id === linkedId ||
+          (OPEN_HYPOTHESIS_STATUSES.has(row.status) &&
+            Boolean(statement) &&
+            isNearDuplicateHypothesisText(statement, row.statement))),
     );
     if (existing)
       return { kind: "hypothesis", id: existing.id, text: existing.statement };
@@ -114,7 +115,10 @@ export function hypothesisProposalCoverage(
   if (!hypothesis) return null;
 
   const tests = context.tests.filter(
-    (test) => test.hypothesis_id === hypothesisId && test.cancelled_at == null,
+    (test) =>
+      test.hypothesis_id === hypothesisId &&
+      test.cancelled_at == null &&
+      test.voided_at == null,
   );
   const question = comparableProposalField(proposal, "test_question");
   const coveringTest =

@@ -1,6 +1,6 @@
 begin;
 
-select plan(20);
+select plan(22);
 
 insert into auth.users (
   id, email, email_confirmed_at, created_at, updated_at,
@@ -207,6 +207,24 @@ select throws_ok(
     '  DOES CLEARANCE FALL?  ', 'Clearance falls by 0.1 mm', 'Measurement / data'),
   '55000', 'a test with this question already exists for this hypothesis',
   'exact question is refused after test completion'
+);
+select ok(
+  public.void_hypothesis_test(
+    (select id from pending_guard_ids where key = 'first_test'), 'The measuring tool was out of calibration'
+  ),
+  'the completed result can be voided'
+);
+select lives_ok(
+  format('select public.create_hypothesis_test(%L, %L, %L, %L)',
+    (select id from pending_guard_ids where key = 'hypothesis'),
+    'Does clearance fall?', 'Clearance falls by 0.1 mm', 'Measurement / data'),
+  'voiding the result lets the same question be planned again'
+);
+select public.cancel_hypothesis_test(
+  (select id from public.problem_solving_hypothesis_tests
+   where hypothesis_id = (select id from pending_guard_ids where key = 'hypothesis')
+     and test_question = 'Does clearance fall?' and completed_date is null and cancelled_at is null),
+  'Exact-question fixture finished'
 );
 insert into pending_guard_ids (key, id)
 select 'second_test', public.create_hypothesis_test(

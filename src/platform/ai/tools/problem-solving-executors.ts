@@ -114,7 +114,9 @@ export async function executeProblemSolvingTool(
       }
       case "get_hypotheses": {
         const detail = await loadCaseDetail(ctx);
-        let items = (detail.hypotheses as Array<Record<string, unknown>>) ?? [];
+        let items = (
+          (detail.hypotheses as Array<Record<string, unknown>>) ?? []
+        ).filter((hypothesis) => hypothesis.status !== "discarded");
         if (args.status) {
           items = items.filter((h) => h.status === args.status);
         }
@@ -136,6 +138,8 @@ export async function executeProblemSolvingTool(
             "id, hypothesis_id, test_question, expected_result, method, conclusion, actual_result, completed_date, cancelled_at, voided_at, created_at",
           )
           .eq("problem_solving_case_id", ctx.caseId)
+          .is("cancelled_at", null)
+          .is("voided_at", null)
           .order("created_at", { ascending: false })
           .limit(50);
         if (error) throw error;

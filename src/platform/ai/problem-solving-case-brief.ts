@@ -116,7 +116,9 @@ export function formatProblemSolvingCaseBrief(
   const caseId = str(detail.id);
   if (caseId) sourceRefs.push({ problem_solving_case_id: caseId });
 
-  const hypotheses = rows(detail.hypotheses);
+  const hypotheses = rows(detail.hypotheses).filter(
+    (hypothesis) => hypothesis.status !== "discarded",
+  );
   const hypothesisLabelById = new Map<string, string>();
   hypotheses.forEach((hyp, index) => {
     hypothesisLabelById.set(str(hyp.id), `H${index + 1}`);
@@ -228,6 +230,7 @@ export function formatProblemSolvingCaseBrief(
 
   const testsByHypothesis = new Map<string, Row[]>();
   for (const test of input.hypothesisTests ?? []) {
+    if (test.cancelled_at != null || test.voided_at != null) continue;
     const key = str(test.hypothesis_id);
     testsByHypothesis.set(key, [...(testsByHypothesis.get(key) ?? []), test]);
   }
@@ -245,13 +248,7 @@ export function formatProblemSolvingCaseBrief(
       const testId = str(test.id);
       if (testId) sourceRefs.push({ hypothesis_test_id: testId });
       const result = str(test.conclusion) || str(test.actual_result);
-      const testStatus = test.cancelled_at
-        ? "cancelled"
-        : test.voided_at
-          ? "voided"
-          : test.completed_date
-            ? "completed"
-            : clip(test.status, 30) || "planned";
+      const testStatus = test.completed_date ? "completed" : "planned";
       hypothesisLines.push(
         `  Test [${testStatus}]: ${clip(test.test_question)}${result ? ` → ${clip(result)}` : ""}`,
       );
@@ -302,25 +299,27 @@ export function formatProblemSolvingCaseBrief(
   const attachmentById = new Map(
     (input.attachments ?? []).map((row) => [row.id, row]),
   );
-  const evidenceLines = capped(rows(detail.evidence_links)).shown.map(
-    (link) => {
-      const file = attachmentById.get(str(link.attachment_id));
-      const name = file ? clip(file.filename, 120) : "attachment";
-      const target = link.hypothesis_id
-        ? `hypothesis ${hypothesisLabelById.get(str(link.hypothesis_id)) ?? ""}`.trim()
-        : link.current_condition_item_id
-          ? "current condition fact"
-          : link.containment_id
-            ? "containment"
-            : link.countermeasure_id
-              ? "countermeasure"
-              : link.effectiveness_check_id
-                ? "effectiveness check"
-                : "case";
-      const why = str(link.link_rationale);
-      return `- ${name} → ${target}${why ? `: ${clip(why, 160)}` : ""}`;
-    },
+  const evidenceLinks = rows(detail.evidence_links).filter(
+    (link) =>
+      !link.hypothesis_id || hypothesisLabelById.has(str(link.hypothesis_id)),
   );
+  const evidenceLines = capped(evidenceLinks).shown.map((link) => {
+    const file = attachmentById.get(str(link.attachment_id));
+    const name = file ? clip(file.filename, 120) : "attachment";
+    const target = link.hypothesis_id
+      ? `hypothesis ${hypothesisLabelById.get(str(link.hypothesis_id)) ?? ""}`.trim()
+      : link.current_condition_item_id
+        ? "current condition fact"
+        : link.containment_id
+          ? "containment"
+          : link.countermeasure_id
+            ? "countermeasure"
+            : link.effectiveness_check_id
+              ? "effectiveness check"
+              : "case";
+    const why = str(link.link_rationale);
+    return `- ${name} → ${target}${why ? `: ${clip(why, 160)}` : ""}`;
+  });
 
   const activityLines = [
     ...rows(detail.stage_history)
@@ -448,6 +447,7 @@ async function loadBriefInput(
   if (detailResult.error || !detailResult.data) return null;
   const detail = detailResult.data as Row;
   const hypothesisIds = rows(detail.hypotheses)
+    .filter((hypothesis) => hypothesis.status !== "discarded")
     .map((row) => str(row.id))
     .filter(Boolean);
   const attachmentIds = [
@@ -478,6 +478,8 @@ async function loadBriefInput(
                 "id, hypothesis_id, test_question, conclusion, actual_result, completed_date, cancelled_at, voided_at, created_at",
               )
               .in("hypothesis_id", hypothesisIds)
+              .is("cancelled_at", null)
+              .is("voided_at", null)
               .order("created_at")
               .limit(60),
           )

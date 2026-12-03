@@ -42,6 +42,7 @@ declare
   normalized_method text;
   normalized_mutation_key text;
   mapping_row public.problem_solving_client_mutations%rowtype;
+  replay_is_active boolean;
   new_id uuid := gen_random_uuid();
 begin
   if org_id is null or actor_membership_id is null then
@@ -129,13 +130,19 @@ begin
           using errcode = '23505';
       end if;
 
-      if not exists (
-        select 1
-        from public.problem_solving_hypothesis_tests test_row
-        where test_row.organisation_id = org_id
-          and test_row.id = mapping_row.resource_id
-      ) then
+      select test_row.cancelled_at is null
+      into replay_is_active
+      from public.problem_solving_hypothesis_tests test_row
+      where test_row.organisation_id = org_id
+        and test_row.hypothesis_id = target_hypothesis_id
+        and test_row.id = mapping_row.resource_id;
+
+      if not found then
         raise exception 'mutation already applied; resource was removed'
+          using errcode = '55000';
+      end if;
+      if not replay_is_active then
+        raise exception 'This test was cancelled. Plan a new test instead.'
           using errcode = '55000';
       end if;
 
@@ -165,6 +172,7 @@ begin
     select 1 from public.problem_solving_hypothesis_tests t
     where t.organisation_id = org_id and t.hypothesis_id = target_hypothesis_id
       and t.cancelled_at is null
+      and t.voided_at is null
       and lower(btrim(t.test_question)) = lower(btrim(target_test_question))
   ) then
     raise exception 'a test with this question already exists for this hypothesis' using errcode = '55000';

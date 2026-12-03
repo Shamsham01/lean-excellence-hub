@@ -307,6 +307,7 @@ describe("hypothesis proposals", () => {
       "Does the changeover procedure have a defined dough recovery step?",
     expected_result: "The procedure has no explicit dough recovery step.",
     method: "Review / observation",
+    completed_by_membership_id: "member-2",
     completed_date: "2026-12-02",
     actual_result: "The procedure omits the recovery step.",
     conclusion: "supports",
@@ -366,6 +367,37 @@ describe("hypothesis proposals", () => {
       "why-3",
       "test-1",
     ]);
+  });
+
+  it("lets a voided question be planned again and keeps a live result as coverage", () => {
+    const replan = test(existingTest.test_question);
+    expect(filter([replan], [existingTest]).covered[0]?.coveredBy.id).toBe(
+      existingTest.id,
+    );
+    expect(
+      filter([replan], [{ ...existingTest, voided_at: "2026-12-02T10:00:00Z" }])
+        .kept,
+    ).toEqual([replan]);
+  });
+
+  it("ignores discarded hypotheses when comparing a new idea linked to a Why", () => {
+    const proposal = newHypothesis(idea.statement);
+    const incoming = {
+      ...proposal,
+      payload: { ...proposal.payload, analysis_node_id: "node-1" },
+    };
+    expect(
+      filterNearDuplicateCauseProposals({
+        incoming: [incoming],
+        existing: [],
+        pending: [],
+        hypothesisContext: {
+          hypotheses: [{ ...idea, status: "discarded" }],
+          nodes: [{ id: "node-1", linked_hypothesis_id: idea.id }],
+          tests: [],
+        },
+      }).kept,
+    ).toEqual([incoming]);
   });
 
   it("offers a genuinely new test when only interview support exists", () => {
