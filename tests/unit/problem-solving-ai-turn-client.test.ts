@@ -284,6 +284,39 @@ describe("problem-solving-ai-turn-client", () => {
       expect(reconcile).not.toHaveBeenCalled();
     });
 
+    it("ends a hung re-collect at the original deadline", async () => {
+      vi.useFakeTimers();
+      try {
+        const startedAt = Date.now();
+        await vi.advanceTimersByTimeAsync(70_000);
+        const reconcile = vi.fn(() => new Promise<never>(() => {}));
+        const result = waitForProblemSolvingTurn(reconcile, {
+          startedAt,
+          checkImmediately: true,
+        });
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect((await result).error).toBe(AI_TURN_STILL_WORKING_MESSAGE);
+        expect(reconcile).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not begin a transport recovery check after unmount", async () => {
+      const controller = new AbortController();
+      const reconcile = vi.fn();
+      const result = await invokeProblemSolvingTurnAction({
+        invoke: async () => {
+          controller.abort();
+          throw new Error("Failed to fetch");
+        },
+        reconcile,
+        wait: { signal: controller.signal },
+      });
+      expect(result.error).toBe(PROBLEM_SOLVING_TURN_WAIT_ABORTED);
+      expect(reconcile).not.toHaveBeenCalled();
+    });
+
     it("does not poll when no reconcile is supplied", async () => {
       const result = await invokeProblemSolvingTurnAction({
         invoke: async () => ({ error: AI_TURN_IN_PROGRESS_MESSAGE }),

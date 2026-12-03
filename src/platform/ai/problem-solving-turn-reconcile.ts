@@ -37,8 +37,7 @@ export async function reconcileProblemSolvingAiTurnByIdempotencyKey(
 ): Promise<ProblemSolvingTurnReconcileResult> {
   // Re-collect is polled by the client while a turn may still be live, so it
   // only settles rows past the 65s stale window (host limit + grace). The
-  // shorter turn-budget cleanup (~49.5s) stays in the orchestrator, which runs
-  // it only for its own run after that run has already failed.
+  // polling path never runs a short sweep based on a provider deadline.
   await recoverProblemSolvingAiRunsForCase(supabase, input.caseId);
   await recoverStaleAiRunsForSession(
     supabase,

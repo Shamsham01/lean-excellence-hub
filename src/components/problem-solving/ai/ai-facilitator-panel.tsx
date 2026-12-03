@@ -11,6 +11,7 @@ import {
 } from "@/app/(platform)/platform/problem-solving/ai/actions";
 import {
   invokeProblemSolvingTurnAction,
+  PROBLEM_SOLVING_TURN_WAIT_CAP_MS,
   waitForProblemSolvingTurn,
 } from "@/lib/problem-solving/problem-solving-ai-turn-client";
 import { resolveFacilitatorTurnPayload } from "@/lib/problem-solving/resolve-facilitator-turn";
@@ -106,7 +107,7 @@ export function AiFacilitatorPanel({
   const pendingTurnRef = useRef<{
     message: string;
     idempotencyKey: string;
-    /** When the user last pressed Send for this turn (ms epoch). */
+    /** When the user first pressed Send for this turn (ms epoch). */
     sentAt: number;
   } | null>(null);
   // Aborted on unmount so in-flight re-collect polling stops.
@@ -178,18 +179,28 @@ export function AiFacilitatorPanel({
     router.refresh();
   }
 
-  async function attemptReconcileTurn(userMessage: string): Promise<boolean> {
+  async function attemptReconcileTurn(
+    userMessage: string,
+    userRequested = false,
+  ): Promise<boolean> {
     const pending = pendingTurnRef.current;
     if (!pending || pending.message !== userMessage) {
       return false;
     }
+    if (
+      !userRequested &&
+      Date.now() - pending.sentAt >= PROBLEM_SOLVING_TURN_WAIT_CAP_MS
+    ) {
+      setError(AI_TURN_STILL_WORKING_MESSAGE);
+      return true;
+    }
+    const signal = unmountAbortRef.current?.signal;
     setReconciling(true);
     try {
       const activeSessionId = sessionId ?? (await ensureSession());
       // Re-collect the same idempotency key: keeps waiting while the turn is
       // still running and never starts a second provider call. The wait cap
       // counts from the original Send, not from this second wait.
-      const signal = unmountAbortRef.current?.signal;
       const result = await waitForProblemSolvingTurn(
         () =>
           reconcileProblemSolvingAiTurn({
@@ -208,6 +219,13 @@ export function AiFacilitatorPanel({
         return true;
       }
       if (result.error || !result.data) {
+        if (result.error && !retainProblemSolvingTurnKey(result.error)) {
+          pendingTurnRef.current = null;
+          setHasPendingTurn(false);
+          setDraft(userMessage);
+          setError(result.error);
+          return true;
+        }
         return false;
       }
       const resolved = resolveFacilitatorTurnPayload(result.data);
@@ -230,7 +248,7 @@ export function AiFacilitatorPanel({
       }
       return false;
     } finally {
-      setReconciling(false);
+      if (!signal?.aborted) setReconciling(false);
     }
   }
 
@@ -257,30 +275,28 @@ export function AiFacilitatorPanel({
 
   async function handleSend() {
     const userMessage = (draftInputRef.current?.value ?? draft).trim();
-    if (!userMessage || disabledReason || loading) return;
+    if (!userMessage || disabledReason || loading || reconciling) return;
     setLoading(true);
     setError(null);
     setManualFallbackOffer(false);
     const sentAt = Date.now();
     const signal = unmountAbortRef.current?.signal;
     try {
-      const activeSessionId = await ensureSession();
-      if (
-        !pendingTurnRef.current ||
-        pendingTurnRef.current.message !== userMessage
-      ) {
-        pendingTurnRef.current = {
-          message: userMessage,
-          idempotencyKey: `${activeSessionId}-${crypto.randomUUID()}`,
-          sentAt,
-        };
-        setHasPendingTurn(true);
-      } else {
-        // A resend of the same turn re-collects the same key; its wait cap
-        // starts again from this Send.
-        pendingTurnRef.current.sentAt = sentAt;
+      if (pendingTurnRef.current?.message === userMessage) {
+        // A resend is a re-collect of the existing turn, not another start.
+        if (
+          !(await attemptReconcileTurn(userMessage, true)) &&
+          !signal?.aborted
+        ) {
+          setError(AI_TURN_STILL_WORKING_MESSAGE);
+        }
+        return;
       }
-      const idempotencyKey = pendingTurnRef.current.idempotencyKey;
+      const activeSessionId = await ensureSession();
+      if (signal?.aborted) return;
+      const idempotencyKey = `${activeSessionId}-${crypto.randomUUID()}`;
+      pendingTurnRef.current = { message: userMessage, idempotencyKey, sentAt };
+      setHasPendingTurn(true);
 
       setMessages((prev) => [...prev, { role: "user", content: userMessage }]);
 
@@ -346,6 +362,7 @@ export function AiFacilitatorPanel({
         "Lean AI did not return a completed turn. Wait a moment and send again to collect the result.",
       );
     } catch (sendError) {
+      if (signal?.aborted) return;
       const message =
         sendError instanceof Error ? sendError.message : "Lean AI failed";
       const displayMessage = problemSolvingClientTurnError(message);
@@ -378,7 +395,7 @@ export function AiFacilitatorPanel({
         setHasPendingTurn(false);
       }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }
 
@@ -579,14 +596,7 @@ export function AiFacilitatorPanel({
                     void handleSend();
                     return;
                   }
-                  void (async () => {
-                    const collected = await attemptReconcileTurn(
-                      pending.message,
-                    );
-                    if (!collected) {
-                      void handleSend();
-                    }
-                  })();
+                  void attemptReconcileTurn(pending.message, true);
                 }}
               >
                 {reconciling ? "Checking…" : "Retry"}

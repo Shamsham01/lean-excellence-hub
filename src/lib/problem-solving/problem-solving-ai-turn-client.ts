@@ -82,6 +82,53 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+function reconcileWithinWait<T>(
+  reconcile: () => Promise<ActionResult<T>>,
+  signal?: AbortSignal,
+  timeoutMs?: number,
+): Promise<ActionResult<T>> {
+  if (signal?.aborted) {
+    return Promise.resolve({ error: PROBLEM_SOLVING_TURN_WAIT_ABORTED });
+  }
+
+  // A Server Action already in flight cannot be cancelled by its caller.
+  // Drop its result and stop waiting at unmount or the original deadline.
+  return new Promise((resolve, reject) => {
+    function cleanup() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    }
+    function onAbort() {
+      cleanup();
+      resolve({ error: PROBLEM_SOLVING_TURN_WAIT_ABORTED });
+    }
+    const timer =
+      timeoutMs === undefined
+        ? undefined
+        : setTimeout(() => {
+            cleanup();
+            resolve({ error: AI_TURN_STILL_WORKING_MESSAGE });
+          }, timeoutMs);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    Promise.resolve()
+      .then(() =>
+        signal?.aborted
+          ? { error: PROBLEM_SOLVING_TURN_WAIT_ABORTED }
+          : reconcile(),
+      )
+      .then(
+        (result) => {
+          cleanup();
+          resolve(result);
+        },
+        (error: unknown) => {
+          cleanup();
+          reject(error);
+        },
+      );
+  });
+}
+
 /**
  * Re-collect an in-flight turn by idempotency key until it settles or the cap
  * passes. `reconcile` must never call the provider, so this cannot create a
@@ -112,14 +159,23 @@ export async function waitForProblemSolvingTurn<T>(
     }
     if (delay > 0) await sleep(delay);
     if (aborted()) return { error: PROBLEM_SOLVING_TURN_WAIT_ABORTED };
+    const remaining = startedAt + capMs - now();
+    if (!immediate && remaining <= 0) {
+      return { error: AI_TURN_STILL_WORKING_MESSAGE };
+    }
     let result: ActionResult<T>;
     try {
-      result = await reconcile();
+      result = await reconcileWithinWait(
+        reconcile,
+        options.signal,
+        remaining > 0 ? remaining : undefined,
+      );
     } catch {
       // Transport blip on a check: keep waiting within the cap.
       continue;
     }
     if (aborted()) return { error: PROBLEM_SOLVING_TURN_WAIT_ABORTED };
+    if (result.error === AI_TURN_STILL_WORKING_MESSAGE) return result;
     if (!isProblemSolvingTurnPending(result)) {
       return result.error
         ? { error: normalizeProblemSolvingTurnFailure(result.error) }
@@ -142,6 +198,9 @@ export async function invokeProblemSolvingTurnAction<
   reconcile?: () => Promise<ActionResult<TReconcile>>;
   wait?: TurnWaitOptions;
 }): Promise<ActionResult<TInvoke | TReconcile>> {
+  const aborted = () => input.wait?.signal?.aborted;
+  const abortedResult = { error: PROBLEM_SOLVING_TURN_WAIT_ABORTED };
+  if (aborted()) return abortedResult;
   const startedAt = input.wait?.startedAt ?? (input.wait?.now ?? Date.now)();
   const settle = async (
     result: ActionResult<TInvoke | TReconcile>,
@@ -157,6 +216,7 @@ export async function invokeProblemSolvingTurnAction<
 
   try {
     const result = await input.invoke();
+    if (aborted()) return abortedResult;
     if (result.error) {
       return settle({
         error: normalizeProblemSolvingTurnFailure(result.error),
@@ -164,6 +224,7 @@ export async function invokeProblemSolvingTurnAction<
     }
     return settle(result);
   } catch (error) {
+    if (aborted()) return abortedResult;
     const raw =
       error instanceof Error
         ? error.message
@@ -171,7 +232,19 @@ export async function invokeProblemSolvingTurnAction<
     const display = normalizeProblemSolvingTurnFailure(raw);
     if (input.reconcile && shouldRetainProblemSolvingTurnKey(raw)) {
       try {
-        const reconciled = await input.reconcile();
+        const remaining =
+          startedAt +
+          (input.wait?.capMs ?? PROBLEM_SOLVING_TURN_WAIT_CAP_MS) -
+          (input.wait?.now ?? Date.now)();
+        if (remaining <= 0) return { error: AI_TURN_STILL_WORKING_MESSAGE };
+        const reconciled = await reconcileWithinWait(
+          input.reconcile,
+          input.wait?.signal,
+          remaining,
+        );
+        if (aborted()) return abortedResult;
+        if (reconciled.error === AI_TURN_STILL_WORKING_MESSAGE)
+          return reconciled;
         if (isProblemSolvingTurnPending(reconciled)) {
           return settle(reconciled);
         }

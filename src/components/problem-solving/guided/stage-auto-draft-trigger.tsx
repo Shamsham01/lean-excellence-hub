@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import {
   invokeProblemSolvingTurnAction,
   shouldRetainProblemSolvingTurnKey,
+  waitForProblemSolvingTurn,
 } from "@/lib/problem-solving/problem-solving-ai-turn-client";
 import { isLeanAiManualFallbackError } from "@/lib/problem-solving/five-why-chain";
 import { isProblemSolvingCaseOpenForAiDraft } from "@/lib/problem-solving/status";
@@ -56,7 +57,10 @@ export function StageAutoDraftTrigger({
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const inFlight = useRef(false);
-  const pendingTurnRef = useRef<{ idempotencyKey: string } | null>(null);
+  const pendingTurnRef = useRef<{
+    idempotencyKey: string;
+    sentAt: number;
+  } | null>(null);
   // Aborted on unmount so in-flight re-collect polling stops.
   const unmountAbortRef = useRef<AbortController | null>(null);
 
@@ -83,32 +87,41 @@ export function StageAutoDraftTrigger({
     setLoading(true);
     setMessage(null);
 
-    const idempotencyKey =
-      pendingTurnRef.current?.idempotencyKey ??
-      `stage-draft-${caseId}-${stageKey}-${crypto.randomUUID()}`;
-    pendingTurnRef.current = { idempotencyKey };
+    const existingTurn = pendingTurnRef.current;
+    const { idempotencyKey, sentAt } = existingTurn ?? {
+      idempotencyKey: `stage-draft-${caseId}-${stageKey}-${crypto.randomUUID()}`,
+      sentAt: Date.now(),
+    };
+    pendingTurnRef.current = { idempotencyKey, sentAt };
     const signal = unmountAbortRef.current?.signal;
 
     try {
-      const result = await invokeProblemSolvingTurnAction({
-        invoke: () =>
-          draftProblemSolvingStage({
-            caseId,
-            stageKey,
-            viewStageKey: viewStageKey ?? stageKey,
-            currentStageKey: currentStageKey ?? null,
-            message: autoDraftPrompt,
-            idempotencyKey,
-          }),
-        reconcile: () =>
-          reconcileProblemSolvingStageDraft({
-            caseId,
-            idempotencyKey,
-            stageKey,
-            viewStageKey: viewStageKey ?? stageKey,
-          }),
-        wait: { signal },
-      });
+      const reconcile = () =>
+        reconcileProblemSolvingStageDraft({
+          caseId,
+          idempotencyKey,
+          stageKey,
+          viewStageKey: viewStageKey ?? stageKey,
+        });
+      const result = existingTurn
+        ? await waitForProblemSolvingTurn(reconcile, {
+            startedAt: sentAt,
+            signal,
+            checkImmediately: true,
+          })
+        : await invokeProblemSolvingTurnAction({
+            invoke: () =>
+              draftProblemSolvingStage({
+                caseId,
+                stageKey,
+                viewStageKey: viewStageKey ?? stageKey,
+                currentStageKey: currentStageKey ?? null,
+                message: autoDraftPrompt,
+                idempotencyKey,
+              }),
+            reconcile,
+            wait: { startedAt: sentAt, signal },
+          });
 
       // An aborted wait (unmounted) returns a sentinel; drop it silently.
       if (signal?.aborted) {
@@ -148,7 +161,7 @@ export function StageAutoDraftTrigger({
       router.refresh();
     } finally {
       inFlight.current = false;
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [
     autoDraftPrompt,
