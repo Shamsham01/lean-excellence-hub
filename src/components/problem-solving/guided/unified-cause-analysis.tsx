@@ -83,6 +83,7 @@ type AnalysisNodeView = ProblemSolvingAnalysisNode & {
 type UnifiedCauseAnalysisProps = {
   caseId: string;
   detail: ProblemSolvingCaseDetail;
+  currentMembershipId?: string | null;
   analyses: ProblemSolvingAnalysis[];
   analysisNodes: ProblemSolvingAnalysisNode[];
   hypothesisTests: ProblemSolvingHypothesisTest[];
@@ -123,6 +124,7 @@ function useStageCanvasWidth(): number | null {
 export function UnifiedCauseAnalysis({
   caseId,
   detail,
+  currentMembershipId = null,
   analyses,
   analysisNodes,
   hypothesisTests,
@@ -211,7 +213,9 @@ export function UnifiedCauseAnalysis({
     startTransition(() => setOpenOverrides(stored));
   }, [caseId]);
 
-  const hypotheses = detail.hypotheses ?? [];
+  const hypotheses = (detail.hypotheses ?? []).filter(
+    (hypothesis) => hypothesis.status !== "discarded",
+  );
   const caseOpen = ["draft", "active"].includes(detail.status);
   const canEditFishbone = canEditCaseDefinition && caseOpen;
   const canAddManualHypothesis = canEditCaseDefinition && caseOpen;
@@ -902,6 +906,8 @@ export function UnifiedCauseAnalysis({
                 <HypothesisVerificationCard
                   key={hypothesis.id}
                   caseId={caseId}
+                  severity={detail.severity}
+                  currentMembershipId={currentMembershipId}
                   hypothesis={hypothesis}
                   tests={tests}
                   canContribute={canContribute}

@@ -2,17 +2,26 @@
 
 import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Ellipsis, LockKeyhole } from "lucide-react";
 
 import {
+  cancelHypothesisTest,
   completeHypothesisTest,
   createHypothesisTest,
-  deleteHypothesisTest,
+  discardHypothesis,
   rejectCauseHypothesis,
   updateHypothesisStatus,
   verifyCauseHypothesis,
+  voidHypothesisTest,
 } from "@/app/(platform)/platform/problem-solving/actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -22,9 +31,12 @@ import {
   hypothesisTestConclusionLabel,
 } from "@/lib/problem-solving/hypothesis";
 import {
+  DIFFERENT_CAUSE_REVIEWER_MESSAGE,
   evaluateVerifyEligibility,
   HYPOTHESIS_VERIFICATION_METHODS,
   hypothesisTestMethodLabel,
+  isPendingHypothesisTest,
+  requiresDifferentCauseReviewer,
 } from "@/lib/problem-solving/hypothesis-verification-rules";
 import { labelForMembershipId } from "@/lib/identity/membership-display-label";
 import type {
@@ -34,6 +46,8 @@ import type {
 
 type HypothesisVerificationCardProps = {
   caseId: string;
+  severity: string | null;
+  currentMembershipId: string | null;
   hypothesis: ProblemSolvingHypothesis;
   tests: ProblemSolvingHypothesisTest[];
   canContribute: boolean;
@@ -41,6 +55,15 @@ type HypothesisVerificationCardProps = {
   canVerifyCause: boolean;
   canEditCaseDefinition: boolean;
   membershipNameById: Record<string, string>;
+};
+
+type Disposition =
+  { kind: "cancel" | "void"; testId: string } | { kind: "discard" };
+
+const DISPOSITION_LABEL = {
+  cancel: "Cancel test",
+  void: "Void result",
+  discard: "Discard",
 };
 
 type TestFormState = {
@@ -61,6 +84,8 @@ const defaultTestForm = (): TestFormState => ({
 
 export function HypothesisVerificationCard({
   caseId,
+  severity,
+  currentMembershipId,
   hypothesis,
   tests,
   canEditCaseDefinition,
@@ -69,6 +94,8 @@ export function HypothesisVerificationCard({
 }: HypothesisVerificationCardProps) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
+  const [disposition, setDisposition] = useState<Disposition | null>(null);
+  const [dispositionReason, setDispositionReason] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
   const [verifyRationale, setVerifyRationale] = useState("");
   const [rejectRationale, setRejectRationale] = useState("");
@@ -86,7 +113,7 @@ export function HypothesisVerificationCard({
     key: string;
   } | null>(null);
 
-  const pendingTest = tests.find((test) => !test.completed_date);
+  const pendingTest = tests.find(isPendingHypothesisTest);
   const completionTestId = savedSupportTestId ?? pendingTest?.id;
   const canRunTestWorkflow =
     canEditCaseDefinition &&
@@ -101,8 +128,14 @@ export function HypothesisVerificationCard({
     [hypothesis.evidence_links, hypothesis.status, tests],
   );
 
+  const differentReviewerRequired = requiresDifferentCauseReviewer({
+    tests,
+    severity,
+    currentMembershipId,
+  });
   const showVerifyControls =
-    canVerifyCause && ["testing", "supported"].includes(hypothesis.status);
+    ["testing", "supported"].includes(hypothesis.status) &&
+    (canVerifyCause || verifyEligibility.allowed || differentReviewerRequired);
   const canReject =
     canEditCaseDefinition &&
     ["proposed", "testing", "supported"].includes(hypothesis.status);
@@ -206,16 +239,33 @@ export function HypothesisVerificationCard({
     router.refresh();
   }
 
-  async function handleDeleteTest(testId: string) {
-    if (loading) return;
+  function openDisposition(next: Disposition) {
+    setActionError(null);
+    setDispositionReason("");
+    setDisposition(next);
+  }
+
+  async function handleDisposition() {
+    const reason = dispositionReason.trim();
+    if (loading || !disposition || !reason) return;
     setActionError(null);
     setLoading(true);
-    const result = await deleteHypothesisTest({ testId, caseId });
+    const input = { caseId, reason };
+    const result =
+      disposition.kind === "discard"
+        ? await discardHypothesis({ ...input, hypothesisId: hypothesis.id })
+        : await (
+            disposition.kind === "cancel"
+              ? cancelHypothesisTest
+              : voidHypothesisTest
+          )({ ...input, testId: disposition.testId });
     setLoading(false);
     if (result.error) {
       setActionError(result.error);
       return;
     }
+    setDisposition(null);
+    setDispositionReason("");
     router.refresh();
   }
 
@@ -277,6 +327,28 @@ export function HypothesisVerificationCard({
             {hypothesisCategoryLabel(hypothesis.category)}
           </Badge>
         ) : null}
+        {canRunTestWorkflow && tests.length === 0 ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-11"
+                aria-label="Hypothesis actions"
+              >
+                <Ellipsis aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                onSelect={() => openDisposition({ kind: "discard" })}
+              >
+                Discard
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
       </div>
 
       {hypothesis.status === "verified" && hypothesis.verification_rationale ? (
@@ -330,39 +402,117 @@ export function HypothesisVerificationCard({
           className="mt-2 space-y-1 text-sm text-muted-foreground"
           data-testid={`hypothesis-tests-${hypothesis.id}`}
         >
-          {tests.map((test) => (
-            <li
-              key={test.id}
-              className="flex flex-wrap items-center gap-2"
-              data-testid={`hypothesis-test-${test.id}`}
-            >
-              <span>
-                {test.test_question}
-                {" · "}
-                {hypothesisTestMethodLabel(test.method)}
-                {" — "}
-                {test.completed_date
-                  ? hypothesisTestConclusionLabel(test.conclusion)
-                  : "Pending"}
-              </span>
-              {canRunTestWorkflow &&
-              !test.completed_date &&
-              hypothesis.status !== "verified" ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 px-2 text-xs"
-                  disabled={loading}
-                  onClick={() => handleDeleteTest(test.id)}
-                  data-testid={`delete-hypothesis-test-${test.id}`}
-                >
-                  Delete
-                </Button>
-              ) : null}
-            </li>
-          ))}
+          {tests.map((test) => {
+            const dispositionAt = test.cancelled_at ?? test.voided_at;
+            const canCancel =
+              canRunTestWorkflow && isPendingHypothesisTest(test);
+            const canVoid =
+              canRunTestWorkflow &&
+              Boolean(test.completed_date) &&
+              !dispositionAt;
+            return (
+              <li key={test.id} data-testid={`hypothesis-test-${test.id}`}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={dispositionAt ? "line-through" : undefined}>
+                    {test.test_question}
+                    {" · "}
+                    {hypothesisTestMethodLabel(test.method)}
+                    {!dispositionAt
+                      ? ` — ${test.completed_date ? hypothesisTestConclusionLabel(test.conclusion) : "Pending"}`
+                      : null}
+                    {test.actual_result ? ` · ${test.actual_result}` : null}
+                  </span>
+                  {dispositionAt ? (
+                    <Badge variant="secondary">
+                      {test.cancelled_at ? "Cancelled" : "Voided"}
+                    </Badge>
+                  ) : null}
+                  {canCancel || canVoid ? (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="size-11"
+                          aria-label={`Actions for test ${test.test_question}`}
+                        >
+                          <Ellipsis aria-hidden="true" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem
+                          onSelect={() =>
+                            openDisposition({
+                              kind: canCancel ? "cancel" : "void",
+                              testId: test.id,
+                            })
+                          }
+                        >
+                          {canCancel ? "Cancel test" : "Void result"}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  ) : null}
+                </div>
+                {dispositionAt ? (
+                  <p className="mt-1 text-xs whitespace-pre-wrap">
+                    {labelForMembershipId(
+                      membershipNameById,
+                      test.cancelled_by_membership_id ??
+                        test.voided_by_membership_id,
+                    )}
+                    {" · "}
+                    <time dateTime={dispositionAt}>
+                      {new Date(dispositionAt).toLocaleString("en-GB")}
+                    </time>
+                    {" — "}
+                    {test.cancelled_reason ?? test.voided_reason}
+                  </p>
+                ) : null}
+              </li>
+            );
+          })}
         </ul>
+      ) : null}
+
+      {disposition ? (
+        <form
+          className="mt-3 flex flex-col gap-2 rounded-md border p-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleDisposition();
+          }}
+        >
+          <label className="flex flex-col gap-1 text-sm font-medium">
+            {DISPOSITION_LABEL[disposition.kind]} reason
+            <Textarea
+              value={dispositionReason}
+              onChange={(event) => setDispositionReason(event.target.value)}
+              maxLength={2000}
+              required
+              rows={2}
+            />
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="submit"
+              size="sm"
+              disabled={loading || !dispositionReason.trim()}
+            >
+              {DISPOSITION_LABEL[disposition.kind]}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={loading}
+              onClick={() => setDisposition(null)}
+            >
+              Back
+            </Button>
+          </div>
+        </form>
       ) : null}
 
       {canEditCaseDefinition && hypothesis.status === "proposed" ? (
@@ -496,7 +646,25 @@ export function HypothesisVerificationCard({
 
       {showVerifyControls ? (
         <div className="mt-2 flex flex-col gap-2">
-          {!verifyEligibility.allowed ? (
+          {!canVerifyCause || differentReviewerRequired ? (
+            <div
+              className="rounded-md border border-border p-3 text-sm"
+              data-testid={`verify-cause-blocked-${hypothesis.id}`}
+            >
+              <p className="flex items-center gap-2 font-medium">
+                <LockKeyhole className="size-4" aria-hidden="true" />
+                Verification requirements
+              </p>
+              <ul className="mt-1 list-disc space-y-0.5 pl-5 text-muted-foreground">
+                {!canVerifyCause ? (
+                  <li>Ask someone with permission to verify this cause.</li>
+                ) : null}
+                {differentReviewerRequired ? (
+                  <li>{DIFFERENT_CAUSE_REVIEWER_MESSAGE}</li>
+                ) : null}
+              </ul>
+            </div>
+          ) : !verifyEligibility.allowed ? (
             <p
               className="text-xs text-muted-foreground"
               data-testid={`verify-cause-blocked-${hypothesis.id}`}

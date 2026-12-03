@@ -15,11 +15,21 @@ export type HypothesisVerificationMethod =
 export const HYPOTHESIS_INTERVIEW_METHOD: HypothesisVerificationMethod =
   "Interview";
 
+export function isPendingHypothesisTest(
+  test: ProblemSolvingHypothesisTest,
+): boolean {
+  return test.completed_date == null && test.cancelled_at == null;
+}
+
 function completedTests(
   tests: ProblemSolvingHypothesisTest[],
 ): ProblemSolvingHypothesisTest[] {
   return tests.filter(
-    (test) => test.completed_date != null && test.conclusion != null,
+    (test) =>
+      test.completed_date != null &&
+      test.conclusion != null &&
+      test.cancelled_at == null &&
+      test.voided_at == null,
   );
 }
 
@@ -121,6 +131,38 @@ export function evaluateVerifyEligibility(input: {
   }
 
   return { allowed: true };
+}
+
+export const DIFFERENT_CAUSE_REVIEWER_MESSAGE =
+  "A different reviewer must verify this cause.";
+
+export function requiresDifferentCauseReviewer({
+  tests,
+  severity,
+  currentMembershipId,
+}: {
+  tests: ProblemSolvingHypothesisTest[];
+  severity: string | null;
+  currentMembershipId: string | null;
+}): boolean {
+  if (
+    !currentMembershipId ||
+    (severity !== "major" && severity !== "critical")
+  ) {
+    return false;
+  }
+
+  return tests.some(
+    (test) =>
+      test.cancelled_at == null &&
+      ((test.conclusion === "supports" &&
+        test.completed_date != null &&
+        test.voided_at == null &&
+        test.completed_by_membership_id === currentMembershipId) ||
+        (test.conclusion === "refutes" &&
+          test.voided_at != null &&
+          test.voided_by_membership_id === currentMembershipId)),
+  );
 }
 
 export function hypothesisTestMethodLabel(method: string | null): string {

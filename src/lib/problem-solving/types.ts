@@ -328,10 +328,16 @@ export type ProblemSolvingHypothesisTest = {
   test_question: string;
   expected_result: string | null;
   method: string | null;
-  status: string;
   conclusion: string | null;
   actual_result: string | null;
+  completed_by_membership_id: string | null;
   completed_date: string | null;
+  cancelled_at: string | null;
+  cancelled_by_membership_id: string | null;
+  cancelled_reason: string | null;
+  voided_at: string | null;
+  voided_by_membership_id: string | null;
+  voided_reason: string | null;
   created_by_membership_id: string;
   created_at: string;
 };

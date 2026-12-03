@@ -25,6 +25,7 @@ import {
   hypothesisStatusLabel,
   hypothesisTestConclusionLabel,
 } from "@/lib/problem-solving/hypothesis";
+import { isPendingHypothesisTest } from "@/lib/problem-solving/hypothesis-verification-rules";
 import type {
   ProblemSolvingAnalysis,
   ProblemSolvingAnalysisNode,
@@ -322,7 +323,15 @@ export function CauseAnalysisPanel({
 
       <Card>
         <CardHeader>
-          <CardTitle>Hypotheses ({detail.hypotheses.length})</CardTitle>
+          <CardTitle>
+            Hypotheses (
+            {
+              detail.hypotheses.filter(
+                (hypothesis) => hypothesis.status !== "discarded",
+              ).length
+            }
+            )
+          </CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-2 text-sm">
           {detail.hypotheses.length === 0 ? (
@@ -332,7 +341,7 @@ export function CauseAnalysisPanel({
               const tests = hypothesisTests.filter(
                 (test) => test.hypothesis_id === hypothesis.id,
               );
-              const pendingTest = tests.find((test) => !test.completed_date);
+              const pendingTest = tests.find(isPendingHypothesisTest);
               const form = testFormFor(hypothesis.id);
               return (
                 <div
@@ -361,9 +370,15 @@ export function CauseAnalysisPanel({
                           data-testid={`hypothesis-test-${test.id}`}
                         >
                           Test: {test.test_question} —{" "}
-                          {test.completed_date
-                            ? hypothesisTestConclusionLabel(test.conclusion)
-                            : "Pending"}
+                          {test.cancelled_at || test.voided_at ? (
+                            <span>
+                              {test.cancelled_at ? "Cancelled" : "Voided"}
+                            </span>
+                          ) : test.completed_date ? (
+                            hypothesisTestConclusionLabel(test.conclusion)
+                          ) : (
+                            "Pending"
+                          )}
                         </li>
                       ))}
                     </ul>

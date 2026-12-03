@@ -36,7 +36,7 @@ export async function loadHypothesisForVerification(
     "problem_solving_hypothesis_tests",
   )
     .select(
-      "id, hypothesis_id, test_question, expected_result, method, conclusion, actual_result, completed_date, created_by_membership_id, created_at",
+      "id, hypothesis_id, test_question, expected_result, method, conclusion, actual_result, completed_by_membership_id, completed_date, created_by_membership_id, created_at, cancelled_at, cancelled_by_membership_id, cancelled_reason, voided_at, voided_by_membership_id, voided_reason",
     )
     .eq("hypothesis_id", hypothesisId)
     .order("created_at", { ascending: true });

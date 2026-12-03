@@ -6,10 +6,6 @@ import { assertCanEditCaseDefinition } from "@/lib/problem-solving/assert-can-ed
 import { evaluateVerifyEligibility } from "@/lib/problem-solving/hypothesis-verification-rules";
 import { loadHypothesisForVerification } from "@/lib/problem-solving/load-hypothesis-for-verification";
 import { normalizeFishboneCategory } from "@/lib/problem-solving/hypothesis";
-import {
-  hypothesisTestDeleteErrorDetail,
-  hypothesisTestDeleteErrorMessage,
-} from "@/lib/problem-solving/hypothesis-test-delete-error";
 import { WHY_STEP_LABEL_MAX_LENGTH } from "@/lib/problem-solving/five-why-chain";
 import { existingWhyChainIdForFishboneCause } from "@/lib/problem-solving/why-chain-from-cause";
 import {
@@ -1590,26 +1586,59 @@ export async function createHypothesisTest(input: {
   }
 }
 
-export async function deleteHypothesisTest(input: {
-  testId: string;
+type HypothesisDispositionInput = {
   caseId: string;
-}): Promise<ActionResult> {
+  reason: string;
+};
+
+async function recordHypothesisDisposition(
+  rpc: "cancel_hypothesis_test" | "void_hypothesis_test" | "discard_hypothesis",
+  target: { target_test_id: string } | { target_hypothesis_id: string },
+  input: HypothesisDispositionInput,
+  fallback: string,
+): Promise<ActionResult> {
+  const reason = input.reason.trim();
+  if (!reason) return { error: "A reason is required." };
   try {
-    await callRpc("delete_hypothesis_test", {
-      target_test_id: input.testId,
-    });
+    await callRpc(rpc, { ...target, target_reason: reason });
     revalidateCasePaths(input.caseId);
     return { ok: true };
   } catch (error) {
-    const detail = hypothesisTestDeleteErrorDetail(error);
-    console.error("[problem-solving] delete_hypothesis_test failed", {
-      testId: input.testId,
-      caseId: input.caseId,
-      code: detail.code,
-      message: detail.message,
-    });
-    return { error: hypothesisTestDeleteErrorMessage(error) };
+    return { error: rpcThrownMessage(error, fallback) };
   }
+}
+
+export async function cancelHypothesisTest(
+  input: HypothesisDispositionInput & { testId: string },
+): Promise<ActionResult> {
+  return recordHypothesisDisposition(
+    "cancel_hypothesis_test",
+    { target_test_id: input.testId },
+    input,
+    "Could not cancel the test.",
+  );
+}
+
+export async function voidHypothesisTest(
+  input: HypothesisDispositionInput & { testId: string },
+): Promise<ActionResult> {
+  return recordHypothesisDisposition(
+    "void_hypothesis_test",
+    { target_test_id: input.testId },
+    input,
+    "Could not void the result.",
+  );
+}
+
+export async function discardHypothesis(
+  input: HypothesisDispositionInput & { hypothesisId: string },
+): Promise<ActionResult> {
+  return recordHypothesisDisposition(
+    "discard_hypothesis",
+    { target_hypothesis_id: input.hypothesisId },
+    input,
+    "Could not discard the hypothesis.",
+  );
 }
 
 export async function completeHypothesisTest(input: {

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   evaluateVerifyEligibility,
   interviewOnlySupports,
+  isPendingHypothesisTest,
   latestCompletedRefutesWithoutNewerSupport,
 } from "@/lib/problem-solving/hypothesis-verification-rules";
 import type { ProblemSolvingHypothesisTest } from "@/lib/problem-solving/types";
@@ -16,10 +17,16 @@ function testRow(
     test_question: "Q",
     expected_result: "E",
     method: "Direct observation",
-    status: "active",
     conclusion: null,
     actual_result: null,
+    completed_by_membership_id: null,
     completed_date: null,
+    cancelled_at: null,
+    cancelled_by_membership_id: null,
+    cancelled_reason: null,
+    voided_at: null,
+    voided_by_membership_id: null,
+    voided_reason: null,
     created_by_membership_id: "m1",
     created_at: "2026-01-01T10:00:00Z",
     ...partial,
@@ -177,6 +184,40 @@ describe("hypothesis verification rules", () => {
         tests,
         evidenceLinkCount: 1,
         status: "testing",
+      }).allowed,
+    ).toBe(true);
+  });
+  it("ignores cancelled and voided tests when finding pending or active evidence", () => {
+    const cancelled = testRow({
+      id: "cancelled",
+      cancelled_at: "2026-01-02T10:00:00Z",
+    });
+    const voidedSupport = testRow({
+      id: "voided-support",
+      conclusion: "supports",
+      completed_date: "2026-01-02",
+      voided_at: "2026-01-03T10:00:00Z",
+    });
+    expect(isPendingHypothesisTest(cancelled)).toBe(false);
+    expect(
+      evaluateVerifyEligibility({
+        tests: [cancelled, voidedSupport],
+        evidenceLinkCount: 0,
+        status: "supported",
+      }).allowed,
+    ).toBe(false);
+
+    const voidedRefute = testRow({
+      id: "voided-refute",
+      conclusion: "refutes",
+      completed_date: "2026-01-04",
+      voided_at: "2026-01-05T10:00:00Z",
+    });
+    expect(
+      evaluateVerifyEligibility({
+        tests: [cancelled, { ...voidedSupport, voided_at: null }, voidedRefute],
+        evidenceLinkCount: 0,
+        status: "supported",
       }).allowed,
     ).toBe(true);
   });

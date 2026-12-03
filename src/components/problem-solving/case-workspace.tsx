@@ -535,6 +535,7 @@ export function CaseWorkspace(props: CaseWorkspaceProps) {
       return (
         <UnifiedCauseAnalysis
           caseId={detail.id}
+          currentMembershipId={currentMembershipId ?? null}
           detail={detail}
           analyses={analyses}
           analysisNodes={analysisNodes}
