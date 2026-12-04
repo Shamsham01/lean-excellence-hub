@@ -1,5 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { loginAsOnboardingUser } from "./helpers/onboarding-auth";
+import { expandDesktopSidebarIfCollapsed } from "./helpers/platform-sidebar";
+import {
+  ensureSkillsAuthoringOrganisation,
+  skillsAuthoringOwner,
+} from "./helpers/skills-authoring-org";
 import { signInAsDemoUser } from "./helpers/demo-auth";
 import {
   activateA3StructuredMethod,
@@ -537,4 +543,78 @@ test.describe("Milestone 11 closure", () => {
       }
     });
   }
+});
+
+test.describe("Problem Solving portfolio site scope", () => {
+  test.skip(!hasSupabaseE2e, "Requires a local Supabase database");
+
+  test("empty Deserts Deluxe hides all eight cases and All sites restores them", async ({
+    page,
+  }) => {
+    const url = new URL(
+      process.env.NEXT_PUBLIC_SUPABASE_URL ?? "http://127.0.0.1:54321",
+    );
+    expect(["127.0.0.1", "localhost", "[::1]"]).toContain(url.hostname);
+    const emptySite = "Deserts Deluxe LTD";
+    const fixture = await ensureSkillsAuthoringOrganisation({
+      secondarySiteName: emptySite,
+    });
+    const owner = await skillsAuthoringOwner(fixture.organisationId);
+    const packing = await owner
+      .from("organisation_units")
+      .select("id")
+      .eq("organisation_id", fixture.organisationId)
+      .eq("code", "bodmin-packing")
+      .single();
+    if (!packing.data || packing.error)
+      throw packing.error ?? new Error("Packing fixture missing");
+    for (let i = 1; i <= 8; i += 1) {
+      const { error } = await owner.rpc("create_problem_solving_case_draft", {
+        target_title: `Site scope fixture case ${i}`,
+        target_organisation_unit_id: packing.data.id,
+        target_problem_statement:
+          "Case owned by a descendant of the populated site.",
+        target_severity: i === 1 ? "major" : "minor",
+      });
+      if (error) throw error;
+    }
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginAsOnboardingUser(page, fixture, {
+      organisationName: fixture.organisationName,
+    });
+    await page.goto("/platform/problem-solving");
+    await expandDesktopSidebarIfCollapsed(page);
+    const switcher = page.getByTestId("site-context-switcher");
+    const scope = page.getByTestId("problem-solving-site-scope");
+    const count = page.getByTestId("problem-solving-total-count");
+    const rows = page.getByTestId(/^problem-solving-portfolio-item-/);
+
+    await switcher.selectOption({ label: fixture.siteName });
+    await expect(scope).toHaveText(`Showing: ${fixture.siteName}`);
+    await expect(count).toHaveText("8 cases");
+    await expect(rows).toHaveCount(8);
+
+    await switcher.selectOption({ label: emptySite });
+    await expect(scope).toHaveText(`Showing: ${emptySite}`);
+    await expect(count).toHaveText("0 cases");
+    await expect(rows).toHaveCount(0);
+    await expect(page.getByTestId("problem-solving-empty-state")).toContainText(
+      `No cases for ${emptySite} yet`,
+    );
+    await page.getByTestId("problem-solving-show-all-sites").click();
+
+    await expect(switcher).toHaveValue("all");
+    await expect(scope).toHaveText("Showing: All sites");
+    await expect(count).toHaveText("8 cases");
+    await expect(rows).toHaveCount(8);
+
+    await page
+      .getByTestId("problem-solving-portfolio-severity")
+      .selectOption("major");
+    await page.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(count).toHaveText("1 case");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("Site scope fixture case 1");
+  });
 });

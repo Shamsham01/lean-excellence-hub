@@ -1,5 +1,6 @@
 "use server";
 
+import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
 import { loadActionsAnalytics } from "./actions";
@@ -49,8 +50,16 @@ export async function fetchModulePageInsightsSnapshot(
       return loadFiveSAnalytics(supabase, range);
     case "gemba":
       return loadGembaAnalytics(supabase, range);
-    case "problem-solving":
-      return loadProblemSolvingAnalytics(supabase, range);
+    case "problem-solving": {
+      const { context } = await loadActiveSiteContext();
+      return loadProblemSolvingAnalytics(
+        supabase,
+        range,
+        context.mode === "site"
+          ? (context.activeSiteId ?? undefined)
+          : undefined,
+      );
+    }
     case "projects":
       return loadProjectsAnalytics(supabase, range);
     case "skills":

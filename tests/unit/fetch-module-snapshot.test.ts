@@ -8,6 +8,12 @@ vi.mock("server-only", () => ({}));
 const canFetchModulePageInsights = vi.fn();
 const buildAnalyticsDateRangeForOrganisation = vi.fn();
 const loadTrainingAnalytics = vi.fn();
+const loadProblemSolvingAnalytics = vi.fn();
+const loadActiveSiteContext = vi.fn();
+
+vi.mock("@/modules/organisation/site-context-server", () => ({
+  loadActiveSiteContext: (...args: unknown[]) => loadActiveSiteContext(...args),
+}));
 
 vi.mock("@/modules/platform-analytics/module-insights-access", () => ({
   canFetchModulePageInsights: (...args: unknown[]) =>
@@ -40,7 +46,8 @@ vi.mock("@/modules/platform-analytics/gemba", () => ({
   loadGembaAnalytics: vi.fn(),
 }));
 vi.mock("@/modules/platform-analytics/problem-solving", () => ({
-  loadProblemSolvingAnalytics: vi.fn(),
+  loadProblemSolvingAnalytics: (...args: unknown[]) =>
+    loadProblemSolvingAnalytics(...args),
 }));
 vi.mock("@/modules/platform-analytics/projects", () => ({
   loadProjectsAnalytics: vi.fn(),
@@ -113,5 +120,27 @@ describe("fetchModulePageInsightsSnapshot", () => {
     expect(buildAnalyticsDateRangeForOrganisation).toHaveBeenCalledWith(30);
     expect(loadTrainingAnalytics).toHaveBeenCalled();
     expect(result.hasData).toBe(true);
+  });
+  it("uses server-resolved active scope for Problem Solving insights only", async () => {
+    canFetchModulePageInsights.mockResolvedValue(true);
+    loadActiveSiteContext.mockResolvedValue({
+      context: { mode: "site", activeSiteId: "deserts" },
+    });
+    loadProblemSolvingAnalytics.mockResolvedValue(empty);
+    await fetchModulePageInsightsSnapshot("problem-solving", 30);
+    expect(loadProblemSolvingAnalytics).toHaveBeenLastCalledWith(
+      {},
+      expect.objectContaining({ days: 30 }),
+      "deserts",
+    );
+    loadActiveSiteContext.mockResolvedValue({
+      context: { mode: "all", activeSiteId: null },
+    });
+    await fetchModulePageInsightsSnapshot("problem-solving", 30);
+    expect(loadProblemSolvingAnalytics).toHaveBeenLastCalledWith(
+      {},
+      expect.objectContaining({ days: 30 }),
+      undefined,
+    );
   });
 });

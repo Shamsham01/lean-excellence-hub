@@ -31,6 +31,7 @@ export type SkillsAuthoringOrganisationOptions = {
   bodminPackingName?: string;
   bodminOvenName?: string;
   exeterOvenName?: string;
+  secondarySiteName?: string;
   nestedUnitName?: string;
 };
 
@@ -222,11 +223,12 @@ export async function ensureSkillsAuthoringOrganisation(
     }
   }
 
+  const secondarySiteName = options.secondarySiteName ?? "Exeter Bakery";
   const exeterSite = await owner.rpc("create_organisation_unit", {
     target_organisation_id: organisationId,
     target_parent_unit_id: null,
     unit_code: "exeter-bakery",
-    unit_name: "Exeter Bakery",
+    unit_name: secondarySiteName,
     unit_type: "site",
   });
   if (exeterSite.error || !exeterSite.data) {
@@ -293,7 +295,7 @@ export async function ensureSkillsAuthoringOrganisation(
     bodminOvenName,
     bodminOvenPath: `${siteName} › ${bodminOvenName}`,
     exeterOvenName,
-    exeterOvenPath: `Exeter Bakery › ${exeterOvenName}`,
+    exeterOvenPath: `${secondarySiteName} › ${exeterOvenName}`,
     nestedUnitName,
     nestedUnitPath: nestedUnitName
       ? `${siteName} › ${bodminOvenName} › ${nestedUnitName}`

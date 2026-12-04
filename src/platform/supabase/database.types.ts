@@ -15060,13 +15060,22 @@ export type Database = {
           target_page_size?: number
           target_search?: string
           target_severity?: string
+          target_site_unit_id?: string
           target_status?: string
           target_unit_id?: string
         }
         Returns: Json
       }
       get_problem_solving_methods: { Args: never; Returns: Json }
-      get_problem_solving_overview: { Args: never; Returns: Json }
+      get_problem_solving_overview: {
+        Args: {
+          target_search?: string
+          target_severity?: string
+          target_site_unit_id?: string
+          target_status?: string
+        }
+        Returns: Json
+      }
       get_project_benefits: {
         Args: { target_project_id: string }
         Returns: Json
