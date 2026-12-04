@@ -9,6 +9,7 @@ const canFetchModulePageInsights = vi.fn();
 const buildAnalyticsDateRangeForOrganisation = vi.fn();
 const loadTrainingAnalytics = vi.fn();
 const loadProblemSolvingAnalytics = vi.fn();
+const loadProjectsAnalytics = vi.fn();
 const loadActiveSiteContext = vi.fn();
 
 vi.mock("@/modules/organisation/site-context-server", () => ({
@@ -50,7 +51,7 @@ vi.mock("@/modules/platform-analytics/problem-solving", () => ({
     loadProblemSolvingAnalytics(...args),
 }));
 vi.mock("@/modules/platform-analytics/projects", () => ({
-  loadProjectsAnalytics: vi.fn(),
+  loadProjectsAnalytics: (...args: unknown[]) => loadProjectsAnalytics(...args),
 }));
 vi.mock("@/modules/platform-analytics/skills", () => ({
   loadSkillsAnalytics: vi.fn(),
@@ -121,26 +122,32 @@ describe("fetchModulePageInsightsSnapshot", () => {
     expect(loadTrainingAnalytics).toHaveBeenCalled();
     expect(result.hasData).toBe(true);
   });
-  it("uses server-resolved active scope for Problem Solving insights only", async () => {
-    canFetchModulePageInsights.mockResolvedValue(true);
-    loadActiveSiteContext.mockResolvedValue({
-      context: { mode: "site", activeSiteId: "deserts" },
-    });
-    loadProblemSolvingAnalytics.mockResolvedValue(empty);
-    await fetchModulePageInsightsSnapshot("problem-solving", 30);
-    expect(loadProblemSolvingAnalytics).toHaveBeenLastCalledWith(
-      {},
-      expect.objectContaining({ days: 30 }),
-      "deserts",
-    );
-    loadActiveSiteContext.mockResolvedValue({
-      context: { mode: "all", activeSiteId: null },
-    });
-    await fetchModulePageInsightsSnapshot("problem-solving", 30);
-    expect(loadProblemSolvingAnalytics).toHaveBeenLastCalledWith(
-      {},
-      expect.objectContaining({ days: 30 }),
-      undefined,
-    );
-  });
+  it.each([
+    ["problem-solving", loadProblemSolvingAnalytics],
+    ["projects", loadProjectsAnalytics],
+  ] as const)(
+    "uses server-resolved active scope for %s insights",
+    async (module, loadAnalytics) => {
+      canFetchModulePageInsights.mockResolvedValue(true);
+      loadActiveSiteContext.mockResolvedValue({
+        context: { mode: "site", activeSiteId: "deserts" },
+      });
+      loadAnalytics.mockResolvedValue(empty);
+      await fetchModulePageInsightsSnapshot(module, 30);
+      expect(loadAnalytics).toHaveBeenLastCalledWith(
+        {},
+        expect.objectContaining({ days: 30 }),
+        "deserts",
+      );
+      loadActiveSiteContext.mockResolvedValue({
+        context: { mode: "all", activeSiteId: null },
+      });
+      await fetchModulePageInsightsSnapshot(module, 30);
+      expect(loadAnalytics).toHaveBeenLastCalledWith(
+        {},
+        expect.objectContaining({ days: 30 }),
+        undefined,
+      );
+    },
+  );
 });

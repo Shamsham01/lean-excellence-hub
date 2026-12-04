@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 
 import { MetricCard } from "@/components/platform/metric-card";
+import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
 import { AppLink } from "@/components/ui/app-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,9 @@ import type {
 } from "@/lib/projects/types";
 
 type ProjectPortfolioProps = {
+  activeSiteName?: string;
+  showScope?: boolean;
+  canSwitchToAllSites?: boolean;
   items: ProjectPortfolioItem[];
   totalCount: number;
   metrics: ProjectPortfolioMetrics;
@@ -30,6 +34,9 @@ type ProjectPortfolioProps = {
 };
 
 export function ProjectPortfolio({
+  activeSiteName,
+  showScope,
+  canSwitchToAllSites,
   items,
   totalCount,
   metrics,
@@ -56,6 +63,15 @@ export function ProjectPortfolio({
 
   return (
     <div className="flex flex-col gap-6">
+      {showScope ? (
+        <p
+          className="text-sm text-muted-foreground"
+          aria-live="polite"
+          data-testid="projects-site-scope"
+        >
+          Showing: {activeSiteName ?? "All sites"}
+        </p>
+      ) : null}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <MetricCard label="Active" value={computed.active} />
         <MetricCard label="On hold" value={computed.onHold} />
@@ -111,9 +127,14 @@ export function ProjectPortfolio({
         </CardHeader>
         <CardContent className="flex flex-col gap-2 pt-4">
           {items.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-border px-4 py-10 text-center">
+            <div
+              role="status"
+              className="rounded-lg border border-dashed border-border px-4 py-10 text-center"
+            >
               <p className="text-sm font-medium">
-                No projects match your filters
+                {activeSiteName
+                  ? `No projects for ${activeSiteName} match your filters`
+                  : "No projects match your filters"}
               </p>
               <p className="mt-1 text-sm text-muted-foreground">
                 Adjust search or status, or create a new improvement project.
@@ -122,6 +143,9 @@ export function ProjectPortfolio({
                 <Button size="sm" className="mt-4" asChild>
                   <AppLink href="/platform/projects/new">New project</AppLink>
                 </Button>
+              ) : null}
+              {canSwitchToAllSites ? (
+                <PortfolioShowAllSitesButton testId="projects-show-all-sites" />
               ) : null}
             </div>
           ) : (

@@ -1,5 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import {
+  narrowToActiveSite,
+  resolvePortfolioSiteUnitIds,
+} from "@/lib/organisation/portfolio-site-scope";
+
 import type { AnalyticsDateRange } from "./date-range";
 import { zonedCivilDate } from "./iso-week";
 import { resolveAnalyticsOrganisationId } from "./org-scope";
@@ -114,12 +119,19 @@ export function buildProjectsAnalyticsSnapshot(
 export async function loadProjectsAnalytics(
   supabase: SupabaseClient,
   range: AnalyticsDateRange,
+  siteUnitId?: string,
 ): Promise<ModuleAnalyticsSnapshot> {
   const organisationId = await resolveAnalyticsOrganisationId(supabase);
-  const { data: rows } = await supabase
+  const scope = await resolvePortfolioSiteUnitIds(
+    supabase,
+    siteUnitId,
+    organisationId,
+  );
+  const query = supabase
     .from("ci_projects")
     .select("id, title, status, created_at, planned_end_date, project_number")
-    .eq("organisation_id", organisationId)
+    .eq("organisation_id", organisationId);
+  const { data: rows } = await narrowToActiveSite(query, scope)
     .order("created_at", { ascending: false })
     .limit(1500);
 

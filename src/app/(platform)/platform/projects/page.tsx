@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/platform/page-header";
 import { ModulePortfolioNewLink } from "@/components/billing/module-portfolio-actions";
 import { AppLink } from "@/components/ui/app-link";
 import { Button } from "@/components/ui/button";
+import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { PROJECTS_PERMISSIONS } from "@/modules/operational/permissions";
 import { parseAnalyticsRangeDays } from "@/modules/platform-analytics/date-range";
 import { PROJECTS_TREND_DESCRIPTION } from "@/modules/platform-analytics/projects";
@@ -29,7 +30,14 @@ export default async function ProjectsPortfolioPage({
   });
   if (workplaceView) return workplaceView;
 
-  const canManage = await currentMemberHasPermission("projects.manage");
+  const [canManage, { context }] = await Promise.all([
+    currentMemberHasPermission("projects.manage"),
+    loadActiveSiteContext(),
+  ]);
+  const activeSite =
+    context.mode === "site"
+      ? context.sites.find(({ id }) => id === context.activeSiteId)
+      : undefined;
 
   return (
     <div className="flex flex-col gap-8" data-testid="projects-portfolio">
@@ -66,13 +74,16 @@ export default async function ProjectsPortfolioPage({
         />
       </Suspense>
       <ModulePageInsightsDeferred
+        key={activeSite?.id ?? "all"}
         module="projects"
         rangeDays={parseAnalyticsRangeDays(params.range)}
         testId="projects-analytics"
         trendVariant="monthly-bar"
         trendDescription={PROJECTS_TREND_DESCRIPTION}
       />
-      <WorkplaceSharedRecords module="projects" title="Projects" />
+      {!activeSite ? (
+        <WorkplaceSharedRecords module="projects" title="Projects" />
+      ) : null}
     </div>
   );
 }

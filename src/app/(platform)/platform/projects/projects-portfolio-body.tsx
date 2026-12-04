@@ -4,10 +4,8 @@ import {
   computePortfolioMetrics,
   projectIdsCountingTowardsActionProgress,
 } from "@/lib/projects/portfolio-metrics";
-import {
-  resolvePortfolioOpenActionIds,
-  withPortfolioSiteScope,
-} from "@/lib/projects/site-scope";
+import { resolvePortfolioOpenActionIds } from "@/lib/projects/site-scope";
+import { withActiveSiteRpcArgs } from "@/lib/organisation/portfolio-site-scope";
 import { callProjectRpc, untypedFrom } from "@/lib/projects/supabase-untyped";
 import type {
   ProjectPortfolioItem,
@@ -28,7 +26,7 @@ export async function ProjectsPortfolioBody({
   const supabase = await createServerSupabaseClient();
   const selectorOptions = await loadSiteScopedSelectorOptions();
 
-  const baseArgs = withPortfolioSiteScope(
+  const baseArgs = withActiveSiteRpcArgs(
     {
       target_search: searchParams.search ?? null,
       target_status: searchParams.status ?? null,
@@ -38,7 +36,7 @@ export async function ProjectsPortfolioBody({
     selectorOptions.context,
   );
 
-  const metricsArgs = withPortfolioSiteScope(
+  const metricsArgs = withActiveSiteRpcArgs(
     {
       target_search: searchParams.search ?? null,
       target_status: searchParams.status ?? null,
@@ -156,6 +154,15 @@ export async function ProjectsPortfolioBody({
 
   return (
     <ProjectPortfolio
+      activeSiteName={
+        selectorOptions.context.sites.find(
+          ({ id }) => id === baseArgs.target_site_unit_id,
+        )?.name
+      }
+      showScope={selectorOptions.context.mode !== "legacy"}
+      canSwitchToAllSites={Boolean(
+        baseArgs.target_site_unit_id && !selectorOptions.context.locked,
+      )}
       items={portfolio.items}
       totalCount={portfolio.total_count}
       metrics={metrics}

@@ -545,10 +545,10 @@ test.describe("Milestone 11 closure", () => {
   }
 });
 
-test.describe("Problem Solving portfolio site scope", () => {
+test.describe("Problem Solving and Projects portfolio site scope", () => {
   test.skip(!hasSupabaseE2e, "Requires a local Supabase database");
 
-  test("empty Deserts Deluxe hides all eight cases and All sites restores them", async ({
+  test("empty Deserts Deluxe hides eight cases and one project", async ({
     page,
   }) => {
     const url = new URL(
@@ -558,8 +558,9 @@ test.describe("Problem Solving portfolio site scope", () => {
     const emptySite = "Deserts Deluxe LTD";
     const fixture = await ensureSkillsAuthoringOrganisation({
       secondarySiteName: emptySite,
+      uniqueOwner: true,
     });
-    const owner = await skillsAuthoringOwner(fixture.organisationId);
+    const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
     const packing = await owner
       .from("organisation_units")
       .select("id")
@@ -578,6 +579,15 @@ test.describe("Problem Solving portfolio site scope", () => {
       });
       if (error) throw error;
     }
+
+    const project = await owner.rpc("create_improvement_project", {
+      target_title: "Site scope fixture project",
+      target_unit_id: packing.data.id,
+      target_problem_statement:
+        "A project for the populated site's packing area.",
+      target_objective: "Keep the fixture project scoped to packing.",
+    });
+    if (project.error) throw project.error;
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginAsOnboardingUser(page, fixture, {
@@ -616,5 +626,18 @@ test.describe("Problem Solving portfolio site scope", () => {
     await expect(count).toHaveText("1 case");
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText("Site scope fixture case 1");
+
+    await page.goto("/platform/projects");
+    await expandDesktopSidebarIfCollapsed(page);
+    const projects = page.getByTestId(/^project-portfolio-item-/);
+    await expect(projects).toHaveCount(1);
+    await switcher.selectOption({ label: emptySite });
+    await expect(
+      page.getByText(`No projects for ${emptySite} match your filters`),
+    ).toBeVisible();
+    await expect(projects).toHaveCount(0);
+    await page.getByTestId("projects-show-all-sites").click();
+    await expect(projects).toHaveCount(1);
+    await expect(projects.first()).toContainText("Site scope fixture project");
   });
 });

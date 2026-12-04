@@ -2,10 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { projectIdsCountingTowardsActionProgress } from "@/lib/projects/portfolio-metrics";
 
-import {
-  resolvePortfolioOpenActionIds,
-  withPortfolioSiteScope,
-} from "@/lib/projects/site-scope";
+import { resolvePortfolioOpenActionIds } from "@/lib/projects/site-scope";
+import { withActiveSiteRpcArgs } from "@/lib/organisation/portfolio-site-scope";
 import {
   listAccessibleSites,
   resolveActiveSiteContext,
@@ -29,7 +27,7 @@ const cookieWorksUnits: FlatOrganisationUnit[] = [
   },
 ];
 
-describe("withPortfolioSiteScope", () => {
+describe("withActiveSiteRpcArgs", () => {
   const baseArgs = {
     target_search: null,
     target_status: null,
@@ -43,7 +41,7 @@ describe("withPortfolioSiteScope", () => {
       "bodmin",
     );
 
-    expect(withPortfolioSiteScope(baseArgs, context)).toEqual({
+    expect(withActiveSiteRpcArgs(baseArgs, context)).toEqual({
       ...baseArgs,
       target_site_unit_id: "bodmin",
     });
@@ -55,8 +53,8 @@ describe("withPortfolioSiteScope", () => {
       null,
     );
 
-    expect(withPortfolioSiteScope(baseArgs, context)).toEqual(baseArgs);
-    expect(withPortfolioSiteScope(baseArgs, context)).not.toHaveProperty(
+    expect(withActiveSiteRpcArgs(baseArgs, context)).toEqual(baseArgs);
+    expect(withActiveSiteRpcArgs(baseArgs, context)).not.toHaveProperty(
       "target_site_unit_id",
     );
   });
@@ -64,8 +62,8 @@ describe("withPortfolioSiteScope", () => {
   it("omits target_site_unit_id for legacy single-site-less mode", () => {
     const context = resolveActiveSiteContext([], null);
 
-    expect(withPortfolioSiteScope(baseArgs, context)).toEqual(baseArgs);
-    expect(withPortfolioSiteScope(baseArgs, context)).not.toHaveProperty(
+    expect(withActiveSiteRpcArgs(baseArgs, context)).toEqual(baseArgs);
+    expect(withActiveSiteRpcArgs(baseArgs, context)).not.toHaveProperty(
       "target_site_unit_id",
     );
   });
@@ -77,7 +75,7 @@ describe("withPortfolioSiteScope", () => {
     );
     const metricsArgs = { target_page: 1, target_page_size: 500 };
 
-    expect(withPortfolioSiteScope(metricsArgs, context)).toEqual({
+    expect(withActiveSiteRpcArgs(metricsArgs, context)).toEqual({
       ...metricsArgs,
       target_site_unit_id: "exeter",
     });

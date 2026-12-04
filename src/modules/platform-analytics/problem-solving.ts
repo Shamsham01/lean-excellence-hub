@@ -1,5 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import {
+  narrowToActiveSite,
+  resolvePortfolioSiteUnitIds,
+} from "@/lib/organisation/portfolio-site-scope";
+
 import type { AnalyticsDateRange } from "./date-range";
 import { resolveAnalyticsOrganisationId } from "./org-scope";
 import { bucketMonthlyCounts, comparePeriods } from "./trend";
@@ -22,7 +27,7 @@ export async function loadProblemSolvingAnalytics(
   siteUnitId?: string,
 ): Promise<ModuleAnalyticsSnapshot> {
   const organisationId = await resolveAnalyticsOrganisationId(supabase);
-  let caseQuery = supabase
+  const caseQuery = supabase
     .from("problem_solving_cases")
     .select(
       "id, title, status, severity, created_at, target_due_at, case_number, organisation_unit_id",
@@ -30,25 +35,12 @@ export async function loadProblemSolvingAnalytics(
     .eq("organisation_id", organisationId)
     .gte("created_at", range.previousStart);
 
-  if (siteUnitId) {
-    // Operational site ownership is a snapshot; descendant units inherit it.
-    // Keep the original RLS-scoped query and narrow it before any row limit.
-    const { data: descendants, error } = await supabase
-      .from("organisation_unit_closure")
-      .select("descendant_unit_id")
-      .eq("organisation_id", organisationId)
-      .eq("ancestor_unit_id", siteUnitId);
-    if (error)
-      throw new Error("Problem solving site scope could not be loaded.");
-    caseQuery = caseQuery.in("site_unit_id", [
-      ...new Set([
-        siteUnitId,
-        ...(descendants ?? []).map((row) => row.descendant_unit_id),
-      ]),
-    ]);
-  }
-
-  const { data: rows } = await caseQuery
+  const scope = await resolvePortfolioSiteUnitIds(
+    supabase,
+    siteUnitId,
+    organisationId,
+  );
+  const { data: rows } = await narrowToActiveSite(caseQuery, scope)
     .order("created_at", { ascending: false })
     .limit(1500);
 
