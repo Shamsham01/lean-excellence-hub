@@ -8,6 +8,10 @@ import { parseAnalyticsRangeDays } from "@/modules/platform-analytics/date-range
 import { buildAnalyticsDateRangeForOrganisation } from "@/modules/platform-analytics/date-range.server";
 import { parseActionListFilters } from "@/lib/actions/action-filters";
 import { loadActionPlannerSummaries } from "@/lib/actions/load-planner-summaries";
+import {
+  narrowToActiveSite,
+  resolveActiveSiteScope,
+} from "@/lib/organisation/portfolio-site-scope";
 import { loadSiteScopedSelectorOptions } from "@/lib/organisation/selector-options";
 import { ACTIONS_PERMISSIONS } from "@/modules/operational/permissions";
 import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
@@ -39,14 +43,22 @@ export default async function ActionsPage({
     parseAnalyticsRangeDays(rawParams.range),
   );
 
-  const sourceActionIds = await loadSourceActionIds(supabase, filters);
+  const { context } = selectorOptions;
+  const scope = await resolveActiveSiteScope(supabase, context);
+  const activeSite = context.sites.find(
+    ({ id }) => id === context.activeSiteId,
+  );
+  const sourceActionIds = await loadSourceActionIds(supabase, filters, scope);
 
-  let actionQuery = supabase
-    .from("actions")
-    .select(
-      "id, action_number, title, status, priority, created_at, due_at, unit_id, source_resource_id, version",
-    )
-    .order("created_at", { ascending: false });
+  let actionQuery = narrowToActiveSite(
+    supabase
+      .from("actions")
+      .select(
+        "id, action_number, title, status, priority, created_at, due_at, unit_id, source_resource_id, version",
+      )
+      .order("created_at", { ascending: false }),
+    scope,
+  );
 
   if (filters.status) {
     actionQuery = actionQuery.eq("status", filters.status);
@@ -84,19 +96,25 @@ export default async function ActionsPage({
     { data: auditRows },
     plannerActions,
   ] = await Promise.all([
-    supabase
-      .from("maturity_assessments")
-      .select("id, assessment_type, status")
-      .order("updated_at", { ascending: false }),
+    narrowToActiveSite(
+      supabase
+        .from("maturity_assessments")
+        .select("id, assessment_type, status")
+        .order("updated_at", { ascending: false }),
+      scope,
+    ),
     supabase.from("maturity_pillars").select("id, name").order("name"),
     supabase.from("maturity_criteria").select("id, name").order("name"),
-    supabase
-      .from("five_s_audits")
-      .select(
-        "id, status, standard_name_snapshot, unit_name_snapshot, completed_at, created_at",
-      )
-      .order("created_at", { ascending: false })
-      .limit(200),
+    narrowToActiveSite(
+      supabase
+        .from("five_s_audits")
+        .select(
+          "id, status, standard_name_snapshot, unit_name_snapshot, completed_at, created_at",
+        )
+        .order("created_at", { ascending: false })
+        .limit(200),
+      scope,
+    ),
     loadActionPlannerSummaries(actions),
   ]);
 
@@ -106,15 +124,43 @@ export default async function ActionsPage({
       : Array.isArray(rawParams.action)
         ? rawParams.action[0]
         : undefined;
-  const openActionId = openActionParam ?? null;
+  // A deep link may bypass the list's manual filters, but never its site scope.
+  let openActionId = openActionParam ?? null;
+  if (
+    openActionId &&
+    context.mode === "site" &&
+    !actions.some(({ id }) => id === openActionId)
+  ) {
+    const { data } = await narrowToActiveSite(
+      supabase.from("actions").select("id").eq("id", openActionId),
+      scope,
+    ).maybeSingle();
+    openActionId = data?.id ?? null;
+  }
 
   return (
     <div className="flex flex-col gap-8" data-testid="actions-page">
       <PageHeader title="Actions" leanAiHelpLabel="Actions" />
 
+      {context.mode !== "legacy" ? (
+        <p
+          className="text-sm text-muted-foreground"
+          data-testid="actions-site-scope"
+          aria-live="polite"
+        >
+          Showing: {activeSite?.name ?? "All sites"}
+        </p>
+      ) : null}
       <Suspense fallback={null}>
         <ActionPlannerShell
+          key={
+            scope.unitIds === null
+              ? "unscoped"
+              : (context.activeSiteId ?? "no-site")
+          }
           actions={plannerActions}
+          siteName={activeSite?.name ?? null}
+          canSwitchToAllSites={Boolean(activeSite && !context.locked)}
           initialOpenActionId={openActionId}
           canCreate={canCreate}
           listFilters={{
@@ -151,12 +197,15 @@ export default async function ActionsPage({
         />
       </Suspense>
       <ModulePageInsightsDeferred
+        key={context.activeSiteId ?? "all"}
         module="actions"
         rangeDays={analyticsRange.days}
         testId="actions-analytics"
         showAgeingTable={false}
       />
-      <WorkplaceSharedRecords module="actions" />
+      {context.mode !== "site" ? (
+        <WorkplaceSharedRecords module="actions" />
+      ) : null}
     </div>
   );
 }
@@ -164,6 +213,7 @@ export default async function ActionsPage({
 async function loadSourceActionIds(
   supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
   filters: ReturnType<typeof parseActionListFilters>,
+  scope: Awaited<ReturnType<typeof resolveActiveSiteScope>>,
 ): Promise<string[] | null> {
   const sets: string[][] = [];
 
@@ -183,14 +233,11 @@ async function loadSourceActionIds(
     const { data } = await contextQuery;
     sets.push((data ?? []).map((row) => row.action_id));
   } else if (filters.source === "standalone") {
-    const { data } = await supabase
-      .from("actions")
-      .select("id, source_resource_id");
-    sets.push(
-      (data ?? [])
-        .filter((row) => row.source_resource_id == null)
-        .map((row) => row.id),
+    const { data } = await narrowToActiveSite(
+      supabase.from("actions").select("id").is("source_resource_id", null),
+      scope,
     );
+    sets.push((data ?? []).map((row) => row.id));
   } else if (filters.source === "problem_solving_case") {
     const { data } = await supabase
       .from("problem_solving_action_context")
