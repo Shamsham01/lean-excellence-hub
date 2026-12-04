@@ -22,7 +22,7 @@ import type {
 } from "@/lib/projects/types";
 
 type ProjectPortfolioProps = {
-  activeSiteName?: string;
+  activeSiteName?: string | undefined;
   showScope?: boolean;
   canSwitchToAllSites?: boolean;
   items: ProjectPortfolioItem[];

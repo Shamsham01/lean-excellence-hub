@@ -1,3 +1,4 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -26,7 +27,7 @@ function closureClient(rows: string[], error: unknown = null) {
   const from = vi.fn().mockReturnValue({
     select: vi.fn().mockReturnValue(query),
   });
-  return { client: { from }, query };
+  return { client: { from } as unknown as SupabaseClient, query };
 }
 
 describe("active portfolio site scope", () => {

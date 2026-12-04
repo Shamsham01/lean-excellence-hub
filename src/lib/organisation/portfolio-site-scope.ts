@@ -1,3 +1,5 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+
 import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 
 export type PortfolioSiteScope = {
@@ -18,29 +20,11 @@ export function withActiveSiteRpcArgs<T extends object>(
     : rest;
 }
 
-type ClosureFilter = {
-  eq(column: "ancestor_unit_id" | "organisation_id", id: string): ClosureFilter;
-  order(column: "descendant_unit_id"): ClosureFilter;
-  range(
-    from: number,
-    to: number,
-  ): PromiseLike<{
-    data: { descendant_unit_id: string }[] | null;
-    error: unknown;
-  }>;
-};
-
-type ClosureClient = {
-  from(table: "organisation_unit_closure"): {
-    select(columns: "descendant_unit_id"): ClosureFilter;
-  };
-};
-
 const CLOSURE_PAGE_SIZE = 500;
 
 /** Resolve the inclusive subtree through the caller's existing hierarchy RLS. */
 export async function resolvePortfolioSiteUnitIds(
-  supabase: ClosureClient,
+  supabase: SupabaseClient,
   siteUnitId?: string | null,
   organisationId?: string,
 ): Promise<PortfolioSiteScope> {
@@ -68,7 +52,7 @@ export async function resolvePortfolioSiteUnitIds(
 }
 
 export async function resolveActiveSiteScope(
-  supabase: ClosureClient,
+  supabase: SupabaseClient,
   context: ActiveSiteContext,
   organisationId?: string,
 ): Promise<PortfolioSiteScope> {
@@ -85,10 +69,10 @@ export async function resolveActiveSiteScope(
 /** Add a predicate before fetching/counting/paging; never replace a query's RLS. */
 export function narrowToActiveSite<
   T extends {
-    in(column: "site_unit_id", values: readonly string[]): T;
+    in(column: "site_unit_id", values: readonly string[]): unknown;
   },
 >(query: T, scope: PortfolioSiteScope): T {
   return scope.unitIds === null
     ? query
-    : query.in("site_unit_id", scope.unitIds);
+    : (query.in("site_unit_id", scope.unitIds) as T);
 }
