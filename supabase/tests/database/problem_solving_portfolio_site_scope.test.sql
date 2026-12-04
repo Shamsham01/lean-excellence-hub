@@ -1,6 +1,6 @@
 begin;
 
-select plan(19);
+select plan(24);
 
 insert into auth.users (
   id, email, email_confirmed_at, created_at, updated_at,
@@ -23,6 +23,9 @@ grant select, insert on pps_scope_ids to authenticated;
 insert into pps_scope_ids values ('org', private.provision_organisation(
   'ba120000-0000-0000-0000-000000000001', 'pps-site-scope', 'PPS Portfolio Site Scope'
 ));
+insert into pps_scope_ids values ('foreign_org', private.provision_organisation(
+  'ba120000-0000-0000-0000-000000000001', 'pps-foreign-site', 'PPS Foreign Organisation'
+));
 
 with new_member as (
   insert into public.organisation_memberships (organisation_id, user_id, status, activated_at)
@@ -39,6 +42,23 @@ where user_id = 'ba120000-0000-0000-0000-000000000002';
 select set_config('request.jwt.claims',
   '{"sub":"ba120000-0000-0000-0000-000000000001","role":"authenticated","session_id":"bb120000-0000-0000-0000-000000000001","email":"pps-site-owner@example.test"}', true);
 set local role authenticated;
+
+-- The same owner can read a real case in a separate organisation, but only
+-- when switched into it. Its site ID must not widen either portfolio RPC.
+select ok(public.switch_organisation((select id from pps_scope_ids where label = 'foreign_org')),
+  'owner selects the other organisation to create the foreign fixture');
+insert into pps_scope_ids
+select 'foreign_site', public.create_organisation_unit(
+  (select id from pps_scope_ids where label = 'foreign_org'), null, 'foreign-site', 'Foreign site', 'site'
+);
+insert into pps_scope_ids
+select 'foreign_case', public.create_problem_solving_case_draft(
+  target_title => 'Foreign site case',
+  target_organisation_unit_id => (select id from pps_scope_ids where label = 'foreign_site'),
+  target_problem_statement => 'A case owned by the other organisation'
+);
+insert into pps_scope_ids values ('unknown_site', gen_random_uuid());
+
 select ok(public.switch_organisation((select id from pps_scope_ids where label = 'org')), 'owner selects organisation');
 
 -- Create a real legacy null-site case before sites have been configured.
@@ -96,6 +116,15 @@ select is((public.get_problem_solving_overview(target_site_unit_id => (select id
 select is((public.get_problem_solving_list(target_site_unit_id => (select id from pps_scope_ids where label = 'deserts'))->'items'), '[]'::jsonb, 'empty site has no records');
 select is((public.get_problem_solving_overview(target_site_unit_id => (select id from pps_scope_ids where label = 'deserts'))->>'total_cases')::integer, 0, 'empty site has no overview cases');
 
+select is((public.get_problem_solving_list(target_site_unit_id => (select id from pps_scope_ids where label = 'foreign_site'))->>'total_count')::integer,
+  0, 'a site in another organisation returns zero list cases');
+select is((public.get_problem_solving_overview(target_site_unit_id => (select id from pps_scope_ids where label = 'foreign_site'))->>'total_cases')::integer,
+  0, 'a site in another organisation returns zero overview cases');
+select is((public.get_problem_solving_list(target_site_unit_id => (select id from pps_scope_ids where label = 'unknown_site'))->>'total_count')::integer,
+  0, 'an unknown site ID returns zero list cases');
+select is((public.get_problem_solving_overview(target_site_unit_id => (select id from pps_scope_ids where label = 'unknown_site'))->>'total_cases')::integer,
+  0, 'an unknown site ID returns zero overview cases');
+
 with results as (
   select public.get_problem_solving_list(
     target_page_size => 1, target_site_unit_id => (select id from pps_scope_ids where label = 'bodmin')
@@ -145,5 +174,6 @@ select is((public.get_problem_solving_overview()->>'total_cases')::integer, 2, '
 select is((public.get_problem_solving_list(target_site_unit_id => (select id from pps_scope_ids where label = 'exeter'))->>'total_count')::integer, 0, 'a different site ID does not grant access to its cases');
 select is((public.get_problem_solving_overview(target_site_unit_id => (select id from pps_scope_ids where label = 'exeter'))->>'total_cases')::integer, 0, 'a different site ID does not grant access to its summary');
 
+reset role;
 select * from finish();
 rollback;

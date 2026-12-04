@@ -1,8 +1,11 @@
 -- Narrow the existing Problem Solving portfolio without altering case access.
 -- Deploy this DB migration before the page change. Existing callers that omit the
 -- argument keep working. Replace the old signatures to avoid ambiguous overloads.
--- Rollback: roll back the page first, then use a new forward migration to restore
--- the list from 20261202181000 and overview from 20261106220000 with their ACLs.
+-- Rollback: roll back the page first. In a new forward migration, first drop
+-- public.get_problem_solving_list(text, text, text, uuid, uuid, uuid, integer, integer, uuid)
+-- and public.get_problem_solving_overview(uuid, text, text, text). Then restore
+-- the old list from 20261202181000 and the old overview from 20261106220000,
+-- including their postgres ownership and original authenticated-only EXECUTE grants.
 -- Both existing RPCs are SECURITY DEFINER, not INVOKER. Keep the existing
 -- organisation and per-case access checks, empty search_path and caller grants.
 -- Site ownership is the stored snapshot; a case in a department inherits its

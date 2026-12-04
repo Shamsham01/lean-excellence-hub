@@ -81,8 +81,10 @@ CI Manager **has** `suggestions.programmes.manage` (CW-CI-MGR-001 / #156).
 Operator and Finance do not.
 
 Active-site switcher: **Admin** and **CI Manager** use it to disambiguate
-duplicate unit names (Packing × 2). Security remains RLS/RPC. The switcher
-is UX context only.
+duplicate unit names (Packing × 2). In site-aware views such as the Problem
+Solving portfolio, the switcher also filters displayed records and counts to the
+active site. All sites shows only records the member is authorised to see.
+RLS and RPC access checks remain the security boundary.
 
 ---
 

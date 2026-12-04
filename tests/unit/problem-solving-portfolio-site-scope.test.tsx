@@ -100,7 +100,7 @@ describe("Problem Solving portfolio scope", () => {
     expect(screen.getByTestId("problem-solving-site-scope").textContent).toBe(
       "Showing: Deserts Deluxe LTD",
     );
-    const empty = within(screen.getByTestId("problem-solving-empty-state"));
+    const empty = within(screen.getByRole("status"));
     expect(empty.getByText("No cases for Deserts Deluxe LTD yet")).toBeTruthy();
     expect(empty.getByRole("button", { name: "Show All sites" })).toBeTruthy();
   });
