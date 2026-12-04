@@ -68,6 +68,7 @@ import {
   FACILITATION_MAX_TOOL_CALLS,
   FACILITATION_WALL_CLOCK_MS,
   facilitationInputMetrics,
+  stageDraftToolBudget,
 } from "@/platform/ai/problem-solving-facilitation-budget";
 import { buildProblemSolvingFacilitatorProviderTools } from "@/platform/ai/problem-solving-facilitator-request";
 import {
@@ -188,13 +189,18 @@ export async function runAiTurn(
   });
   const configuredMaxToolCalls =
     env.AI_MAX_TOOL_CALLS ?? AI_DEFAULTS.maxToolCalls;
-  const profileMaxToolCalls =
-    input.turnProfile === "stage_draft"
-      ? Math.min(AI_DEFAULTS.stageDraftMaxToolCalls, configuredMaxToolCalls)
-      : configuredMaxToolCalls;
-  const maxToolCalls = isFacilitation
-    ? Math.min(profileMaxToolCalls, FACILITATION_MAX_TOOL_CALLS)
-    : profileMaxToolCalls;
+  const isStageDraft = input.turnProfile === "stage_draft";
+  const profileMaxToolCalls = isStageDraft
+    ? Math.min(AI_DEFAULTS.stageDraftMaxToolCalls, configuredMaxToolCalls)
+    : configuredMaxToolCalls;
+  const maxToolCalls =
+    isFacilitation && !isStageDraft
+      ? Math.min(profileMaxToolCalls, FACILITATION_MAX_TOOL_CALLS)
+      : profileMaxToolCalls;
+  const draftBudget =
+    isFacilitation && isStageDraft ? stageDraftToolBudget(maxToolCalls) : null;
+  const draftRetryMessage =
+    "Lean AI couldn’t finish drafting this stage. Try Draft this stage again.";
   const configuredPerCallTimeoutMs =
     env.AI_RUN_TIMEOUT_MS ?? AI_DEFAULTS.runTimeoutMs;
   const wallClockMs = resolveAiTurnWallClockMs(
@@ -208,7 +214,6 @@ export async function runAiTurn(
   const deadline = createAiRunDeadline(wallClockMs);
   const expectsStructuredOutput = provider.name === "openai";
 
-  const isStageDraft = input.turnProfile === "stage_draft";
   const facilitationStageKey = resolveCanonicalStageKey(
     input.viewStageKey ?? input.stageKey,
   );
@@ -343,12 +348,17 @@ export async function runAiTurn(
       ? { stageDraftTools: buildOpenAiToolsForStage(facilitationStageKey) }
       : {}),
   });
-  const maxProviderHops = isFacilitation
-    ? Math.min(maxToolCalls + 1, FACILITATION_MAX_PROVIDER_HOPS)
-    : maxToolCalls + 1;
+  const maxProviderHops = draftBudget
+    ? FACILITATION_MAX_PROVIDER_HOPS
+    : isFacilitation
+      ? Math.min(maxToolCalls + 1, FACILITATION_MAX_PROVIDER_HOPS)
+      : maxToolCalls + 1;
   const toolCallRecords: Array<Record<string, unknown>> = [];
   const providerHopRecords: Array<Record<string, unknown>> = [];
   let totalToolCalls = 0;
+  let stageReadCalls = 0;
+  let stageProposalCalls = 0;
+  let stageToolsLimited = false;
   const totalUsage = {
     inputTokens: 0,
     outputTokens: 0,
@@ -380,7 +390,17 @@ export async function runAiTurn(
         (!isStageDraft && iteration > 0) ||
         (isFacilitation && iteration === maxProviderHops - 1);
       // No need to resend function schemas when tool execution is disabled.
-      const tools = isFacilitation && isFinalHop ? [] : configuredTools;
+      const tools =
+        isFacilitation && isFinalHop
+          ? []
+          : draftBudget && (iteration > 0 || draftBudget.reads === 0)
+            ? configuredTools.filter(({ name }) =>
+                isProblemSolvingWriteTool(String(name)),
+              )
+            : configuredTools;
+      const offeredToolNames = draftBudget
+        ? new Set(tools.map(({ name }) => name))
+        : null;
       const toolChoice = isFinalHop ? ("none" as const) : undefined;
       const hopRecord: Record<string, unknown> = {
         hop_index: iteration,
@@ -396,7 +416,13 @@ export async function runAiTurn(
                 messages,
                 tools,
               ),
+              context_source: caseBrief
+                ? "case_brief"
+                : contextBlock
+                  ? "cause_fallback"
+                  : "none",
               case_brief_chars: caseBrief?.text.length ?? 0,
+              turn_profile: isStageDraft ? "stage_draft" : "chat",
               context_load_ms: contextLoadMs,
               tool_call_count: 0,
             }
@@ -448,7 +474,19 @@ export async function runAiTurn(
       if (response.requestId) hopRecord.request_id = response.requestId;
       if (response.responseId) hopRecord.response_id = response.responseId;
       hopRecord.tool_call_count = response.toolCalls.length;
-      if (isFacilitation) logFacilitationHop(runId, hopRecord);
+      if (isFacilitation) {
+        const requestedProposals = response.toolCalls.filter(({ name }) =>
+          isProblemSolvingWriteTool(name),
+        ).length;
+        hopRecord.proposal_tool_calls_requested = requestedProposals;
+        if (draftBudget) {
+          hopRecord.read_tool_calls_requested = response.toolCalls.filter(
+            ({ name }) =>
+              isProblemSolvingTool(name) && !isProblemSolvingWriteTool(name),
+          ).length;
+        }
+        logFacilitationHop(runId, hopRecord);
+      }
 
       providerRequestId = response.responseId ?? providerRequestId;
       totalUsage.inputTokens += response.usage.inputTokens;
@@ -457,7 +495,8 @@ export async function runAiTurn(
       totalUsage.reasoningTokens += response.usage.reasoningTokens;
 
       if (isFinalHop && response.toolCalls.length > 0) {
-        // tool_choice "none" should prevent this; never start a third hop.
+        // tool_choice "none" should prevent this; do not start another hop.
+        if (draftBudget) stageToolsLimited = true;
         envelope =
           response.structuredOutput ??
           earlyStopEnvelope(
@@ -484,11 +523,26 @@ export async function runAiTurn(
 
       const toolResults: string[] = [];
       for (const toolCall of response.toolCalls) {
-        if (totalToolCalls >= maxToolCalls) break;
-        // Every requested invocation counts in this profile, including reads
-        // and denials. Otherwise multiple reads bypass the nominal limit.
-        if (isFacilitation) totalToolCalls += 1;
         const toolName = toolCall.name;
+        if (draftBudget) {
+          const isProposal = isProblemSolvingWriteTool(toolName);
+          if (
+            !offeredToolNames?.has(toolName) ||
+            (isProposal
+              ? stageProposalCalls >= draftBudget.proposals
+              : stageReadCalls >= draftBudget.reads)
+          ) {
+            // Keep scanning this batch: extra reads must not hide a later write.
+            stageToolsLimited = true;
+            continue;
+          }
+          if (isProposal) stageProposalCalls += 1;
+          else stageReadCalls += 1;
+        } else if (totalToolCalls >= maxToolCalls) {
+          break;
+        }
+        // Chat still counts every requested invocation, including denials.
+        if (isFacilitation) totalToolCalls += 1;
         if (
           !isProblemSolvingTool(toolName) &&
           !isOperationalRetrievalTool(toolName)
@@ -567,6 +621,11 @@ export async function runAiTurn(
         }
       }
 
+      if (draftBudget && iteration === 0) {
+        toolResults.push(
+          "The read phase has ended. Use the stage proposal tools for useful drafts, or explain why there is no new draft to add.",
+        );
+      }
       messages.push({
         role: "user",
         content: `Authorised tool results:\n${toolResults.join("\n")}`,
@@ -587,11 +646,18 @@ export async function runAiTurn(
         toolCallRecords.every(
           ({ tool_name }) => !isProblemSolvingWriteTool(String(tool_name)),
         );
-      if (totalToolCalls >= maxToolCalls && !canSummarizeReads) {
+      const draftProposalCapHit =
+        draftBudget !== null && stageProposalCalls >= draftBudget.proposals;
+      if (
+        draftProposalCapHit ||
+        (!draftBudget && totalToolCalls >= maxToolCalls && !canSummarizeReads)
+      ) {
         // Never replace prepared proposals with a "tool limit" notice.
         envelope = earlyStopEnvelope(
           proposalBuffer.drain(),
-          "I reached the tool limit for this turn. Please ask a narrower follow-up.",
+          draftBudget
+            ? draftRetryMessage
+            : "I reached the tool limit for this turn. Please ask a narrower follow-up.",
         );
         outputText = envelope.message;
         break;
@@ -617,6 +683,10 @@ export async function runAiTurn(
       ...envelope.proposals,
       ...toolProposals,
     ]);
+
+    if (draftBudget && stageToolsLimited && envelope.proposals.length === 0) {
+      envelope.message = draftRetryMessage;
+    }
 
     const hasHypothesisDrafts = envelope.proposals.some((proposal) =>
       isHypothesisProposalType(proposal.proposal_type),

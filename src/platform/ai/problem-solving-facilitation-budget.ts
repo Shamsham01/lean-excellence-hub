@@ -2,6 +2,14 @@
 export const FACILITATION_WALL_CLOCK_MS = 35_000;
 export const FACILITATION_MAX_TOOL_CALLS = 3;
 export const FACILITATION_MAX_PROVIDER_HOPS = 3;
+export const STAGE_DRAFT_MAX_READ_CALLS = 2;
+
+export function stageDraftToolBudget(maxCalls: number) {
+  // At the default six total calls, allow two reads and reserve four writes.
+  // Lower configured limits still leave at least one proposal slot.
+  const reads = Math.min(STAGE_DRAFT_MAX_READ_CALLS, Math.max(0, maxCalls - 1));
+  return { reads, proposals: maxCalls - reads };
+}
 
 const HISTORY_MESSAGES = 6; // Up to three recent user/assistant exchanges.
 const HISTORY_FIELD_CHARS = 800;
