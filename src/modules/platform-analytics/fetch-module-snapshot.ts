@@ -1,6 +1,9 @@
 "use server";
 
-import { withActiveSiteRpcArgs } from "@/lib/organisation/portfolio-site-scope";
+import {
+  resolveActiveSiteScope,
+  withActiveSiteRpcArgs,
+} from "@/lib/organisation/portfolio-site-scope";
 import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
@@ -42,8 +45,11 @@ export async function fetchModulePageInsightsSnapshot(
   const supabase = await createServerSupabaseClient();
 
   switch (insightsModule) {
-    case "actions":
-      return loadActionsAnalytics(supabase, range);
+    case "actions": {
+      const { context } = await loadActiveSiteContext();
+      const scope = await resolveActiveSiteScope(supabase, context);
+      return loadActionsAnalytics(supabase, range, scope);
+    }
     case "benefits":
       return loadBenefitsAnalytics(supabase, range);
     case "five-s":

@@ -328,6 +328,7 @@ jobs:
               tests/e2e/suggestion-submission-evidence.spec.ts
               tests/e2e/action-lifecycle.spec.ts
               tests/e2e/actions-planner.spec.ts
+              tests/e2e/site-scope-actions-schedule.spec.ts
               tests/e2e/actions-planner-screenshots.spec.ts
               tests/e2e/chart-tooltip-theme.spec.ts
               tests/e2e/benefit-chart-tooltip.spec.ts

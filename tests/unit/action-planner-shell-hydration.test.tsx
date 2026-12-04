@@ -7,6 +7,9 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), refresh: vi.fn(), push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
+vi.mock("@/app/(platform)/site-context/actions", () => ({
+  setActiveSiteContext: vi.fn(async () => ({ ok: true })),
+}));
 vi.mock("@/app/(platform)/platform/actions/actions", () => ({
   loadPlannerCardDetails: vi.fn(async () => []),
 }));

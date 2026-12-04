@@ -1,5 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import {
+  narrowToActiveSite,
+  type PortfolioSiteScope,
+} from "@/lib/organisation/portfolio-site-scope";
+
 import type { AnalyticsDateRange } from "./date-range";
 import { resolveAnalyticsOrganisationId } from "./org-scope";
 import { bucketDailyCounts, comparePeriods, type TrendDelta } from "./trend";
@@ -18,15 +23,19 @@ type ActionRow = {
 export async function loadActionsAnalytics(
   supabase: SupabaseClient,
   range: AnalyticsDateRange,
+  scope: PortfolioSiteScope = { unitIds: null },
 ): Promise<ModuleAnalyticsSnapshot> {
   const organisationId = await resolveAnalyticsOrganisationId(supabase);
-  const { data: rows } = await supabase
-    .from("actions")
-    .select("id, title, status, created_at, due_at, unit_id, action_number")
-    .eq("organisation_id", organisationId)
-    .gte("created_at", range.previousStart)
-    .order("created_at", { ascending: false })
-    .limit(2000);
+  const { data: rows } = await narrowToActiveSite(
+    supabase
+      .from("actions")
+      .select("id, title, status, created_at, due_at, unit_id, action_number")
+      .eq("organisation_id", organisationId)
+      .gte("created_at", range.previousStart)
+      .order("created_at", { ascending: false })
+      .limit(2000),
+    scope,
+  );
 
   const actions = (rows ?? []) as ActionRow[];
   const now = Date.now();

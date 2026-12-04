@@ -18,6 +18,7 @@ import {
   loadProjectPickerOptions,
   type ProjectPickerOptions,
 } from "@/lib/projects/load-project-picker-options";
+import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { ACTIONS_PERMISSIONS } from "@/modules/operational/permissions";
 import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
@@ -40,6 +41,15 @@ function revalidateActionPaths(actionId?: string, suggestionId?: string) {
   }
 }
 
+async function loadManualActionUnitArgs() {
+  const { context } = await loadActiveSiteContext();
+  // Use the same server-resolved site as the planner. The RPC still checks
+  // creation permission at that unit and the DB snapshots its site ownership.
+  return context.mode === "site" && context.activeSiteId
+    ? { target_unit_id: context.activeSiteId }
+    : {};
+}
+
 export async function createAction(formData: FormData): Promise<ActionResult> {
   const canCreate = await currentMemberHasPermission(
     ACTIONS_PERMISSIONS.create,
@@ -53,9 +63,13 @@ export async function createAction(formData: FormData): Promise<ActionResult> {
     return { error: "Title is required." };
   }
 
-  const supabase = await createServerSupabaseClient();
+  const [supabase, unitArgs] = await Promise.all([
+    createServerSupabaseClient(),
+    loadManualActionUnitArgs(),
+  ]);
   const description = String(formData.get("description") ?? "").trim();
   const { data, error } = await supabase.rpc("create_action", {
+    ...unitArgs,
     target_title: title,
     ...(description ? { target_description: description } : {}),
     target_priority: "normal",
@@ -409,8 +423,12 @@ export async function createPlannerAction(input: {
   const title = input.title.trim();
   if (!title) return { error: "Title is required." };
 
-  const supabase = await createServerSupabaseClient();
+  const [supabase, unitArgs] = await Promise.all([
+    createServerSupabaseClient(),
+    loadManualActionUnitArgs(),
+  ]);
   const { data, error } = await supabase.rpc("create_action", {
+    ...unitArgs,
     target_title: title,
     ...(input.description.trim()
       ? { target_description: input.description.trim() }

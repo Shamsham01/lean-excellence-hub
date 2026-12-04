@@ -24,6 +24,7 @@ import { ActionPlannerBoard } from "@/components/actions/action-planner-board";
 import { ActionPlannerListView } from "@/components/actions/action-planner-list-view";
 import { ActionPlannerTiles } from "@/components/actions/action-planner-tiles";
 import { EmptyState } from "@/components/platform/empty-state";
+import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -64,6 +65,8 @@ type ActionPlannerShellProps = {
   actions: ActionPlannerListItem[];
   initialOpenActionId?: string | null;
   canCreate?: boolean;
+  siteName?: string | null;
+  canSwitchToAllSites?: boolean;
   listFilters?: {
     filters: ActionListFilters;
     people: FilterOption[];
@@ -79,6 +82,8 @@ export function ActionPlannerShell({
   actions: serverActions,
   initialOpenActionId = null,
   canCreate = false,
+  siteName = null,
+  canSwitchToAllSites = false,
   listFilters,
 }: ActionPlannerShellProps) {
   const router = useRouter();
@@ -315,18 +320,27 @@ export function ActionPlannerShell({
       ) : null}
 
       {actions.length === 0 ? (
-        <EmptyState
-          testId="actions-empty-state"
-          title="No actions in your scope"
-          description="Create an action or adjust filters to see work items here."
-          {...(canCreate
-            ? {
-                actionLabel: "Add new action",
-                onAction: openCreateDialog,
-              }
-            : {})}
-          icon={<ListTodo className="size-5" aria-hidden />}
-        />
+        <div className="flex flex-col items-center gap-2">
+          <EmptyState
+            testId="actions-empty-state"
+            title={
+              siteName
+                ? `No actions for ${siteName} yet`
+                : "No actions in your scope"
+            }
+            description="Create an action or adjust filters to see work items here."
+            {...(canCreate
+              ? {
+                  actionLabel: "Add new action",
+                  onAction: openCreateDialog,
+                }
+              : {})}
+            icon={<ListTodo className="size-5" aria-hidden />}
+          />
+          {canSwitchToAllSites ? (
+            <PortfolioShowAllSitesButton testId="actions-show-all-sites" />
+          ) : null}
+        </div>
       ) : null}
 
       {actions.length > 0 ? (
