@@ -1,3 +1,9 @@
+import {
+  narrowToActiveSite,
+  resolveActiveSiteScope,
+} from "@/lib/organisation/portfolio-site-scope";
+import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
+import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
 import { PageHeader } from "@/components/platform/page-header";
 import { ModuleReadError } from "@/components/workplace/module-read-error";
 import { AppLink } from "@/components/ui/app-link";
@@ -16,13 +22,24 @@ export default async function FiveSHistoryPage() {
   });
   if (workplaceView) return workplaceView;
 
-  const supabase = await createServerSupabaseClient();
-  const { data: audits, error: auditsError } = await supabase
-    .from("five_s_audits")
-    .select(
-      "id, status, overall_score_percent, target_percent, result_status, standard_name_snapshot, unit_name_snapshot, completed_at, auditor_membership_id",
-    )
-    .eq("status", "completed")
+  const [supabase, { context }] = await Promise.all([
+    createServerSupabaseClient(),
+    loadActiveSiteContext(),
+  ]);
+  const scope = await resolveActiveSiteScope(supabase, context);
+  const siteName = context.sites.find(
+    (site) => site.id === context.activeSiteId,
+  )?.name;
+  const showAll = context.mode === "site" && !context.locked;
+  const { data: audits, error: auditsError } = await narrowToActiveSite(
+    supabase
+      .from("five_s_audits")
+      .select(
+        "id, status, overall_score_percent, target_percent, result_status, standard_name_snapshot, unit_name_snapshot, completed_at, auditor_membership_id",
+      )
+      .eq("status", "completed"),
+    scope,
+  )
     .order("completed_at", { ascending: false })
     .limit(50);
 
@@ -31,6 +48,7 @@ export default async function FiveSHistoryPage() {
       <ModuleReadError
         title="5S history"
         description="Completed audits with immutable scores."
+        showSharedRecords={context.mode !== "site"}
         message="Completed audits could not be loaded. Refresh the page and try again."
         module="five_s"
       />
@@ -40,8 +58,18 @@ export default async function FiveSHistoryPage() {
   return (
     <div className="flex flex-col gap-8" data-testid="five-s-history-page">
       <PageHeader title="5S history" />
+      <p
+        className="text-sm text-muted-foreground"
+        aria-live="polite"
+        data-testid="five-s-site-scope"
+      >
+        Showing: {siteName ?? "All sites"}
+      </p>
       <Card>
-        <CardContent className="flex flex-col gap-2 py-6">
+        <CardContent
+          className="flex flex-col gap-2 py-6"
+          data-testid="five-s-history-completed-list"
+        >
           {audits?.length ? (
             audits.map((audit) => (
               <AppLink
@@ -67,9 +95,18 @@ export default async function FiveSHistoryPage() {
               </AppLink>
             ))
           ) : (
-            <p className="text-sm text-muted-foreground">
-              No completed audits are available with your access.
-            </p>
+            <div
+              className="space-y-1"
+              role="status"
+              data-testid="five-s-history-site-empty"
+            >
+              <p className="text-sm text-muted-foreground">
+                {siteName
+                  ? `No completed audits for ${siteName} yet.`
+                  : "No completed audits are available with your access."}
+              </p>
+              {showAll ? <PortfolioShowAllSitesButton /> : null}
+            </div>
           )}
         </CardContent>
       </Card>

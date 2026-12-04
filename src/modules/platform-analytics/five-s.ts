@@ -1,3 +1,8 @@
+import {
+  narrowToActiveSite,
+  type PortfolioSiteScope,
+} from "@/lib/organisation/portfolio-site-scope";
+import type { Database } from "@/platform/supabase/database.types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { AnalyticsDateRange } from "./date-range";
@@ -5,31 +10,26 @@ import { resolveAnalyticsOrganisationId } from "./org-scope";
 import { bucketDailyCounts, comparePeriods } from "./trend";
 import type { ModuleAnalyticsSnapshot } from "./types";
 
-type AuditRow = {
-  id: string;
-  status: string;
-  created_at: string;
-  completed_at: string | null;
-  overall_score_percent: number | null;
-  unit_id: string | null;
-};
-
 export async function loadFiveSAnalytics(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   range: AnalyticsDateRange,
+  scope: PortfolioSiteScope = { unitIds: null },
 ): Promise<ModuleAnalyticsSnapshot> {
   const organisationId = await resolveAnalyticsOrganisationId(supabase);
-  const { data: rows } = await supabase
-    .from("five_s_audits")
-    .select(
-      "id, status, created_at, completed_at, overall_score_percent, unit_id",
-    )
-    .eq("organisation_id", organisationId)
-    .gte("created_at", range.previousStart)
+  const { data: rows } = await narrowToActiveSite(
+    supabase
+      .from("five_s_audits")
+      .select(
+        "id, status, created_at, completed_at, overall_score_percent, unit_id",
+      )
+      .eq("organisation_id", organisationId)
+      .gte("created_at", range.previousStart),
+    scope,
+  )
     .order("created_at", { ascending: false })
     .limit(1000);
 
-  const audits = (rows ?? []) as AuditRow[];
+  const audits = rows ?? [];
 
   const completedCurrent = audits.filter(
     (a) =>

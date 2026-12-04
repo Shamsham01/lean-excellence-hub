@@ -7,11 +7,13 @@ export function ModuleReadError({
   description,
   message,
   module,
+  showSharedRecords = true,
 }: {
   title: string;
   description: string;
   message: string;
   module: WorkplaceModuleKey;
+  showSharedRecords?: boolean;
 }) {
   return (
     <div className="flex flex-col gap-8">
@@ -23,7 +25,9 @@ export function ModuleReadError({
       >
         {message}
       </p>
-      <WorkplaceSharedRecords module={module} title={title} />
+      {showSharedRecords ? (
+        <WorkplaceSharedRecords module={module} title={title} />
+      ) : null}
     </div>
   );
 }

@@ -1,3 +1,8 @@
+import {
+  narrowToActiveSite,
+  type PortfolioSiteScope,
+} from "@/lib/organisation/portfolio-site-scope";
+import type { Database } from "@/platform/supabase/database.types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { AnalyticsDateRange } from "./date-range";
@@ -6,15 +11,19 @@ import { bucketDailyCounts, comparePeriods } from "./trend";
 import type { ModuleAnalyticsSnapshot } from "./types";
 
 export async function loadGembaAnalytics(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   range: AnalyticsDateRange,
+  scope: PortfolioSiteScope = { unitIds: null },
 ): Promise<ModuleAnalyticsSnapshot> {
   const organisationId = await resolveAnalyticsOrganisationId(supabase);
-  const { data: walks } = await supabase
-    .from("gemba_walks")
-    .select("id, status, started_at, completed_at, title")
-    .eq("organisation_id", organisationId)
-    .gte("started_at", range.previousStart)
+  const { data: walks } = await narrowToActiveSite(
+    supabase
+      .from("gemba_walks")
+      .select("id, status, started_at, completed_at, definition_name_snapshot")
+      .eq("organisation_id", organisationId)
+      .gte("started_at", range.previousStart),
+    scope,
+  )
     .order("started_at", { ascending: false })
     .limit(500);
 
@@ -79,7 +88,7 @@ export async function loadGembaAnalytics(
       .slice(0, 8)
       .map((w) => ({
         id: w.id,
-        label: w.title,
+        label: w.definition_name_snapshot ?? "Gemba walk",
         metric: "In progress",
         href: `/platform/gemba/walks/${w.id}`,
       })),

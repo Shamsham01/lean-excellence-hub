@@ -1,3 +1,9 @@
+import {
+  narrowToActiveSite,
+  resolveActiveSiteScope,
+} from "@/lib/organisation/portfolio-site-scope";
+import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
+import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
 import { GembaActiveWalkList } from "@/components/gemba/active-walk-list";
 import { PageHeader } from "@/components/platform/page-header";
 import { ModuleReadError } from "@/components/workplace/module-read-error";
@@ -22,29 +28,45 @@ export default async function GembaHistoryPage() {
   });
   if (workplaceView) return workplaceView;
 
-  const supabase = await createServerSupabaseClient();
-  const { data: activeWalkRows } = await supabase
-    .from("gemba_walks")
-    .select(GEMBA_ACTIVE_WALK_LIVE_SELECT)
-    .eq("status", "in_progress")
-    .order("started_at", { ascending: false })
-    .limit(20);
-  const activeWalks = (activeWalkRows ?? []).map(mapActiveWalkRow);
-  const { data: walks, error: walksError } = await supabase
-    .from("gemba_walks")
-    .select(
-      "id, definition_name_snapshot, unit_name_snapshot, completed_at, summary_notes, status",
+  const [supabase, { context }] = await Promise.all([
+    createServerSupabaseClient(),
+    loadActiveSiteContext(),
+  ]);
+  const scope = await resolveActiveSiteScope(supabase, context);
+  const siteName = context.sites.find(
+    (site) => site.id === context.activeSiteId,
+  )?.name;
+  const showAll = context.mode === "site" && !context.locked;
+  const { data: activeWalkRows, error: activeWalkError } =
+    await narrowToActiveSite(
+      supabase
+        .from("gemba_walks")
+        .select(GEMBA_ACTIVE_WALK_LIVE_SELECT)
+        .eq("status", "in_progress"),
+      scope,
     )
-    .eq("status", "completed")
+      .order("started_at", { ascending: false })
+      .limit(20);
+  const activeWalks = (activeWalkRows ?? []).map(mapActiveWalkRow);
+  const { data: walks, error: walksError } = await narrowToActiveSite(
+    supabase
+      .from("gemba_walks")
+      .select(
+        "id, definition_name_snapshot, unit_name_snapshot, completed_at, summary_notes, status",
+      )
+      .eq("status", "completed"),
+    scope,
+  )
     .order("completed_at", { ascending: false })
     .limit(50);
 
-  if (walksError) {
+  if (walksError || activeWalkError) {
     return (
       <ModuleReadError
         title="Gemba history"
         description="Resume in-progress walks and review completed walks."
-        message="Completed walks could not be loaded. Refresh the page and try again."
+        showSharedRecords={context.mode !== "site"}
+        message="Walk history could not be loaded. Refresh the page and try again."
         module="gemba"
       />
     );
@@ -53,6 +75,13 @@ export default async function GembaHistoryPage() {
   return (
     <div className="flex flex-col gap-8" data-testid="gemba-history-page">
       <PageHeader title="Gemba history" />
+      <p
+        className="text-sm text-muted-foreground"
+        aria-live="polite"
+        data-testid="gemba-site-scope"
+      >
+        Showing: {siteName ?? "All sites"}
+      </p>
       <Card>
         <CardHeader>
           <CardTitle>Walks in progress</CardTitle>
@@ -69,7 +98,10 @@ export default async function GembaHistoryPage() {
         <CardHeader>
           <CardTitle>Completed walks</CardTitle>
         </CardHeader>
-        <CardContent className="flex flex-col gap-2 py-6">
+        <CardContent
+          className="flex flex-col gap-2 py-6"
+          data-testid="gemba-history-completed-list"
+        >
           {walks?.length ? (
             walks.map((walk) => (
               <AppLink
@@ -95,9 +127,18 @@ export default async function GembaHistoryPage() {
               </AppLink>
             ))
           ) : (
-            <p className="text-sm text-muted-foreground">
-              No completed walks are available with your access.
-            </p>
+            <div
+              className="space-y-1"
+              role="status"
+              data-testid="gemba-history-site-empty"
+            >
+              <p className="text-sm text-muted-foreground">
+                {siteName
+                  ? `No completed walks for ${siteName} yet.`
+                  : "No completed walks are available with your access."}
+              </p>
+              {showAll ? <PortfolioShowAllSitesButton /> : null}
+            </div>
           )}
         </CardContent>
       </Card>

@@ -53,9 +53,13 @@ export async function fetchModulePageInsightsSnapshot(
     case "benefits":
       return loadBenefitsAnalytics(supabase, range);
     case "five-s":
-      return loadFiveSAnalytics(supabase, range);
-    case "gemba":
-      return loadGembaAnalytics(supabase, range);
+    case "gemba": {
+      const { context } = await loadActiveSiteContext();
+      const scope = await resolveActiveSiteScope(supabase, context);
+      return insightsModule === "five-s"
+        ? loadFiveSAnalytics(supabase, range, scope)
+        : loadGembaAnalytics(supabase, range, scope);
+    }
     case "problem-solving":
     case "projects": {
       const { context } = await loadActiveSiteContext();

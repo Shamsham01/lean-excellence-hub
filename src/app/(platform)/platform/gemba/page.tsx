@@ -1,3 +1,9 @@
+import {
+  narrowToActiveSite,
+  resolveActiveSiteScope,
+} from "@/lib/organisation/portfolio-site-scope";
+import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
+import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
 import { GembaActiveWalkList } from "@/components/gemba/active-walk-list";
 import { EmptyState } from "@/components/platform/empty-state";
 import { OperationalCatalogTable } from "@/components/operational/operational-catalog-table";
@@ -36,7 +42,15 @@ export default async function GembaOverviewPage({
   });
   if (workplaceView) return workplaceView;
 
-  const supabase = await createServerSupabaseClient();
+  const [supabase, { context }] = await Promise.all([
+    createServerSupabaseClient(),
+    loadActiveSiteContext(),
+  ]);
+  const scope = await resolveActiveSiteScope(supabase, context);
+  const siteName = context.sites.find(
+    (site) => site.id === context.activeSiteId,
+  )?.name;
+  const showAll = context.mode === "site" && !context.locked;
   const [analyticsRange, canManage] = await Promise.all([
     buildAnalyticsDateRangeForOrganisation(
       parseAnalyticsRangeDays(params.range),
@@ -54,6 +68,7 @@ export default async function GembaOverviewPage({
       <ModuleReadError
         title="Gemba walks"
         description="Structured walks with observations and follow-up."
+        showSharedRecords={context.mode !== "site"}
         message="Gemba definitions could not be loaded. Refresh the page and try again."
         module="gemba"
       />
@@ -64,37 +79,65 @@ export default async function GembaOverviewPage({
     failed: false,
     visibleCount: startableCount,
   });
-  const [
-    { count: walkCount },
-    { count: activeWalkCount },
-    { data: activeWalkRows },
-    { count: observationCount },
-  ] = await Promise.all([
-    supabase
-      .from("gemba_walks")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "completed"),
-    supabase
-      .from("gemba_walks")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "in_progress"),
-    supabase
-      .from("gemba_walks")
-      .select(GEMBA_ACTIVE_WALK_LIVE_SELECT)
-      .eq("status", "in_progress")
-      .order("started_at", { ascending: false })
-      .limit(20),
-    supabase
-      .from("gemba_walk_observations")
-      .select("id", { count: "exact", head: true }),
-  ]);
+  const { count: totalCount, error: totalError } = await narrowToActiveSite(
+    supabase.from("gemba_walks").select("id", { count: "exact", head: true }),
+    scope,
+  );
 
+  const { data: activeWalkRows, error: activeWalkError } =
+    await narrowToActiveSite(
+      supabase
+        .from("gemba_walks")
+        .select(GEMBA_ACTIVE_WALK_LIVE_SELECT)
+        .eq("status", "in_progress"),
+      scope,
+    )
+      .order("started_at", { ascending: false })
+      .limit(20);
   const activeWalks = (activeWalkRows ?? []).map(mapActiveWalkRow);
+  const operationalSummary = (
+    <>
+      <p
+        className="text-sm text-muted-foreground"
+        aria-live="polite"
+        data-testid="gemba-site-scope"
+      >
+        Showing: {siteName ?? "All sites"}
+      </p>
+      {totalError || activeWalkError ? (
+        <p role="alert">
+          Walks could not be loaded. Refresh the page and try again.
+        </p>
+      ) : (
+        <>
+          <p
+            className="text-sm text-muted-foreground"
+            data-testid="gemba-operational-count"
+          >
+            {totalCount ?? 0} walks
+          </p>
+          {siteName && totalCount === 0 ? (
+            <div
+              className="space-y-1"
+              role="status"
+              data-testid="gemba-site-empty"
+            >
+              <p className="text-sm text-muted-foreground">
+                No walks for {siteName} yet.
+              </p>
+              {showAll ? <PortfolioShowAllSitesButton /> : null}
+            </div>
+          ) : null}
+        </>
+      )}
+    </>
+  );
 
   if (catalog === "empty") {
     return (
       <div className="flex flex-col gap-8" data-testid="gemba-empty-state">
         <PageHeader title="Gemba walks" />
+        {operationalSummary}
         <EmptyState
           title={
             canManage
@@ -114,7 +157,9 @@ export default async function GembaOverviewPage({
               }
             : {})}
         />
-        <WorkplaceSharedRecords module="gemba" />
+        {context.mode !== "site" ? (
+          <WorkplaceSharedRecords module="gemba" />
+        ) : null}
       </div>
     );
   }
@@ -146,6 +191,8 @@ export default async function GembaOverviewPage({
           </>
         }
       />
+      {operationalSummary}
+
       <Card>
         <CardHeader>
           <CardTitle>Walks in progress</CardTitle>
@@ -178,11 +225,14 @@ export default async function GembaOverviewPage({
         </CardContent>
       </Card>
       <ModulePageInsightsDeferred
+        key={context.activeSiteId ?? context.mode}
         module="gemba"
         rangeDays={analyticsRange.days}
         testId="gemba-analytics"
       />
-      <WorkplaceSharedRecords module="gemba" />
+      {context.mode !== "site" ? (
+        <WorkplaceSharedRecords module="gemba" />
+      ) : null}
     </div>
   );
 }

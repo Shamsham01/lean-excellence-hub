@@ -1,3 +1,9 @@
+import {
+  narrowToActiveSite,
+  resolveActiveSiteScope,
+} from "@/lib/organisation/portfolio-site-scope";
+import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
+import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
 import { EmptyState } from "@/components/platform/empty-state";
 import { OperationalCatalogTable } from "@/components/operational/operational-catalog-table";
 import { ModulePageInsightsDeferred } from "@/components/platform/module-page-insights-deferred";
@@ -31,7 +37,15 @@ export default async function FiveSOverviewPage({
   });
   if (workplaceView) return workplaceView;
 
-  const supabase = await createServerSupabaseClient();
+  const [supabase, { context }] = await Promise.all([
+    createServerSupabaseClient(),
+    loadActiveSiteContext(),
+  ]);
+  const scope = await resolveActiveSiteScope(supabase, context);
+  const siteName = context.sites.find(
+    (site) => site.id === context.activeSiteId,
+  )?.name;
+  const showAll = context.mode === "site" && !context.locked;
   const [analyticsRange, canManage] = await Promise.all([
     buildAnalyticsDateRangeForOrganisation(
       parseAnalyticsRangeDays(params.range),
@@ -49,6 +63,7 @@ export default async function FiveSOverviewPage({
       <ModuleReadError
         title="5S Audits"
         description="Digital 5S auditing with scoring, evidence, and accountability."
+        showSharedRecords={context.mode !== "site"}
         message="5S standards could not be loaded. Refresh the page and try again."
         module="five_s"
       />
@@ -60,32 +75,53 @@ export default async function FiveSOverviewPage({
     visibleCount: startableCount,
   });
 
-  const [
-    { count: auditCount },
-    { data: latestAudit },
-    { count: openOccurrences },
-  ] = await Promise.all([
-    supabase
-      .from("five_s_audits")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "completed"),
-    supabase
-      .from("five_s_audits")
-      .select("id, overall_score_percent, target_percent, completed_at")
-      .eq("status", "completed")
-      .order("completed_at", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
-    supabase
-      .from("schedule_occurrences")
-      .select("id", { count: "exact", head: true })
-      .eq("lifecycle_status", "open"),
-  ]);
+  const { count: totalCount, error: totalError } = await narrowToActiveSite(
+    supabase.from("five_s_audits").select("id", { count: "exact", head: true }),
+    scope,
+  );
+  const operationalSummary = (
+    <>
+      <p
+        className="text-sm text-muted-foreground"
+        aria-live="polite"
+        data-testid="five-s-site-scope"
+      >
+        Showing: {siteName ?? "All sites"}
+      </p>
+      {totalError ? (
+        <p role="alert">
+          Audits could not be loaded. Refresh the page and try again.
+        </p>
+      ) : (
+        <>
+          <p
+            className="text-sm text-muted-foreground"
+            data-testid="five-s-operational-count"
+          >
+            {totalCount ?? 0} audits
+          </p>
+          {siteName && totalCount === 0 ? (
+            <div
+              className="space-y-1"
+              role="status"
+              data-testid="five-s-site-empty"
+            >
+              <p className="text-sm text-muted-foreground">
+                No audits for {siteName} yet.
+              </p>
+              {showAll ? <PortfolioShowAllSitesButton /> : null}
+            </div>
+          ) : null}
+        </>
+      )}
+    </>
+  );
 
   if (catalog === "empty") {
     return (
       <div className="flex flex-col gap-8" data-testid="five-s-empty-state">
         <PageHeader title="5S Audits" />
+        {operationalSummary}
         <EmptyState
           title={
             canManage
@@ -105,7 +141,9 @@ export default async function FiveSOverviewPage({
               }
             : {})}
         />
-        <WorkplaceSharedRecords module="five_s" />
+        {context.mode !== "site" ? (
+          <WorkplaceSharedRecords module="five_s" />
+        ) : null}
       </div>
     );
   }
@@ -138,6 +176,8 @@ export default async function FiveSOverviewPage({
         }
       />
 
+      {operationalSummary}
+
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle>Standards</CardTitle>
@@ -161,11 +201,14 @@ export default async function FiveSOverviewPage({
       </Card>
 
       <ModulePageInsightsDeferred
+        key={context.activeSiteId ?? context.mode}
         module="five-s"
         rangeDays={analyticsRange.days}
         testId="five-s-analytics"
       />
-      <WorkplaceSharedRecords module="five_s" />
+      {context.mode !== "site" ? (
+        <WorkplaceSharedRecords module="five_s" />
+      ) : null}
     </div>
   );
 }
