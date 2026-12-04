@@ -547,7 +547,6 @@ test.describe("Milestone 11 closure", () => {
 
 test.describe("Problem Solving portfolio site scope", () => {
   test.skip(!hasSupabaseE2e, "Requires a local Supabase database");
-  test.setTimeout(120_000);
 
   test("empty Deserts Deluxe hides all eight cases and All sites restores them", async ({
     page,

@@ -178,6 +178,7 @@ export function CasePortfolio({
                 name="severity"
                 defaultValue={severityFilter ?? ""}
                 className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
+                data-testid="problem-solving-portfolio-severity"
               >
                 <option value="">All severities</option>
                 {SEVERITIES.map((value) => (
