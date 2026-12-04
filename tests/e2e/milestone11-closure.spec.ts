@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { loginAsOnboardingUser } from "./helpers/onboarding-auth";
+import { platformMain } from "./helpers/platform-main";
 import { expandDesktopSidebarIfCollapsed } from "./helpers/platform-sidebar";
 import {
   ensureSkillsAuthoringOrganisation,
@@ -596,9 +597,10 @@ test.describe("Problem Solving and Projects portfolio site scope", () => {
     await page.goto("/platform/problem-solving");
     await expandDesktopSidebarIfCollapsed(page);
     const switcher = page.getByTestId("site-context-switcher");
-    const scope = page.getByTestId("problem-solving-site-scope");
-    const count = page.getByTestId("problem-solving-total-count");
-    const rows = page.getByTestId(/^problem-solving-portfolio-item-/);
+    const main = platformMain(page);
+    const scope = main.getByTestId("problem-solving-site-scope");
+    const count = main.getByTestId("problem-solving-total-count");
+    const rows = main.getByTestId(/^problem-solving-portfolio-item-/);
 
     await switcher.selectOption({ label: fixture.siteName });
     await expect(scope).toHaveText(`Showing: ${fixture.siteName}`);
@@ -609,34 +611,34 @@ test.describe("Problem Solving and Projects portfolio site scope", () => {
     await expect(scope).toHaveText(`Showing: ${emptySite}`);
     await expect(count).toHaveText("0 cases");
     await expect(rows).toHaveCount(0);
-    await expect(page.getByTestId("problem-solving-empty-state")).toContainText(
+    await expect(main.getByTestId("problem-solving-empty-state")).toContainText(
       `No cases for ${emptySite} yet`,
     );
-    await page.getByTestId("problem-solving-show-all-sites").click();
+    await main.getByTestId("problem-solving-show-all-sites").click();
 
     await expect(switcher).toHaveValue("all");
     await expect(scope).toHaveText("Showing: All sites");
     await expect(count).toHaveText("8 cases");
     await expect(rows).toHaveCount(8);
 
-    await page
+    await main
       .getByTestId("problem-solving-portfolio-severity")
       .selectOption("major");
-    await page.getByRole("button", { name: "Apply", exact: true }).click();
+    await main.getByRole("button", { name: "Apply", exact: true }).click();
     await expect(count).toHaveText("1 case");
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText("Site scope fixture case 1");
 
     await page.goto("/platform/projects");
     await expandDesktopSidebarIfCollapsed(page);
-    const projects = page.getByTestId(/^project-portfolio-item-/);
+    const projects = main.getByTestId(/^project-portfolio-item-/);
     await expect(projects).toHaveCount(1);
     await switcher.selectOption({ label: emptySite });
     await expect(
-      page.getByText(`No projects for ${emptySite} match your filters`),
+      main.getByText(`No projects for ${emptySite} match your filters`),
     ).toBeVisible();
     await expect(projects).toHaveCount(0);
-    await page.getByTestId("projects-show-all-sites").click();
+    await main.getByTestId("projects-show-all-sites").click();
     await expect(projects).toHaveCount(1);
     await expect(projects.first()).toContainText("Site scope fixture project");
   });

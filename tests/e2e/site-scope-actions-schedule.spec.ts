@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { loginAsOnboardingUser } from "./helpers/onboarding-auth";
+import { platformMain } from "./helpers/platform-main";
 import { expandDesktopSidebarIfCollapsed } from "./helpers/platform-sidebar";
 import {
   ensureSkillsAuthoringOrganisation,
@@ -120,11 +121,12 @@ test.describe("Actions and Schedule active-site scope", () => {
     await page.goto("/platform/actions");
     await expandDesktopSidebarIfCollapsed(page);
     const switcher = page.getByTestId("site-context-switcher");
-    const actionScope = page.getByTestId("actions-site-scope");
-    const actionRows = page.getByTestId(/^action-planner-card-/);
-    const actionInsights = page.getByTestId("actions-analytics");
+    const main = platformMain(page);
+    const actionScope = main.getByTestId("actions-site-scope");
+    const actionRows = main.getByTestId(/^action-planner-card-/);
+    const actionInsights = main.getByTestId("actions-analytics");
     const showActionInsights = () =>
-      page.getByTestId("actions-analytics-insights-toggle").click();
+      main.getByTestId("actions-analytics-insights-toggle").click();
 
     await switcher.selectOption({ label: fixture.siteName });
     await expect(actionScope).toHaveText(`Showing: ${fixture.siteName}`);
@@ -137,21 +139,21 @@ test.describe("Actions and Schedule active-site scope", () => {
     await switcher.selectOption({ label: emptySite });
     await expect(actionScope).toHaveText(`Showing: ${emptySite}`);
     await expect(actionRows).toHaveCount(0);
-    await expect(page.getByTestId("actions-empty-state")).toContainText(
+    await expect(main.getByTestId("actions-empty-state")).toContainText(
       emptySite,
     );
     await showActionInsights();
     await expect(actionInsights).toContainText("No activity in this period");
 
-    await page.getByTestId("actions-show-all-sites").click();
+    await main.getByTestId("actions-show-all-sites").click();
     await expect(actionScope).toHaveText("Showing: All sites");
     await expect(actionRows).toHaveCount(27);
 
     await page.goto("/platform/schedule");
-    const scheduleScope = page.getByTestId("schedule-site-scope");
-    const occurrenceCount = page.getByTestId("schedule-occurrence-count");
-    const occurrenceRows = page.getByTestId(/^schedule-occurrence-row-/);
-    const scheduleDefinitions = page.getByTestId(/^schedule-definition-link-/);
+    const scheduleScope = main.getByTestId("schedule-site-scope");
+    const occurrenceCount = main.getByTestId("schedule-occurrence-count");
+    const occurrenceRows = main.getByTestId(/^schedule-occurrence-row-/);
+    const scheduleDefinitions = main.getByTestId(/^schedule-definition-link-/);
 
     await switcher.selectOption({ label: fixture.siteName });
     await expect(scheduleScope).toHaveText(`Showing: ${fixture.siteName}`);
@@ -164,13 +166,13 @@ test.describe("Actions and Schedule active-site scope", () => {
     await expect(occurrenceRows).toHaveCount(0);
     await expect(scheduleDefinitions).toHaveCount(0);
     await expect(
-      page.getByTestId("schedule-occurrence-empty-state"),
+      main.getByTestId("schedule-occurrence-empty-state"),
     ).toContainText(emptySite);
     await expect(
-      page.getByTestId("schedule-definition-empty-state"),
+      main.getByTestId("schedule-definition-empty-state"),
     ).toContainText(emptySite);
 
-    await page.getByTestId("schedule-show-all-sites").click();
+    await main.getByTestId("schedule-show-all-sites").click();
     await expect(scheduleScope).toHaveText("Showing: All sites");
     await expect(occurrenceCount).toHaveText("51 occurrences");
     await expect(occurrenceRows).toHaveCount(50);
@@ -179,7 +181,7 @@ test.describe("Actions and Schedule active-site scope", () => {
       rows.map((row) => row.getAttribute("data-testid")),
     );
 
-    await page.getByTestId("schedule-occurrence-next").click();
+    await main.getByTestId("schedule-occurrence-next").click();
     await expect(occurrenceCount).toHaveText("51 occurrences");
     await expect(occurrenceRows).toHaveCount(1);
     await expect(occurrenceRows.first()).toContainText(scheduleTitle);
