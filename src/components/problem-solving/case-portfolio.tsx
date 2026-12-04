@@ -1,11 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useTransition } from "react";
-
-import { setActiveSiteContext } from "@/app/(platform)/site-context/actions";
 
 import { MetricCard } from "@/components/platform/metric-card";
+import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
 import { AppLink } from "@/components/ui/app-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,8 +21,6 @@ import type {
   ProblemSolvingOverview,
   ProblemSolvingPortfolioItem,
 } from "@/lib/problem-solving/types";
-
-import { ALL_SITES_COOKIE_VALUE } from "@/modules/organisation/site-context";
 
 type CasePortfolioProps = {
   items: ProblemSolvingPortfolioItem[];
@@ -59,7 +55,6 @@ export function CasePortfolio({
 }: CasePortfolioProps) {
   const router = useRouter();
 
-  const [switching, startSwitch] = useTransition();
   const pipeline = overview?.status_pipeline ?? {};
   const severity = overview?.severity_breakdown ?? {};
   const pageCount = Math.ceil(totalCount / pageSize);
@@ -80,13 +75,6 @@ export function CasePortfolio({
         range: filters.range,
       }),
     );
-  }
-
-  function switchToAllSites() {
-    startSwitch(async () => {
-      const result = await setActiveSiteContext(ALL_SITES_COOKIE_VALUE);
-      if (result.ok) router.refresh();
-    });
   }
 
   return (
@@ -239,16 +227,7 @@ export function CasePortfolio({
                 </>
               )}
               {canSwitchToAllSites && totalCount === 0 ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="underline"
-                  disabled={switching}
-                  onClick={switchToAllSites}
-                  data-testid="problem-solving-show-all-sites"
-                >
-                  Show All sites
-                </Button>
+                <PortfolioShowAllSitesButton testId="problem-solving-show-all-sites" />
               ) : null}
               {canCreate ? (
                 <Button size="sm" className="mt-4" asChild>

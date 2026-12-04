@@ -1,5 +1,6 @@
 "use server";
 
+import { withActiveSiteRpcArgs } from "@/lib/organisation/portfolio-site-scope";
 import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
@@ -13,7 +14,6 @@ import {
   emptyModuleAnalyticsSnapshot,
   parseModuleInsightsKey,
   parseTrustedModuleInsightsDays,
-  type ModuleInsightsKey,
 } from "./module-insights-request";
 import { loadProblemSolvingAnalytics } from "./problem-solving";
 import { loadProjectsAnalytics } from "./projects";
@@ -50,18 +50,14 @@ export async function fetchModulePageInsightsSnapshot(
       return loadFiveSAnalytics(supabase, range);
     case "gemba":
       return loadGembaAnalytics(supabase, range);
-    case "problem-solving": {
+    case "problem-solving":
+    case "projects": {
       const { context } = await loadActiveSiteContext();
-      return loadProblemSolvingAnalytics(
-        supabase,
-        range,
-        context.mode === "site"
-          ? (context.activeSiteId ?? undefined)
-          : undefined,
-      );
+      const { target_site_unit_id } = withActiveSiteRpcArgs({}, context);
+      return insightsModule === "projects"
+        ? loadProjectsAnalytics(supabase, range, target_site_unit_id)
+        : loadProblemSolvingAnalytics(supabase, range, target_site_unit_id);
     }
-    case "projects":
-      return loadProjectsAnalytics(supabase, range);
     case "skills":
       return loadSkillsAnalytics(supabase);
     case "suggestions":

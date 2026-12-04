@@ -1,4 +1,5 @@
 import { execSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
@@ -33,6 +34,7 @@ export type SkillsAuthoringOrganisationOptions = {
   exeterOvenName?: string;
   secondarySiteName?: string;
   nestedUnitName?: string;
+  uniqueOwner?: boolean;
 };
 
 function resolveSupabaseEnv() {
@@ -61,14 +63,16 @@ function resolveSupabaseEnv() {
   };
 }
 
-async function ensureAuthUser(admin: SupabaseClient) {
-  const existing = await admin.auth.admin.getUserById(skillsAuthoringUser.id);
+type FixtureUser = { id: string; email: string; password: string };
+
+async function ensureAuthUser(admin: SupabaseClient, user: FixtureUser) {
+  const existing = await admin.auth.admin.getUserById(user.id);
 
   if (existing.error || !existing.data.user) {
     const created = await admin.auth.admin.createUser({
-      id: skillsAuthoringUser.id,
-      email: skillsAuthoringUser.email,
-      password: skillsAuthoringUser.password,
+      id: user.id,
+      email: user.email,
+      password: user.password,
       email_confirm: true,
     });
 
@@ -89,12 +93,26 @@ export async function ensureSkillsAuthoringOrganisation(
     );
   }
 
+  if (
+    options.uniqueOwner &&
+    !["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname)
+  ) {
+    throw new Error("Isolated site-scope fixtures require local Supabase.");
+  }
+  const uniqueId = options.uniqueOwner ? randomUUID() : null;
+  const user = uniqueId
+    ? {
+        id: uniqueId,
+        email: `site-scope-${uniqueId}@example.invalid`,
+        password: randomUUID(),
+      }
+    : skillsAuthoringUser;
   const admin = createClient(url, serviceRoleKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
-  await ensureAuthUser(admin);
+  await ensureAuthUser(admin, user);
 
-  const stamp = Date.now();
+  const stamp = uniqueId?.slice(0, 16) ?? Date.now();
   const organisationCode = `skills-e2e-${stamp}`.slice(0, 32);
   const organisationName = `Skills Authoring ${stamp}`;
   const jobFunctionName = options.jobFunctionName ?? "Production Operator";
@@ -104,7 +122,7 @@ export async function ensureSkillsAuthoringOrganisation(
   const { data: organisationId, error: provisionError } = await admin.rpc(
     "provision_organisation",
     {
-      owner_user_id: skillsAuthoringUser.id,
+      owner_user_id: user.id,
       organisation_code: organisationCode,
       organisation_name: organisationName,
     },
@@ -118,8 +136,8 @@ export async function ensureSkillsAuthoringOrganisation(
     auth: { autoRefreshToken: false, persistSession: false },
   });
   const { error: signInError } = await owner.auth.signInWithPassword({
-    email: skillsAuthoringUser.email,
-    password: skillsAuthoringUser.password,
+    email: user.email,
+    password: user.password,
   });
 
   if (signInError) {
@@ -137,7 +155,7 @@ export async function ensureSkillsAuthoringOrganisation(
   await owner
     .from("profiles")
     .update({ display_name: displayName })
-    .eq("user_id", skillsAuthoringUser.id);
+    .eq("user_id", user.id);
 
   const { data: organisations, error: organisationsError } = await owner.rpc(
     "list_my_eligible_organisations",
@@ -283,8 +301,8 @@ export async function ensureSkillsAuthoringOrganisation(
   )?.display_name;
 
   return {
-    email: skillsAuthoringUser.email,
-    password: skillsAuthoringUser.password,
+    email: user.email,
+    password: user.password,
     organisationId: organisationId as string,
     organisationName,
     jobFunctionName,
@@ -303,7 +321,10 @@ export async function ensureSkillsAuthoringOrganisation(
   };
 }
 
-export async function skillsAuthoringOwner(organisationId: string) {
+export async function skillsAuthoringOwner(
+  organisationId: string,
+  user: Pick<FixtureUser, "email" | "password"> = skillsAuthoringUser,
+) {
   const { url, publishableKey } = resolveSupabaseEnv();
   if (!url || !publishableKey) {
     throw new Error("Supabase URL and publishable key are required");
@@ -312,8 +333,8 @@ export async function skillsAuthoringOwner(organisationId: string) {
     auth: { autoRefreshToken: false, persistSession: false },
   });
   const { error: signInError } = await owner.auth.signInWithPassword({
-    email: skillsAuthoringUser.email,
-    password: skillsAuthoringUser.password,
+    email: user.email,
+    password: user.password,
   });
   if (signInError) {
     throw signInError;

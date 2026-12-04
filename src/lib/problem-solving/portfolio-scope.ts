@@ -1,3 +1,4 @@
+import { withActiveSiteRpcArgs } from "@/lib/organisation/portfolio-site-scope";
 import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 
 export const PROBLEM_SOLVING_PORTFOLIO_PATH = "/platform/problem-solving";
@@ -13,14 +14,14 @@ export function problemSolvingPortfolioFilters(
   context: ActiveSiteContext,
   params: CaseFilters,
 ) {
-  return {
-    ...(context.mode === "site" && context.activeSiteId
-      ? { target_site_unit_id: context.activeSiteId }
-      : {}),
-    ...(params.search ? { target_search: params.search } : {}),
-    ...(params.status ? { target_status: params.status } : {}),
-    ...(params.severity ? { target_severity: params.severity } : {}),
-  };
+  return withActiveSiteRpcArgs(
+    {
+      ...(params.search ? { target_search: params.search } : {}),
+      ...(params.status ? { target_status: params.status } : {}),
+      ...(params.severity ? { target_severity: params.severity } : {}),
+    },
+    context,
+  );
 }
 
 export function readProblemSolvingPortfolioPage(raw: string | undefined) {
