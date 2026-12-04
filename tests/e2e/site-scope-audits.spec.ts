@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { loginAsOnboardingUser } from "./helpers/onboarding-auth";
+import { platformMain } from "./helpers/platform-main";
 import { expandDesktopSidebarIfCollapsed } from "./helpers/platform-sidebar";
 import {
   ensureSkillsAuthoringOrganisation,
@@ -235,31 +236,32 @@ test("Maturity, 5S, and Gemba isolate operational records from an empty site", a
   await page.goto("/platform/maturity");
   await expandDesktopSidebarIfCollapsed(page);
   const switcher = page.getByTestId("site-context-switcher");
+  const main = platformMain(page);
 
   const verify = async (scope: string, populated: boolean) => {
     const activityText = "No activity in this period for your viewing scope.";
     await page.goto("/platform/maturity");
-    await expect(page.getByTestId("maturity-site-scope")).toHaveText(
+    await expect(main.getByTestId("maturity-site-scope")).toHaveText(
       `Showing: ${scope}`,
     );
-    await expect(page.getByTestId("maturity-assessment-count")).toHaveText(
+    await expect(main.getByTestId("maturity-assessment-count")).toHaveText(
       `${populated ? 5 : 0} assessments`,
     );
-    await expect(page.getByTestId("maturity-official-result-count")).toHaveText(
+    await expect(main.getByTestId("maturity-official-result-count")).toHaveText(
       `${populated ? 3 : 0} official results`,
     );
-    await expect(page.getByTestId(/^maturity-recent-assessment-/)).toHaveCount(
+    await expect(main.getByTestId(/^maturity-recent-assessment-/)).toHaveCount(
       populated ? 5 : 0,
     );
-    await expect(page.getByTestId("maturity-latest-result-link")).toHaveCount(
+    await expect(main.getByTestId("maturity-latest-result-link")).toHaveCount(
       populated ? 1 : 0,
     );
     await expect(
-      page
+      main
         .getByTestId("maturity-analytics")
         .getByText(activityText, { exact: false }),
     ).toHaveCount(populated ? 0 : 1);
-    await expect(page.getByTestId("maturity-framework-link")).toBeVisible();
+    await expect(main.getByTestId("maturity-framework-link")).toBeVisible();
 
     const pages = [
       {
@@ -283,16 +285,16 @@ test("Maturity, 5S, and Gemba isolate operational records from an empty site", a
     ];
     for (const { path, key, rows, count } of pages) {
       await page.goto(path);
-      await expect(page.getByTestId(`${key}-site-scope`)).toHaveText(
+      await expect(main.getByTestId(`${key}-site-scope`)).toHaveText(
         `Showing: ${scope}`,
       );
-      await expect(page.getByTestId(rows)).toHaveCount(populated ? count : 0);
+      await expect(main.getByTestId(rows)).toHaveCount(populated ? count : 0);
       if (!populated) {
         const emptyId =
           key === "maturity-assessments"
             ? `${key}-site-empty`
             : `${key}-history-site-empty`;
-        await expect(page.getByTestId(emptyId)).toContainText(emptySite);
+        await expect(main.getByTestId(emptyId)).toContainText(emptySite);
       }
     }
 
@@ -315,17 +317,17 @@ test("Maturity, 5S, and Gemba isolate operational records from an empty site", a
       },
     ]) {
       await page.goto(path);
-      await expect(page.getByTestId(`${key}-site-scope`)).toHaveText(
+      await expect(main.getByTestId(`${key}-site-scope`)).toHaveText(
         `Showing: ${scope}`,
       );
-      await expect(page.getByTestId(`${key}-operational-count`)).toHaveText(
+      await expect(main.getByTestId(`${key}-operational-count`)).toHaveText(
         `${populated ? count : 0} ${noun}`,
       );
-      await expect(page.getByTestId(catalog)).toContainText(catalogName);
-      await page.getByTestId(`${key}-analytics-insights-toggle`).click();
-      await expect(page.getByTestId(`${key}-analytics`)).toBeVisible();
+      await expect(main.getByTestId(catalog)).toContainText(catalogName);
+      await main.getByTestId(`${key}-analytics-insights-toggle`).click();
+      await expect(main.getByTestId(`${key}-analytics`)).toBeVisible();
       await expect(
-        page
+        main
           .getByTestId(`${key}-analytics`)
           .getByText(activityText, { exact: false }),
       ).toHaveCount(populated ? 0 : 1);
@@ -333,18 +335,18 @@ test("Maturity, 5S, and Gemba isolate operational records from an empty site", a
   };
 
   await switcher.selectOption({ label: fixture.siteName });
-  await expect(page.getByTestId("maturity-site-scope")).toHaveText(
+  await expect(main.getByTestId("maturity-site-scope")).toHaveText(
     `Showing: ${fixture.siteName}`,
   );
   await verify(fixture.siteName, true);
 
   await switcher.selectOption({ label: emptySite });
-  await expect(page.getByTestId("gemba-site-scope")).toHaveText(
+  await expect(main.getByTestId("gemba-site-scope")).toHaveText(
     `Showing: ${emptySite}`,
   );
   await verify(emptySite, false);
 
-  await page
+  await main
     .getByTestId("gemba-site-empty")
     .getByRole("button", { name: "Show All sites" })
     .click();
