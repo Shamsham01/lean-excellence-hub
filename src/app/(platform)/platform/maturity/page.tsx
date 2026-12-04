@@ -1,3 +1,10 @@
+import { maturityOfficialResultsForSite } from "@/modules/platform-analytics/maturity";
+import {
+  narrowToActiveSite,
+  resolveActiveSiteScope,
+} from "@/lib/organisation/portfolio-site-scope";
+import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
+import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
 import { Layers, Plus } from "lucide-react";
 import { Suspense } from "react";
 
@@ -29,10 +36,7 @@ import {
   loadUnitFormalCycleRows,
   selectFormalCycles,
 } from "@/modules/maturity/formal-cycle-comparison";
-import {
-  AssessmentStatusBadge,
-  ScoreBadge,
-} from "@/modules/maturity/status-badges";
+import { AssessmentStatusBadge } from "@/modules/maturity/status-badges";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
 export default async function MaturityOverviewPage({
@@ -49,7 +53,15 @@ export default async function MaturityOverviewPage({
   });
   if (workplaceView) return workplaceView;
 
-  const supabase = await createServerSupabaseClient();
+  const [supabase, { context }] = await Promise.all([
+    createServerSupabaseClient(),
+    loadActiveSiteContext(),
+  ]);
+  const scope = await resolveActiveSiteScope(supabase, context);
+  const siteName = context.sites.find(
+    (site) => site.id === context.activeSiteId,
+  )?.name;
+  const showAll = context.mode === "site" && !context.locked;
   const analyticsRange = await buildAnalyticsDateRangeForOrganisation(
     parseAnalyticsRangeDays(params.range),
   );
@@ -76,6 +88,7 @@ export default async function MaturityOverviewPage({
       <ModuleReadError
         title="Lean maturity"
         description="Measure and improve operational excellence across your organisation."
+        showSharedRecords={context.mode !== "site"}
         message="Maturity frameworks could not be loaded. Refresh the page and try again."
         module="maturity"
       />
@@ -91,9 +104,7 @@ export default async function MaturityOverviewPage({
   } = await loadUnitFormalCycleRows({
     fetchLatest: async () =>
       (
-        await supabase
-          .from("maturity_official_results")
-          .select("id, overall_score, published_at, assessment_id")
+        await maturityOfficialResultsForSite(supabase, scope)
           .order("published_at", { ascending: false })
           .limit(1)
       ).data?.[0] ?? null,
@@ -108,17 +119,18 @@ export default async function MaturityOverviewPage({
     fetchUnitAssessmentIds: async (unitId) =>
       (
         (
-          await supabase
-            .from("maturity_assessments")
-            .select("id")
-            .eq("unit_id", unitId)
+          await narrowToActiveSite(
+            supabase
+              .from("maturity_assessments")
+              .select("id")
+              .eq("unit_id", unitId),
+            scope,
+          )
         ).data ?? []
       ).map((row) => row.id),
     fetchResultsForAssessments: async (assessmentIds, limit) =>
       (
-        await supabase
-          .from("maturity_official_results")
-          .select("id, overall_score, published_at, assessment_id")
+        await maturityOfficialResultsForSite(supabase, scope)
           .in("assessment_id", assessmentIds)
           .order("published_at", { ascending: false })
           .limit(limit)
@@ -163,16 +175,73 @@ export default async function MaturityOverviewPage({
     });
   const hasPreviousCycle = pillarCycleRows.some((row) => row.previous != null);
 
-  const { data: assessments } = await supabase
-    .from("maturity_assessments")
-    .select("id, status, assessment_type, updated_at")
-    .order("updated_at", { ascending: false })
-    .limit(5);
+  const [
+    { data: assessments, count: assessmentCount, error: assessmentError },
+    { count: resultCount, error: resultError },
+  ] = await Promise.all([
+    narrowToActiveSite(
+      supabase
+        .from("maturity_assessments")
+        .select("id, status, assessment_type, updated_at", { count: "exact" }),
+      scope,
+    )
+      .order("updated_at", { ascending: false })
+      .limit(5),
+    maturityOfficialResultsForSite(supabase, scope, {
+      count: "exact",
+      head: true,
+    }),
+  ]);
+
+  const operationalSummary = (
+    <>
+      <p
+        className="text-sm text-muted-foreground"
+        aria-live="polite"
+        data-testid="maturity-site-scope"
+      >
+        Showing: {siteName ?? "All sites"}
+      </p>
+      {assessmentError || resultError ? (
+        <p role="alert">
+          Maturity activity could not be loaded. Refresh the page and try again.
+        </p>
+      ) : (
+        <>
+          <p
+            className="text-sm text-muted-foreground"
+            data-testid="maturity-assessment-count"
+          >
+            {assessmentCount ?? 0} assessments
+          </p>
+          <p
+            className="text-sm text-muted-foreground"
+            data-testid="maturity-official-result-count"
+          >
+            {resultCount ?? 0} official results
+          </p>
+          {siteName && assessmentCount === 0 && resultCount === 0 ? (
+            <div
+              className="space-y-1"
+              role="status"
+              data-testid="maturity-site-empty"
+            >
+              <p className="text-sm text-muted-foreground">
+                No assessments or official results for {siteName} yet.
+              </p>
+              {showAll ? <PortfolioShowAllSitesButton /> : null}
+            </div>
+          ) : null}
+        </>
+      )}
+    </>
+  );
 
   if (catalog === "empty") {
     return (
       <div className="flex flex-col gap-8" data-testid="maturity-overview-page">
         <PageHeader title="Lean maturity" />
+        {operationalSummary}
         <EmptyState
           title={
             canManage
@@ -192,7 +261,9 @@ export default async function MaturityOverviewPage({
             : {})}
           icon={<Layers className="size-5" />}
         />
-        <WorkplaceSharedRecords module="maturity" />
+        {context.mode !== "site" ? (
+          <WorkplaceSharedRecords module="maturity" />
+        ) : null}
       </div>
     );
   }
@@ -242,8 +313,10 @@ export default async function MaturityOverviewPage({
         }
       />
 
+      {operationalSummary}
+
       <Suspense fallback={null}>
-        <MaturityOverviewAnalytics range={analyticsRange} />
+        <MaturityOverviewAnalytics range={analyticsRange} scope={scope} />
       </Suspense>
 
       <div className="grid gap-6 lg:grid-cols-2">
@@ -286,7 +359,10 @@ export default async function MaturityOverviewPage({
           <CardHeader>
             <CardTitle>Recent assessments</CardTitle>
           </CardHeader>
-          <CardContent className="flex flex-col gap-2">
+          <CardContent
+            className="flex flex-col gap-2"
+            data-testid="maturity-recent-assessments"
+          >
             {assessments?.length ? (
               assessments.map((assessment) => (
                 <AppLink
@@ -309,7 +385,9 @@ export default async function MaturityOverviewPage({
           </CardContent>
         </Card>
       </div>
-      <WorkplaceSharedRecords module="maturity" title="Maturity" />
+      {context.mode !== "site" ? (
+        <WorkplaceSharedRecords module="maturity" title="Maturity" />
+      ) : null}
     </div>
   );
 }

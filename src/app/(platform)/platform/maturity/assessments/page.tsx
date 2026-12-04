@@ -1,3 +1,10 @@
+import { ModuleReadError } from "@/components/workplace/module-read-error";
+import {
+  narrowToActiveSite,
+  resolveActiveSiteScope,
+} from "@/lib/organisation/portfolio-site-scope";
+import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
+import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
 import { StartAssessmentDialog } from "@/components/maturity/start-assessment-dialog";
 import { PageHeader } from "@/components/platform/page-header";
 import { loadStartAssessmentDialogProps } from "@/lib/maturity/load-start-assessment-props";
@@ -17,7 +24,15 @@ export default async function AssessmentsListPage() {
   });
   if (workplaceView) return workplaceView;
 
-  const supabase = await createServerSupabaseClient();
+  const [supabase, { context }] = await Promise.all([
+    createServerSupabaseClient(),
+    loadActiveSiteContext(),
+  ]);
+  const scope = await resolveActiveSiteScope(supabase, context);
+  const siteName = context.sites.find(
+    (site) => site.id === context.activeSiteId,
+  )?.name;
+  const showAll = context.mode === "site" && !context.locked;
   const [canAssessFormal, canAssessSelf] = await Promise.all([
     currentMemberHasPermission(MATURITY_PERMISSIONS.assessFormal),
     currentMemberHasPermission(MATURITY_PERMISSIONS.assessSelf),
@@ -26,10 +41,24 @@ export default async function AssessmentsListPage() {
   const startAssessmentProps = canStart
     ? await loadStartAssessmentDialogProps()
     : null;
-  const { data: assessments } = await supabase
-    .from("maturity_assessments")
-    .select("id, status, assessment_type, updated_at, unit_id")
-    .order("updated_at", { ascending: false });
+  const { data: assessments, error } = await narrowToActiveSite(
+    supabase
+      .from("maturity_assessments")
+      .select("id, status, assessment_type, updated_at, unit_id"),
+    scope,
+  ).order("updated_at", { ascending: false });
+
+  if (error) {
+    return (
+      <ModuleReadError
+        description="View maturity assessments."
+        showSharedRecords={context.mode !== "site"}
+        title="Assessments"
+        message="Assessments could not be loaded. Refresh the page and try again."
+        module="maturity"
+      />
+    );
+  }
 
   const unitIds = [
     ...new Set((assessments ?? []).map((assessment) => assessment.unit_id)),
@@ -64,7 +93,31 @@ export default async function AssessmentsListPage() {
         }
       />
 
-      <div className="flex flex-col gap-2">
+      <p
+        className="text-sm text-muted-foreground"
+        aria-live="polite"
+        data-testid="maturity-assessments-site-scope"
+      >
+        Showing: {siteName ?? "All sites"}
+      </p>
+      {!assessments?.length ? (
+        <div
+          className="space-y-1"
+          role="status"
+          data-testid="maturity-assessments-site-empty"
+        >
+          <p className="text-sm text-muted-foreground">
+            {siteName
+              ? `No assessments for ${siteName} yet.`
+              : "No assessments yet."}
+          </p>
+          {showAll ? <PortfolioShowAllSitesButton /> : null}
+        </div>
+      ) : null}
+      <div
+        className="flex flex-col gap-2"
+        data-testid="maturity-assessments-list"
+      >
         {assessments?.map((a) => (
           <AppLink
             key={a.id}

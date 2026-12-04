@@ -1,3 +1,8 @@
+import {
+  narrowToActiveSite,
+  type PortfolioSiteScope,
+} from "@/lib/organisation/portfolio-site-scope";
+import type { Database } from "@/platform/supabase/database.types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { AnalyticsDateRange } from "./date-range";
@@ -5,22 +10,43 @@ import { resolveAnalyticsOrganisationId } from "./org-scope";
 import { comparePeriods } from "./trend";
 import type { ModuleAnalyticsSnapshot } from "./types";
 
+/**
+ * A result has no site snapshot of its own. Its owning assessment supplies
+ * the operational site, and the inner join also preserves assessment RLS.
+ * Do not add this join in All sites mode: existing result visibility stays intact.
+ */
+export function maturityOfficialResultsForSite(
+  supabase: SupabaseClient<Database>,
+  scope: PortfolioSiteScope,
+  options?: { count: "exact"; head: true },
+) {
+  const base = supabase.from("maturity_official_results");
+  const columns = "id, overall_score, published_at, assessment_id";
+  return scope.unitIds === null
+    ? base.select(columns, options)
+    : base
+        .select(`${columns}, maturity_assessments!inner(site_unit_id)`, options)
+        .in("maturity_assessments.site_unit_id", scope.unitIds);
+}
+
 export async function loadMaturityAnalytics(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient<Database>,
   range: AnalyticsDateRange,
+  scope: PortfolioSiteScope = { unitIds: null },
 ): Promise<ModuleAnalyticsSnapshot> {
   const organisationId = await resolveAnalyticsOrganisationId(supabase);
   const [{ data: assessments }, { data: latestResult }] = await Promise.all([
-    supabase
-      .from("maturity_assessments")
-      .select("id, status, assessment_type, updated_at, created_at")
-      .eq("organisation_id", organisationId)
-      .gte("updated_at", range.previousStart)
+    narrowToActiveSite(
+      supabase
+        .from("maturity_assessments")
+        .select("id, status, assessment_type, updated_at, created_at")
+        .eq("organisation_id", organisationId)
+        .gte("updated_at", range.previousStart),
+      scope,
+    )
       .order("updated_at", { ascending: false })
       .limit(500),
-    supabase
-      .from("maturity_official_results")
-      .select("overall_score, published_at")
+    maturityOfficialResultsForSite(supabase, scope)
       .eq("organisation_id", organisationId)
       .order("published_at", { ascending: false })
       .limit(1)

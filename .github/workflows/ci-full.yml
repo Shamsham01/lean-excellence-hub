@@ -262,6 +262,7 @@ jobs:
               tests/e2e/maturity-ai-builder.spec.ts
               tests/e2e/five-s-journeys.spec.ts
               tests/e2e/gemba-journeys.spec.ts
+              tests/e2e/site-scope-audits.spec.ts
               tests/e2e/scheduling-journeys.spec.ts
               tests/e2e/schedule-lifecycle.spec.ts
               tests/e2e/schedule-nav-click.spec.ts
