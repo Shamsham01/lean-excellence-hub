@@ -5,7 +5,10 @@ import { Card, CardContent } from "@/components/ui/card";
 import { fetchPeopleDirectory } from "@/lib/people/fetch-people-directory";
 import { parsePeopleDirectorySearchParams } from "@/lib/people/directory-query";
 import { listEligibleOrganisations } from "@/modules/organisations/context";
-import { loadAccessibleOrganisationUnits } from "@/modules/organisation/site-context-server";
+import {
+  loadAccessibleOrganisationUnits,
+  loadActiveSiteContext,
+} from "@/modules/organisation/site-context-server";
 import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
@@ -15,7 +18,16 @@ export default async function PeopleDirectoryPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const supabase = await createServerSupabaseClient();
-  const organisations = await listEligibleOrganisations();
+  const [organisations, { context: activeSite }] = await Promise.all([
+    listEligibleOrganisations(),
+    loadActiveSiteContext(),
+  ]);
+  const siteName =
+    activeSite.mode === "site"
+      ? activeSite.sites.find((site) => site.id === activeSite.activeSiteId)
+          ?.name
+      : undefined;
+
   const currentMembershipId = organisations.find(
     (o) => o.selected,
   )?.membership_id;
@@ -35,6 +47,7 @@ export default async function PeopleDirectoryPage({
   const { error, people, totalCount, page, pageSize } =
     await fetchPeopleDirectory(supabase, filters, {
       canIncludeInactive,
+      activeSite,
     });
 
   const units = canManageMemberships
@@ -94,6 +107,8 @@ export default async function PeopleDirectoryPage({
           canManageMemberships={canManageMemberships}
           canIncludeInactive={canIncludeInactive}
           canImportColleagues={canImportColleagues}
+          {...(siteName ? { siteName } : {})}
+          canSwitchToAllSites={Boolean(siteName) && !activeSite.locked}
         />
       ) : null}
     </div>

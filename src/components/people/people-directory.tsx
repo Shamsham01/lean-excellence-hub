@@ -1,4 +1,5 @@
 import { PlatformMemberAvatar } from "@/components/platform/platform-member-avatar";
+import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
 import { MembershipStatusPill } from "@/components/people/membership-status-pill";
 import { PeopleDirectoryRowActions } from "@/components/people/people-directory-row-actions";
 import { AppLink } from "@/components/ui/app-link";
@@ -36,6 +37,8 @@ type PeopleDirectoryProps = {
   canManageMemberships: boolean;
   canIncludeInactive: boolean;
   canImportColleagues?: boolean;
+  siteName?: string;
+  canSwitchToAllSites?: boolean;
 };
 
 const CLEAR_FILTERS_HREF = peopleDirectoryHref({});
@@ -214,6 +217,8 @@ export function PeopleDirectory({
   canManageMemberships,
   canIncludeInactive,
   canImportColleagues = false,
+  siteName,
+  canSwitchToAllSites = false,
 }: PeopleDirectoryProps) {
   const filteredEmpty =
     people.length === 0 && hasActivePeopleDirectoryFilters(filters);
@@ -230,6 +235,18 @@ export function PeopleDirectory({
               Workforce directory — search colleagues, filter by unit and
               membership status, and open profiles or administration.
             </CardDescription>
+            <p
+              className="text-sm text-muted-foreground"
+              data-testid="people-directory-site-scope"
+            >
+              Showing: {siteName ?? "All sites"}
+            </p>
+            <p
+              className="text-sm text-muted-foreground"
+              data-testid="people-directory-total-count"
+            >
+              {totalCount} {totalCount === 1 ? "person" : "people"}
+            </p>
           </div>
           {canImportColleagues ? (
             <Button
@@ -357,13 +374,19 @@ export function PeopleDirectory({
         {people.length === 0 ? (
           <div
             className="rounded-lg border border-dashed border-border px-4 py-10 text-center"
+            role="status"
             data-testid="people-directory-empty"
           >
             <p className="text-sm font-medium">
               {filteredEmpty
                 ? "No people match these filters."
-                : "No people found."}
+                : siteName
+                  ? `No people assigned to ${siteName}.`
+                  : "No people found."}
             </p>
+            {canSwitchToAllSites && totalCount === 0 ? (
+              <PortfolioShowAllSitesButton testId="people-directory-show-all-sites" />
+            ) : null}
           </div>
         ) : (
           <>
