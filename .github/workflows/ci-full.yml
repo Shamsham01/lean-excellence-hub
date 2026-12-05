@@ -312,6 +312,7 @@ jobs:
               tests/e2e/skills-training-matrix-two-site.spec.ts
               tests/e2e/people-mobile-organisation-assignment.spec.ts
               tests/e2e/people-access.spec.ts
+              tests/e2e/site-scope-people.spec.ts
               tests/e2e/people-colleague-import.spec.ts
           - label: improvement
             specs: >-

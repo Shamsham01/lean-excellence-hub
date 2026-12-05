@@ -1,11 +1,13 @@
+import { withActiveSiteRpcArgs } from "@/lib/organisation/portfolio-site-scope";
 import type { PeopleDirectoryFilters } from "@/lib/people/directory-query";
 import type { PeopleDirectoryPayload } from "@/lib/people/directory-types";
+import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 import type { createServerSupabaseClient } from "@/platform/supabase/server";
 
 export async function fetchPeopleDirectory(
   supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
   filters: PeopleDirectoryFilters,
-  options: { canIncludeInactive: boolean },
+  options: { canIncludeInactive: boolean; activeSite?: ActiveSiteContext },
 ) {
   const needsInactive =
     filters.status === "inactive" ||
@@ -30,7 +32,12 @@ export async function fetchPeopleDirectory(
   if (filters.unitId) rpcArgs.target_unit_id = filters.unitId;
   if (filters.status) rpcArgs.target_status = filters.status;
 
-  const { data, error } = await supabase.rpc("get_people_directory", rpcArgs);
+  const { data, error } = await supabase.rpc(
+    "get_people_directory",
+    options.activeSite
+      ? withActiveSiteRpcArgs(rpcArgs, options.activeSite)
+      : rpcArgs,
+  );
 
   const payload = (data ?? null) as PeopleDirectoryPayload | null;
 
