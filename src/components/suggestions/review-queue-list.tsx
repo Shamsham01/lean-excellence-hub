@@ -1,5 +1,7 @@
 "use client";
 
+import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
+
 import { AppLink } from "@/components/ui/app-link";
 
 import { Badge } from "@/components/ui/badge";
@@ -24,6 +26,8 @@ type ReviewQueueListProps = {
   pageSize: number;
   queue: SuggestionReviewQueueMode;
   selectedSuggestionId: string | null;
+  siteName?: string | undefined;
+  canSwitchToAllSites?: boolean;
 };
 
 function formatSubmittedDate(value: string | null): string {
@@ -103,6 +107,8 @@ export function ReviewQueueList({
   pageSize,
   queue,
   selectedSuggestionId,
+  siteName,
+  canSwitchToAllSites,
 }: ReviewQueueListProps) {
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const rangeStart = totalCount === 0 ? 0 : (page - 1) * pageSize + 1;
@@ -112,20 +118,31 @@ export function ReviewQueueList({
     <Card data-testid="review-queue-list">
       <CardHeader className="border-b border-border pb-4">
         <CardTitle className="text-base">Queue</CardTitle>
-        <p className="text-sm text-muted-foreground">
+        <p
+          className="text-sm text-muted-foreground"
+          data-testid="review-queue-total-count"
+        >
           {totalCount} suggestion{totalCount === 1 ? "" : "s"}
         </p>
       </CardHeader>
       <CardContent className="flex flex-col gap-3 pt-4">
         {items.length === 0 ? (
-          <p
+          <div
+            role="status"
             className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground"
             data-testid="review-queue-empty"
           >
-            {queue === "mine"
-              ? "No suggestions are currently assigned to you."
-              : "No unassigned suggestions are available in your jurisdiction."}
-          </p>
+            <p>
+              {siteName
+                ? `No suggestions in this queue for ${siteName}.`
+                : queue === "mine"
+                  ? "No suggestions are currently assigned to you."
+                  : "No unassigned suggestions are available in your jurisdiction."}
+            </p>
+            {canSwitchToAllSites ? (
+              <PortfolioShowAllSitesButton testId="suggestion-review-show-all-sites" />
+            ) : null}
+          </div>
         ) : (
           items.map((item) => (
             <QueueItem

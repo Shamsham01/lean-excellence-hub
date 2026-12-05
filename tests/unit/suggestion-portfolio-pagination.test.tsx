@@ -9,6 +9,10 @@ import {
 } from "@/lib/suggestions/suggestion-portfolio-query";
 import type { SuggestionPortfolioItem } from "@/lib/suggestions/types";
 
+vi.mock("@/app/(platform)/site-context/actions", () => ({
+  setActiveSiteContext: vi.fn(async () => ({ ok: true })),
+}));
+
 vi.mock("next/link", () => ({
   default: ({
     href,

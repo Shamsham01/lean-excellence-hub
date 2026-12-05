@@ -56,7 +56,7 @@ describe("fetchSuggestionsOverview", () => {
     await expect(fetchSuggestionsOverview({ rpc } as never)).rejects.toThrow(
       "Unable to load suggestions overview.",
     );
-    expect(rpc).toHaveBeenCalledWith("get_suggestions_overview");
+    expect(rpc).toHaveBeenCalledWith("get_suggestions_overview", undefined);
   });
 
   it("returns successful overview metrics without inventing a zero payload on error", async () => {

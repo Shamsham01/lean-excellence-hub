@@ -1,5 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import {
+  narrowToActiveSite,
+  type PortfolioSiteScope,
+} from "@/lib/organisation/portfolio-site-scope";
+
 import type { AnalyticsDateRange } from "./date-range";
 import { resolveAnalyticsOrganisationId } from "./org-scope";
 import { bucketDailyCounts, comparePeriods } from "./trend";
@@ -18,15 +23,17 @@ type SuggestionRow = {
 export async function loadSuggestionsAnalytics(
   supabase: SupabaseClient,
   range: AnalyticsDateRange,
+  siteScope: PortfolioSiteScope = { unitIds: null },
 ): Promise<ModuleAnalyticsSnapshot> {
   const organisationId = await resolveAnalyticsOrganisationId(supabase);
-  const { data: rows } = await supabase
+  const query = supabase
     .from("improvement_suggestions")
     .select(
       "id, title, status, created_at, submitted_at, suggestion_number, origin_unit_id",
     )
     .eq("organisation_id", organisationId)
-    .gte("created_at", range.previousStart)
+    .gte("created_at", range.previousStart);
+  const { data: rows } = await narrowToActiveSite(query, siteScope)
     .order("created_at", { ascending: false })
     .limit(1500);
 

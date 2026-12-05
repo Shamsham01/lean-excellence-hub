@@ -1,5 +1,11 @@
 import "server-only";
 
+import {
+  narrowToActiveSite,
+  resolveActiveSiteScope,
+} from "@/lib/organisation/portfolio-site-scope";
+import type { ActiveSiteContext } from "@/modules/organisation/site-context";
+
 import { listEligibleOrganisations } from "@/modules/organisations/context";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
@@ -10,7 +16,9 @@ export type OwnSuggestion = {
   suggestionNumber: string | null;
 };
 
-export async function loadOwnSuggestions(): Promise<
+export async function loadOwnSuggestions(
+  context?: ActiveSiteContext,
+): Promise<
   | { status: "ready"; suggestions: OwnSuggestion[]; hasMore: boolean }
   | { status: "error"; message: string }
   | { status: "unavailable" }
@@ -22,10 +30,14 @@ export async function loadOwnSuggestions(): Promise<
   if (!membershipId) return { status: "unavailable" };
 
   const supabase = await createServerSupabaseClient();
-  const { data, error } = await supabase
+  const scope = context
+    ? await resolveActiveSiteScope(supabase, context)
+    : { unitIds: null };
+  const query = supabase
     .from("improvement_suggestions")
     .select("id, title, status, suggestion_number, created_at")
-    .eq("author_membership_id", membershipId)
+    .eq("author_membership_id", membershipId);
+  const { data, error } = await narrowToActiveSite(query, scope)
     .order("created_at", { ascending: false })
     .limit(26);
 

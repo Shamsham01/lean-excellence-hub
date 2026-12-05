@@ -1,3 +1,5 @@
+import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
+import { resolveActiveSiteScope } from "@/lib/organisation/portfolio-site-scope";
 import { notFound } from "next/navigation";
 
 import { PageHeader } from "@/components/platform/page-header";
@@ -6,6 +8,7 @@ import {
   ReviewQueueTabs,
 } from "@/components/suggestions/review-queue-list";
 import { ReviewWorkspace } from "@/components/suggestions/review-workspace";
+import { AppLink } from "@/components/ui/app-link";
 import { Card, CardContent } from "@/components/ui/card";
 import { fetchSuggestionPortfolio } from "@/lib/suggestions/fetch-suggestion-portfolio";
 import { fetchSuggestionReviewContext } from "@/lib/suggestions/fetch-suggestion-review-context";
@@ -32,7 +35,14 @@ export default async function SuggestionReviewQueuePage({
 
   const params = await searchParams;
   const queueState = parseSuggestionReviewQueueSearchParams(params);
-  const supabase = await createServerSupabaseClient();
+  const [supabase, { context }] = await Promise.all([
+    createServerSupabaseClient(),
+    loadActiveSiteContext(),
+  ]);
+  const activeSite =
+    context.mode === "site"
+      ? context.sites.find(({ id }) => id === context.activeSiteId)
+      : undefined;
 
   const portfolioFilters = {
     q: null,
@@ -46,25 +56,49 @@ export default async function SuggestionReviewQueuePage({
     pageSize: 25,
   };
 
-  const portfolioPromise = fetchSuggestionPortfolio(supabase, portfolioFilters);
-  const reviewFromUrlPromise = queueState.suggestionId
-    ? fetchSuggestionReviewContext(supabase, queueState.suggestionId)
-    : null;
+  const portfolio = await fetchSuggestionPortfolio(
+    supabase,
+    portfolioFilters,
+    context,
+  );
 
-  const portfolio = await portfolioPromise;
-
+  let requestedSuggestionId = queueState.suggestionId;
+  let outOfScopeSuggestionId: string | null = null;
+  if (
+    requestedSuggestionId &&
+    context.mode === "site" &&
+    !portfolio.items.some(({ id }) => id === requestedSuggestionId)
+  ) {
+    // A reviewer can follow a deep link outside the current queue page, but
+    // never load its workspace if it is outside the selected site.
+    const scope = await resolveActiveSiteScope(supabase, context);
+    const { data } = await supabase
+      .from("improvement_suggestions")
+      .select("id, site_unit_id")
+      .eq("id", requestedSuggestionId)
+      .maybeSingle();
+    const inScope =
+      data?.site_unit_id && scope.unitIds?.includes(data.site_unit_id);
+    outOfScopeSuggestionId = data && !inScope ? data.id : null;
+    requestedSuggestionId = data && inScope ? data.id : null;
+  }
   const selectedSuggestionId =
-    queueState.suggestionId ?? portfolio.items[0]?.id ?? null;
-
-  const reviewContext =
-    (await reviewFromUrlPromise) ??
-    (selectedSuggestionId && !queueState.suggestionId
-      ? await fetchSuggestionReviewContext(supabase, selectedSuggestionId)
-      : null);
+    requestedSuggestionId ?? portfolio.items[0]?.id ?? null;
+  const reviewContext = selectedSuggestionId
+    ? await fetchSuggestionReviewContext(supabase, selectedSuggestionId)
+    : null;
 
   return (
     <div className="flex flex-col gap-6" data-testid="suggestion-review-queue">
       <PageHeader title="Suggestion review" />
+      {context.mode !== "legacy" ? (
+        <p
+          data-testid="suggestion-review-site-scope"
+          className="text-sm text-muted-foreground"
+        >
+          Showing: {activeSite?.name ?? "All sites"}
+        </p>
+      ) : null}
 
       <ReviewQueueTabs
         queue={queueState.queue}
@@ -78,18 +112,33 @@ export default async function SuggestionReviewQueuePage({
           page={portfolio.page}
           pageSize={portfolio.page_size}
           queue={queueState.queue}
+          siteName={activeSite?.name}
+          canSwitchToAllSites={Boolean(activeSite && !context.locked)}
           selectedSuggestionId={selectedSuggestionId}
         />
 
-        {reviewContext ? (
-          <ReviewWorkspace context={reviewContext} />
-        ) : (
-          <Card data-testid="review-workspace-empty">
-            <CardContent className="pt-6 text-sm text-muted-foreground">
-              Select a suggestion from the queue to review it.
-            </CardContent>
-          </Card>
-        )}
+        <div className="flex min-w-0 flex-col gap-3">
+          {outOfScopeSuggestionId ? (
+            <p className="text-sm text-muted-foreground">
+              The linked suggestion is outside this queue’s site.{" "}
+              <AppLink
+                href={`/platform/suggestions/${outOfScopeSuggestionId}`}
+                className="underline"
+              >
+                Open suggestion details
+              </AppLink>
+            </p>
+          ) : null}
+          {reviewContext ? (
+            <ReviewWorkspace context={reviewContext} />
+          ) : (
+            <Card data-testid="review-workspace-empty">
+              <CardContent className="pt-6 text-sm text-muted-foreground">
+                Select a suggestion from the queue to review it.
+              </CardContent>
+            </Card>
+          )}
+        </div>
       </div>
     </div>
   );

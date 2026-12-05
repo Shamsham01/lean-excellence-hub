@@ -1,3 +1,4 @@
+import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
 import { AppLink } from "@/components/ui/app-link";
 
 import { Badge } from "@/components/ui/badge";
@@ -30,6 +31,8 @@ type SuggestionPortfolioProps = {
   filters: SuggestionPortfolioFilters;
   filterOptions: SuggestionPortfolioFilterOptions;
   showReviewerWorkflow?: boolean;
+  siteName?: string | undefined;
+  canSwitchToAllSites?: boolean;
 };
 
 const SUGGESTION_PORTFOLIO_CLEAR_HREF = suggestionPortfolioHref({});
@@ -328,6 +331,8 @@ export function SuggestionPortfolio({
   filters,
   filterOptions,
   showReviewerWorkflow = false,
+  siteName,
+  canSwitchToAllSites,
 }: SuggestionPortfolioProps) {
   const filtersActive = hasActiveSuggestionPortfolioFilters(filters);
   const filteredEmpty = items.length === 0 && (filtersActive || totalCount > 0);
@@ -338,7 +343,10 @@ export function SuggestionPortfolio({
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <CardTitle>Suggestions register</CardTitle>
-            <p className="mt-1 text-sm text-muted-foreground">
+            <p
+              className="mt-1 text-sm text-muted-foreground"
+              data-testid="suggestion-portfolio-total-count"
+            >
               {totalCount} suggestions
             </p>
           </div>
@@ -501,13 +509,19 @@ export function SuggestionPortfolio({
         {items.length === 0 ? (
           <div
             className="rounded-lg border border-dashed border-border px-4 py-10 text-center"
+            role="status"
             data-testid="suggestion-portfolio-empty-state"
           >
             <p className="text-sm font-medium">
               {filteredEmpty
                 ? "No suggestions match these filters."
-                : "No suggestions have been submitted yet."}
+                : siteName
+                  ? `No suggestions for ${siteName} yet.`
+                  : "No suggestions have been submitted yet."}
             </p>
+            {canSwitchToAllSites ? (
+              <PortfolioShowAllSitesButton testId="suggestions-show-all-sites" />
+            ) : null}
             {filteredEmpty ? (
               <SuggestionPortfolioClearFiltersControl
                 variant="outline"
