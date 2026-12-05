@@ -1,3 +1,4 @@
+import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { notFound } from "next/navigation";
 
 import { ModulePageInsightsDeferred } from "@/components/platform/module-page-insights-deferred";
@@ -51,11 +52,17 @@ export default async function SuggestionsOverviewPage({
     canViewWorkplace,
   });
   if (accessMode === "denied") notFound();
+  const { context } = await loadActiveSiteContext();
+  const activeSite =
+    context.mode === "site"
+      ? context.sites.find(({ id }) => id === context.activeSiteId)
+      : undefined;
   if (accessMode === "contributor") {
     return (
       <SuggestionContributorAccess
         canSubmit={canSubmit}
         canViewWorkplace={canViewWorkplace}
+        context={context}
       />
     );
   }
@@ -74,8 +81,8 @@ export default async function SuggestionsOverviewPage({
     await currentMemberHasPermission("suggestions.manage");
 
   const [overview, portfolio, filterOptions] = await Promise.all([
-    fetchSuggestionsOverview(supabase),
-    fetchSuggestionPortfolio(supabase, filters),
+    fetchSuggestionsOverview(supabase, context),
+    fetchSuggestionPortfolio(supabase, filters, context),
     loadSuggestionPortfolioFilterOptions(supabase, {
       programme: filters.programme,
       category: filters.category,
@@ -128,6 +135,14 @@ export default async function SuggestionsOverviewPage({
         }
       />
 
+      {context.mode !== "legacy" ? (
+        <p
+          data-testid="suggestions-site-scope"
+          className="text-sm text-muted-foreground"
+        >
+          Showing: {activeSite?.name ?? "All sites"}
+        </p>
+      ) : null}
       <SuggestionPipelineStatusChips
         pipeline={pipeline}
         activeStatus={filters.status}
@@ -141,14 +156,17 @@ export default async function SuggestionsOverviewPage({
         filters={filters}
         filterOptions={filterOptions}
         showReviewerWorkflow={canReview || canManageReview}
+        siteName={activeSite?.name}
+        canSwitchToAllSites={Boolean(activeSite && !context.locked)}
       />
 
       <ModulePageInsightsDeferred
+        key={activeSite?.id ?? "all"}
         module="suggestions"
         rangeDays={analyticsRange.days}
         testId="suggestions-analytics"
       />
-      {canViewWorkplace ? (
+      {canViewWorkplace && !activeSite ? (
         <WorkplaceSharedRecords module="suggestions" />
       ) : null}
     </div>

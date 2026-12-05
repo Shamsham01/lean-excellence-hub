@@ -65,8 +65,10 @@ describe("Suggestions overview keeps unfiltered metrics beside filtered totals",
       "utf8",
     );
 
-    expect(source).toContain("fetchSuggestionsOverview(supabase)");
-    expect(source).toContain("fetchSuggestionPortfolio(supabase, filters)");
+    expect(source).toContain("fetchSuggestionsOverview(supabase, context)");
+    expect(source).toContain(
+      "fetchSuggestionPortfolio(supabase, filters, context)",
+    );
     expect(source).not.toContain("countAllVisibleSuggestions");
   });
 });

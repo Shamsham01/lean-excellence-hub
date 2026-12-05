@@ -50,8 +50,11 @@ export async function fetchModulePageInsightsSnapshot(
       const scope = await resolveActiveSiteScope(supabase, context);
       return loadActionsAnalytics(supabase, range, scope);
     }
-    case "benefits":
-      return loadBenefitsAnalytics(supabase, range);
+    case "benefits": {
+      const { context } = await loadActiveSiteContext();
+      const scope = await resolveActiveSiteScope(supabase, context);
+      return loadBenefitsAnalytics(supabase, range, scope);
+    }
     case "five-s":
     case "gemba": {
       const { context } = await loadActiveSiteContext();
@@ -70,8 +73,11 @@ export async function fetchModulePageInsightsSnapshot(
     }
     case "skills":
       return loadSkillsAnalytics(supabase);
-    case "suggestions":
-      return loadSuggestionsAnalytics(supabase, range);
+    case "suggestions": {
+      const { context } = await loadActiveSiteContext();
+      const scope = await resolveActiveSiteScope(supabase, context);
+      return loadSuggestionsAnalytics(supabase, range, scope);
+    }
     case "training":
       return loadTrainingAnalytics(supabase, range);
     default: {

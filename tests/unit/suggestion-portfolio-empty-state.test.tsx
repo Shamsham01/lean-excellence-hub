@@ -5,6 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SuggestionPortfolio } from "@/components/suggestions/suggestion-portfolio";
 import { parseSuggestionPortfolioSearchParams } from "@/lib/suggestions/suggestion-portfolio-query";
 
+vi.mock("@/app/(platform)/site-context/actions", () => ({
+  setActiveSiteContext: vi.fn(async () => ({ ok: true })),
+}));
+
 vi.mock("next/link", () => ({
   default: ({
     href,

@@ -1,3 +1,6 @@
+import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
+import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
+import { withActiveSiteRpcArgs } from "@/lib/organisation/portfolio-site-scope";
 import { notFound } from "next/navigation";
 
 import { PageHeader } from "@/components/platform/page-header";
@@ -35,10 +38,18 @@ export default async function BenefitValidationQueuePage() {
     notFound();
   }
 
-  const supabase = await createServerSupabaseClient();
+  const [supabase, { context }] = await Promise.all([
+    createServerSupabaseClient(),
+    loadActiveSiteContext(),
+  ]);
+  const activeSite =
+    context.mode === "site"
+      ? context.sites.find(({ id }) => id === context.activeSiteId)
+      : undefined;
   const { data: queueData } = await callBenefitRpc<BenefitValidationQueue>(
     supabase,
     "get_benefit_validation_queue",
+    withActiveSiteRpcArgs({}, context),
   );
 
   const queue = queueData ?? { benefits: [], realisation_entries: [] };
@@ -48,6 +59,20 @@ export default async function BenefitValidationQueuePage() {
       data-testid="benefit-validation-queue-page"
     >
       <PageHeader title="Benefit validation queue" />
+      {context.mode !== "legacy" ? (
+        <p
+          data-testid="benefit-validation-site-scope"
+          className="text-sm text-muted-foreground"
+        >
+          Showing: {activeSite?.name ?? "All sites"}
+        </p>
+      ) : null}
+      {activeSite &&
+      !context.locked &&
+      queue.benefits.length === 0 &&
+      queue.realisation_entries.length === 0 ? (
+        <PortfolioShowAllSitesButton testId="benefit-validation-show-all-sites" />
+      ) : null}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
@@ -56,7 +81,7 @@ export default async function BenefitValidationQueuePage() {
           </CardHeader>
           <CardContent className="flex flex-col gap-2">
             {queue.benefits.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
+              <p className="text-sm text-muted-foreground" role="status">
                 No benefits in your validation queue.
               </p>
             ) : (
@@ -113,7 +138,7 @@ export default async function BenefitValidationQueuePage() {
           </CardHeader>
           <CardContent className="flex flex-col gap-2">
             {queue.realisation_entries.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
+              <p className="text-sm text-muted-foreground" role="status">
                 No realisation entries awaiting validation.
               </p>
             ) : (

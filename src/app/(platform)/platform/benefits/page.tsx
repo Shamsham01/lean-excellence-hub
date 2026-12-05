@@ -1,3 +1,5 @@
+import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
+import { withActiveSiteRpcArgs } from "@/lib/organisation/portfolio-site-scope";
 import { BenefitPortfolio } from "@/components/benefits/benefit-portfolio";
 import { ModulePageInsightsDeferred } from "@/components/platform/module-page-insights-deferred";
 import { PageHeader } from "@/components/platform/page-header";
@@ -25,9 +27,15 @@ export default async function BenefitsPortfolioPage({
     search?: string;
     benefit_class?: string;
     range?: string;
+    page?: string;
   }>;
 }) {
   const params = await searchParams;
+  const { context } = await loadActiveSiteContext();
+  const activeSite =
+    context.mode === "site"
+      ? context.sites.find(({ id }) => id === context.activeSiteId)
+      : undefined;
   const workplaceView = await loadWorkplaceModuleView({
     readPermission: BENEFITS_PERMISSIONS.read,
     module: "benefits",
@@ -45,18 +53,25 @@ export default async function BenefitsPortfolioPage({
   const { data: overviewData } = await callBenefitRpc<BenefitsOverview>(
     supabase,
     "get_benefits_overview",
+    withActiveSiteRpcArgs({}, context),
   );
 
   const { data: listData } = await callBenefitRpc<BenefitsListResponse>(
     supabase,
     "get_benefits_list",
-    {
-      target_search: params.search ?? null,
-      target_status: params.status ?? null,
-      target_benefit_class: params.benefit_class ?? null,
-      target_page: 1,
-      target_page_size: 25,
-    },
+    withActiveSiteRpcArgs(
+      {
+        target_search: params.search ?? null,
+        target_status: params.status ?? null,
+        target_benefit_class: params.benefit_class ?? null,
+        target_page: Math.min(
+          100000,
+          Math.max(1, Number.parseInt(params.page ?? "", 10) || 1),
+        ),
+        target_page_size: 25,
+      },
+      context,
+    ),
   );
 
   const portfolio = listData ?? {
@@ -99,23 +114,37 @@ export default async function BenefitsPortfolioPage({
           </div>
         }
       />
+      {context.mode !== "legacy" ? (
+        <p
+          data-testid="benefits-site-scope"
+          className="text-sm text-muted-foreground"
+        >
+          Showing: {activeSite?.name ?? "All sites"}
+        </p>
+      ) : null}
       <BenefitPortfolio
         items={portfolio.items}
         totalCount={portfolio.total_count}
         overview={overviewData}
+        siteName={activeSite?.name}
+        canSwitchToAllSites={Boolean(activeSite && !context.locked)}
+        page={portfolio.page}
+        pageSize={portfolio.page_size}
+        range={params.range}
         statusFilter={params.status ?? null}
         searchFilter={params.search ?? null}
         benefitClassFilter={params.benefit_class ?? null}
         canCreate={canCreate}
       />
       <ModulePageInsightsDeferred
+        key={activeSite?.id ?? "all"}
         module="benefits"
         rangeDays={analyticsRange.days}
         testId="benefits-analytics"
         donutCenterLabel="Benefits"
         showAgeingTable={false}
       />
-      <WorkplaceSharedRecords module="benefits" />
+      {!activeSite ? <WorkplaceSharedRecords module="benefits" /> : null}
     </div>
   );
 }

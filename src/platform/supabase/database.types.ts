@@ -14815,7 +14815,10 @@ export type Database = {
         Args: { target_benefit_id: string }
         Returns: Json
       }
-      get_benefit_validation_queue: { Args: never; Returns: Json }
+      get_benefit_validation_queue: {
+        Args: { target_site_unit_id?: string }
+        Returns: Json
+      }
       get_benefits_list: {
         Args: {
           target_benefit_class?: string
@@ -14826,12 +14829,16 @@ export type Database = {
           target_page?: number
           target_page_size?: number
           target_search?: string
+          target_site_unit_id?: string
           target_status?: string
           target_unit_id?: string
         }
         Returns: Json
       }
-      get_benefits_overview: { Args: never; Returns: Json }
+      get_benefits_overview: {
+        Args: { target_site_unit_id?: string }
+        Returns: Json
+      }
       get_capability_dashboard: { Args: never; Returns: Json }
       get_ci_project_detail: {
         Args: { target_project_id: string }
@@ -15109,6 +15116,7 @@ export type Database = {
           target_programme?: string
           target_q?: string
           target_reviewer?: string
+          target_site_unit_id?: string
           target_sort?: string
           target_status?: string
         }
@@ -15118,7 +15126,10 @@ export type Database = {
         Args: { target_suggestion_id: string }
         Returns: Json
       }
-      get_suggestion_review_queue: { Args: never; Returns: Json }
+      get_suggestion_review_queue: {
+        Args: { target_site_unit_id?: string }
+        Returns: Json
+      }
       get_suggestions_list: {
         Args: {
           target_page?: number
@@ -15128,7 +15139,10 @@ export type Database = {
         }
         Returns: Json
       }
-      get_suggestions_overview: { Args: never; Returns: Json }
+      get_suggestions_overview: {
+        Args: { target_site_unit_id?: string }
+        Returns: Json
+      }
       get_training_compliance_summary: {
         Args: { target_unit_id?: string }
         Returns: Json

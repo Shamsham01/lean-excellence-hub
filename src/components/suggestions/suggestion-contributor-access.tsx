@@ -1,3 +1,5 @@
+import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
+import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 import { InlineAlert } from "@/components/ui/alert";
 import { PageHeader } from "@/components/platform/page-header";
 import { WorkplaceRecordList } from "@/components/workplace/workplace-record-list";
@@ -8,11 +10,17 @@ import { loadOwnSuggestions } from "@/lib/suggestions/load-own-suggestions";
 export async function SuggestionContributorAccess({
   canSubmit,
   canViewWorkplace,
+  context,
 }: {
   canSubmit: boolean;
   canViewWorkplace: boolean;
+  context?: ActiveSiteContext;
 }) {
-  const own = canSubmit ? await loadOwnSuggestions() : null;
+  const own = canSubmit ? await loadOwnSuggestions(context) : null;
+  const activeSite =
+    context?.mode === "site"
+      ? context.sites.find(({ id }) => id === context.activeSiteId)
+      : undefined;
 
   return (
     <div
@@ -44,11 +52,23 @@ export async function SuggestionContributorAccess({
         }
       />
 
+      {context && context.mode !== "legacy" ? (
+        <p
+          data-testid="suggestions-site-scope"
+          className="text-sm text-muted-foreground"
+        >
+          Showing: {activeSite?.name ?? "All sites"}
+        </p>
+      ) : null}
       {canViewWorkplace ? (
         <section className="flex min-w-0 flex-col gap-3">
           <h2 className="text-base font-medium text-foreground">
             Shared suggestions
           </h2>
+          <p className="text-sm text-muted-foreground">
+            This list follows your Workplace viewing permissions, not the site
+            selector.
+          </p>
           <WorkplaceRecordList
             module="suggestions"
             emptyLabel="No shared suggestions are in your viewing scope yet."
@@ -71,9 +91,16 @@ export async function SuggestionContributorAccess({
                 : "Your suggestions could not be loaded."}
             </InlineAlert>
           ) : own?.suggestions.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              You have not created a suggestion yet.
-            </p>
+            <div role="status" className="text-sm text-muted-foreground">
+              <p>
+                {activeSite
+                  ? `You have no suggestions for ${activeSite.name} yet.`
+                  : "You have not created a suggestion yet."}
+              </p>
+              {activeSite && !context?.locked ? (
+                <PortfolioShowAllSitesButton testId="suggestions-show-all-sites" />
+              ) : null}
+            </div>
           ) : (
             <ul className="flex min-w-0 flex-col gap-2">
               {own?.suggestions.map((suggestion) => (

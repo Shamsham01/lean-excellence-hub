@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 
+import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
 import { MetricCard } from "@/components/platform/metric-card";
 import { AppLink } from "@/components/ui/app-link";
 import { Badge } from "@/components/ui/badge";
@@ -35,6 +36,11 @@ type BenefitPortfolioProps = {
   searchFilter: string | null;
   benefitClassFilter: string | null;
   canCreate: boolean;
+  siteName?: string | undefined;
+  canSwitchToAllSites?: boolean;
+  page?: number;
+  pageSize?: number;
+  range?: string | undefined;
 };
 
 export function BenefitPortfolio({
@@ -45,6 +51,11 @@ export function BenefitPortfolio({
   searchFilter,
   benefitClassFilter,
   canCreate,
+  siteName,
+  canSwitchToAllSites,
+  page = 1,
+  pageSize = 25,
+  range,
 }: BenefitPortfolioProps) {
   const router = useRouter();
 
@@ -72,8 +83,18 @@ export function BenefitPortfolio({
     if (status) params.set("status", status);
     if (search) params.set("search", search);
     if (benefitClass) params.set("benefit_class", benefitClass);
+    if (range) params.set("range", range);
     const query = params.toString();
     router.push(query ? `/platform/benefits?${query}` : "/platform/benefits");
+  }
+
+  function pageHref(targetPage: number) {
+    const params = new URLSearchParams({ page: String(targetPage) });
+    if (statusFilter) params.set("status", statusFilter);
+    if (searchFilter) params.set("search", searchFilter);
+    if (benefitClassFilter) params.set("benefit_class", benefitClassFilter);
+    if (range) params.set("range", range);
+    return `/platform/benefits?${params}`;
   }
 
   return (
@@ -105,7 +126,10 @@ export function BenefitPortfolio({
         <CardHeader className="flex flex-col gap-4 border-b border-border pb-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <CardTitle>Benefit portfolio</CardTitle>
-            <p className="mt-1 text-sm text-muted-foreground">
+            <p
+              className="mt-1 text-sm text-muted-foreground"
+              data-testid="benefit-portfolio-total-count"
+            >
               {totalCount} benefits
             </p>
           </div>
@@ -165,13 +189,22 @@ export function BenefitPortfolio({
         </CardHeader>
         <CardContent className="flex flex-col gap-2 pt-4">
           {items.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-border px-4 py-10 text-center">
+            <div
+              className="rounded-lg border border-dashed border-border px-4 py-10 text-center"
+              role="status"
+              data-testid="benefit-portfolio-empty-state"
+            >
               <p className="text-sm font-medium">
-                No benefits match your filters
+                {siteName && totalCount === 0
+                  ? `No benefits for ${siteName} match your filters`
+                  : "No benefits match your filters"}
               </p>
               <p className="mt-1 text-sm text-muted-foreground">
                 Adjust search or filters, or register a new improvement benefit.
               </p>
+              {canSwitchToAllSites ? (
+                <PortfolioShowAllSitesButton testId="benefits-show-all-sites" />
+              ) : null}
               {canCreate ? (
                 <Button size="sm" className="mt-4" asChild>
                   <AppLink href="/platform/benefits/new">New benefit</AppLink>
@@ -231,6 +264,19 @@ export function BenefitPortfolio({
               </AppLink>
             ))
           )}
+          {page > 1 || page * pageSize < totalCount ? (
+            <nav
+              aria-label="Benefit portfolio pages"
+              className="flex gap-2 text-sm"
+            >
+              {page > 1 ? (
+                <AppLink href={pageHref(page - 1)}>Previous page</AppLink>
+              ) : null}
+              {page * pageSize < totalCount ? (
+                <AppLink href={pageHref(page + 1)}>Next page</AppLink>
+              ) : null}
+            </nav>
+          ) : null}
         </CardContent>
       </Card>
     </div>

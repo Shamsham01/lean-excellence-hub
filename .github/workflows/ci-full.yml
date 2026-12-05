@@ -320,6 +320,7 @@ jobs:
               tests/e2e/workplace-viewer-routing.spec.ts
               tests/e2e/suggestion-portfolio.spec.ts
               tests/e2e/suggestion-reviewer-workflow.spec.ts
+              tests/e2e/site-scope-benefits-suggestions.spec.ts
               tests/e2e/nav-click.spec.ts
               tests/e2e/projects-benefits-nav-click.spec.ts
               tests/e2e/problem-solving-maturity-nav-click.spec.ts

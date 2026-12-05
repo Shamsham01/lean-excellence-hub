@@ -79,7 +79,7 @@ describe("suggestion contributor page boundaries", () => {
 
   it("does not open the portfolio before the grant check", () => {
     expect(overview.indexOf("suggestionAccessMode({")).toBeLessThan(
-      overview.indexOf("fetchSuggestionsOverview(supabase)"),
+      overview.indexOf("fetchSuggestionsOverview(supabase, context)"),
     );
     expect(overview).toContain("WorkplaceSharedRecords");
     expect(overview).not.toContain("loadWorkplaceModuleView");
@@ -97,7 +97,7 @@ describe("suggestion contributor page boundaries", () => {
 
   it("keeps review and programme routes behind their own permissions", () => {
     expect(review.indexOf("if (!canReview && !canManage)")).toBeLessThan(
-      review.indexOf("fetchSuggestionPortfolio(supabase"),
+      review.indexOf("await fetchSuggestionPortfolio("),
     );
     expect(overview).toContain(
       'currentMemberHasPermission("suggestions.review")',
