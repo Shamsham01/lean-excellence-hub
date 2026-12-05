@@ -109,3 +109,18 @@ html.dark .leh-v6 {
     --statement-y: 160px;
   }
 }
+
+/* Proposal palette stays on the homepage; other marketing routes keep v6. */
+.leh-v6.leh-landing-proposal {
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --line: #e2e8f0;
+  --accent-text: #3445d6;
+}
+
+html.dark .leh-v6.leh-landing-proposal {
+  --bg: #090e17;
+  --surface: #121b2a;
+  --line: #1e2d42;
+  --accent-text: #7b8cff;
+}
