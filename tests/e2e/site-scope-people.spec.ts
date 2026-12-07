@@ -2,7 +2,11 @@ import { expect, test } from "@playwright/test";
 
 import { loginAsOnboardingUser } from "./helpers/onboarding-auth";
 import { platformMain } from "./helpers/platform-main";
-import { expandDesktopSidebarIfCollapsed } from "./helpers/platform-sidebar";
+import {
+  clickPortfolioShowAllSites,
+  expandDesktopSidebarIfCollapsed,
+  selectPlatformActiveSite,
+} from "./helpers/platform-sidebar";
 import { ensureSkillsAuthoringOrganisation } from "./helpers/skills-authoring-org";
 
 test.describe("People directory site scope", () => {
@@ -30,18 +34,17 @@ test.describe("People directory site scope", () => {
     await page.goto("/platform/people");
     await expandDesktopSidebarIfCollapsed(page);
 
-    const switcher = page.getByTestId("site-context-switcher");
     const main = platformMain(page);
     const scope = main.getByTestId("people-directory-site-scope");
     const total = main.getByTestId("people-directory-total-count");
     const rows = main.getByTestId(/^people-directory-row-/);
 
-    await switcher.selectOption({ label: fixture.siteName });
+    await selectPlatformActiveSite(page, fixture.siteName);
     await expect(scope).toHaveText(`Showing: ${fixture.siteName}`);
     await expect(total).toHaveText("1 person");
     await expect(rows).toHaveCount(1);
 
-    await switcher.selectOption({ label: emptySite });
+    await selectPlatformActiveSite(page, emptySite);
     await expect(scope).toHaveText(`Showing: ${emptySite}`);
     await expect(total).toHaveText("0 people");
     await expect(rows).toHaveCount(0);
@@ -56,8 +59,7 @@ test.describe("People directory site scope", () => {
     await expect(page).toHaveURL(/unit=/);
     await expect(total).toHaveText("0 people");
 
-    await main.getByTestId("people-directory-show-all-sites").click();
-    await expect(switcher).toHaveValue("all");
+    await clickPortfolioShowAllSites(page, "people-directory-show-all-sites");
     await expect(scope).toHaveText("Showing: All sites");
     await expect(total).toHaveText("1 person");
     await expect(rows).toHaveCount(1);

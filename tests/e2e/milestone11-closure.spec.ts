@@ -2,7 +2,11 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { loginAsOnboardingUser } from "./helpers/onboarding-auth";
 import { platformMain } from "./helpers/platform-main";
-import { expandDesktopSidebarIfCollapsed } from "./helpers/platform-sidebar";
+import {
+  clickPortfolioShowAllSites,
+  expandDesktopSidebarIfCollapsed,
+  selectPlatformActiveSite,
+} from "./helpers/platform-sidebar";
 import {
   ensureSkillsAuthoringOrganisation,
   skillsAuthoringOwner,
@@ -596,27 +600,24 @@ test.describe("Problem Solving and Projects portfolio site scope", () => {
     });
     await page.goto("/platform/problem-solving");
     await expandDesktopSidebarIfCollapsed(page);
-    const switcher = page.getByTestId("site-context-switcher");
     const main = platformMain(page);
     const scope = main.getByTestId("problem-solving-site-scope");
     const count = main.getByTestId("problem-solving-total-count");
     const rows = main.getByTestId(/^problem-solving-portfolio-item-/);
 
-    await switcher.selectOption({ label: fixture.siteName });
+    await selectPlatformActiveSite(page, fixture.siteName);
     await expect(scope).toHaveText(`Showing: ${fixture.siteName}`);
     await expect(count).toHaveText("8 cases");
     await expect(rows).toHaveCount(8);
 
-    await switcher.selectOption({ label: emptySite });
+    await selectPlatformActiveSite(page, emptySite);
     await expect(scope).toHaveText(`Showing: ${emptySite}`);
     await expect(count).toHaveText("0 cases");
     await expect(rows).toHaveCount(0);
     await expect(main.getByTestId("problem-solving-empty-state")).toContainText(
       `No cases for ${emptySite} yet`,
     );
-    await main.getByTestId("problem-solving-show-all-sites").click();
-
-    await expect(switcher).toHaveValue("all");
+    await clickPortfolioShowAllSites(page, "problem-solving-show-all-sites");
     await expect(scope).toHaveText("Showing: All sites");
     await expect(count).toHaveText("8 cases");
     await expect(rows).toHaveCount(8);
@@ -633,12 +634,12 @@ test.describe("Problem Solving and Projects portfolio site scope", () => {
     await expandDesktopSidebarIfCollapsed(page);
     const projects = main.getByTestId(/^project-portfolio-item-/);
     await expect(projects).toHaveCount(1);
-    await switcher.selectOption({ label: emptySite });
+    await selectPlatformActiveSite(page, emptySite);
     await expect(
       main.getByText(`No projects for ${emptySite} match your filters`),
     ).toBeVisible();
     await expect(projects).toHaveCount(0);
-    await main.getByTestId("projects-show-all-sites").click();
+    await clickPortfolioShowAllSites(page, "projects-show-all-sites");
     await expect(projects).toHaveCount(1);
     await expect(projects.first()).toContainText("Site scope fixture project");
   });

@@ -2,7 +2,11 @@ import { expect, test } from "@playwright/test";
 
 import { loginAsOnboardingUser } from "./helpers/onboarding-auth";
 import { platformMain } from "./helpers/platform-main";
-import { expandDesktopSidebarIfCollapsed } from "./helpers/platform-sidebar";
+import {
+  clickPortfolioShowAllSites,
+  expandDesktopSidebarIfCollapsed,
+  selectPlatformActiveSite,
+} from "./helpers/platform-sidebar";
 import {
   ensureSkillsAuthoringOrganisation,
   skillsAuthoringOwner,
@@ -120,7 +124,6 @@ test.describe("Actions and Schedule active-site scope", () => {
     });
     await page.goto("/platform/actions");
     await expandDesktopSidebarIfCollapsed(page);
-    const switcher = page.getByTestId("site-context-switcher");
     const main = platformMain(page);
     const actionScope = main.getByTestId("actions-site-scope");
     const actionRows = main.getByTestId(/^action-planner-card-/);
@@ -128,23 +131,13 @@ test.describe("Actions and Schedule active-site scope", () => {
     const showActionInsights = () =>
       main.getByTestId("actions-analytics-insights-toggle").click();
 
-    const primarySiteValue = await switcher
-      .locator("option", { hasText: fixture.siteName })
-      .getAttribute("value");
-    expect(primarySiteValue).toBeTruthy();
-
-    await switcher.selectOption({ label: fixture.siteName });
-    await expect(switcher).toHaveValue(primarySiteValue!, { timeout: 15_000 });
+    await selectPlatformActiveSite(page, fixture.siteName);
     await expect(actionScope).toHaveText(`Showing: ${fixture.siteName}`);
     await expect(actionRows).toHaveCount(27);
 
     await page.getByTestId("platform-nav-schedule").click();
     await expect(page).toHaveURL(/\/platform\/schedule/);
-    const switcherOnSchedule = page.getByTestId("site-context-switcher");
     const mainOnSchedule = platformMain(page);
-    await expect(switcherOnSchedule).toHaveValue(primarySiteValue!, {
-      timeout: 15_000,
-    });
     await expect(mainOnSchedule.getByTestId("schedule-site-scope")).toHaveText(
       `Showing: ${fixture.siteName}`,
     );
@@ -154,15 +147,15 @@ test.describe("Actions and Schedule active-site scope", () => {
 
     await page.getByTestId("platform-nav-actions").click();
     await expect(page).toHaveURL(/\/platform\/actions/);
-    await expect(platformMain(page).getByTestId("actions-site-scope")).toHaveText(
-      `Showing: ${fixture.siteName}`,
-    );
+    await expect(
+      platformMain(page).getByTestId("actions-site-scope"),
+    ).toHaveText(`Showing: ${fixture.siteName}`);
     await showActionInsights();
     await expect(
       actionInsights.getByTestId("actions-analytics-stat-open"),
     ).toContainText("27");
 
-    await switcher.selectOption({ label: emptySite });
+    await selectPlatformActiveSite(page, emptySite);
     await expect(actionScope).toHaveText(`Showing: ${emptySite}`);
     await expect(actionRows).toHaveCount(0);
     await expect(main.getByTestId("actions-empty-state")).toContainText(
@@ -171,7 +164,7 @@ test.describe("Actions and Schedule active-site scope", () => {
     await showActionInsights();
     await expect(actionInsights).toContainText("No activity in this period");
 
-    await main.getByTestId("actions-show-all-sites").click();
+    await clickPortfolioShowAllSites(page, "actions-show-all-sites");
     await expect(actionScope).toHaveText("Showing: All sites");
     await expect(actionRows).toHaveCount(27);
 
@@ -181,12 +174,12 @@ test.describe("Actions and Schedule active-site scope", () => {
     const occurrenceRows = main.getByTestId(/^schedule-occurrence-row-/);
     const scheduleDefinitions = main.getByTestId(/^schedule-definition-link-/);
 
-    await switcher.selectOption({ label: fixture.siteName });
+    await selectPlatformActiveSite(page, fixture.siteName);
     await expect(scheduleScope).toHaveText(`Showing: ${fixture.siteName}`);
     await expect(occurrenceCount).toHaveText("51 occurrences");
     await expect(scheduleDefinitions).toHaveCount(1);
 
-    await switcher.selectOption({ label: emptySite });
+    await selectPlatformActiveSite(page, emptySite);
     await expect(scheduleScope).toHaveText(`Showing: ${emptySite}`);
     await expect(occurrenceCount).toHaveText("0 occurrences");
     await expect(occurrenceRows).toHaveCount(0);
@@ -198,7 +191,7 @@ test.describe("Actions and Schedule active-site scope", () => {
       main.getByTestId("schedule-definition-empty-state"),
     ).toContainText(emptySite);
 
-    await main.getByTestId("schedule-show-all-sites").click();
+    await clickPortfolioShowAllSites(page, "schedule-show-all-sites");
     await expect(scheduleScope).toHaveText("Showing: All sites");
     await expect(occurrenceCount).toHaveText("51 occurrences");
     await expect(occurrenceRows).toHaveCount(50);
@@ -214,7 +207,7 @@ test.describe("Actions and Schedule active-site scope", () => {
     expect(pageOneRows).not.toContain(
       await occurrenceRows.first().getAttribute("data-testid"),
     );
-    await switcher.selectOption({ label: emptySite });
+    await selectPlatformActiveSite(page, emptySite);
     await expect(scheduleScope).toHaveText(`Showing: ${emptySite}`);
     await expect(occurrenceCount).toHaveText("0 occurrences");
     await expect(occurrenceRows).toHaveCount(0);

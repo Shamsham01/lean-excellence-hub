@@ -7,7 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { ALL_SITES_COOKIE_VALUE } from "@/modules/organisation/site-context";
 
 import { loginAsCookieWorksPersona } from "./helpers/cookieworks-auth";
-import { expandDesktopSidebarIfCollapsed } from "./helpers/platform-sidebar";
+import { selectPlatformActiveSite } from "./helpers/platform-sidebar";
 import {
   ensureExecutionStartDialogOpen,
   executionOpenTestId,
@@ -42,18 +42,6 @@ test.describe("CookieWorks 5S/Gemba execution site context", () => {
       stdio: "pipe",
     });
   });
-
-  async function selectActiveSite(page: Page, label: string) {
-    await expandDesktopSidebarIfCollapsed(page);
-    const switcher = page.getByTestId("site-context-switcher");
-    await expect(switcher).toBeVisible();
-    const value = await switcher
-      .locator("option", { hasText: new RegExp(`^${label}$`) })
-      .getAttribute("value");
-    expect(value).toBeTruthy();
-    await switcher.selectOption(value!);
-    await expect(switcher).toHaveValue(value!, { timeout: 15_000 });
-  }
 
   async function openFiveSStandard(
     page: Page,
@@ -105,7 +93,7 @@ test.describe("CookieWorks 5S/Gemba execution site context", () => {
     page,
   }) => {
     await loginAsCookieWorksPersona(page, "admin");
-    await selectActiveSite(page, EXETER_FACTORY_LABEL);
+    await selectPlatformActiveSite(page, EXETER_FACTORY_LABEL);
     await openFiveSStandard(page);
 
     await expect(page.getByTestId("five-s-applicable-areas")).toContainText(
@@ -124,7 +112,7 @@ test.describe("CookieWorks 5S/Gemba execution site context", () => {
     page,
   }) => {
     await loginAsCookieWorksPersona(page, "admin");
-    await selectActiveSite(page, BODMIN_FACTORY_LABEL);
+    await selectPlatformActiveSite(page, BODMIN_FACTORY_LABEL);
     await openFiveSStandard(page);
 
     await expectFiveSPackingOnlyTarget(page);
@@ -134,7 +122,7 @@ test.describe("CookieWorks 5S/Gemba execution site context", () => {
     page,
   }) => {
     await loginAsCookieWorksPersona(page, "admin");
-    await selectActiveSite(page, "All sites");
+    await selectPlatformActiveSite(page, "All sites");
     await expect(page.getByTestId("site-context-switcher")).toHaveValue(
       ALL_SITES_COOKIE_VALUE,
     );
@@ -156,7 +144,7 @@ test.describe("CookieWorks 5S/Gemba execution site context", () => {
     page,
   }) => {
     await loginAsCookieWorksPersona(page, "admin");
-    await selectActiveSite(page, EXETER_FACTORY_LABEL);
+    await selectPlatformActiveSite(page, EXETER_FACTORY_LABEL);
     await openGembaDefinition(page);
 
     await expect(page.getByTestId("gemba-applicable-areas")).toContainText(
@@ -179,7 +167,7 @@ test.describe("CookieWorks 5S/Gemba execution site context", () => {
       await optionLabels(page.getByTestId("schedule-unit-select")),
     ).toEqual(["Packing"]);
 
-    await selectActiveSite(page, BODMIN_FACTORY_LABEL);
+    await selectPlatformActiveSite(page, BODMIN_FACTORY_LABEL);
     await openGembaDefinition(page);
     await expectGembaPackingOnlyTarget(page);
   });
@@ -188,7 +176,7 @@ test.describe("CookieWorks 5S/Gemba execution site context", () => {
     page,
   }) => {
     await loginAsCookieWorksPersona(page, "admin");
-    await selectActiveSite(page, "All sites");
+    await selectPlatformActiveSite(page, "All sites");
     await expect(page.getByTestId("site-context-switcher")).toHaveValue(
       ALL_SITES_COOKIE_VALUE,
     );

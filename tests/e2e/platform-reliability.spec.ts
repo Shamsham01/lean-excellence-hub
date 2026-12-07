@@ -12,7 +12,10 @@ import {
 } from "./helpers/form-dialogs";
 import { navigateGembaPrompt } from "./helpers/gemba-walk-navigation";
 import { chooseFirstApplicableUnit } from "./helpers/applicable-units";
-import { expandDesktopSidebarIfCollapsed } from "./helpers/platform-sidebar";
+import {
+  expandDesktopSidebarIfCollapsed,
+  selectPlatformActiveSite,
+} from "./helpers/platform-sidebar";
 
 const hasSupabaseE2e = process.env.E2E_WITH_SUPABASE === "1";
 
@@ -160,14 +163,12 @@ test.describe("platform reliability after shared RSC refresh", () => {
       const options = switcher.locator("option");
       const count = await options.count();
       if (count > 1) {
-        const firstValue = await options.nth(0).getAttribute("value");
-        const secondValue = await options.nth(1).getAttribute("value");
-        if (firstValue && secondValue && firstValue !== secondValue) {
-          await switcher.selectOption(secondValue);
-          await expect(switcher).toHaveValue(secondValue, { timeout: 15_000 });
+        const firstLabel = (await options.nth(0).textContent())?.trim();
+        const secondLabel = (await options.nth(1).textContent())?.trim();
+        if (firstLabel && secondLabel && firstLabel !== secondLabel) {
+          await selectPlatformActiveSite(page, secondLabel);
           await expectWorkspaceHealthy(page);
-          await switcher.selectOption(firstValue);
-          await expect(switcher).toHaveValue(firstValue, { timeout: 15_000 });
+          await selectPlatformActiveSite(page, firstLabel);
           await expectWorkspaceHealthy(page);
         }
       }
