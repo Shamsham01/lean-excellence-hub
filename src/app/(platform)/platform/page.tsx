@@ -22,6 +22,7 @@ import {
 } from "@/modules/organisation-setup/queries";
 import { MATURITY_PERMISSIONS } from "@/modules/maturity/scoring";
 import { buildHomeAttentionItems } from "@/modules/platform-shell/home-attention";
+import { orgHasHomeOperationalActivity } from "@/modules/platform-shell/home-onboarding-visibility";
 import { visibleHomeSections } from "@/modules/platform-shell/home-sections";
 import {
   currentMemberHasGrantPermission,
@@ -186,6 +187,14 @@ export default async function PlatformHomePage({
     (benefitsOverview?.awaiting_validation?.benefits ?? 0) +
     (benefitsOverview?.awaiting_validation?.realisation_entries ?? 0);
 
+  const hasOperationalActivity = orgHasHomeOperationalActivity({
+    openActions: home.actionsMetric ? (openActions ?? 0) : null,
+    recentAssessmentCount: recentAssessments?.length ?? 0,
+    homeAnalyticsHasData: homeAnalytics.hasData,
+  });
+  const hideReadyOnboardingChrome =
+    setupSnapshot.core.readyLabel === "ready" && hasOperationalActivity;
+
   const homeAttention = buildHomeAttentionItems({
     canReadActions: Boolean(home.actionsMetric),
     canReadSuggestions,
@@ -215,9 +224,12 @@ export default async function PlatformHomePage({
         nextActionLabel={setupSnapshot.nextActionLabel}
         compact={setupSnapshot.core.readyLabel === "ready"}
         operationalSetupIncomplete={setupSnapshot.operationalSetupIncomplete}
+        hideReadyHero={hideReadyOnboardingChrome}
       />
 
-      <QuickActions actions={quickActions} />
+      {hideReadyOnboardingChrome ? null : (
+        <QuickActions actions={quickActions} />
+      )}
 
       <HomeAttentionStrip items={homeAttention} />
 

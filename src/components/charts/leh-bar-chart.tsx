@@ -60,6 +60,7 @@ export function LehBarChart({
             axisLine={false}
             tickLine={false}
             width={36}
+            allowDecimals={false}
           />
           <Tooltip {...chartBarTooltipProps} />
           <Bar

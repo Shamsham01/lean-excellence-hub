@@ -10,14 +10,19 @@ export function CoreSetupBanner({
   nextActionLabel,
   compact = false,
   operationalSetupIncomplete = false,
+  hideReadyHero = false,
 }: {
   core: CoreSetupState;
   nextActionHref: string | null;
   nextActionLabel: string | null;
   compact?: boolean;
   operationalSetupIncomplete?: boolean;
+  hideReadyHero?: boolean;
 }) {
   if (core.readyLabel === "ready" && compact) {
+    if (hideReadyHero && !operationalSetupIncomplete) {
+      return null;
+    }
     if (operationalSetupIncomplete) {
       return (
         <Card
