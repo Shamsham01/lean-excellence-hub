@@ -1,14 +1,12 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useTransition } from "react";
 
-import { setActiveSiteContext } from "@/app/(platform)/site-context/actions";
+import { applyActiveSiteContext } from "@/lib/navigation/apply-active-site-context";
 import { Button } from "@/components/ui/button";
 import { ALL_SITES_COOKIE_VALUE } from "@/modules/organisation/site-context";
 
 export function PortfolioShowAllSitesButton({ testId }: { testId?: string }) {
-  const router = useRouter();
   const [switching, startSwitch] = useTransition();
 
   return (
@@ -18,9 +16,8 @@ export function PortfolioShowAllSitesButton({ testId }: { testId?: string }) {
       className="underline"
       disabled={switching}
       onClick={() =>
-        startSwitch(async () => {
-          const result = await setActiveSiteContext(ALL_SITES_COOKIE_VALUE);
-          if (result.ok) router.refresh();
+        startSwitch(() => {
+          void applyActiveSiteContext(ALL_SITES_COOKIE_VALUE);
         })
       }
       data-testid={testId}

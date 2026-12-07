@@ -1,9 +1,8 @@
 "use client";
 
 import { useTransition } from "react";
-import { useRouter } from "next/navigation";
 
-import { setActiveSiteContext } from "@/app/(platform)/site-context/actions";
+import { applyActiveSiteContext } from "@/lib/navigation/apply-active-site-context";
 import {
   ALL_SITES_COOKIE_VALUE,
   type ActiveSiteContext,
@@ -14,7 +13,6 @@ type SiteContextSwitcherProps = {
 };
 
 export function SiteContextSwitcher({ context }: SiteContextSwitcherProps) {
-  const router = useRouter();
   const [pending, startTransition] = useTransition();
 
   if (context.mode === "legacy" || context.sites.length === 0) {
@@ -42,9 +40,8 @@ export function SiteContextSwitcher({ context }: SiteContextSwitcherProps) {
         disabled={pending}
         onChange={(event) => {
           const nextValue = event.target.value;
-          startTransition(async () => {
-            await setActiveSiteContext(nextValue);
-            router.refresh();
+          startTransition(() => {
+            void applyActiveSiteContext(nextValue);
           });
         }}
       >

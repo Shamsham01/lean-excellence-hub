@@ -128,9 +128,35 @@ test.describe("Actions and Schedule active-site scope", () => {
     const showActionInsights = () =>
       main.getByTestId("actions-analytics-insights-toggle").click();
 
+    const primarySiteValue = await switcher
+      .locator("option", { hasText: fixture.siteName })
+      .getAttribute("value");
+    expect(primarySiteValue).toBeTruthy();
+
     await switcher.selectOption({ label: fixture.siteName });
+    await expect(switcher).toHaveValue(primarySiteValue!, { timeout: 15_000 });
     await expect(actionScope).toHaveText(`Showing: ${fixture.siteName}`);
     await expect(actionRows).toHaveCount(27);
+
+    await page.getByTestId("platform-nav-schedule").click();
+    await expect(page).toHaveURL(/\/platform\/schedule/);
+    const switcherOnSchedule = page.getByTestId("site-context-switcher");
+    const mainOnSchedule = platformMain(page);
+    await expect(switcherOnSchedule).toHaveValue(primarySiteValue!, {
+      timeout: 15_000,
+    });
+    await expect(mainOnSchedule.getByTestId("schedule-site-scope")).toHaveText(
+      `Showing: ${fixture.siteName}`,
+    );
+    await expect(
+      mainOnSchedule.getByTestId("schedule-occurrence-count"),
+    ).toHaveText("51 occurrences");
+
+    await page.getByTestId("platform-nav-actions").click();
+    await expect(page).toHaveURL(/\/platform\/actions/);
+    await expect(platformMain(page).getByTestId("actions-site-scope")).toHaveText(
+      `Showing: ${fixture.siteName}`,
+    );
     await showActionInsights();
     await expect(
       actionInsights.getByTestId("actions-analytics-stat-open"),
