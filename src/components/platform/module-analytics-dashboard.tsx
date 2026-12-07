@@ -9,6 +9,7 @@ import { AnalyticsAgeingTable } from "@/components/platform/analytics-ageing-tab
 import { AnalyticsDateRangeToolbar } from "@/components/platform/analytics-date-range-toolbar";
 import { KpiStatCard } from "@/components/platform/kpi-stat-card";
 import { KpiStatGrid } from "@/components/platform/kpi-stat-grid";
+import { platformAnalyticsStatusLabel } from "@/modules/platform-analytics/status-labels";
 import {
   DEFAULT_KPI_POLARITY,
   type ModuleAnalyticsSnapshot,
@@ -135,7 +136,10 @@ export async function ModuleAnalyticsDashboard({
             description="Current distribution"
           >
             <LehDonutChart
-              segments={snapshot.statusBreakdown}
+              segments={snapshot.statusBreakdown.map((segment) => ({
+                ...segment,
+                name: platformAnalyticsStatusLabel(segment.name),
+              }))}
               centreLabel={donutCenterLabel}
               centreValue={donutTotal}
               ariaLabel="Status breakdown donut"

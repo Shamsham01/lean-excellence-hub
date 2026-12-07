@@ -23,6 +23,10 @@ const statusLabels: Record<
   cancelled: { label: "Cancelled", variant: "destructive" },
 };
 
+export function assessmentStatusLabel(status: string): string {
+  return statusLabels[status]?.label ?? status;
+}
+
 export function AssessmentStatusBadge({ status }: { status: string }) {
   const config = statusLabels[status] ?? {
     label: status,

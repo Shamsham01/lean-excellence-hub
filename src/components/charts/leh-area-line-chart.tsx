@@ -79,6 +79,7 @@ export function LehAreaLineChart({
             axisLine={false}
             tickLine={false}
             width={36}
+            allowDecimals={false}
           />
           <Tooltip
             {...chartLineTooltipProps}
