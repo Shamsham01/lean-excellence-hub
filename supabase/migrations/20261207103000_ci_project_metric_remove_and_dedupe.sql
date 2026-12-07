@@ -3,10 +3,6 @@
 alter table public.ci_project_metrics
   add column if not exists archived_at timestamptz;
 
-create unique index if not exists ci_project_metrics_project_display_name_active_idx
-  on public.ci_project_metrics (organisation_id, project_id, lower(display_name))
-  where archived_at is null;
-
 create or replace function private.guard_ci_project_metric_locked()
 returns trigger
 language plpgsql
@@ -47,6 +43,50 @@ begin
   return coalesce(new, old);
 end;
 $$;
+
+-- One-time dedupe before the partial unique index (e.g. Harbourfield draft project
+-- 655c1514-606e-4bb1-a292-008a0370100b duplicate Film Rejection Rate — Przem approved archiving the younger row).
+create or replace function private.dedupe_ci_project_metric_display_names()
+returns integer
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  archived_count integer;
+begin
+  with ranked as (
+    select
+      metric_row.id,
+      row_number() over (
+        partition by
+          metric_row.organisation_id,
+          metric_row.project_id,
+          lower(btrim(metric_row.display_name))
+        order by metric_row.created_at, metric_row.id
+      ) as row_rank
+    from public.ci_project_metrics metric_row
+    where metric_row.archived_at is null
+  )
+  update public.ci_project_metrics metric_table
+  set
+    archived_at = statement_timestamp(),
+    updated_at = statement_timestamp()
+  from ranked rank_row
+  where metric_table.id = rank_row.id
+    and rank_row.row_rank > 1;
+
+  get diagnostics archived_count = row_count;
+  return archived_count;
+end;
+$$;
+
+select private.dedupe_ci_project_metric_display_names();
+
+create unique index if not exists ci_project_metrics_project_display_name_active_idx
+  on public.ci_project_metrics (organisation_id, project_id, lower(display_name))
+  where archived_at is null;
 
 create or replace function private.create_ci_project_metric(
   target_project_id uuid,
@@ -238,6 +278,7 @@ $$;
 grant execute on function public.remove_ci_project_metric(uuid) to authenticated;
 revoke all on function public.remove_ci_project_metric(uuid) from public, anon;
 
+alter function private.dedupe_ci_project_metric_display_names() owner to lean_hub_private_owner;
 alter function private.remove_ci_project_metric(uuid) owner to lean_hub_private_owner;
 alter function public.remove_ci_project_metric(uuid) owner to postgres;
 
