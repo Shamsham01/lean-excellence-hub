@@ -2735,6 +2735,7 @@ export type Database = {
       }
       ci_project_metrics: {
         Row: {
+          archived_at: string | null
           baseline_value: number | null
           created_at: string
           created_by_membership_id: string
@@ -2749,6 +2750,7 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          archived_at?: string | null
           baseline_value?: number | null
           created_at?: string
           created_by_membership_id: string
@@ -2763,6 +2765,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          archived_at?: string | null
           baseline_value?: number | null
           created_at?: string
           created_by_membership_id?: string
@@ -16030,6 +16033,10 @@ export type Database = {
       }
       remove_benefit_source_link: {
         Args: { target_benefit_id: string; target_source_resource_id: string }
+        Returns: boolean
+      }
+      remove_ci_project_metric: {
+        Args: { target_metric_id: string }
         Returns: boolean
       }
       remove_five_s_question: {

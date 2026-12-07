@@ -29,11 +29,23 @@ export function mapProjectMutationError(error: unknown): string {
     if (/metrics cannot be added/i.test(raw)) {
       return "Measures cannot be added in the current project status.";
     }
+    if (/metrics cannot be removed/i.test(raw)) {
+      return "Measures cannot be removed in the current project status.";
+    }
     return "This project could not be updated in its current state.";
   }
 
   if (code === "42501" || /42501/.test(raw)) {
     return "You do not have permission to change this project.";
+  }
+
+  if (code === "23505" || /23505/.test(raw)) {
+    if (
+      /success measure with this name already exists/i.test(raw) ||
+      /ci_project_metrics_project_display_name_active_idx/i.test(raw)
+    ) {
+      return "A success measure with this name already exists on this project.";
+    }
   }
 
   if (code === "P0002" || /P0002/i.test(raw)) {
@@ -55,6 +67,9 @@ export function mapProjectMutationError(error: unknown): string {
     }
     if (/invalid project team role/i.test(raw)) {
       return "Choose a valid team role.";
+    }
+    if (/success measure with this name already exists/i.test(raw)) {
+      return "A success measure with this name already exists on this project.";
     }
     return "Please check the project details and try again.";
   }

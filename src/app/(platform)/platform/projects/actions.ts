@@ -258,6 +258,21 @@ export async function createProjectMetric(input: {
   }
 }
 
+export async function removeProjectMetric(input: {
+  projectId: string;
+  metricId: string;
+}): Promise<ActionResult> {
+  try {
+    await callRpc("remove_ci_project_metric", {
+      target_metric_id: input.metricId,
+    });
+    revalidateProjectPaths(input.projectId);
+    return { ok: true };
+  } catch (error) {
+    return { error: mapProjectMutationError(error) };
+  }
+}
+
 export async function submitProject(projectId: string): Promise<ActionResult> {
   try {
     await callRpc("submit_project", { target_project_id: projectId });
