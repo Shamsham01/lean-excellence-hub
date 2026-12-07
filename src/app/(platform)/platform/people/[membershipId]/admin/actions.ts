@@ -4,6 +4,10 @@ import { revalidatePath } from "next/cache";
 
 import { toCustomerErrorMessage } from "@/modules/people/customer-errors";
 import {
+  GRANT_ACCESS_CUSTOMER_MESSAGE,
+  logGrantAccessError,
+} from "@/modules/people/grant-access-error";
+import {
   currentMemberCanDelegateRoles,
   currentMemberHasPermission,
   currentMemberHasScopedPermission,
@@ -125,10 +129,8 @@ export async function grantMemberAccess(input: {
 
   if (error) {
     return {
-      error: toCustomerErrorMessage(
-        error,
-        "Unable to grant application access. Check the role and scope are within your authority.",
-      ),
+      error: toCustomerErrorMessage(error, GRANT_ACCESS_CUSTOMER_MESSAGE),
+      code: logGrantAccessError(error),
     };
   }
 
