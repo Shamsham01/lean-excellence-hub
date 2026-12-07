@@ -58,9 +58,16 @@ describe("project measure mutation errors", () => {
   it("maps duplicate measure names to a friendly validation message", () => {
     expect(
       mapProjectMutationError({
-        code: "22023",
+        code: "23505",
         message:
           "a success measure with this name already exists on the project",
+      }),
+    ).toBe("A success measure with this name already exists on this project.");
+    expect(
+      mapProjectMutationError({
+        code: "23505",
+        message:
+          'duplicate key value violates unique constraint "ci_project_metrics_project_display_name_active_idx"',
       }),
     ).toBe("A success measure with this name already exists on this project.");
   });

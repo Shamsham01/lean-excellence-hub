@@ -39,6 +39,15 @@ export function mapProjectMutationError(error: unknown): string {
     return "You do not have permission to change this project.";
   }
 
+  if (code === "23505" || /23505/.test(raw)) {
+    if (
+      /success measure with this name already exists/i.test(raw) ||
+      /ci_project_metrics_project_display_name_active_idx/i.test(raw)
+    ) {
+      return "A success measure with this name already exists on this project.";
+    }
+  }
+
   if (code === "P0002" || /P0002/i.test(raw)) {
     return "This project is no longer available.";
   }

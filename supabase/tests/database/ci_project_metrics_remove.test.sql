@@ -130,7 +130,7 @@ select throws_ok(
     5,
     1
   ),
-  '22023',
+  '23505',
   'a success measure with this name already exists on the project'
 );
 

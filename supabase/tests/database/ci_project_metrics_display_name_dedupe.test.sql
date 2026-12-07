@@ -128,8 +128,34 @@ select 'metric_newer', metric_row.id
 from public.ci_project_metrics metric_row
 where metric_row.metric_key = 'film-rejection-newer';
 
+with ranked as (
+  select
+    metric_row.id,
+    row_number() over (
+      partition by
+        metric_row.organisation_id,
+        metric_row.project_id,
+        lower(btrim(metric_row.display_name))
+      order by metric_row.created_at, metric_row.id
+    ) as row_rank
+  from public.ci_project_metrics metric_row
+  where metric_row.archived_at is null
+)
+update public.ci_project_metrics metric_table
+set
+  archived_at = statement_timestamp(),
+  updated_at = statement_timestamp()
+from ranked rank_row
+where metric_table.id = rank_row.id
+  and rank_row.row_rank > 1;
+
 select is(
-  private.dedupe_ci_project_metric_display_names(),
+  (
+    select count(*)::integer
+    from public.ci_project_metrics metric_row
+    where metric_row.id = (select id from metric_dedupe_ids where key = 'metric_newer')
+      and metric_row.archived_at is not null
+  ),
   1,
   'dedupe archives every duplicate except the oldest row per name'
 );

@@ -1,4 +1,9 @@
 -- Allow archiving/removing draft-phase success measures, dedupe display names, hide archived from detail/analytics.
+-- Rollback: this migration is forward-only. Revert via a new migration that drops
+-- ci_project_metrics.archived_at, ci_project_metrics_project_display_name_active_idx,
+-- public.remove_ci_project_metric, and restores prior RPC bodies from the latest
+-- pre-20261207103000 definitions (notably get_ci_project_detail, create_ci_project_metric,
+-- record_metric_measurement, guard_ci_project_metric_locked).
 
 alter table public.ci_project_metrics
   add column if not exists archived_at timestamptz;
@@ -82,11 +87,22 @@ begin
 end;
 $$;
 
+revoke all on function private.dedupe_ci_project_metric_display_names()
+  from public, anon, authenticated, service_role;
+
+alter function private.dedupe_ci_project_metric_display_names() owner to lean_hub_private_owner;
+
 select private.dedupe_ci_project_metric_display_names();
 
 create unique index if not exists ci_project_metrics_project_display_name_active_idx
-  on public.ci_project_metrics (organisation_id, project_id, lower(display_name))
+  on public.ci_project_metrics (
+    organisation_id,
+    project_id,
+    lower(btrim(display_name))
+  )
   where archived_at is null;
+
+drop function private.dedupe_ci_project_metric_display_names();
 
 create or replace function private.create_ci_project_metric(
   target_project_id uuid,
@@ -134,10 +150,10 @@ begin
     where metric_table.organisation_id = org_id
       and metric_table.project_id = target_project_id
       and metric_table.archived_at is null
-      and lower(metric_table.display_name) = lower(normalized_name)
+      and lower(btrim(metric_table.display_name)) = lower(normalized_name)
   ) then
     raise exception 'a success measure with this name already exists on the project'
-      using errcode = '22023';
+      using errcode = '23505';
   end if;
 
   metric_id := gen_random_uuid();
@@ -184,6 +200,8 @@ declare
   metric_row public.ci_project_metrics%rowtype;
   project_row public.ci_projects%rowtype;
   has_measurements boolean;
+  target_project_id uuid;
+  metric_archived_at timestamptz;
 begin
   if org_id is null
     or actor_membership_id is null then
@@ -193,6 +211,26 @@ begin
 
   perform private.assert_current_organisation_module_entitled('projects');
 
+  select metric_table.project_id, metric_table.archived_at
+  into target_project_id, metric_archived_at
+  from public.ci_project_metrics metric_table
+  where metric_table.organisation_id = org_id
+    and metric_table.id = target_metric_id;
+
+  if not found then
+    raise exception 'metric not found'
+      using errcode = 'P0002';
+  end if;
+
+  if not private.can_edit_ci_project(org_id, target_project_id) then
+    raise exception 'project metric removal is not authorised'
+      using errcode = '42501';
+  end if;
+
+  if metric_archived_at is not null then
+    return true;
+  end if;
+
   select metric_table.*
   into metric_row
   from public.ci_project_metrics metric_table
@@ -200,25 +238,11 @@ begin
     and metric_table.id = target_metric_id
   for update;
 
-  if not found then
-    raise exception 'metric not found'
-      using errcode = 'P0002';
-  end if;
-
-  if metric_row.archived_at is not null then
-    return true;
-  end if;
-
   select project_table.*
   into project_row
   from public.ci_projects project_table
   where project_table.organisation_id = org_id
     and project_table.id = metric_row.project_id;
-
-  if not private.can_edit_ci_project(org_id, metric_row.project_id) then
-    raise exception 'project metric removal is not authorised'
-      using errcode = '42501';
-  end if;
 
   if project_row.status not in ('draft', 'submitted', 'approved') then
     raise exception 'metrics cannot be removed in current project status'
@@ -278,7 +302,9 @@ $$;
 grant execute on function public.remove_ci_project_metric(uuid) to authenticated;
 revoke all on function public.remove_ci_project_metric(uuid) from public, anon;
 
-alter function private.dedupe_ci_project_metric_display_names() owner to lean_hub_private_owner;
+revoke all on function private.remove_ci_project_metric(uuid)
+  from public, anon, authenticated, service_role;
+
 alter function private.remove_ci_project_metric(uuid) owner to lean_hub_private_owner;
 alter function public.remove_ci_project_metric(uuid) owner to postgres;
 
