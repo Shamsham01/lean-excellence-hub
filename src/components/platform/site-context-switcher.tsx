@@ -1,9 +1,8 @@
 "use client";
 
-import { useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useState } from "react";
 
-import { setActiveSiteContext } from "@/app/(platform)/site-context/actions";
+import { applyActiveSiteContext } from "@/lib/navigation/apply-active-site-context";
 import {
   ALL_SITES_COOKIE_VALUE,
   type ActiveSiteContext,
@@ -14,8 +13,8 @@ type SiteContextSwitcherProps = {
 };
 
 export function SiteContextSwitcher({ context }: SiteContextSwitcherProps) {
-  const router = useRouter();
-  const [pending, startTransition] = useTransition();
+  const [isApplying, setIsApplying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   if (context.mode === "legacy" || context.sites.length === 0) {
     return null;
@@ -39,12 +38,20 @@ export function SiteContextSwitcher({ context }: SiteContextSwitcherProps) {
         data-testid="site-context-switcher"
         className="border-input max-w-full truncate rounded-md border bg-background px-2 py-1 text-xs"
         value={context.activeSiteId ?? ALL_SITES_COOKIE_VALUE}
-        disabled={pending}
+        disabled={isApplying}
+        aria-busy={isApplying}
         onChange={(event) => {
+          if (isApplying) {
+            return;
+          }
           const nextValue = event.target.value;
-          startTransition(async () => {
-            await setActiveSiteContext(nextValue);
-            router.refresh();
+          setError(null);
+          setIsApplying(true);
+          void applyActiveSiteContext(nextValue).then((result) => {
+            if (!result.ok) {
+              setIsApplying(false);
+              setError(result.error);
+            }
           });
         }}
       >
@@ -55,6 +62,15 @@ export function SiteContextSwitcher({ context }: SiteContextSwitcherProps) {
           </option>
         ))}
       </select>
+      {error ? (
+        <span
+          className="text-xs text-destructive"
+          data-testid="site-context-switcher-error"
+          role="alert"
+        >
+          {error}
+        </span>
+      ) : null}
     </label>
   );
 }

@@ -1,31 +1,49 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useTransition } from "react";
+import { useState } from "react";
 
-import { setActiveSiteContext } from "@/app/(platform)/site-context/actions";
+import { applyActiveSiteContext } from "@/lib/navigation/apply-active-site-context";
 import { Button } from "@/components/ui/button";
 import { ALL_SITES_COOKIE_VALUE } from "@/modules/organisation/site-context";
 
 export function PortfolioShowAllSitesButton({ testId }: { testId?: string }) {
-  const router = useRouter();
-  const [switching, startSwitch] = useTransition();
+  const [isApplying, setIsApplying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      className="underline"
-      disabled={switching}
-      onClick={() =>
-        startSwitch(async () => {
-          const result = await setActiveSiteContext(ALL_SITES_COOKIE_VALUE);
-          if (result.ok) router.refresh();
-        })
-      }
-      data-testid={testId}
-    >
-      Show All sites
-    </Button>
+    <span className="inline-flex flex-col items-start gap-1">
+      <Button
+        type="button"
+        variant="ghost"
+        className="underline"
+        disabled={isApplying}
+        aria-busy={isApplying}
+        onClick={() => {
+          if (isApplying) {
+            return;
+          }
+          setError(null);
+          setIsApplying(true);
+          void applyActiveSiteContext(ALL_SITES_COOKIE_VALUE).then((result) => {
+            if (!result.ok) {
+              setIsApplying(false);
+              setError(result.error);
+            }
+          });
+        }}
+        data-testid={testId}
+      >
+        Show All sites
+      </Button>
+      {error ? (
+        <span
+          className="text-xs text-destructive"
+          data-testid="portfolio-show-all-sites-error"
+          role="alert"
+        >
+          {error}
+        </span>
+      ) : null}
+    </span>
   );
 }

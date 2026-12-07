@@ -3,7 +3,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { loginAsOnboardingUser } from "./helpers/onboarding-auth";
 import { platformMain } from "./helpers/platform-main";
-import { expandDesktopSidebarIfCollapsed } from "./helpers/platform-sidebar";
+import {
+  clickShowAllSitesControl,
+  expandDesktopSidebarIfCollapsed,
+  selectPlatformActiveSite,
+} from "./helpers/platform-sidebar";
 import {
   ensureSkillsAuthoringOrganisation,
   skillsAuthoringOwner,
@@ -235,7 +239,6 @@ test("Maturity, 5S, and Gemba isolate operational records from an empty site", a
   });
   await page.goto("/platform/maturity");
   await expandDesktopSidebarIfCollapsed(page);
-  const switcher = page.getByTestId("site-context-switcher");
   const main = platformMain(page);
 
   const verify = async (scope: string, populated: boolean) => {
@@ -334,22 +337,23 @@ test("Maturity, 5S, and Gemba isolate operational records from an empty site", a
     }
   };
 
-  await switcher.selectOption({ label: fixture.siteName });
+  await selectPlatformActiveSite(page, fixture.siteName);
   await expect(main.getByTestId("maturity-site-scope")).toHaveText(
     `Showing: ${fixture.siteName}`,
   );
   await verify(fixture.siteName, true);
 
-  await switcher.selectOption({ label: emptySite });
+  await selectPlatformActiveSite(page, emptySite);
   await expect(main.getByTestId("gemba-site-scope")).toHaveText(
     `Showing: ${emptySite}`,
   );
   await verify(emptySite, false);
 
-  await main
-    .getByTestId("gemba-site-empty")
-    .getByRole("button", { name: "Show All sites" })
-    .click();
-  await expect(switcher).toHaveValue("all");
+  await clickShowAllSitesControl(
+    page,
+    main
+      .getByTestId("gemba-site-empty")
+      .getByRole("button", { name: "Show All sites" }),
+  );
   await verify("All sites", true);
 });

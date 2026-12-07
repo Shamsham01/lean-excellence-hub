@@ -8,21 +8,9 @@ import { ALL_SITES_COOKIE_VALUE } from "@/modules/organisation/site-context";
 
 import { signInAsDemoUser } from "./helpers/demo-auth";
 import { loginAsCookieWorksPersona } from "./helpers/cookieworks-auth";
-import { expandDesktopSidebarIfCollapsed } from "./helpers/platform-sidebar";
+import { selectPlatformActiveSite } from "./helpers/platform-sidebar";
 
 const hasSupabaseE2e = process.env.E2E_WITH_SUPABASE === "1";
-
-async function selectActiveSite(page: Page, label: string) {
-  await expandDesktopSidebarIfCollapsed(page);
-  const switcher = page.getByTestId("site-context-switcher");
-  await expect(switcher).toBeVisible();
-  const value = await switcher
-    .locator("option", { hasText: new RegExp(`^${label}$`) })
-    .getAttribute("value");
-  expect(value).toBeTruthy();
-  await switcher.selectOption(value!);
-  await expect(switcher).toHaveValue(value!, { timeout: 15_000 });
-}
 
 test.describe("Schedule activity picker", () => {
   test.setTimeout(120_000);
@@ -77,7 +65,7 @@ test.describe("Schedule activity picker site context", () => {
     page,
   }) => {
     await loginAsCookieWorksPersona(page, "admin");
-    await selectActiveSite(page, "All sites");
+    await selectPlatformActiveSite(page, "All sites");
     await expect(page.getByTestId("site-context-switcher")).toHaveValue(
       ALL_SITES_COOKIE_VALUE,
     );

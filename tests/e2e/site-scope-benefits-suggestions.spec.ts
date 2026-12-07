@@ -2,7 +2,11 @@ import { expect, test } from "@playwright/test";
 
 import { loginAsOnboardingUser } from "./helpers/onboarding-auth";
 import { platformMain } from "./helpers/platform-main";
-import { expandDesktopSidebarIfCollapsed } from "./helpers/platform-sidebar";
+import {
+  clickPortfolioShowAllSites,
+  expandDesktopSidebarIfCollapsed,
+  selectPlatformActiveSite,
+} from "./helpers/platform-sidebar";
 import {
   ensureSkillsAuthoringOrganisation,
   skillsAuthoringOwner,
@@ -139,15 +143,14 @@ test("Benefits, Suggestions and the review queue follow the active site", async 
   for (const portfolio of modules) {
     await page.goto(portfolio.path);
     await expandDesktopSidebarIfCollapsed(page);
-    const switcher = page.getByTestId("site-context-switcher");
     const main = platformMain(page);
-    await switcher.selectOption({ label: fixture.siteName });
+    await selectPlatformActiveSite(page, fixture.siteName);
     await expect(main.getByTestId(portfolio.scope)).toHaveText(
       `Showing: ${fixture.siteName}`,
     );
     await expect(main.getByTestId(portfolio.rows)).toHaveCount(3);
 
-    await switcher.selectOption({ label: emptySite });
+    await selectPlatformActiveSite(page, emptySite);
     await expect(main.getByTestId(portfolio.scope)).toHaveText(
       `Showing: ${emptySite}`,
     );
@@ -164,7 +167,7 @@ test("Benefits, Suggestions and the review queue follow the active site", async 
       await expect(main.getByTestId(portfolio.rows)).toHaveCount(0);
     }
 
-    await main.getByTestId(portfolio.all).click();
+    await clickPortfolioShowAllSites(page, portfolio.all);
     await expect(main.getByTestId(portfolio.scope)).toHaveText(
       "Showing: All sites",
     );

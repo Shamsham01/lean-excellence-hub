@@ -16,7 +16,10 @@ import {
 } from "./founding-onboarding";
 import { completeStructureFirstFoundationSetup } from "./structure-first-onboarding";
 import { chooseFirstApplicableUnit } from "./applicable-units";
-import { expandDesktopSidebarIfCollapsed } from "./platform-sidebar";
+import {
+  expandDesktopSidebarIfCollapsed,
+  waitForPlatformDocumentReload,
+} from "./platform-sidebar";
 
 const e2eOrigin = "http://127.0.0.1:3000";
 
@@ -418,7 +421,9 @@ export async function deployFiveSQuickStartDraft(page: Page) {
       .first();
     const value = await firstSite.getAttribute("value");
     if (value) {
-      await siteSwitcher.selectOption(value);
+      await waitForPlatformDocumentReload(page, () =>
+        siteSwitcher.selectOption(value),
+      );
     }
   }
   await expect(page.getByTestId("applicable-units-edit-locations")).toBeVisible(
