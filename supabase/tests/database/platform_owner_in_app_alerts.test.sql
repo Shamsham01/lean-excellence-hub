@@ -99,7 +99,7 @@ select ok(
     jsonb_build_object(
       'organisation_name', 'In-App Fixture Org',
       'organisation_code', 'inapp-fixture',
-      'email', 'founder@harbourfieldfoods.co.uk'
+      'email', 'founder@notification-fixture.example.com'
     )
   ) is not null,
   'enqueue creates a platform notification event'
