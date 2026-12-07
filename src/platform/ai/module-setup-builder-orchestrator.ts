@@ -23,8 +23,14 @@ import {
   resolveLogicalModelId,
   selectCoachTaskModelClass,
 } from "@/platform/ai/model-routing";
+import { invokeProviderWithBoundedRetry } from "@/platform/ai/provider-turn-retry";
 import { aiRunFailureCategory } from "@/platform/ai/providers/errors";
 import { resolveAIProvider } from "@/platform/ai/registry";
+import {
+  AI_TURN_FINALIZE_BUFFER_MS,
+  AI_TURN_MIN_PROVIDER_TIMEOUT_MS,
+  createAiRunDeadline,
+} from "@/platform/ai/run-deadline";
 import type { Json } from "@/platform/supabase/database.types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -118,22 +124,36 @@ export async function runModuleSetupBuilderTurn(
 
   const startedAt = Date.now();
   try {
-    const response = await provider.createResponse({
+    const deadline = createAiRunDeadline(
+      timeoutMs + AI_TURN_FINALIZE_BUFFER_MS + AI_TURN_MIN_PROVIDER_TIMEOUT_MS,
+    );
+    const response = await invokeProviderWithBoundedRetry({
+      deadline,
+      provider: provider.name,
       model,
-      systemPrompt: input.adapter.systemPrompt,
-      messages: [
-        ...input.conversationHistory,
-        { role: "user", content: providerUserMessage },
-      ],
-      tools: [],
-      maxOutputTokens: prepared.maxOutputTokens,
-      timeoutMs,
-      reasoningEffort: prepared.reasoningEffort,
-      expectsStructuredOutput: true,
-      structuredOutputFormat: {
-        name: input.adapter.formatName,
-        schema: input.adapter.jsonSchema,
-      },
+      call: () =>
+        provider.createResponse({
+          model,
+          systemPrompt: input.adapter.systemPrompt,
+          messages: [
+            ...input.conversationHistory,
+            { role: "user", content: providerUserMessage },
+          ],
+          tools: [],
+          maxOutputTokens: prepared.maxOutputTokens,
+          timeoutMs: deadline.providerTimeoutMs(
+            timeoutMs,
+            provider.name,
+            model,
+          ),
+          maxRetries: 0,
+          reasoningEffort: prepared.reasoningEffort,
+          expectsStructuredOutput: true,
+          structuredOutputFormat: {
+            name: input.adapter.formatName,
+            schema: input.adapter.jsonSchema,
+          },
+        }),
     });
 
     const toolCallRecords = response.toolCalls.map((toolCall, index) => ({

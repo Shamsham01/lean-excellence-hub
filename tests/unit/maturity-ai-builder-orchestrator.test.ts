@@ -48,6 +48,10 @@ import {
   validateMaturityBuilderProposal,
 } from "@/modules/maturity/ai-builder";
 import { runMaturityBuilderTurn } from "@/platform/ai/maturity-builder-orchestrator";
+import {
+  AI_PROVIDER_ERROR_CODES,
+  AiProviderError,
+} from "@/platform/ai/providers/errors";
 import { MATURITY_FRAMEWORK_BUILDER_FORMAT_NAME } from "@/platform/ai/prompts/maturity-framework-builder";
 
 import {
@@ -142,6 +146,7 @@ describe("runMaturityBuilderTurn", () => {
     expect(call?.model).toBe("gpt-6.1-terra");
     expect(call?.reasoningEffort).toBe("medium");
     expect(call?.maxOutputTokens).toBe(9000);
+    expect(call?.maxRetries).toBe(0);
     expect(call?.structuredOutputFormat?.name).toBe(
       MATURITY_FRAMEWORK_BUILDER_FORMAT_NAME,
     );
@@ -268,6 +273,56 @@ describe("runMaturityBuilderTurn", () => {
       "Renamed pillar “Quality at Source” to “Right First Time”.",
     ]);
     expect(payload.focus).toEqual({ kind: "pillar", pillarIndex: 1 });
+  });
+
+  it("retries one temporary 429 and never retries provider quota", async () => {
+    let attempts = 0;
+    providerOverride = async (input) => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new AiProviderError(
+          AI_PROVIDER_ERROR_CODES.RESPONSE_RATE_LIMITED,
+          "busy",
+          {
+            provider: "fake",
+            model: input.model,
+            httpStatus: 429,
+            retryAfterMs: 0,
+            rateLimitClass: "temporary",
+          },
+        );
+      }
+      const { FakeAIProvider } = await import("@/platform/ai/providers/fake");
+      return new FakeAIProvider().createResponse(input);
+    };
+    const result = await run("Assess how our sites apply standards");
+    expect(result.responseStatus).toBe("ok");
+    expect(attempts).toBe(2);
+    expect(providerCalls).toHaveLength(2);
+    expect(providerCalls.every((call) => call.maxRetries === 0)).toBe(true);
+
+    attempts = 0;
+    providerCalls.length = 0;
+    providerOverride = async (input) => {
+      attempts += 1;
+      throw new AiProviderError(
+        AI_PROVIDER_ERROR_CODES.RESPONSE_PROVIDER_QUOTA_EXHAUSTED,
+        "quota",
+        {
+          provider: "fake",
+          model: input.model,
+          httpStatus: 429,
+          errorCode: "insufficient_quota",
+        },
+      );
+    };
+    await expect(run("Assess how our sites apply standards")).rejects.toThrow(
+      "quota",
+    );
+    expect(attempts).toBe(1);
+    expect(rpcCalls("fail_ai_run")[0]?.[1]).toMatchObject({
+      target_error_category: "provider_quota_exhausted",
+    });
   });
 
   it("fails the run without usage when the provider errors", async () => {

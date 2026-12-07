@@ -22,6 +22,8 @@ import {
   AI_PROVIDER_ERROR_CODES,
   AiProviderError,
   aiRunFailureCategory,
+  providerFailureHopFields,
+  redactProviderText,
 } from "@/platform/ai/providers/errors";
 import {
   PROMPT_KEY,
@@ -46,7 +48,7 @@ import {
   shouldFinalizePartialContinuation,
 } from "@/platform/ai/run-deadline";
 import { recordAiRunProviderDispatch } from "@/platform/ai/record-ai-run-provider-dispatch";
-import { shouldRetryProviderOnce } from "@/platform/ai/provider-turn-retry";
+import { invokeProviderWithBoundedRetry } from "@/platform/ai/provider-turn-retry";
 import {
   recoverStaleAiRunsForProblemSolvingCase,
   recoverStaleAiRunsForSession,
@@ -432,6 +434,7 @@ export async function runAiTurn(
       let response: Awaited<
         ReturnType<typeof invokeProblemSolvingProviderResponse>
       >;
+      const retryLog: Record<string, unknown> = {};
       try {
         response = await invokeProblemSolvingProviderResponse({
           supabase: input.supabase,
@@ -446,18 +449,23 @@ export async function runAiTurn(
           messages,
           hopIndex: iteration,
           tools,
-          // The short stopgap budget is for the original call, not another
-          // provider attempt. A transient failure tells the user to retry.
-          allowRetry: !isFacilitation,
+          onRetry: (decision) => {
+            retryLog.retry_attempt = 1;
+            retryLog.retry_reason = decision.reason;
+            retryLog.retry_after_ms = decision.retryAfterMs;
+          },
           ...(toolChoice ? { toolChoice } : {}),
         });
       } catch (hopError) {
         hopRecord.status = "failed";
         hopRecord.duration_ms = Date.now() - hopStartedAt;
         hopRecord.error_category = aiRunFailureCategory(hopError);
+        Object.assign(hopRecord, retryLog, providerFailureHopFields(hopError));
         if (hopError instanceof AiProviderError) {
           if (hopError.diagnostics.requestId) {
-            hopRecord.request_id = hopError.diagnostics.requestId;
+            hopRecord.request_id = redactProviderText(
+              hopError.diagnostics.requestId,
+            );
           }
           if (hopError.diagnostics.providerCallTimedOut) {
             hopRecord.provider_call_timed_out = true;
@@ -469,6 +477,7 @@ export async function runAiTurn(
         if (isFacilitation) logFacilitationHop(runId, hopRecord);
         throw hopError;
       }
+      Object.assign(hopRecord, retryLog);
       hopRecord.status = "completed";
       hopRecord.duration_ms = Date.now() - hopStartedAt;
       if (response.requestId) hopRecord.request_id = response.requestId;
@@ -934,8 +943,9 @@ export async function runAiTurn(
 }
 
 function logFacilitationHop(runId: string, hop: Record<string, unknown>) {
-  // This record contains metrics and opaque request IDs, never message text,
-  // tool arguments/results, provider error bodies, or credentials.
+  // Metrics, opaque request IDs, numeric status, and redacted provider
+  // code/type. Never message text, tool arguments/results, provider error
+  // bodies, or credentials.
   console.info(
     "[lean-ai:problem-solving-facilitation-hop]",
     JSON.stringify({
@@ -957,9 +967,9 @@ async function invokeProblemSolvingProviderResponse(input: {
   systemPrompt: string;
   messages: Array<{ role: "user" | "assistant"; content: string }>;
   tools: Array<Record<string, unknown>>;
-  allowRetry: boolean;
   hopIndex: number;
   toolChoice?: "none";
+  onRetry?: (decision: { retryAfterMs: number; reason: string }) => void;
 }) {
   const callProvider = () =>
     input.provider.createResponse({
@@ -989,25 +999,19 @@ async function invokeProblemSolvingProviderResponse(input: {
     () => recordAiRunProviderDispatch(input.supabase, input.runId),
   );
 
-  try {
-    return await runWithinAiTurnBudget(
-      input.deadline,
-      input.provider.name,
-      input.model,
-      callProvider,
-    );
-  } catch (error) {
-    if (!input.allowRetry || !shouldRetryProviderOnce(error, input.deadline)) {
-      throw error;
-    }
-    input.deadline.assertWithinBudget(input.provider.name, input.model);
-    return runWithinAiTurnBudget(
-      input.deadline,
-      input.provider.name,
-      input.model,
-      callProvider,
-    );
-  }
+  return invokeProviderWithBoundedRetry({
+    deadline: input.deadline,
+    provider: input.provider.name,
+    model: input.model,
+    ...(input.onRetry ? { onRetry: input.onRetry } : {}),
+    call: () =>
+      runWithinAiTurnBudget(
+        input.deadline,
+        input.provider.name,
+        input.model,
+        callProvider,
+      ),
+  });
 }
 
 function isUniqueRunningRun(error: unknown): boolean {

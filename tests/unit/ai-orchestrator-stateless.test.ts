@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  AI_PROVIDER_ERROR_CODES,
+  AiProviderError,
+} from "@/platform/ai/providers/errors";
 import type {
   AIProvider,
   CreateResponseInput,
@@ -28,6 +32,7 @@ let firstHopToolCalls: Array<{
 let secondHopDelayMs = 0;
 let secondHopToolCalls: CreateResponseResult["toolCalls"] | null = null;
 let finalEnvelopeProposals = true;
+let providerFailureQueue: unknown[] = [];
 
 class TrackingOpenAiProvider implements AIProvider {
   readonly name = "openai";
@@ -40,6 +45,10 @@ class TrackingOpenAiProvider implements AIProvider {
     input: CreateResponseInput,
   ): Promise<CreateResponseResult> {
     createResponseCalls.push(structuredClone(input));
+    const failure = providerFailureQueue.shift();
+    if (failure) {
+      throw failure;
+    }
     if (providerShouldHang) {
       await new Promise((resolve) => setTimeout(resolve, providerHangMs));
     }
@@ -249,6 +258,7 @@ describe("runAiTurn stateless tool continuation", () => {
     secondHopDelayMs = 0;
     secondHopToolCalls = null;
     finalEnvelopeProposals = true;
+    providerFailureQueue = [];
     vi.mocked(recoverStaleAiRunsForSession).mockClear();
     executeProblemSolvingToolMock.mockReset();
     failAiRunBestEffortMock.mockClear();
@@ -1246,5 +1256,198 @@ describe("runAiTurn stateless tool continuation", () => {
     expect(result.envelope.message).toContain("heat cycling");
     expect(result.envelope.proposals).toHaveLength(1);
     expect(result.envelope.proposals[0]?.proposal_type).toBe("hypothesis");
+  });
+
+  describe("facilitation provider retry", () => {
+    function providerError(input: {
+      code: (typeof AI_PROVIDER_ERROR_CODES)[keyof typeof AI_PROVIDER_ERROR_CODES];
+      message: string;
+      httpStatus: number;
+      errorCode?: string;
+      providerErrorType?: string;
+      requestId?: string;
+      retryAfterMs?: number;
+      rateLimitClass?: "temporary" | "unclassified";
+    }) {
+      return new AiProviderError(input.code, input.message, {
+        provider: "openai",
+        model: "gpt-test",
+        httpStatus: input.httpStatus,
+        ...(input.errorCode ? { errorCode: input.errorCode } : {}),
+        ...(input.providerErrorType
+          ? { providerErrorType: input.providerErrorType }
+          : {}),
+        ...(input.requestId ? { requestId: input.requestId } : {}),
+        ...(input.retryAfterMs !== undefined
+          ? { retryAfterMs: input.retryAfterMs }
+          : {}),
+        ...(input.rateLimitClass
+          ? { rateLimitClass: input.rateLimitClass }
+          : {}),
+      });
+    }
+
+    function supabaseFor(runId: string) {
+      return {
+        from: sessionLookup("case-1"),
+        rpc: vi.fn(async (name: string) => {
+          if (name === "start_ai_run") return { data: runId, error: null };
+          if (name === "claim_ai_run_execution") {
+            return { data: "claimed", error: null };
+          }
+          if (name === "finish_ai_run") {
+            return { data: "assistant-retry", error: null };
+          }
+          return { data: null, error: null };
+        }),
+      };
+    }
+
+    function runFacilitation(idempotencyKey: string, runId: string) {
+      return runAiTurn({
+        supabase: supabaseFor(runId) as never,
+        sessionId: "session-retry",
+        caseId: "case-1",
+        mode: "facilitate",
+        userMessage: "Draft the next countermeasure.",
+        idempotencyKey,
+        conversationHistory: [],
+      });
+    }
+
+    function hopLogs(info: {
+      mock: { calls: ReadonlyArray<ReadonlyArray<unknown>> };
+    }) {
+      return info.mock.calls
+        .filter(
+          (call) => call[0] === "[lean-ai:problem-solving-facilitation-hop]",
+        )
+        .map((call) => JSON.parse(String(call[1])) as Record<string, unknown>);
+    }
+
+    it("retries one temporary 429 during facilitation and records the hop", async () => {
+      providerFailureQueue = [
+        providerError({
+          code: AI_PROVIDER_ERROR_CODES.RESPONSE_RATE_LIMITED,
+          message: "busy",
+          httpStatus: 429,
+          errorCode: "rate_limit_exceeded",
+          providerErrorType: "rate_limit_error",
+          requestId: "req_limited",
+          retryAfterMs: 0,
+          rateLimitClass: "temporary",
+        }),
+      ];
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+      try {
+        const result = await runFacilitation("idem-rate", "run-rate");
+        expect(result.assistantMessageId).toBe("assistant-retry");
+        expect(createResponseCalls).toHaveLength(2);
+        expect(createResponseCalls.every((call) => call.maxRetries === 0)).toBe(
+          true,
+        );
+        expect(hopLogs(info).at(-1)).toMatchObject({
+          status: "completed",
+          retry_attempt: 1,
+          retry_reason: "rate_limited",
+          retry_after_ms: 0,
+        });
+      } finally {
+        info.mockRestore();
+      }
+    });
+
+    it("retries one 5xx during facilitation", async () => {
+      providerFailureQueue = [
+        providerError({
+          code: AI_PROVIDER_ERROR_CODES.RESPONSE_TEMPORARY,
+          message: "unavailable",
+          httpStatus: 503,
+        }),
+      ];
+      await runFacilitation("idem-5xx", "run-5xx");
+      expect(createResponseCalls).toHaveLength(2);
+      expect(createResponseCalls.every((call) => call.maxRetries === 0)).toBe(
+        true,
+      );
+    });
+
+    it("does not retry a provider quota 429 and logs provider diagnostics", async () => {
+      providerFailureQueue = [
+        providerError({
+          code: AI_PROVIDER_ERROR_CODES.RESPONSE_PROVIDER_QUOTA_EXHAUSTED,
+          message: "quota",
+          httpStatus: 429,
+          errorCode: "credit_balance_exhausted",
+          providerErrorType: "insufficient_quota",
+          requestId: "req_quota",
+          retryAfterMs: 0,
+        }),
+      ];
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+      try {
+        await expect(
+          runFacilitation("idem-quota", "run-quota"),
+        ).rejects.toThrow();
+        expect(createResponseCalls).toHaveLength(1);
+        expect(hopLogs(info).at(-1)).toMatchObject({
+          status: "failed",
+          error_category: "provider_quota_exhausted",
+          httpStatus: 429,
+          providerErrorCode: "credit_balance_exhausted",
+          providerErrorType: "insufficient_quota",
+          requestId: "req_quota",
+          retryAfterMs: 0,
+        });
+        expect(hopLogs(info).at(-1)?.retry_attempt).toBeUndefined();
+      } finally {
+        info.mockRestore();
+      }
+    });
+
+    it("logs an unclassified 429 and retries it once", async () => {
+      const unclassified = providerError({
+        code: AI_PROVIDER_ERROR_CODES.RESPONSE_RATE_LIMITED,
+        message: "busy",
+        httpStatus: 429,
+        requestId: "req_unknown",
+        retryAfterMs: 0,
+        rateLimitClass: "unclassified",
+      });
+      providerFailureQueue = [unclassified, unclassified];
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+      try {
+        await expect(
+          runFacilitation("idem-unclassified", "run-unclassified"),
+        ).rejects.toThrow();
+        expect(createResponseCalls).toHaveLength(2);
+        expect(hopLogs(info).at(-1)).toMatchObject({
+          status: "failed",
+          error_category: "429_unclassified",
+          httpStatus: 429,
+          requestId: "req_unknown",
+          retry_attempt: 1,
+          retry_reason: "429_unclassified",
+          retry_after_ms: 0,
+        });
+      } finally {
+        info.mockRestore();
+      }
+    });
+
+    it("does not retry when Retry-After exceeds the facilitation budget", async () => {
+      providerFailureQueue = [
+        providerError({
+          code: AI_PROVIDER_ERROR_CODES.RESPONSE_RATE_LIMITED,
+          message: "busy",
+          httpStatus: 429,
+          errorCode: "rate_limit_exceeded",
+          retryAfterMs: 60_000,
+          rateLimitClass: "temporary",
+        }),
+      ];
+      await expect(runFacilitation("idem-wait", "run-wait")).rejects.toThrow();
+      expect(createResponseCalls).toHaveLength(1);
+    });
   });
 });
