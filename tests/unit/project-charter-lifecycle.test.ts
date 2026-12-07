@@ -54,6 +54,27 @@ describe("project charter readiness", () => {
   });
 });
 
+describe("project measure mutation errors", () => {
+  it("maps duplicate measure names to a friendly validation message", () => {
+    expect(
+      mapProjectMutationError({
+        code: "22023",
+        message:
+          "a success measure with this name already exists on the project",
+      }),
+    ).toBe("A success measure with this name already exists on this project.");
+  });
+
+  it("maps remove restrictions for active projects", () => {
+    expect(
+      mapProjectMutationError({
+        code: "55000",
+        message: "metrics cannot be removed in current project status",
+      }),
+    ).toBe("Measures cannot be removed in the current project status.");
+  });
+});
+
 describe("project references and mutation errors", () => {
   it("uses the project number as the human-readable reference", () => {
     expect(formatProjectReference("PROJ-2026-0004", "Changeover")).toBe(

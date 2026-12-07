@@ -29,6 +29,9 @@ export function mapProjectMutationError(error: unknown): string {
     if (/metrics cannot be added/i.test(raw)) {
       return "Measures cannot be added in the current project status.";
     }
+    if (/metrics cannot be removed/i.test(raw)) {
+      return "Measures cannot be removed in the current project status.";
+    }
     return "This project could not be updated in its current state.";
   }
 
@@ -55,6 +58,9 @@ export function mapProjectMutationError(error: unknown): string {
     }
     if (/invalid project team role/i.test(raw)) {
       return "Choose a valid team role.";
+    }
+    if (/success measure with this name already exists/i.test(raw)) {
+      return "A success measure with this name already exists on this project.";
     }
     return "Please check the project details and try again.";
   }

@@ -50,6 +50,7 @@ export type ProjectMetric = {
   baseline_value: number | null;
   target_value: number | null;
   is_locked: boolean;
+  has_measurements?: boolean;
 };
 
 export type ProjectStatusHistoryEntry = {

@@ -87,6 +87,7 @@ export async function ProjectsPortfolioBody({
     needsMetricRows
       ? untypedFrom(supabase, "ci_project_metrics")
           .select("id, project_id, target_value")
+          .is("archived_at", null)
           .in("project_id", activeProjectIds)
       : Promise.resolve({
           data: [] as Array<{

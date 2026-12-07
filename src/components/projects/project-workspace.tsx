@@ -24,6 +24,7 @@ import { PersonSelect } from "@/components/people/person-select";
 import { ProjectBenefitCreateForm } from "@/components/projects/project-benefit-create-form";
 import { ProjectEvidenceBlock } from "@/components/projects/project-evidence-block";
 import { ProjectHeader } from "@/components/projects/project-header";
+import { ProjectMeasureRemoveButton } from "@/components/projects/project-measure-remove-button";
 import { AppLink } from "@/components/ui/app-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -320,10 +321,23 @@ export function ProjectWorkspace({
 
   async function handleAddMetric() {
     if (!metricName.trim()) return;
+    const normalizedName = metricName.trim();
+    const duplicateName = detail.metrics.some(
+      (metric) =>
+        metric.display_name.localeCompare(normalizedName, undefined, {
+          sensitivity: "accent",
+        }) === 0,
+    );
+    if (duplicateName) {
+      setMessage(
+        "A success measure with this name already exists on this project.",
+      );
+      return;
+    }
     const result = await createProjectMetric({
       projectId: detail.id,
       key: `metric-${Date.now()}`,
-      name: metricName.trim(),
+      name: normalizedName,
       ...(metricUnit.trim() ? { unitLabel: metricUnit.trim() } : {}),
       ...(metricBaseline.trim() ? { baseline: Number(metricBaseline) } : {}),
       ...(metricTarget.trim() ? { target: Number(metricTarget) } : {}),
@@ -873,9 +887,26 @@ export function ProjectWorkspace({
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="font-medium">{metric.display_name}</p>
-                      {metric.is_locked ? (
-                        <Badge variant="secondary">Locked</Badge>
-                      ) : null}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {metric.is_locked ? (
+                          <Badge variant="secondary">Locked</Badge>
+                        ) : null}
+                        {canAddMetrics ? (
+                          <ProjectMeasureRemoveButton
+                            projectId={detail.id}
+                            metric={metric}
+                            onRemoved={() => {
+                              setMessage(
+                                metric.has_measurements
+                                  ? "Measure archived"
+                                  : "Measure removed",
+                              );
+                              router.refresh();
+                            }}
+                            onError={(error) => setMessage(error)}
+                          />
+                        ) : null}
+                      </div>
                     </div>
                     <p className="text-sm text-muted-foreground">
                       Baseline {metric.baseline_value ?? "—"} → Target{" "}
