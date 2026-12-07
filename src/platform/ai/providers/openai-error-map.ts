@@ -5,9 +5,12 @@ import {
   AI_PROVIDER_ERROR_CODES,
   AiProviderError,
   logAiProviderDiagnostics,
+  PROVIDER_QUOTA_EXHAUSTED_USER_MESSAGE,
+  PROVIDER_RATE_LIMIT_USER_MESSAGE,
   redactProviderText,
   type AiProviderDiagnostics,
   type AiProviderErrorCode,
+  type AiRateLimitClass,
 } from "@/platform/ai/providers/errors";
 import type { CreateResponseInput } from "@/platform/ai/types";
 
@@ -20,6 +23,26 @@ const SAFE_ERROR_PARAMS = new Set([
   "text.format",
   "max_output_tokens",
 ]);
+
+/** Billing, credit, and spend-limit codes. Retrying these does not restore access. */
+export const OPENAI_PROVIDER_QUOTA_CODES = [
+  "insufficient_quota",
+  "credit_balance_exhausted",
+  "organization_spend_limit_exceeded",
+  "project_spend_limit_exceeded",
+  "api_key_spend_limit_exceeded",
+  "organization_usage_limit_exceeded",
+] as const;
+
+export const OPENAI_TEMPORARY_RATE_LIMIT_CODES = [
+  "rate_limit_exceeded",
+  "slow_down",
+] as const;
+
+const QUOTA_CODES = new Set<string>(OPENAI_PROVIDER_QUOTA_CODES);
+const TEMPORARY_RATE_LIMIT_CODES = new Set<string>(
+  OPENAI_TEMPORARY_RATE_LIMIT_CODES,
+);
 
 export function isRetiredOpenAiModel(model: string): boolean {
   return RETIRED_MODEL.test(model.trim());
@@ -71,17 +94,99 @@ export function guardOpenAiResponsesRequest(
 
 function providerErrorBody(error: InstanceType<typeof OpenAI.APIError>): {
   code?: string;
+  type?: string;
   param?: string;
   message?: string;
 } {
   const body = error.error;
   if (!body || typeof body !== "object") return {};
   const record = body as Record<string, unknown>;
-  const result: { code?: string; param?: string; message?: string } = {};
+  const result: {
+    code?: string;
+    type?: string;
+    param?: string;
+    message?: string;
+  } = {};
   if (typeof record.code === "string") result.code = record.code;
+  if (typeof record.type === "string") result.type = record.type;
   if (typeof record.param === "string") result.param = record.param;
   if (typeof record.message === "string") result.message = record.message;
   return result;
+}
+
+function headerString(
+  headers: Headers | undefined,
+  name: string,
+): string | undefined {
+  if (!headers || typeof headers.get !== "function") return undefined;
+  const value = headers.get(name);
+  return value && value.trim() ? value.trim() : undefined;
+}
+
+function nonNegativeMs(value: number): number | undefined {
+  if (!Number.isFinite(value) || value < 0) return undefined;
+  return Math.round(value);
+}
+
+/** Retry-After (seconds or HTTP-date) and retry-after-ms. Milliseconds win when both exist. */
+export function parseRetryAfterMs(
+  headers: Headers | undefined,
+  nowMs: number = Date.now(),
+): number | undefined {
+  const millis = headerString(headers, "retry-after-ms");
+  if (millis !== undefined) {
+    const parsed = nonNegativeMs(Number(millis));
+    if (parsed !== undefined) return parsed;
+  }
+  const retryAfter = headerString(headers, "retry-after");
+  if (retryAfter === undefined) return undefined;
+  const seconds = Number(retryAfter);
+  if (retryAfter !== "" && Number.isFinite(seconds)) {
+    return nonNegativeMs(seconds * 1000);
+  }
+  const dateMs = Date.parse(retryAfter);
+  if (!Number.isFinite(dateMs)) return undefined;
+  return nonNegativeMs(dateMs - nowMs);
+}
+
+/** Keep only finite numeric `x-ratelimit-*` values. Durations like `6m0s` are dropped. */
+export function numericRateLimitHeaders(
+  headers: Headers | undefined,
+): Record<string, number> | undefined {
+  if (!headers || typeof headers.forEach !== "function") return undefined;
+  const result: Record<string, number> = {};
+  headers.forEach((value, key) => {
+    if (!key.toLowerCase().startsWith("x-ratelimit-")) return;
+    const trimmed = value.trim();
+    if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) return;
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) return;
+    result[key.toLowerCase()] = parsed;
+  });
+  return Object.keys(result).length > 0 ? result : undefined;
+}
+
+function classify429(
+  type: string | undefined,
+  code: string | undefined,
+): {
+  quota: boolean;
+  rateLimitClass: AiRateLimitClass;
+} {
+  const normalizedType = type?.trim().toLowerCase();
+  const normalizedCode = code?.trim().toLowerCase();
+  const quota =
+    normalizedType === "insufficient_quota" ||
+    (normalizedCode !== undefined && QUOTA_CODES.has(normalizedCode));
+  if (quota) return { quota: true, rateLimitClass: "temporary" };
+  const temporary =
+    normalizedType === "rate_limit_error" ||
+    (normalizedCode !== undefined &&
+      TEMPORARY_RATE_LIMIT_CODES.has(normalizedCode));
+  return {
+    quota: false,
+    rateLimitClass: temporary ? "temporary" : "unclassified",
+  };
 }
 
 function safeParam(param: string | null | undefined): string | undefined {
@@ -131,15 +236,20 @@ export function mapOpenAiSdkError(
     const providerMessage = redactProviderText(
       body.message ?? error.message ?? "",
     );
+    const providerCode = error.code ?? body.code ?? undefined;
+    const providerType = error.type ?? body.type;
+    const retryAfterMs = parseRetryAfterMs(error.headers);
+    const rateLimitNumbers = numericRateLimitHeaders(error.headers);
     const diagnosed: AiProviderDiagnostics = {
       ...base,
       ...(error.status !== undefined ? { httpStatus: error.status } : {}),
       ...(error.requestID ? { requestId: error.requestID } : {}),
-      ...((error.code ?? body.code)
-        ? { errorCode: error.code ?? body.code }
-        : {}),
+      ...(providerCode ? { errorCode: providerCode } : {}),
+      ...(providerType ? { providerErrorType: providerType } : {}),
       ...(param ? { providerErrorParam: param } : {}),
       ...(providerMessage ? { providerMessage } : {}),
+      ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+      ...(rateLimitNumbers ? { rateLimitNumbers } : {}),
     };
     const text = `${body.message ?? ""} ${error.message ?? ""}`.toLowerCase();
     const paramText = (error.param ?? body.param ?? "").toLowerCase();
@@ -168,11 +278,29 @@ export function mapOpenAiSdkError(
       );
     }
 
-    if (error.status === 429) {
+    if (error.status === 402 || error.status === 429) {
+      const classification = classify429(
+        providerType ?? undefined,
+        providerCode,
+      );
+      if (error.status === 402 || classification.quota) {
+        return mapped(
+          AI_PROVIDER_ERROR_CODES.RESPONSE_PROVIDER_QUOTA_EXHAUSTED,
+          PROVIDER_QUOTA_EXHAUSTED_USER_MESSAGE,
+          diagnosed,
+        );
+      }
+      const rateLimited: AiProviderDiagnostics = {
+        ...diagnosed,
+        rateLimitClass: classification.rateLimitClass,
+        ...(classification.rateLimitClass === "unclassified"
+          ? { loggedFailureCategory: "429_unclassified" }
+          : {}),
+      };
       return mapped(
         AI_PROVIDER_ERROR_CODES.RESPONSE_RATE_LIMITED,
-        "LeanAI is temporarily rate-limited by the provider. Please retry shortly.",
-        diagnosed,
+        PROVIDER_RATE_LIMIT_USER_MESSAGE,
+        rateLimited,
       );
     }
 

@@ -24,6 +24,7 @@ import {
   type CoachAiTask,
 } from "@/platform/ai/model-routing";
 import { failAiRunBestEffort } from "@/platform/ai/fail-ai-run-best-effort";
+import { invokeProviderWithBoundedRetry } from "@/platform/ai/provider-turn-retry";
 import {
   createAiRunDeadline,
   resolveAiTurnWallClockMs,
@@ -182,6 +183,51 @@ export async function runCoachAiTurn(
     content: string;
   }> = [...input.conversationHistory, { role: "user", content: userMessage }];
 
+  const hopRetry: {
+    current: { retryAfterMs: number; reason: string } | null;
+  } = { current: null };
+  const callCoachModel = (
+    hopIndex: number,
+    messages: Array<{ role: "user" | "assistant"; content: string }>,
+  ) =>
+    invokeProviderWithBoundedRetry({
+      deadline,
+      provider: provider.name,
+      model,
+      onRetry: (decision) => {
+        hopRetry.current = decision;
+      },
+      call: () => {
+        const timeoutMs = deadline.providerTimeoutMs(
+          configuredPerCallTimeoutMs,
+          provider.name,
+          model,
+          { hopIndex },
+        );
+        return runWithinAiTurnBudget(deadline, provider.name, model, () =>
+          provider.createResponse({
+            model,
+            systemPrompt,
+            messages,
+            tools,
+            maxOutputTokens: prepared.maxOutputTokens,
+            timeoutMs,
+            maxRetries: 0,
+            reasoningEffort: prepared.reasoningEffort,
+            expectsStructuredOutput: true,
+            structuredOutputFormat: {
+              name: "coach_envelope",
+              schema: COACH_ENVELOPE_JSON_SCHEMA as unknown as Record<
+                string,
+                unknown
+              >,
+            },
+          }),
+        );
+      },
+    });
+  const recordedHopRetry = () => hopRetry.current;
+
   try {
     const firstHopStartedAt = Date.now();
     const firstHopTimeoutMs = deadline.providerTimeoutMs(
@@ -190,36 +236,22 @@ export async function runCoachAiTurn(
       model,
       { hopIndex: 0 },
     );
-    let response = await runWithinAiTurnBudget(
-      deadline,
-      provider.name,
-      model,
-      () =>
-        provider.createResponse({
-          model,
-          systemPrompt,
-          messages: conversationMessages,
-          tools,
-          maxOutputTokens: prepared.maxOutputTokens,
-          timeoutMs: firstHopTimeoutMs,
-          maxRetries: 0,
-          reasoningEffort: prepared.reasoningEffort,
-          expectsStructuredOutput: true,
-          structuredOutputFormat: {
-            name: "coach_envelope",
-            schema: COACH_ENVELOPE_JSON_SCHEMA as unknown as Record<
-              string,
-              unknown
-            >,
-          },
-        }),
-    );
+    hopRetry.current = null;
+    let response = await callCoachModel(0, conversationMessages);
+    const firstHopRetry = recordedHopRetry();
     providerHopRecords.push({
       hop_index: 0,
       duration_ms: Date.now() - firstHopStartedAt,
       timeout_ms: firstHopTimeoutMs,
       model,
       reasoning_effort: prepared.reasoningEffort,
+      ...(firstHopRetry
+        ? {
+            retry_attempt: 1,
+            retry_reason: firstHopRetry.reason,
+            retry_after_ms: firstHopRetry.retryAfterMs,
+          }
+        : {}),
     });
 
     providerRequestId = response.responseId;
@@ -290,36 +322,22 @@ export async function runCoachAiTurn(
           model,
           { hopIndex: 1 },
         );
-        response = await runWithinAiTurnBudget(
-          deadline,
-          provider.name,
-          model,
-          () =>
-            provider.createResponse({
-              model,
-              systemPrompt,
-              messages: conversationMessages,
-              tools,
-              maxOutputTokens: prepared.maxOutputTokens,
-              timeoutMs: secondHopTimeoutMs,
-              maxRetries: 0,
-              reasoningEffort: prepared.reasoningEffort,
-              expectsStructuredOutput: true,
-              structuredOutputFormat: {
-                name: "coach_envelope",
-                schema: COACH_ENVELOPE_JSON_SCHEMA as unknown as Record<
-                  string,
-                  unknown
-                >,
-              },
-            }),
-        );
+        hopRetry.current = null;
+        response = await callCoachModel(1, conversationMessages);
+        const secondHopRetry = recordedHopRetry();
         providerHopRecords.push({
           hop_index: 1,
           duration_ms: Date.now() - secondHopStartedAt,
           timeout_ms: secondHopTimeoutMs,
           model,
           reasoning_effort: prepared.reasoningEffort,
+          ...(secondHopRetry
+            ? {
+                retry_attempt: 1,
+                retry_reason: secondHopRetry.reason,
+                retry_after_ms: secondHopRetry.retryAfterMs,
+              }
+            : {}),
         });
         providerRequestId = response.responseId ?? providerRequestId;
         totalUsage.inputTokens += response.usage.inputTokens;

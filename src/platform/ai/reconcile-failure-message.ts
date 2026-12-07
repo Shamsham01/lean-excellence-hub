@@ -5,6 +5,7 @@ import {
   AI_TURN_INTERRUPTED_BILLING_MESSAGE,
   AI_TURN_WALL_CLOCK_USER_MESSAGE,
 } from "@/platform/ai/ai-turn-messages";
+import { PROVIDER_QUOTA_EXHAUSTED_USER_MESSAGE } from "@/platform/ai/providers/errors";
 
 export type AiRunFailureSnapshot = {
   status: string;
@@ -25,6 +26,9 @@ export function reconcileFailureMessage(run: AiRunFailureSnapshot): string {
     return finalOutput.length > 500
       ? `${finalOutput.slice(0, 497)}…`
       : finalOutput;
+  }
+  if (category === "provider_quota_exhausted") {
+    return PROVIDER_QUOTA_EXHAUSTED_USER_MESSAGE;
   }
   if (run.status === "denied") {
     return "Lean AI was denied permission to finish this turn. Check your role on this case and try again.";

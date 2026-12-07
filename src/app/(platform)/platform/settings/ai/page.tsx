@@ -6,6 +6,10 @@ import {
   AiCreditPeriodPanel,
   type AiCreditPeriodSummary,
 } from "@/components/settings/ai-credit-period-panel";
+import {
+  AiRecentRunsPanel,
+  type AiRecentRunRow,
+} from "@/components/settings/ai-recent-runs-panel";
 import { AiSettingsForm } from "@/components/settings/ai-settings-form";
 import { formatAiUsageLoadError } from "@/lib/ai/usage-summary";
 import { describeLeanAiCustomerInclusion } from "@/modules/billing/leanai-inclusion";
@@ -38,6 +42,16 @@ export default async function AiSettingsPage() {
     ? formatAiUsageLoadError(usageSummaryError)
     : null;
 
+  const { data: recentRunRows, error: recentRunsError } = await supabase
+    .from("ai_runs")
+    .select("id, started_at, completed_at, status, error_category, model")
+    .order("started_at", { ascending: false })
+    .limit(10);
+  const recentRuns = (recentRunRows ?? []) as AiRecentRunRow[];
+  const recentRunsLoadError = recentRunsError
+    ? (recentRunsError.message || "unknown").slice(0, 160)
+    : null;
+
   const { data: billingRows, error: billingError } = await supabase.rpc(
     "get_current_organisation_billing",
   );
@@ -64,6 +78,7 @@ export default async function AiSettingsPage() {
         summary={creditSummary}
         loadError={creditError?.message ?? null}
       />
+      <AiRecentRunsPanel runs={recentRuns} loadError={recentRunsLoadError} />
       <AiSettingsForm
         inclusion={inclusion}
         siteQuantity={billing?.site_quantity ?? null}

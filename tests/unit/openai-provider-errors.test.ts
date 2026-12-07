@@ -6,8 +6,14 @@ import {
   AI_PROVIDER_ERROR_CODES,
   AiProviderError,
   aiRunFailureCategory,
+  PROVIDER_QUOTA_EXHAUSTED_USER_MESSAGE,
+  PROVIDER_RATE_LIMIT_USER_MESSAGE,
+  providerFailureHopFields,
 } from "@/platform/ai/providers/errors";
-import { mapOpenAiSdkError } from "@/platform/ai/providers/openai-error-map";
+import {
+  mapOpenAiSdkError,
+  OPENAI_PROVIDER_QUOTA_CODES,
+} from "@/platform/ai/providers/openai-error-map";
 import { OpenAIResponsesProvider } from "@/platform/ai/providers/openai-responses-core";
 import type { CreateResponseInput } from "@/platform/ai/types";
 
@@ -127,11 +133,15 @@ describe("mapOpenAiSdkError", () => {
     const limited = mapOpenAiSdkError(
       apiError(429, {
         message: "Rate limit reached",
+        type: "rate_limit_error",
         code: "rate_limit_exceeded",
       }),
       { model: "gpt-6-luna" },
     );
     expect(limited.code).toBe(AI_PROVIDER_ERROR_CODES.RESPONSE_RATE_LIMITED);
+    expect(limited.message).toBe(PROVIDER_RATE_LIMIT_USER_MESSAGE);
+    expect(aiRunFailureCategory(limited)).toBe("rate_limited");
+    expect(limited.diagnostics.providerErrorType).toBe("rate_limit_error");
 
     const timeout = mapOpenAiSdkError(
       new OpenAI.APIConnectionTimeoutError({ message: "Request timed out." }),
@@ -152,19 +162,195 @@ describe("mapOpenAiSdkError", () => {
     expect(aiRunFailureCategory(temporary)).toBe("provider_unavailable");
   });
 
-  it("redacts credential-shaped text from diagnostics", () => {
-    const error = mapOpenAiSdkError(
-      apiError(500, {
-        message: "upstream failed for sk-testsecretvalue123456",
-        code: "server_error",
-      }),
-      { model: "gpt-6-luna" },
+  it("keeps 401, 403, 404 and 400 mappings", () => {
+    const unauthorized = mapOpenAiSdkError(
+      apiError(401, { message: "Incorrect API key", code: "invalid_api_key" }),
+      { model: "gpt-6.1-terra" },
+    );
+    expect(unauthorized.code).toBe(AI_PROVIDER_ERROR_CODES.RESPONSE_API_ERROR);
+    expect(unauthorized.message).toBe(
+      "LeanAI could not authenticate to the model provider. An administrator needs to check the server credential. No model was substituted.",
+    );
+    expect(aiRunFailureCategory(unauthorized)).toBe("provider_error");
+
+    const missing = mapOpenAiSdkError(
+      apiError(404, { message: "model missing", code: "model_not_found" }),
+      { model: "gpt-6.1-terra" },
+    );
+    expect(missing.code).toBe(
+      AI_PROVIDER_ERROR_CODES.RESPONSE_MODEL_UNAVAILABLE,
     );
 
-    expect(error.diagnostics.providerMessage).not.toContain("sk-test");
-    expect(JSON.stringify(error.diagnostics)).not.toMatch(
-      /sk-[A-Za-z0-9_-]{8,}/,
+    const badRequest = mapOpenAiSdkError(
+      apiError(400, { message: "Unknown parameter max_tokens.", code: null }),
+      { model: "gpt-6.1-terra" },
     );
+    expect(badRequest.code).toBe(
+      AI_PROVIDER_ERROR_CODES.RESPONSE_UNSUPPORTED_PARAMETER,
+    );
+    expect(badRequest.message).toMatch(/No model was substituted/);
+  });
+
+  it.each(OPENAI_PROVIDER_QUOTA_CODES)(
+    "classifies 429 %s as provider quota with no retry message",
+    (code) => {
+      const error = mapOpenAiSdkError(
+        apiError(429, {
+          message: "Billing hard limit has been reached.",
+          type:
+            code === "insufficient_quota"
+              ? "insufficient_quota"
+              : "invalid_request_error",
+          code,
+        }),
+        { model: "gpt-6.1-terra" },
+      );
+      expect(error.code).toBe(
+        AI_PROVIDER_ERROR_CODES.RESPONSE_PROVIDER_QUOTA_EXHAUSTED,
+      );
+      expect(error.message).toBe(PROVIDER_QUOTA_EXHAUSTED_USER_MESSAGE);
+      expect(aiRunFailureCategory(error)).toBe("provider_quota_exhausted");
+      expect(error.diagnostics.errorCode).toBe(code);
+    },
+  );
+
+  it("classifies insufficient_quota type and HTTP 402 as billing", () => {
+    const typed = mapOpenAiSdkError(
+      apiError(429, {
+        message: "You exceeded your current quota.",
+        type: "insufficient_quota",
+      }),
+      { model: "gpt-6.1-terra" },
+    );
+    expect(typed.code).toBe(
+      AI_PROVIDER_ERROR_CODES.RESPONSE_PROVIDER_QUOTA_EXHAUSTED,
+    );
+    expect(aiRunFailureCategory(typed)).toBe("provider_quota_exhausted");
+
+    const payment = mapOpenAiSdkError(
+      apiError(402, {
+        message: "Payment required.",
+        type: "insufficient_quota",
+      }),
+      { model: "gpt-6.1-terra" },
+    );
+    expect(payment.code).toBe(
+      AI_PROVIDER_ERROR_CODES.RESPONSE_PROVIDER_QUOTA_EXHAUSTED,
+    );
+    expect(payment.message).toBe(PROVIDER_QUOTA_EXHAUSTED_USER_MESSAGE);
+  });
+
+  it.each(["rate_limit_exceeded", "slow_down"] as const)(
+    "classifies 429 %s as a temporary rate limit",
+    (code) => {
+      const error = mapOpenAiSdkError(
+        OpenAI.APIError.generate(
+          429,
+          { error: { message: "Slow down.", type: "rate_limit_error", code } },
+          undefined,
+          new Headers({
+            "x-request-id": "req_rate",
+            "retry-after": "2",
+            "x-ratelimit-remaining-requests": "0",
+            "x-ratelimit-reset-requests": "6m0s",
+          }),
+        ),
+        { model: "gpt-6.1-terra" },
+      );
+      expect(error.code).toBe(AI_PROVIDER_ERROR_CODES.RESPONSE_RATE_LIMITED);
+      expect(error.message).toBe(PROVIDER_RATE_LIMIT_USER_MESSAGE);
+      expect(aiRunFailureCategory(error)).toBe("rate_limited");
+      expect(error.diagnostics.rateLimitClass).toBe("temporary");
+      expect(error.diagnostics.retryAfterMs).toBe(2_000);
+      expect(error.diagnostics.requestId).toBe("req_rate");
+      expect(error.diagnostics.rateLimitNumbers).toEqual({
+        "x-ratelimit-remaining-requests": 0,
+      });
+    },
+  );
+
+  it("prefers retry-after-ms and logs an unknown 429 as 429_unclassified", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const error = mapOpenAiSdkError(
+        OpenAI.APIError.generate(
+          429,
+          { error: { message: "Too many requests." } },
+          undefined,
+          new Headers({
+            "x-request-id": "req_unknown",
+            "retry-after": "8",
+            "retry-after-ms": "750",
+          }),
+        ),
+        { model: "gpt-6.1-terra" },
+      );
+      expect(error.code).toBe(AI_PROVIDER_ERROR_CODES.RESPONSE_RATE_LIMITED);
+      expect(error.diagnostics.rateLimitClass).toBe("unclassified");
+      expect(error.diagnostics.retryAfterMs).toBe(750);
+      expect(error.diagnostics.loggedFailureCategory).toBe("429_unclassified");
+      expect(aiRunFailureCategory(error)).toBe("429_unclassified");
+      expect(error.message).toBe(PROVIDER_RATE_LIMIT_USER_MESSAGE);
+      const logged = warn.mock.calls
+        .filter((call) => call[0] === "[lean-ai:provider]")
+        .map((call) => String(call[1]))
+        .join("\n");
+      expect(logged).toContain("429_unclassified");
+      expect(logged).not.toMatch(/sk-/);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("redacts credential-shaped text from diagnostics and hop fields", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const error = mapOpenAiSdkError(
+        apiError(500, {
+          message:
+            "upstream failed for sk-testsecretvalue123456 Bearer sk-live-abcdefghij",
+          code: "server_error",
+        }),
+        { model: "gpt-6-luna" },
+      );
+
+      expect(error.diagnostics.providerMessage).not.toContain("sk-test");
+      expect(error.diagnostics.providerMessage).not.toMatch(/Bearer\s+sk-/i);
+      expect(JSON.stringify(error.diagnostics)).not.toMatch(
+        /sk-[A-Za-z0-9_-]{8,}/,
+      );
+      const logged = warn.mock.calls
+        .map((call) => String(call[1] ?? ""))
+        .join("\n");
+      expect(logged).not.toMatch(/sk-[A-Za-z0-9_-]{8,}/);
+      expect(logged).not.toContain("sk-live");
+      expect(logged).toContain("Bearer [redacted]");
+
+      const leaked = new AiProviderError(
+        AI_PROVIDER_ERROR_CODES.RESPONSE_RATE_LIMITED,
+        PROVIDER_RATE_LIMIT_USER_MESSAGE,
+        {
+          provider: "openai",
+          model: "gpt-6.1-terra",
+          httpStatus: 429,
+          errorCode: "sk-testsecretvalue123456",
+          providerErrorType: "Bearer secret-token-value",
+          requestId: "req_ok",
+          retryAfterMs: 500,
+        },
+      );
+      const hop = providerFailureHopFields(leaked);
+      expect(hop.httpStatus).toBe(429);
+      expect(hop.retryAfterMs).toBe(500);
+      expect(hop.requestId).toBe("req_ok");
+      const hopJson = JSON.stringify(hop);
+      expect(hopJson).not.toMatch(/sk-[A-Za-z0-9_-]{8,}/);
+      expect(hopJson).not.toContain("secret-token-value");
+      expect(hopJson).toContain("Bearer [redacted]");
+      expect(hop).not.toHaveProperty("providerMessage");
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 
