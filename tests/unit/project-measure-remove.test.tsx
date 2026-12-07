@@ -45,7 +45,9 @@ it("confirms and removes a measure without readings", async () => {
   );
 
   fireEvent.click(screen.getByTestId("project-measure-remove-metric-1"));
-  fireEvent.click(screen.getByTestId("project-measure-remove-confirm-metric-1"));
+  fireEvent.click(
+    screen.getByTestId("project-measure-remove-confirm-metric-1"),
+  );
 
   await waitFor(() => {
     expect(removeProjectMetric).toHaveBeenCalledWith({
@@ -68,7 +70,5 @@ it("offers archive wording when the measure has readings", () => {
 
   fireEvent.click(screen.getByTestId("project-measure-remove-metric-1"));
   expect(screen.getByText("Archive measure")).toBeInTheDocument();
-  expect(
-    screen.getByText(/has recorded results/i),
-  ).toBeInTheDocument();
+  expect(screen.getByText(/has recorded results/i)).toBeInTheDocument();
 });
