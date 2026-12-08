@@ -4,6 +4,7 @@ export const trialStepSchema = z.object({
   done: z.boolean(),
   key: z.string(),
   label: z.string(),
+  progress: z.enum(["done", "started", "not_done"]),
   route: z.string(),
 });
 

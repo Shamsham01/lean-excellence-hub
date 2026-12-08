@@ -107,7 +107,7 @@ describe("Get free access form", () => {
     fireEvent.click(screen.getByRole("button", { name: "Get free access" }));
 
     await screen.findByRole("heading", {
-      name: "Your 30-day trial is ready.",
+      name: "Next, create your account.",
     });
     expect(
       screen.getByRole("link", { name: "Create your account" }),

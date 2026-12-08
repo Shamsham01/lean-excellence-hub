@@ -13786,6 +13786,10 @@ export type Database = {
         }
         Returns: boolean
       }
+      consume_trial_request_rate_limit: {
+        Args: { client_ip: string }
+        Returns: undefined
+      }
       create_action: {
         Args: {
           target_description?: string
@@ -15629,6 +15633,7 @@ export type Database = {
           authenticator_assurance_level: string
           command: string
           extend_days: number
+          manual_period_end?: string
           request_path: string
           target_trial_id: string
         }

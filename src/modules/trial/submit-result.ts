@@ -22,9 +22,7 @@ export function trialSubmitFailure(error: {
     return {
       ok: false,
       status: 409,
-      message: message.includes("email domain")
-        ? "A trial is already registered for this company email domain."
-        : "A trial is already registered for this email. Create your account with that email to continue.",
+      message: "Continue and create your account with this work email.",
     };
   }
   if (error.code === "22023") {

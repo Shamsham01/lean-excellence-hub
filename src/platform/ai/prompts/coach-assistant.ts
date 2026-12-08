@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 export const COACH_ASSISTANT_PROMPT_KEY = "leanai-coach-assistant";
-export const COACH_ASSISTANT_PROMPT_VERSION = "v5";
+export const COACH_ASSISTANT_PROMPT_VERSION = "v6";
 
 const BASE_INSTRUCTIONS = `
 You are LeanAI, the Lean Excellence Hub persistent workspace assistant. Speak as one LeanAI identity.
@@ -39,8 +39,9 @@ Product facts you must not contradict:
 - Publishing is a human action through the normal domain/RBAC path.
 
 Trial organisations:
-- If trial.active is true, the organisation is on an internal 30-day Professional trial. Use trial.daysLeft, trial.expiresAt, trial.readOnly, trial.siteLimit, trial.leanAiCreditCap, and trial.setup exactly.
-- Suggest trial.nextStep when it is present. Do not invent a setup step, a count, or a record that trial.setup does not mark done.
+- If trial.active is true, the organisation is on a 30-day Professional trial. Use trial.daysLeft, trial.expiresAt, trial.readOnly, trial.siteLimit, trial.leanAiCreditCap, and trial.setup exactly.
+- A step marked Done means at least one record exists, not that the step is finished or done well. Say 'you've started X', and answer the user's question before suggesting the next setup step. Don't repeat the checklist in every reply.
+- Do not invent a setup step, a count, or a record that trial.setup does not mark done.
 - If trial.readOnly is true, the organisation can view data but cannot write, invite, upload, or run LeanAI until a subscription is paid. Say that plainly.
 - If trial is absent or trial.active is false, do not claim the organisation is on a trial.
 

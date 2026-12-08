@@ -147,6 +147,46 @@ test.describe("integrated 30-day trial", () => {
     });
     expect(expiredWrite.error).toBeTruthy();
 
+    const { url, serviceRoleKey } = supabaseEnv();
+    const admin = createClient(url, serviceRoleKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+    const paid = await admin.rpc("apply_organisation_subscription_snapshot", {
+      target_organisation_id: organisationId,
+      target_provider: "fake",
+      target_customer_id: `cus_${user.userId.replaceAll("-", "").slice(0, 16)}`,
+      target_subscription_id: `sub_${user.userId.replaceAll("-", "").slice(0, 16)}`,
+      target_plan_code: "professional",
+      target_billing_interval: "monthly",
+      target_site_quantity: 1,
+      target_price_id: "price_fake_professional_monthly",
+      target_provider_status: "active",
+      target_billing_state: "active",
+      target_current_period_start: new Date(Date.now() - 86_400_000).toISOString(),
+      target_current_period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+      target_cancel_at_period_end: false,
+      target_event_at: new Date(Date.now() - 3_600_000).toISOString(),
+    });
+    expect(paid.error).toBeNull();
+    expect(paid.data).toBe("applied");
+
+    const claimsSql = `select set_config('request.jwt.claims', (select json_build_object('sub','${user.userId}','role','authenticated','session_id', context.session_id)::text from private.session_organisation_contexts context where context.organisation_id = '${organisationId}'::uuid and context.user_id = '${user.userId}'::uuid limit 1), false)`;
+    const paidAreaId = execSync(
+      `docker exec supabase_db_lean-excellence-hub psql -U postgres -d postgres -v ON_ERROR_STOP=1 -At -c ${JSON.stringify(claimsSql)} -c "set role authenticated" -c ${JSON.stringify(
+        `select public.create_organisation_unit('${organisationId}'::uuid, '${siteId}'::uuid, 'trial-area-paid', 'Paid area', 'area')`,
+      )}`,
+      { encoding: "utf-8" },
+    )
+      .trim()
+      .split("\n")
+      .at(-1);
+    expect(paidAreaId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    );
+
+    await page.reload();
+    await expect(page.getByTestId("trial-access-banner")).toHaveCount(0);
+
     await page.goto("/org_admin/trials");
     await expect(page.getByTestId("platform-trial-directory")).toHaveCount(0);
 
@@ -156,12 +196,12 @@ test.describe("integrated 30-day trial", () => {
       )}`,
       { stdio: "pipe" },
     );
-    const directory = await adminDirectory(user.userId);
+    const directory = await adminDirectory(user.userId, "converted");
     expect(JSON.stringify(directory)).toContain(user.email);
   });
 });
 
-async function adminDirectory(actorUserId: string) {
+async function adminDirectory(actorUserId: string, statusFilter: string) {
   const { url, serviceRoleKey } = supabaseEnv();
   const admin = createClient(url, serviceRoleKey, {
     auth: { autoRefreshToken: false, persistSession: false },
@@ -172,7 +212,7 @@ async function adminDirectory(actorUserId: string) {
     request_path: "/org_admin/trials",
     result_limit: 50,
     result_offset: 0,
-    status_filter: "expired",
+    status_filter: statusFilter,
   });
   if (listed.error) throw listed.error;
   return listed.data;

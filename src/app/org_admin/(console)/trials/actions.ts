@@ -11,8 +11,13 @@ import {
 import { readRequestPathname } from "@/platform/http/request-path";
 
 const commandSchema = z.object({
-  command: z.enum(["extend", "expire", "convert"]),
+  command: z.enum(["extend", "expire", "convert", "reject"]),
   extendDays: z.coerce.number().int().min(1).max(366).optional(),
+  manualPeriodEnd: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  page: z.coerce.number().int().min(1).optional(),
   status: z.enum(TRIAL_STATUSES).default("all"),
   trialId: z.string().uuid(),
 });
@@ -26,12 +31,16 @@ export async function commandTrial(formData: FormData) {
   const parsed = commandSchema.safeParse({
     command: formData.get("command"),
     extendDays: formData.get("extendDays") || undefined,
+    manualPeriodEnd: formData.get("manualPeriodEnd") || undefined,
+    page: formData.get("page") || undefined,
     status: formData.get("status") || "all",
     trialId: formData.get("trialId"),
   });
   const status = parsed.success ? parsed.data.status : "all";
+  const page = parsed.success ? (parsed.data.page ?? 1) : 1;
+  const redirectTo = trialRedirect(status, page);
   if (!parsed.success) {
-    redirect(`/org_admin/trials?status=${status}&notice=invalid`);
+    redirect(`${redirectTo}${redirectTo.includes("?") ? "&" : "?"}notice=invalid`);
   }
 
   try {
@@ -41,13 +50,29 @@ export async function commandTrial(formData: FormData) {
         parsed.data.command === "extend"
           ? (parsed.data.extendDays ?? null)
           : null,
+      manualPeriodEnd:
+        parsed.data.command === "convert" && parsed.data.manualPeriodEnd
+          ? `${parsed.data.manualPeriodEnd}T23:59:59.000Z`
+          : null,
       requestPath: await readRequestPathname(),
       trialId: parsed.data.trialId,
       userId: access.userId,
     });
   } catch {
-    redirect(`/org_admin/trials?status=${status}&notice=failed`);
+    redirect(
+      `${redirectTo}${redirectTo.includes("?") ? "&" : "?"}notice=failed`,
+    );
   }
 
-  redirect(`/org_admin/trials?status=${status}&notice=${parsed.data.command}`);
+  redirect(
+    `${redirectTo}${redirectTo.includes("?") ? "&" : "?"}notice=${parsed.data.command}`,
+  );
+}
+
+function trialRedirect(status: string, page: number) {
+  const params = new URLSearchParams();
+  if (status !== "all") params.set("status", status);
+  if (page > 1) params.set("page", String(page));
+  const query = params.toString();
+  return query ? `/org_admin/trials?${query}` : "/org_admin/trials";
 }

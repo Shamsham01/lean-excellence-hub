@@ -1,5 +1,7 @@
 import { Alert } from "@/components/ui/alert";
 import { AppLink } from "@/components/ui/app-link";
+import { liveStripeCheckoutEnabled } from "@/modules/billing/provider-ids";
+import { trialContactHref } from "@/modules/trial/contact";
 import type { ActiveOrganisationTrial } from "@/modules/trial/schema";
 
 export function TrialAccessBanner({
@@ -21,9 +23,13 @@ export function TrialAccessBanner({
         <p>
           You can still sign in and view data. Invites, uploads, LeanAI and
           other changes stay blocked until a subscription is paid.{" "}
-          <AppLink href="/platform/settings/billing">
-            Subscribe to continue
-          </AppLink>
+          {liveStripeCheckoutEnabled() ? (
+            <AppLink href="/platform/settings/billing">
+              Subscribe to continue
+            </AppLink>
+          ) : (
+            <AppLink href={trialContactHref()}>Contact us to continue</AppLink>
+          )}
           .
         </p>
       </Alert>

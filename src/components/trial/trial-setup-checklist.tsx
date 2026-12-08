@@ -1,6 +1,12 @@
 import { AppLink } from "@/components/ui/app-link";
 import type { TrialStep } from "@/modules/trial/schema";
 
+function stepState(step: TrialStep) {
+  if (step.progress === "started") return "Started";
+  if (step.done || step.progress === "done") return "Done";
+  return "Not done";
+}
+
 export function TrialSetupChecklist({
   nextStep,
   steps,
@@ -20,7 +26,7 @@ export function TrialSetupChecklist({
       <p className="mt-1 text-sm text-muted-foreground">
         {nextStep
           ? `Next: ${nextStep.label}.`
-          : "The recorded setup steps are done."}
+          : "The first setup steps have a record."}
       </p>
       <ol className="mt-3 flex flex-col gap-2">
         {steps.map((step, index) => (
@@ -30,8 +36,14 @@ export function TrialSetupChecklist({
             </span>
             <span className="min-w-0">
               <AppLink href={step.route}>{step.label}</AppLink>
+              {step.key === "first_win" ? (
+                <>
+                  {" "}
+                  <AppLink href="/platform/gemba">Open Gemba</AppLink>
+                </>
+              ) : null}
               <span className="ml-2 text-muted-foreground">
-                {step.done ? "Done" : "Not done"}
+                {stepState(step)}
               </span>
             </span>
           </li>

@@ -10,6 +10,10 @@ vi.mock("@/modules/trial/submit", () => ({
   submitTrialRequest: vi.fn(),
 }));
 
+vi.mock("@/modules/trial/rate-limit", () => ({
+  consumeTrialRequestRateLimit: vi.fn(async () => ({ ok: true })),
+}));
+
 vi.mock("@/modules/trial/notify-owner", () => ({
   notifyTrialOwner: vi.fn(async () => ({
     delivered: false,
@@ -133,15 +137,18 @@ describe("POST /api/early-access", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("returns the stored conflict without calling the webhook", async () => {
+  it("returns the same continue path for a duplicate without calling the webhook", async () => {
     vi.mocked(submitTrialRequest).mockResolvedValue({
       ok: false,
       status: 409,
-      message:
-        "A trial is already registered for this email. Create your account with that email to continue.",
+      message: "Continue and create your account with this work email.",
     });
     const response = await POST(request(valid));
-    expect(response.status).toBe(409);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      ok: true,
+      continuePath: "/signup?email=alex%40example.com",
+    });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(notifyTrialOwner).not.toHaveBeenCalled();
   });

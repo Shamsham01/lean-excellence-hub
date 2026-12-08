@@ -3,14 +3,17 @@
 -- grants one Professional trial (billing_state trialing, 1 site, no Stripe checkout).
 -- When expires_at passes, writes are refused even if the expiry job has not run.
 -- The organisation stays active so members can still read. A later paid snapshot
--- (billing_state active / past_due / cancel_at_period_end) marks the trial converted
--- and lifts the lock. Do not apply this migration to hosted Supabase from this change.
+-- with a real provider subscription id (billing_state active / past_due /
+-- cancel_at_period_end) marks the trial converted and lifts the lock.
+-- Synthetic snapshots pass null provider ids and a null event time, so they
+-- never occupy the billing-account customer id or the provider event watermark.
 
 create table private.trial_requests (
   id uuid primary key default gen_random_uuid(),
   status text not null default 'requested',
   full_name text not null,
   work_email text not null,
+  work_email_key text not null,
   email_domain text not null,
   trial_domain_key text,
   company text not null,
@@ -99,12 +102,22 @@ create table private.trial_requests (
 comment on table private.trial_requests is
   'Free-trial applications. Platform admins read them through service-role RPCs. Applicants insert only through submit_trial_request (service role). No anon or authenticated table access.';
 
-create unique index trial_requests_work_email_key
+create index trial_requests_work_email_idx
   on private.trial_requests (work_email);
+
+create index trial_requests_email_key_idx
+  on private.trial_requests (work_email_key);
+
+-- Uniqueness starts at grant, after the mailbox is confirmed. Requested rows
+-- do not burn an email or a domain.
+create unique index trial_requests_email_key
+  on private.trial_requests (work_email_key)
+  where status in ('provisioned', 'expired', 'converted');
 
 create unique index trial_requests_domain_key
   on private.trial_requests (trial_domain_key)
-  where trial_domain_key is not null;
+  where trial_domain_key is not null
+    and status in ('provisioned', 'expired', 'converted');
 
 create index trial_requests_organisation_idx
   on private.trial_requests (organisation_id)
@@ -118,7 +131,7 @@ alter table private.trial_requests force row level security;
 
 revoke all on table private.trial_requests
   from public, anon, authenticated, service_role;
-grant select, insert, update on private.trial_requests to lean_hub_private_owner;
+grant select, insert, update, delete on private.trial_requests to lean_hub_private_owner;
 
 create policy private_owner_all_trial_requests
 on private.trial_requests
@@ -142,7 +155,7 @@ alter table private.trial_request_rate_limits force row level security;
 
 revoke all on table private.trial_request_rate_limits
   from public, anon, authenticated, service_role;
-grant select, insert, update on private.trial_request_rate_limits
+grant select, insert, update, delete on private.trial_request_rate_limits
   to lean_hub_private_owner;
 
 create policy private_owner_all_trial_request_rate_limits
@@ -152,30 +165,274 @@ to lean_hub_private_owner
 using (true)
 with check (true);
 
-create or replace function private.trial_email_domain_is_shared(target_domain text)
-returns boolean
+-- HMAC key for IP rate-limit keys. Generated at apply time, not stored in git.
+create table private.trial_request_ip_pepper (
+  singleton boolean primary key default true,
+  pepper bytea not null,
+  constraint trial_request_ip_pepper_singleton_check check (singleton)
+);
+
+alter table private.trial_request_ip_pepper enable row level security;
+alter table private.trial_request_ip_pepper force row level security;
+
+revoke all on table private.trial_request_ip_pepper
+  from public, anon, authenticated, service_role;
+grant select on private.trial_request_ip_pepper to lean_hub_private_owner;
+
+create policy private_owner_all_trial_request_ip_pepper
+on private.trial_request_ip_pepper
+for all
+to lean_hub_private_owner
+using (true)
+with check (true);
+
+insert into private.trial_request_ip_pepper (singleton, pepper)
+values (true, extensions.gen_random_bytes(32));
+
+create or replace function private.trial_punycode_digit(value integer)
+returns text
 language sql
 immutable
 security invoker
 set search_path = ''
 as $$
-  select lower(btrim(coalesce(target_domain, ''))) = any (
+  select case
+    when value < 26 then chr(value + 97)
+    else chr(value - 26 + 48)
+  end
+$$;
+
+revoke all on function private.trial_punycode_digit(integer)
+  from public, anon, authenticated, service_role;
+grant execute on function private.trial_punycode_digit(integer)
+  to lean_hub_private_owner;
+
+-- RFC 3492 for one domain label. ASCII labels pass through.
+create or replace function private.trial_punycode_encode(label text)
+returns text
+language plpgsql
+immutable
+security invoker
+set search_path = ''
+as $$
+declare
+  base integer := 36;
+  tmin integer := 1;
+  tmax integer := 26;
+  skew integer := 38;
+  damp integer := 700;
+  initial_bias integer := 72;
+  initial_n integer := 128;
+  codepoints integer[];
+  basic text := '';
+  encoded text;
+  n integer;
+  delta integer;
+  bias integer;
+  handled integer;
+  basic_count integer;
+  codepoint integer;
+  minimum_code integer;
+  q integer;
+  k integer;
+  t integer;
+  first_time boolean;
+  adapt_delta integer;
+  adapt_k integer;
+begin
+  if label is null or label = '' or label ~ '^[a-z0-9-]+$' then
+    return label;
+  end if;
+
+  codepoints := array[]::integer[];
+  for idx in 1..char_length(label) loop
+    codepoints := codepoints || ascii(substring(label from idx for 1));
+  end loop;
+
+  foreach codepoint in array codepoints loop
+    if codepoint < 128 then
+      basic := basic || chr(codepoint);
+    end if;
+  end loop;
+
+  basic_count := char_length(basic);
+  encoded := basic;
+  if basic_count > 0 then
+    encoded := encoded || '-';
+  end if;
+
+  n := initial_n;
+  delta := 0;
+  bias := initial_bias;
+  handled := basic_count;
+
+  while handled < cardinality(codepoints) loop
+    minimum_code := null;
+    foreach codepoint in array codepoints loop
+      if codepoint >= n and (minimum_code is null or codepoint < minimum_code) then
+        minimum_code := codepoint;
+      end if;
+    end loop;
+
+    if minimum_code is null
+      or (minimum_code - n) > ((2147483647 - delta) / (handled + 1)) then
+      return 'xn--' || encoded;
+    end if;
+
+    delta := delta + (minimum_code - n) * (handled + 1);
+    n := minimum_code;
+
+    foreach codepoint in array codepoints loop
+      if codepoint < n then
+        delta := delta + 1;
+      elsif codepoint = n then
+        q := delta;
+        k := base;
+        loop
+          if k <= bias + tmin then
+            t := tmin;
+          elsif k >= bias + tmax then
+            t := tmax;
+          else
+            t := k - bias;
+          end if;
+          exit when q < t;
+          encoded := encoded || private.trial_punycode_digit(
+            t + ((q - t) % (base - t))
+          );
+          q := (q - t) / (base - t);
+          k := k + base;
+        end loop;
+        encoded := encoded || private.trial_punycode_digit(q);
+
+        first_time := handled = basic_count;
+        adapt_delta := case when first_time then delta / damp else delta / 2 end;
+        adapt_delta := adapt_delta + (adapt_delta / (handled + 1));
+        adapt_k := 0;
+        while adapt_delta > ((base - tmin) * tmax) / 2 loop
+          adapt_delta := adapt_delta / (base - tmin);
+          adapt_k := adapt_k + base;
+        end loop;
+        bias := adapt_k + (((base - tmin + 1) * adapt_delta) / (adapt_delta + skew));
+        delta := 0;
+        handled := handled + 1;
+      end if;
+    end loop;
+
+    delta := delta + 1;
+    n := n + 1;
+  end loop;
+
+  return 'xn--' || encoded;
+end;
+$$;
+
+revoke all on function private.trial_punycode_encode(text)
+  from public, anon, authenticated, service_role;
+grant execute on function private.trial_punycode_encode(text)
+  to lean_hub_private_owner;
+alter function private.trial_punycode_encode(text)
+  owner to lean_hub_private_owner;
+alter function private.trial_punycode_digit(integer)
+  owner to lean_hub_private_owner;
+
+create or replace function private.trial_registrable_domain(target_domain text)
+returns text
+language plpgsql
+stable
+security invoker
+set search_path = ''
+as $$
+declare
+  domain text := lower(btrim(coalesce(target_domain, '')));
+  labels text[];
+  joined text;
+  suffix text;
+  multi_suffixes text[] := array[
+    'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'ltd.uk', 'plc.uk', 'me.uk', 'net.uk',
+    'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
+    'co.nz', 'org.nz', 'net.nz', 'ac.nz',
+    'com.br', 'co.jp', 'ne.jp', 'or.jp',
+    'co.za', 'co.in', 'com.sg', 'com.hk', 'co.kr', 'com.tw', 'com.tr',
+    'com.mx', 'com.ar', 'co.il', 'com.cn'
+  ];
+  label_count integer;
+  suffix_labels integer;
+begin
+  domain := regexp_replace(domain, '\.+$', '');
+  domain := regexp_replace(domain, '^\.+', '');
+  if domain = '' then
+    return '';
+  end if;
+
+  labels := string_to_array(domain, '.');
+  for idx in 1..cardinality(labels) loop
+    labels[idx] := private.trial_punycode_encode(labels[idx]);
+  end loop;
+  joined := array_to_string(labels, '.');
+  label_count := cardinality(labels);
+
+  foreach suffix in array multi_suffixes loop
+    suffix_labels := cardinality(string_to_array(suffix, '.'));
+    if joined = suffix then
+      return joined;
+    end if;
+    if label_count > suffix_labels
+      and joined like '%.' || suffix then
+      return array_to_string(
+        labels[(label_count - suffix_labels):(label_count)],
+        '.'
+      );
+    end if;
+  end loop;
+
+  if label_count < 2 then
+    return joined;
+  end if;
+  return labels[label_count - 1] || '.' || labels[label_count];
+end;
+$$;
+
+revoke all on function private.trial_registrable_domain(text)
+  from public, anon, authenticated, service_role;
+grant execute on function private.trial_registrable_domain(text)
+  to lean_hub_private_owner;
+alter function private.trial_registrable_domain(text)
+  owner to lean_hub_private_owner;
+
+create or replace function private.trial_email_domain_is_shared(target_domain text)
+returns boolean
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  select private.trial_registrable_domain(target_domain) = any (
     array[
       'gmail.com', 'googlemail.com',
-      'outlook.com', 'hotmail.com', 'live.com', 'msn.com',
-      'outlook.co.uk', 'hotmail.co.uk',
-      'yahoo.com', 'yahoo.co.uk', 'ymail.com', 'rocketmail.com',
+      'outlook.com', 'outlook.co.uk', 'outlook.de', 'outlook.fr', 'outlook.es', 'outlook.it',
+      'hotmail.com', 'hotmail.co.uk', 'hotmail.fr', 'hotmail.de',
+      'live.com', 'live.co.uk', 'live.fr', 'msn.com',
+      'yahoo.com', 'yahoo.co.uk', 'yahoo.fr', 'yahoo.de', 'yahoo.es', 'yahoo.it',
+      'yahoo.ca', 'yahoo.com.au', 'yahoo.co.jp', 'ymail.com', 'rocketmail.com',
       'icloud.com', 'me.com', 'mac.com',
-      'aol.com',
-      'proton.me', 'protonmail.com', 'pm.me',
-      'gmx.com', 'gmx.net', 'gmx.de',
+      'aol.com', 'aim.com',
+      'proton.me', 'protonmail.com', 'protonmail.ch', 'pm.me',
+      'gmx.com', 'gmx.net', 'gmx.de', 'gmx.at', 'gmx.ch',
+      'web.de',
       'mail.com', 'email.com',
-      'zoho.com',
-      'yandex.com', 'yandex.ru',
-      'fastmail.com',
+      'zoho.com', 'zohomail.com',
+      'yandex.com', 'yandex.ru', 'yandex.by', 'yandex.kz', 'ya.ru',
+      'fastmail.com', 'fastmail.fm',
       'hey.com',
-      'tutanota.com', 'tuta.com',
-      'btinternet.com', 'sky.com'
+      'tutanota.com', 'tuta.com', 'tutamail.com',
+      'btinternet.com', 'sky.com',
+      'qq.com', '163.com', '126.com', 'yeah.net', 'sina.com', 'sina.cn',
+      'mail.ru', 'bk.ru', 'inbox.ru', 'list.ru',
+      'seznam.cz', 'wp.pl', 'o2.pl', 'interia.pl',
+      'naver.com', 'daum.net', 'hanmail.net',
+      'orange.fr', 'free.fr', 'laposte.net',
+      'rediffmail.com'
     ]::text[]
   )
 $$;
@@ -184,6 +441,83 @@ revoke all on function private.trial_email_domain_is_shared(text)
   from public, anon, authenticated, service_role;
 grant execute on function private.trial_email_domain_is_shared(text)
   to lean_hub_private_owner;
+alter function private.trial_email_domain_is_shared(text)
+  owner to lean_hub_private_owner;
+
+create or replace function private.trial_mail_host(target_domain text)
+returns text
+language plpgsql
+stable
+security invoker
+set search_path = ''
+as $$
+declare
+  domain text := regexp_replace(lower(btrim(coalesce(target_domain, ''))), '\.+$', '');
+  labels text[];
+begin
+  domain := regexp_replace(domain, '^\.+', '');
+  if domain = '' then
+    return '';
+  end if;
+  labels := string_to_array(domain, '.');
+  for idx in 1..cardinality(labels) loop
+    labels[idx] := private.trial_punycode_encode(labels[idx]);
+  end loop;
+  return array_to_string(labels, '.');
+end;
+$$;
+
+revoke all on function private.trial_mail_host(text)
+  from public, anon, authenticated, service_role;
+grant execute on function private.trial_mail_host(text)
+  to lean_hub_private_owner;
+alter function private.trial_mail_host(text)
+  owner to lean_hub_private_owner;
+
+create or replace function private.trial_email_identity(target_email text)
+returns table (
+  contact_email text,
+  email_key text,
+  email_domain text,
+  domain_key text
+)
+language plpgsql
+stable
+security invoker
+set search_path = ''
+as $$
+declare
+  local_part text;
+  host text;
+  registrable text;
+begin
+  local_part := split_part(lower(btrim(coalesce(target_email, ''))), '@', 1);
+  local_part := split_part(local_part, '+', 1);
+  host := private.trial_mail_host(split_part(lower(btrim(coalesce(target_email, ''))), '@', 2));
+  registrable := private.trial_registrable_domain(host);
+  if host in ('gmail.com', 'googlemail.com') or registrable = 'gmail.com' then
+    local_part := replace(local_part, '.', '');
+    host := 'gmail.com';
+    registrable := 'gmail.com';
+  end if;
+  contact_email := local_part || '@' || host;
+  email_key := contact_email;
+  email_domain := host;
+  domain_key := case
+    when private.trial_email_domain_is_shared(host)
+      or private.trial_email_domain_is_shared(registrable) then null
+    else registrable
+  end;
+  return next;
+end;
+$$;
+
+revoke all on function private.trial_email_identity(text)
+  from public, anon, authenticated, service_role;
+grant execute on function private.trial_email_identity(text)
+  to lean_hub_private_owner;
+alter function private.trial_email_identity(text)
+  owner to lean_hub_private_owner;
 
 create or replace function private.trial_ci_areas_valid(target_areas text[])
 returns boolean
@@ -226,6 +560,25 @@ revoke all on function private.internal_trial_leanai_credit_cap()
 grant execute on function private.internal_trial_leanai_credit_cap()
   to lean_hub_private_owner;
 
+create or replace function private.billing_subscription_is_real(target_subscription_id text)
+returns boolean
+language sql
+immutable
+security invoker
+set search_path = ''
+as $$
+  select target_subscription_id is not null
+    and btrim(target_subscription_id) <> ''
+    and target_subscription_id !~ '^internal-trial:'
+$$;
+
+revoke all on function private.billing_subscription_is_real(text)
+  from public, anon, authenticated, service_role;
+grant execute on function private.billing_subscription_is_real(text)
+  to lean_hub_private_owner;
+alter function private.billing_subscription_is_real(text)
+  owner to lean_hub_private_owner;
+
 create or replace function private.internal_trial_writes_blocked(
   target_organisation_id uuid
 )
@@ -239,30 +592,53 @@ as $$
     and exists (
       select 1
       from private.trial_requests trial
+      left join public.organisation_subscriptions subscription
+        on subscription.organisation_id = trial.organisation_id
       where trial.organisation_id = target_organisation_id
-        and trial.status in ('provisioned', 'expired')
-        and trial.expires_at <= statement_timestamp()
-    )
-    and not exists (
-      select 1
-      from public.organisation_subscriptions subscription
-      where subscription.organisation_id = target_organisation_id
-        and subscription.billing_state in (
-          'active',
-          'past_due',
-          'cancel_at_period_end'
+        and not (
+          subscription.billing_state in (
+            'active',
+            'past_due',
+            'cancel_at_period_end'
+          )
+          and private.billing_subscription_is_real(
+            subscription.provider_subscription_id
+          )
+        )
+        and (
+          (
+            trial.status in ('provisioned', 'expired')
+            and trial.expires_at <= statement_timestamp()
+          )
+          or (
+            trial.status = 'converted'
+            and not private.billing_subscription_is_real(
+              subscription.provider_subscription_id
+            )
+            and (
+              subscription.current_period_end is null
+              or subscription.current_period_end <= statement_timestamp()
+            )
+          )
+          or (
+            trial.status = 'rejected'
+            and trial.organisation_id is not null
+          )
         )
     )
 $$;
 
 create or replace function private.current_organisation_trial_writes_blocked()
 returns boolean
-language sql
+language plpgsql
 stable
 security definer
 set search_path = ''
 as $$
-  select private.internal_trial_writes_blocked(private.current_organisation_id())
+begin
+  -- plpgsql so the policy expression is not inlined into the caller's plan.
+  return private.internal_trial_writes_blocked(private.current_organisation_id());
+end;
 $$;
 
 create or replace function private.internal_trial_limits_sites(
@@ -278,7 +654,13 @@ as $$
     select 1
     from private.trial_requests trial
     where trial.organisation_id = target_organisation_id
-      and trial.status in ('provisioned', 'expired')
+      and (
+        trial.status in ('provisioned', 'expired')
+        or (
+          trial.status = 'rejected'
+          and trial.organisation_id is not null
+        )
+      )
   )
 $$;
 
@@ -331,9 +713,25 @@ security definer
 set search_path = ''
 as $$
 declare
-  limiter text := md5(left(coalesce(nullif(btrim(target_client_ip), ''), 'unknown'), 80));
+  client_ip text := left(btrim(coalesce(target_client_ip, '')), 80);
+  pepper bytea;
+  limiter text;
   next_count integer;
 begin
+  if client_ip = '' or lower(client_ip) = 'unknown' then
+    return;
+  end if;
+
+  select pepper_row.pepper
+  into pepper
+  from private.trial_request_ip_pepper pepper_row
+  where pepper_row.singleton;
+
+  limiter := encode(
+    extensions.hmac(convert_to(client_ip, 'utf8'), pepper, 'sha256'),
+    'hex'
+  );
+
   insert into private.trial_request_rate_limits (
     limiter_key,
     window_started_at,
@@ -365,9 +763,26 @@ $$;
 revoke all on function private.consume_trial_request_rate_limit(text)
   from public, anon, authenticated, service_role;
 grant execute on function private.consume_trial_request_rate_limit(text)
-  to lean_hub_private_owner;
+  to lean_hub_private_owner, service_role;
 alter function private.consume_trial_request_rate_limit(text)
   owner to lean_hub_private_owner;
+
+create or replace function public.consume_trial_request_rate_limit(
+  client_ip text
+)
+returns void
+language sql
+volatile
+security invoker
+set search_path = ''
+as $$
+  select private.consume_trial_request_rate_limit(client_ip)
+$$;
+
+revoke all on function public.consume_trial_request_rate_limit(text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.consume_trial_request_rate_limit(text)
+  to service_role;
 
 create or replace function private.submit_trial_request(
   full_name text,
@@ -394,18 +809,21 @@ security definer
 set search_path = ''
 as $$
 declare
-  normalised_email text := lower(btrim(coalesce(work_email, '')));
-  domain text := lower(btrim(split_part(normalised_email, '@', 2)));
-  domain_key text;
+  identity record;
   inserted_id uuid;
   at timestamptz := statement_timestamp();
-  constraint_name text;
 begin
-  perform private.consume_trial_request_rate_limit(client_ip);
+  if char_length(coalesce(client_ip, '')) > 200 then
+    raise exception 'trial request is not valid' using errcode = '22023';
+  end if;
+
+  select *
+  into identity
+  from private.trial_email_identity(work_email);
 
   if consent is distinct from true
-    or normalised_email !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]{2,}$'
-    or char_length(normalised_email) > 254
+    or identity.contact_email !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]{2,}$'
+    or char_length(identity.contact_email) > 254
     or char_length(btrim(coalesce(full_name, ''))) not between 1 and 160
     or char_length(btrim(coalesce(company, ''))) not between 1 and 160
     or char_length(btrim(coalesce(role_title, ''))) not between 1 and 160
@@ -428,15 +846,10 @@ begin
       using errcode = '22023';
   end if;
 
-  domain_key := case
-    when private.trial_email_domain_is_shared(domain) then null
-    else domain
-  end;
-
-  begin
-    insert into private.trial_requests (
+  insert into private.trial_requests (
       full_name,
       work_email,
+      work_email_key,
       email_domain,
       trial_domain_key,
       company,
@@ -458,9 +871,10 @@ begin
     )
     values (
       btrim(full_name),
-      normalised_email,
-      domain,
-      domain_key,
+      identity.contact_email,
+      identity.email_key,
+      identity.email_domain,
+      identity.domain_key,
       btrim(company),
       btrim(role_title),
       site_count,
@@ -479,16 +893,6 @@ begin
       at
     )
     returning id into inserted_id;
-  exception
-    when unique_violation then
-      get stacked diagnostics constraint_name = constraint_name;
-      if constraint_name = 'trial_requests_domain_key' then
-        raise exception 'a trial is already registered for this email domain'
-          using errcode = '23505';
-      end if;
-      raise exception 'a trial is already registered for this email'
-        using errcode = '23505';
-  end;
 
   return inserted_id;
 end;
@@ -590,22 +994,27 @@ begin
       using errcode = 'P0002';
   end if;
 
+  if subscription.provider_subscription_id is not null
+    and subscription.provider_subscription_id !~ '^internal-trial:' then
+    return;
+  end if;
+
   perform private.apply_organisation_subscription_snapshot(
     target_organisation_id,
     account.provider,
-    coalesce(account.provider_customer_id, 'internal-trial:' || target_organisation_id::text),
-    coalesce(subscription.provider_subscription_id, 'internal-trial:' || target_organisation_id::text),
+    null::text,
+    null::text,
     'professional',
     'monthly',
     1,
     subscription.provider_price_id,
-    'trialing',
+    'internal_trial',
     'trialing',
     coalesce(subscription.current_period_start, statement_timestamp()),
     target_period_end,
     false,
-    clock_timestamp(),
-    null,
+    null::timestamptz,
+    null::timestamptz,
     true
   );
 end;
@@ -630,27 +1039,57 @@ set search_path = ''
 as $$
 declare
   actor_email text;
+  actor_confirmed timestamptz;
+  identity record;
   trial_id uuid;
   period_end timestamptz := statement_timestamp() + interval '30 days';
   account public.organisation_billing_accounts%rowtype;
 begin
-  select lower(btrim(auth_user.email))
-  into actor_email
+  select auth_user.email, auth_user.email_confirmed_at
+  into actor_email, actor_confirmed
   from auth.users auth_user
   where auth_user.id = actor_user_id;
 
-  if actor_email is null then
+  if actor_email is null or actor_confirmed is null then
     return false;
   end if;
+
+  select *
+  into identity
+  from private.trial_email_identity(actor_email);
 
   select trial.id
   into trial_id
   from private.trial_requests trial
-  where trial.work_email = actor_email
+  where trial.work_email_key = identity.email_key
     and trial.status = 'requested'
+  order by trial.submitted_at, trial.id
+  limit 1
   for update;
 
   if trial_id is null then
+    return false;
+  end if;
+
+  if exists (
+    select 1
+    from private.trial_requests other
+    where other.id <> trial_id
+      and other.status in ('provisioned', 'expired', 'converted')
+      and (
+        other.work_email_key = identity.email_key
+        or (
+          identity.domain_key is not null
+          and other.trial_domain_key = identity.domain_key
+        )
+      )
+  ) then
+    update private.trial_requests trial
+    set status = 'rejected',
+        rejected_at = statement_timestamp(),
+        updated_at = statement_timestamp()
+    where trial.id = trial_id
+      and trial.status = 'requested';
     return false;
   end if;
 
@@ -658,6 +1097,10 @@ begin
   set status = 'provisioned',
       user_id = actor_user_id,
       organisation_id = target_organisation_id,
+      work_email = identity.contact_email,
+      work_email_key = identity.email_key,
+      email_domain = identity.email_domain,
+      trial_domain_key = identity.domain_key,
       provisioned_at = statement_timestamp(),
       expires_at = period_end,
       updated_at = statement_timestamp()
@@ -675,19 +1118,19 @@ begin
   perform private.apply_organisation_subscription_snapshot(
     target_organisation_id,
     account.provider,
-    'internal-trial:' || target_organisation_id::text,
-    'internal-trial:' || target_organisation_id::text,
+    null::text,
+    null::text,
     'professional',
     'monthly',
     1,
-    null,
-    'trialing',
+    null::text,
+    'internal_trial',
     'trialing',
     statement_timestamp(),
     period_end,
     false,
-    statement_timestamp(),
-    null,
+    null::timestamptz,
+    null::timestamptz,
     true
   );
 
@@ -710,8 +1153,15 @@ revoke all on function private.grant_founding_internal_trial(uuid, uuid)
   from public, anon, authenticated, service_role;
 grant execute on function private.grant_founding_internal_trial(uuid, uuid)
   to lean_hub_private_owner;
+-- postgres owns this function. The migration role has USAGE on schema auth
+-- without GRANT OPTION, so lean_hub_private_owner cannot be given it.
 alter function private.grant_founding_internal_trial(uuid, uuid)
   owner to postgres;
+
+grant execute on function private.platform_admin_require(uuid, text)
+  to lean_hub_private_owner;
+grant execute on function private.record_platform_admin_access(uuid, text, text, text, uuid, jsonb)
+  to lean_hub_private_owner;
 
 create or replace function private.create_founding_organisation(
   organisation_name text,
@@ -941,20 +1391,30 @@ begin
     return new;
   end if;
 
+  -- A real provider subscription, including a Stripe trial, must not raise
+  -- inside webhook processing.
+  if new.provider_subscription_id is not null
+    and new.provider_subscription_id !~ '^internal-trial:' then
+    return new;
+  end if;
+
+  if coalesce(new.site_quantity, 1) > 1 then
+    new.site_quantity := 1;
+  end if;
+
+  if current_setting('leh.allow_trial_site_claim', true) = '1' then
+    return new;
+  end if;
+
   if tg_op = 'INSERT' then
-    if new.site_quantity > 1 then
-      new.site_quantity := 1;
-    end if;
     if new.highest_requested_site_quantity > 1 then
       new.highest_requested_site_quantity := 1;
     end if;
     return new;
   end if;
 
-  if new.site_quantity > 1
-    or new.highest_requested_site_quantity > old.highest_requested_site_quantity then
-    raise exception 'trial organisations are limited to one site'
-      using errcode = '23514';
+  if new.highest_requested_site_quantity > old.highest_requested_site_quantity then
+    new.highest_requested_site_quantity := old.highest_requested_site_quantity;
   end if;
 
   return new;
@@ -973,6 +1433,109 @@ revoke all on function private.enforce_internal_trial_site_cap()
   from public, anon, authenticated, service_role;
 alter function private.enforce_internal_trial_site_cap()
   owner to lean_hub_private_owner;
+
+create or replace function private.claim_site_quantity_increase(
+  target_desired_site_quantity integer
+)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  org_id uuid;
+  current_row public.organisation_subscriptions%rowtype;
+  floor_quantity integer;
+  next_highest integer;
+begin
+  perform set_config('leh.allow_trial_site_claim', '1', true);
+  org_id := private.current_organisation_id();
+  if org_id is null then
+    raise exception 'Select an organisation before managing billing.'
+      using errcode = '42501';
+  end if;
+
+  if not coalesce(private.current_can_manage_billing(), false) then
+    raise exception 'Billing management is required to change subscribed site quantity.'
+      using errcode = '42501';
+  end if;
+
+  if target_desired_site_quantity is null
+    or target_desired_site_quantity <> trunc(target_desired_site_quantity)
+    or target_desired_site_quantity < 1
+    or target_desired_site_quantity > 500 then
+    raise exception 'Desired site quantity must be a whole number between 1 and 500.'
+      using errcode = '22023';
+  end if;
+
+  select *
+  into current_row
+  from public.organisation_subscriptions subscription
+  where subscription.organisation_id = org_id
+  for update;
+
+  if current_row.id is null then
+    return jsonb_build_object(
+      'action', 'reject',
+      'reason', 'missing_subscription',
+      'message', 'This organisation does not have a billing subscription to increase.',
+      'highest_requested_site_quantity', null,
+      'site_quantity', null
+    );
+  end if;
+
+  floor_quantity := greatest(
+    coalesce(
+      current_row.highest_requested_site_quantity,
+      current_row.site_quantity
+    ),
+    current_row.site_quantity
+  );
+
+  if target_desired_site_quantity < floor_quantity then
+    return jsonb_build_object(
+      'action', 'noop',
+      'reason', 'superseded',
+      'message', 'A higher subscribed site quantity is already requested or confirmed.',
+      'highest_requested_site_quantity', floor_quantity,
+      'site_quantity', current_row.site_quantity
+    );
+  end if;
+
+  next_highest := greatest(floor_quantity, target_desired_site_quantity);
+
+  update public.organisation_subscriptions subscription
+  set highest_requested_site_quantity = next_highest,
+      updated_at = statement_timestamp()
+  where subscription.id = current_row.id
+    and subscription.organisation_id = org_id;
+
+  if target_desired_site_quantity = floor_quantity
+    and current_row.site_quantity >= target_desired_site_quantity then
+    return jsonb_build_object(
+      'action', 'noop',
+      'reason', 'already_at_or_above',
+      'message', 'Subscribed site quantity is already at or above the requested total.',
+      'highest_requested_site_quantity', next_highest,
+      'site_quantity', current_row.site_quantity
+    );
+  end if;
+
+  return jsonb_build_object(
+    'action', 'update',
+    'reason', null,
+    'message', null,
+    'highest_requested_site_quantity', next_highest,
+    'site_quantity', current_row.site_quantity
+  );
+end;
+$$;
+
+alter function private.claim_site_quantity_increase(integer)
+  owner to lean_hub_private_owner;
+revoke all on function private.claim_site_quantity_increase(integer)
+  from public, anon, authenticated, service_role;
 
 create or replace function private.convert_internal_trial_on_paid_subscription()
 returns trigger
@@ -1062,12 +1625,72 @@ revoke all on function private.reject_expired_internal_trial_write()
 alter function private.reject_expired_internal_trial_write()
   owner to lean_hub_private_owner;
 
+-- Per-row cost: the trigger runs only for authenticated sessions (auth.uid()
+-- null returns immediately). Restrictive policies, where authenticated holds
+-- the table privilege, wrap the check as (select ...) so Postgres evaluates
+-- it once per statement. Future tables call private.attach_trial_read_only_guard.
+create or replace function private.attach_trial_read_only_guard(target_table regclass)
+returns void
+language plpgsql
+volatile
+security invoker
+set search_path = ''
+as $$
+begin
+  execute format(
+    'drop trigger if exists trial_read_only_guard on %s',
+    target_table
+  );
+  execute format(
+    'create trigger trial_read_only_guard before insert or update or delete on %s for each row execute function private.reject_expired_internal_trial_write()',
+    target_table
+  );
+
+  execute format(
+    'drop policy if exists trial_read_only_block_insert on %s',
+    target_table
+  );
+  execute format(
+    'drop policy if exists trial_read_only_block_update on %s',
+    target_table
+  );
+  execute format(
+    'drop policy if exists trial_read_only_block_delete on %s',
+    target_table
+  );
+
+  if pg_catalog.has_table_privilege('authenticated', target_table, 'INSERT') then
+    execute format(
+      'create policy trial_read_only_block_insert on %s as restrictive for insert to authenticated with check ((select not private.current_organisation_trial_writes_blocked()))',
+      target_table
+    );
+  end if;
+  if pg_catalog.has_table_privilege('authenticated', target_table, 'UPDATE') then
+    execute format(
+      'create policy trial_read_only_block_update on %s as restrictive for update to authenticated using ((select not private.current_organisation_trial_writes_blocked())) with check ((select not private.current_organisation_trial_writes_blocked()))',
+      target_table
+    );
+  end if;
+  if pg_catalog.has_table_privilege('authenticated', target_table, 'DELETE') then
+    execute format(
+      'create policy trial_read_only_block_delete on %s as restrictive for delete to authenticated using ((select not private.current_organisation_trial_writes_blocked()))',
+      target_table
+    );
+  end if;
+end;
+$$;
+
+revoke all on function private.attach_trial_read_only_guard(regclass)
+  from public, anon, authenticated, service_role;
+-- Postgres owns the public tables, so this helper stays invoker-owned by
+-- postgres. lean_hub_private_owner cannot create triggers or policies on them.
+
 do $guard$
 declare
   target record;
 begin
   for target in
-    select cls.relname as table_name
+    select cls.oid::regclass as table_id
     from pg_class cls
     join pg_namespace nsp on nsp.oid = cls.relnamespace
     where nsp.nspname = 'public'
@@ -1093,39 +1716,7 @@ begin
       and cls.relname not like 'notification%'
       and cls.relname not like 'in\_app%' escape '\'
   loop
-    execute format(
-      'drop trigger if exists trial_read_only_guard on public.%I',
-      target.table_name
-    );
-    execute format(
-      'create trigger trial_read_only_guard before insert or update or delete on public.%I for each row execute function private.reject_expired_internal_trial_write()',
-      target.table_name
-    );
-
-    execute format(
-      'drop policy if exists trial_read_only_block_insert on public.%I',
-      target.table_name
-    );
-    execute format(
-      'create policy trial_read_only_block_insert on public.%I as restrictive for insert to authenticated with check (not private.current_organisation_trial_writes_blocked())',
-      target.table_name
-    );
-    execute format(
-      'drop policy if exists trial_read_only_block_update on public.%I',
-      target.table_name
-    );
-    execute format(
-      'create policy trial_read_only_block_update on public.%I as restrictive for update to authenticated using (not private.current_organisation_trial_writes_blocked()) with check (not private.current_organisation_trial_writes_blocked())',
-      target.table_name
-    );
-    execute format(
-      'drop policy if exists trial_read_only_block_delete on public.%I',
-      target.table_name
-    );
-    execute format(
-      'create policy trial_read_only_block_delete on public.%I as restrictive for delete to authenticated using (not private.current_organisation_trial_writes_blocked())',
-      target.table_name
-    );
+    perform private.attach_trial_read_only_guard(target.table_id);
   end loop;
 end
 $guard$;
@@ -1203,10 +1794,11 @@ as $$
       target_unit_id
     )
   )
-  and (
-    private.permission_is_trial_read(target_permission_key)
-    or not private.internal_trial_writes_blocked(target_organisation_id)
-  )
+  and case
+    when private.internal_trial_writes_blocked(target_organisation_id)
+      then private.permission_is_trial_read(target_permission_key)
+    else true
+  end
 $$;
 
 create or replace function private.can_use_ai(target_organisation_id uuid)
@@ -1271,9 +1863,14 @@ set search_path = ''
 as $$
 declare
   organisation_ready boolean;
-  areas_ready boolean;
-  people_ready boolean;
-  quick_win_ready boolean;
+  first_site_id uuid;
+  areas_done boolean;
+  areas_started boolean;
+  people_done boolean;
+  people_started boolean;
+  first_win_done boolean;
+  first_win_started boolean;
+  maturity_done boolean;
   steps jsonb;
 begin
   select
@@ -1284,14 +1881,47 @@ begin
   from public.organisations organisation
   where organisation.id = target_organisation_id;
 
-  select exists (
-    select 1
+  select unit.id
+  into first_site_id
+  from public.organisation_units unit
+  where unit.organisation_id = target_organisation_id
+    and unit.status = 'active'
+    and private.normalise_organisation_unit_semantic_scope(unit.unit_type) = 'site'
+  order by unit.created_at, unit.id
+  limit 1;
+
+  if first_site_id is null then
+    select unit.id
+    into first_site_id
     from public.organisation_units unit
     where unit.organisation_id = target_organisation_id
       and unit.status = 'active'
-      and unit.parent_unit_id is not null
+      and unit.parent_unit_id is null
+    order by unit.created_at, unit.id
+    limit 1;
+  end if;
+
+  select exists (
+    select 1
+    from public.organisation_units unit
+    join public.organisation_unit_closure closure
+      on closure.organisation_id = unit.organisation_id
+     and closure.ancestor_unit_id = first_site_id
+     and closure.descendant_unit_id = unit.id
+     and closure.depth > 0
+    where unit.organisation_id = target_organisation_id
+      and unit.status = 'active'
   )
-  into areas_ready;
+  into areas_done;
+
+  select not coalesce(areas_done, false)
+    and exists (
+      select 1
+      from public.organisation_units unit
+      where unit.organisation_id = target_organisation_id
+        and unit.id is distinct from first_site_id
+    )
+  into areas_started;
 
   select
     (
@@ -1304,70 +1934,125 @@ begin
       select 1
       from public.organisation_invitations invitation
       where invitation.organisation_id = target_organisation_id
+        and invitation.status = 'pending'
+        and invitation.expires_at > statement_timestamp()
     )
     or exists (
       select 1
       from public.people_invitation_import_jobs import_job
       where import_job.organisation_id = target_organisation_id
+        and import_job.status in ('completed', 'completed_with_failures')
     )
     or exists (
       select 1
       from public.workforce_import_jobs import_job
       where import_job.organisation_id = target_organisation_id
+        and import_job.status in ('completed', 'completed_with_remediation')
     )
-  into people_ready;
+  into people_done;
+
+  select not coalesce(people_done, false)
+    and (
+      exists (
+        select 1
+        from public.organisation_invitations invitation
+        where invitation.organisation_id = target_organisation_id
+      )
+      or exists (
+        select 1
+        from public.people_invitation_import_jobs import_job
+        where import_job.organisation_id = target_organisation_id
+      )
+      or exists (
+        select 1
+        from public.workforce_import_jobs import_job
+        where import_job.organisation_id = target_organisation_id
+      )
+    )
+  into people_started;
 
   select
     exists (
-      select 1 from public.five_s_standards standard
-      where standard.organisation_id = target_organisation_id
-    )
-    or exists (
-      select 1 from public.five_s_audits audit
+      select 1
+      from public.five_s_audits audit
       where audit.organisation_id = target_organisation_id
+        and audit.status = 'completed'
     )
     or exists (
-      select 1 from public.gemba_walks walk
+      select 1
+      from public.gemba_walks walk
       where walk.organisation_id = target_organisation_id
+        and walk.status = 'completed'
     )
-    or exists (
-      select 1 from public.actions action_row
-      where action_row.organisation_id = target_organisation_id
+  into first_win_done;
+
+  select not coalesce(first_win_done, false)
+    and (
+      exists (
+        select 1 from public.five_s_audits audit
+        where audit.organisation_id = target_organisation_id
+      )
+      or exists (
+        select 1 from public.gemba_walks walk
+        where walk.organisation_id = target_organisation_id
+      )
     )
-    or exists (
-      select 1 from public.problem_solving_cases problem_case
-      where problem_case.organisation_id = target_organisation_id
-    )
-    or exists (
-      select 1 from public.maturity_assessments assessment
-      where assessment.organisation_id = target_organisation_id
-    )
-  into quick_win_ready;
+  into first_win_started;
+
+  select exists (
+    select 1
+    from public.maturity_assessments assessment
+    where assessment.organisation_id = target_organisation_id
+  )
+  into maturity_done;
 
   steps := jsonb_build_array(
     jsonb_build_object(
       'key', 'organisation_site',
       'label', 'Organisation and site details',
       'route', '/onboarding/setup?step=organisation',
-      'done', coalesce(organisation_ready, false)
+      'done', coalesce(organisation_ready, false),
+      'progress', case when coalesce(organisation_ready, false) then 'done' else 'not_done' end
     ),
     jsonb_build_object(
       'key', 'areas',
       'label', 'Areas and structure',
       'route', '/onboarding/setup?step=structure',
-      'done', coalesce(areas_ready, false)
+      'done', coalesce(areas_done, false),
+      'progress', case
+        when coalesce(areas_done, false) then 'done'
+        when coalesce(areas_started, false) then 'started'
+        else 'not_done'
+      end
     ),
     jsonb_build_object(
       'key', 'people',
-      'label', 'Invite the team or bulk-upload people',
+      'label', 'Invite the people in your first area (bulk upload can come later)',
       'route', '/onboarding/setup?step=people',
-      'done', coalesce(people_ready, false)
+      'done', coalesce(people_done, false),
+      'progress', case
+        when coalesce(people_done, false) then 'done'
+        when coalesce(people_started, false) then 'started'
+        else 'not_done'
+      end
     ),
     jsonb_build_object(
-      'key', 'quick_win',
-      'label', 'First quick win: a 5S standard or audit, a Gemba walk, an action, a problem-solving case, or a maturity self-assessment',
+      'key', 'first_win',
+      'label', 'First win in one area: a 5S audit or a Gemba walk, with its findings turned into owned actions',
       'route', '/platform/5s',
-      'done', coalesce(quick_win_ready, false)
+      'done', coalesce(first_win_done, false),
+      'progress', case
+        when coalesce(first_win_done, false) then 'done'
+        when coalesce(first_win_started, false) then 'started'
+        else 'not_done'
+      end
+    ),
+    jsonb_build_object(
+      'key', 'maturity',
+      'label', 'Baseline: run a maturity self-assessment',
+      'route', '/platform/maturity',
+      'done', coalesce(maturity_done, false),
+      'progress', case when coalesce(maturity_done, false) then 'done' else 'not_done' end
     )
   );
 
@@ -1404,11 +2089,19 @@ begin
   into trial
   from private.trial_requests trial_row
   where trial_row.organisation_id = org_id
-    and trial_row.status in ('provisioned', 'expired', 'converted')
-  order by trial_row.provisioned_at desc
+    and trial_row.status in ('provisioned', 'expired', 'converted', 'rejected')
+  order by trial_row.provisioned_at desc nulls last
   limit 1;
 
-  if trial.id is null or trial.status = 'converted' then
+  if trial.id is null then
+    return jsonb_build_object('active', false);
+  end if;
+
+  if trial.status = 'converted' and not private.internal_trial_writes_blocked(org_id) then
+    return jsonb_build_object('active', false);
+  end if;
+
+  if trial.status = 'rejected' and not private.internal_trial_writes_blocked(org_id) then
     return jsonb_build_object('active', false);
   end if;
 
@@ -1421,7 +2114,10 @@ begin
 
   return jsonb_build_object(
     'active', true,
-    'status', trial.status,
+    'status', case
+      when trial.status in ('provisioned', 'expired') then trial.status
+      else 'expired'
+    end,
     'readOnly', private.internal_trial_writes_blocked(org_id),
     'expiresAt', trial.expires_at,
     'daysLeft', private.trial_days_left(trial.expires_at),
@@ -1453,7 +2149,7 @@ grant execute on function private.get_current_organisation_trial()
 grant execute on function public.get_current_organisation_trial()
   to authenticated;
 alter function private.get_current_organisation_trial()
-  owner to postgres;
+  owner to lean_hub_private_owner;
 
 create or replace function private.current_founder_trial_pending()
 returns boolean
@@ -1466,9 +2162,13 @@ as $$
     select 1
     from auth.users auth_user
     join private.trial_requests trial
-      on trial.work_email = lower(btrim(auth_user.email))
+      on trial.work_email_key = (
+        select identity.email_key
+        from private.trial_email_identity(auth_user.email) identity
+      )
      and trial.status = 'requested'
     where auth_user.id = private.auth_uid()
+      and auth_user.email_confirmed_at is not null
   )
 $$;
 
@@ -1490,6 +2190,8 @@ grant execute on function private.current_founder_trial_pending()
   to authenticated;
 grant execute on function public.current_founder_trial_pending()
   to authenticated;
+-- Reads auth.users. The migration role cannot grant schema auth to
+-- lean_hub_private_owner, so this stays owned by postgres.
 alter function private.current_founder_trial_pending()
   owner to postgres;
 
@@ -1510,6 +2212,22 @@ begin
     and trial.expires_at <= statement_timestamp();
 
   get diagnostics updated_count = row_count;
+
+  update private.trial_requests trial
+  set status = 'rejected',
+      rejected_at = statement_timestamp(),
+      updated_at = statement_timestamp()
+  where trial.status = 'requested'
+    and trial.submitted_at <= statement_timestamp() - interval '30 days';
+
+  delete from private.trial_requests trial
+  where trial.organisation_id is null
+    and trial.status in ('requested', 'rejected')
+    and trial.submitted_at <= statement_timestamp() - interval '90 days';
+
+  delete from private.trial_request_rate_limits limiter
+  where limiter.window_started_at <= statement_timestamp() - interval '1 day';
+
   return updated_count;
 end;
 $$;
@@ -1537,7 +2255,7 @@ grant execute on function private.invoke_internal_trial_expiry_sweeper()
 alter function private.sweep_expired_internal_trials()
   owner to lean_hub_private_owner;
 alter function private.invoke_internal_trial_expiry_sweeper()
-  owner to postgres;
+  owner to lean_hub_private_owner;
 
 select cron.unschedule(jobid)
 from cron.job
@@ -1565,7 +2283,8 @@ alter table private.platform_admin_access_events
       'trials.read',
       'trials.extend',
       'trials.expire',
-      'trials.convert'
+      'trials.convert',
+      'trials.reject'
     )
   );
 
@@ -1597,7 +2316,8 @@ begin
       'trials.read',
       'trials.extend',
       'trials.expire',
-      'trials.convert'
+      'trials.convert',
+      'trials.reject'
     )
     or jsonb_typeof(stored_detail) is distinct from 'object'
     or char_length(stored_detail::text) > 1000 then
@@ -1746,7 +2466,8 @@ create or replace function private.platform_admin_trial_command(
   request_path text,
   target_trial_id uuid,
   command text,
-  extend_days integer
+  extend_days integer,
+  manual_period_end timestamptz default null
 )
 returns jsonb
 language plpgsql
@@ -1758,13 +2479,14 @@ declare
   trial private.trial_requests%rowtype;
   next_expiry timestamptz;
   audit_action text;
+  provider_name text;
 begin
   perform private.platform_admin_require(
     actor_user_id,
     authenticator_assurance_level
   );
 
-  if command not in ('extend', 'expire', 'convert') then
+  if command not in ('extend', 'expire', 'convert', 'reject') then
     raise exception 'trial command is invalid'
       using errcode = '22023';
   end if;
@@ -1826,12 +2548,23 @@ begin
       next_expiry
     );
     audit_action := 'trials.expire';
-  else
+  elsif command = 'convert' then
     if trial.status not in ('provisioned', 'expired')
       or trial.organisation_id is null then
       raise exception 'only a live trial can be marked converted'
         using errcode = '22023';
     end if;
+    if manual_period_end is null
+      or manual_period_end <= statement_timestamp()
+      or manual_period_end > statement_timestamp() + interval '366 days' then
+      raise exception 'a manual paid period needs an end date'
+        using errcode = '22023';
+    end if;
+
+    select billing_account.provider
+    into provider_name
+    from public.organisation_billing_accounts billing_account
+    where billing_account.organisation_id = trial.organisation_id;
 
     update private.trial_requests trial_row
     set status = 'converted',
@@ -1841,41 +2574,39 @@ begin
 
     perform private.apply_organisation_subscription_snapshot(
       trial.organisation_id,
-      (
-        select billing_account.provider
-        from public.organisation_billing_accounts billing_account
-        where billing_account.organisation_id = trial.organisation_id
-      ),
-      coalesce(
-        (
-          select billing_account.provider_customer_id
-          from public.organisation_billing_accounts billing_account
-          where billing_account.organisation_id = trial.organisation_id
-        ),
-        'internal-trial:' || trial.organisation_id::text
-      ),
-      coalesce(
-        (
-          select subscription.provider_subscription_id
-          from public.organisation_subscriptions subscription
-          where subscription.organisation_id = trial.organisation_id
-        ),
-        'internal-trial:' || trial.organisation_id::text
-      ),
+      provider_name,
+      null::text,
+      null::text,
       'professional',
       'monthly',
       1,
-      null,
-      'active',
+      null::text,
+      'manual_invoice',
       'active',
       statement_timestamp(),
-      statement_timestamp() + interval '30 days',
+      manual_period_end,
       false,
-      clock_timestamp(),
-      null,
+      null::timestamptz,
+      null::timestamptz,
       true
     );
     audit_action := 'trials.convert';
+  else
+    if trial.status not in ('requested', 'provisioned', 'expired') then
+      raise exception 'this trial cannot be rejected'
+        using errcode = '22023';
+    end if;
+
+    update private.trial_requests trial_row
+    set status = 'rejected',
+        rejected_at = statement_timestamp(),
+        expires_at = case
+          when trial_row.organisation_id is null then trial_row.expires_at
+          else least(coalesce(trial_row.expires_at, statement_timestamp()), statement_timestamp())
+        end,
+        updated_at = statement_timestamp()
+    where trial_row.id = trial.id;
+    audit_action := 'trials.reject';
   end if;
 
   perform private.record_platform_admin_access(
@@ -1886,7 +2617,8 @@ begin
     trial.organisation_id,
     jsonb_build_object(
       'trial_id', trial.id,
-      'extend_days', extend_days
+      'extend_days', extend_days,
+      'manual_period_end', manual_period_end
     )
   );
 
@@ -1900,7 +2632,8 @@ create or replace function public.platform_admin_trial_command(
   request_path text,
   target_trial_id uuid,
   command text,
-  extend_days integer
+  extend_days integer,
+  manual_period_end timestamptz default null
 )
 returns jsonb
 language sql
@@ -1914,7 +2647,8 @@ as $$
     request_path,
     target_trial_id,
     command,
-    extend_days
+    extend_days,
+    manual_period_end
   )
 $$;
 
@@ -1922,21 +2656,21 @@ revoke all on function private.platform_admin_trial_directory(uuid, text, text, 
   from public, anon, authenticated, service_role;
 revoke all on function public.platform_admin_trial_directory(uuid, text, text, text, integer, integer)
   from public, anon, authenticated, service_role;
-revoke all on function private.platform_admin_trial_command(uuid, text, text, uuid, text, integer)
+revoke all on function private.platform_admin_trial_command(uuid, text, text, uuid, text, integer, timestamp with time zone)
   from public, anon, authenticated, service_role;
-revoke all on function public.platform_admin_trial_command(uuid, text, text, uuid, text, integer)
+revoke all on function public.platform_admin_trial_command(uuid, text, text, uuid, text, integer, timestamp with time zone)
   from public, anon, authenticated, service_role;
 
 grant execute on function private.platform_admin_trial_directory(uuid, text, text, text, integer, integer)
   to service_role;
 grant execute on function public.platform_admin_trial_directory(uuid, text, text, text, integer, integer)
   to service_role;
-grant execute on function private.platform_admin_trial_command(uuid, text, text, uuid, text, integer)
+grant execute on function private.platform_admin_trial_command(uuid, text, text, uuid, text, integer, timestamp with time zone)
   to service_role;
-grant execute on function public.platform_admin_trial_command(uuid, text, text, uuid, text, integer)
+grant execute on function public.platform_admin_trial_command(uuid, text, text, uuid, text, integer, timestamp with time zone)
   to service_role;
 
 alter function private.platform_admin_trial_directory(uuid, text, text, text, integer, integer)
-  owner to postgres;
-alter function private.platform_admin_trial_command(uuid, text, text, uuid, text, integer)
-  owner to postgres;
+  owner to lean_hub_private_owner;
+alter function private.platform_admin_trial_command(uuid, text, text, uuid, text, integer, timestamp with time zone)
+  owner to lean_hub_private_owner;

@@ -76,8 +76,9 @@ export async function loadPlatformTrialDirectory(input: {
 }
 
 export async function commandPlatformTrial(input: {
-  command: "extend" | "expire" | "convert";
+  command: "extend" | "expire" | "convert" | "reject";
   extendDays: number | null;
+  manualPeriodEnd: string | null;
   requestPath: string | null;
   trialId: string;
   userId: string;
@@ -87,6 +88,7 @@ export async function commandPlatformTrial(input: {
     authenticator_assurance_level: "aal2",
     command: input.command,
     extend_days: input.extendDays,
+    manual_period_end: input.manualPeriodEnd,
     request_path: input.requestPath,
     target_trial_id: input.trialId,
   });

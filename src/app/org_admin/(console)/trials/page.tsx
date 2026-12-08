@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 
-import { commandTrial } from "@/app/org_admin/(console)/trials/actions";
 import styles from "@/components/platform-admin/directory-table.module.css";
+import { TrialRowActions } from "@/components/platform-admin/trial-row-actions";
+import { AppLink } from "@/components/ui/app-link";
 import { Label } from "@/components/ui/label";
 import { resolvePlatformConsoleAccess } from "@/modules/platform-admin/gate";
 import {
@@ -25,11 +26,13 @@ const FILTERS: Array<{ label: string; value: TrialStatusFilter }> = [
 ];
 
 const NOTICES: Record<string, string> = {
-  convert: "Trial marked converted. Paid access is recorded.",
+  convert:
+    "Manual paid period recorded. No payment was recorded. Access ends on the date you entered unless a real subscription exists.",
   expire: "Trial expired. The organisation is read-only.",
   extend: "Trial extended.",
   failed: "That trial command could not be applied.",
   invalid: "That trial command was not valid.",
+  reject: "Trial rejected. The email and domain can be used again.",
 };
 
 function parseStatus(value: string | undefined): TrialStatusFilter {
@@ -44,7 +47,19 @@ function formatWhen(value: string | null) {
     day: "numeric",
     month: "short",
     year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Europe/London",
+    timeZoneName: "short",
   }).format(new Date(value));
+}
+
+function trialsHref(status: TrialStatusFilter, page: number) {
+  const params = new URLSearchParams();
+  if (status !== "all") params.set("status", status);
+  if (page > 1) params.set("page", String(page));
+  const query = params.toString();
+  return query ? `/org_admin/trials?${query}` : "/org_admin/trials";
 }
 
 export default async function PlatformTrialsPage({
@@ -75,8 +90,8 @@ export default async function PlatformTrialsPage({
       <div>
         <h2 className="text-lg font-semibold">Trials</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          {directory.total} trial requests. Extend, expire and convert are
-          audited.
+          {directory.total} trial requests. Extend, expire, paid period and
+          reject are audited. Dates are Europe/London.
         </p>
       </div>
       {notice ? (
@@ -157,46 +172,13 @@ export default async function PlatformTrialsPage({
                     {row.daysLeft == null ? "—" : row.daysLeft}
                   </td>
                   <td className={styles.cell}>
-                    {row.status === "provisioned" ||
-                    row.status === "expired" ? (
-                      <div className="flex flex-col gap-2">
-                        <form action={commandTrial} className="flex gap-2">
-                          <input name="command" type="hidden" value="extend" />
-                          <input name="status" type="hidden" value={status} />
-                          <input name="trialId" type="hidden" value={row.id} />
-                          <input
-                            aria-label={`Extend ${row.company} by days`}
-                            className="w-16 rounded-md border border-border bg-elevated px-2 text-sm"
-                            defaultValue={14}
-                            max={366}
-                            min={1}
-                            name="extendDays"
-                            type="number"
-                          />
-                          <button className="text-sm underline" type="submit">
-                            Extend
-                          </button>
-                        </form>
-                        <form action={commandTrial}>
-                          <input name="command" type="hidden" value="expire" />
-                          <input name="status" type="hidden" value={status} />
-                          <input name="trialId" type="hidden" value={row.id} />
-                          <button className="text-sm underline" type="submit">
-                            Expire now
-                          </button>
-                        </form>
-                        <form action={commandTrial}>
-                          <input name="command" type="hidden" value="convert" />
-                          <input name="status" type="hidden" value={status} />
-                          <input name="trialId" type="hidden" value={row.id} />
-                          <button className="text-sm underline" type="submit">
-                            Mark converted
-                          </button>
-                        </form>
-                      </div>
-                    ) : (
-                      "—"
-                    )}
+                    <TrialRowActions
+                      company={row.company}
+                      page={page}
+                      status={status}
+                      trialId={row.id}
+                      trialStatus={row.status}
+                    />
                   </td>
                 </tr>
               ))}
@@ -204,6 +186,21 @@ export default async function PlatformTrialsPage({
           </table>
         </div>
       )}
+      <nav aria-label="Trial pages" className="flex items-center gap-3 text-sm">
+        {page > 1 ? (
+          <AppLink href={trialsHref(status, page - 1)}>Previous</AppLink>
+        ) : (
+          <span className="text-muted-foreground">Previous</span>
+        )}
+        <span className="tabular-nums">
+          Page {page} of {Math.max(1, Math.ceil(directory.total / limit))}
+        </span>
+        {page * limit < directory.total ? (
+          <AppLink href={trialsHref(status, page + 1)}>Next</AppLink>
+        ) : (
+          <span className="text-muted-foreground">Next</span>
+        )}
+      </nav>
     </div>
   );
 }

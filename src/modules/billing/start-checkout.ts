@@ -12,6 +12,7 @@ import type {
   BillingInterval,
   SelfServicePlanCode,
 } from "@/modules/billing/types";
+import { billingProviderIdForUse } from "@/modules/billing/provider-ids";
 import { BillingProviderError } from "@/modules/billing/provider";
 import { getServerEnvironment } from "@/platform/env";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
@@ -49,7 +50,7 @@ export async function startOrganisationCheckout(input: {
     organisationId: input.organisationId,
     organisationName: input.organisationName,
     email: input.email,
-    existingCustomerId: snapshot.provider_customer_id,
+    existingCustomerId: billingProviderIdForUse(snapshot.provider_customer_id),
   });
 
   await ensureOrganisationBillingAccount({

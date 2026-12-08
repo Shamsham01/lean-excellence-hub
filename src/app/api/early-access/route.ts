@@ -8,6 +8,7 @@ import {
 } from "@/lib/marketing/early-access";
 import { earlyAccessRateLimiter } from "@/lib/marketing/rate-limit";
 import { notifyTrialOwner } from "@/modules/trial/notify-owner";
+import { consumeTrialRequestRateLimit } from "@/modules/trial/rate-limit";
 import { submitTrialRequest } from "@/modules/trial/submit";
 
 export const dynamic = "force-dynamic";
@@ -100,26 +101,33 @@ export async function POST(request: NextRequest) {
 
   const result = validateEarlyAccess(body);
   if (!result.ok) {
+    const limited = await consumeTrialRequestRateLimit(clientKey(request));
+    if (!limited.ok) {
+      return json({ error: earlyAccessMessages.rateLimited }, 429);
+    }
     return json({ error: "invalid", fields: result.errors }, 422);
   }
 
   const page = sourcePage(request, body.sourcePage);
+  const limited = await consumeTrialRequestRateLimit(clientKey(request));
+  if (!limited.ok) {
+    return json({ error: earlyAccessMessages.rateLimited }, 429);
+  }
+
   const stored = await submitTrialRequest({
     clientIp: clientKey(request),
     sourcePage: page,
     value: result.value,
   });
-  if (!stored.ok) {
+  if (!stored.ok && stored.status !== 409) {
     return json(
       {
         error:
-          stored.status === 409
-            ? "duplicate"
-            : stored.status === 429
-              ? "rate_limited"
-              : stored.status === 422
-                ? "invalid"
-                : "not_configured",
+          stored.status === 429
+            ? "rate_limited"
+            : stored.status === 422
+              ? "invalid"
+              : "not_configured",
         message: stored.message,
       },
       stored.status,
@@ -127,8 +135,13 @@ export async function POST(request: NextRequest) {
   }
 
   const continuePath = `/signup?email=${encodeURIComponent(result.value.workEmail)}`;
-  await notifyTrialOwner({ sourcePage: page, value: result.value });
-  await forwardTrialWebhook(result.value, page);
+  if (!stored.ok) {
+    return json({ ok: true, continuePath }, 200);
+  }
+  await Promise.allSettled([
+    notifyTrialOwner({ sourcePage: page, value: result.value }),
+    forwardTrialWebhook(result.value, page),
+  ]);
 
   return json({ ok: true, continuePath }, 200);
 }

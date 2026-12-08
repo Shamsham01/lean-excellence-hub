@@ -1,12 +1,13 @@
 begin;
 
-select plan(43);
+select plan(66);
 
 create function pg_temp.submit_trial(target_email text, target_ip text)
 returns uuid
 language plpgsql
 as $$
 begin
+  perform public.consume_trial_request_rate_limit(target_ip);
   return public.submit_trial_request(
     'Alex Morgan',
     target_email,
@@ -105,7 +106,7 @@ select ok(
 select ok(
   not has_function_privilege(
     'anon',
-    'public.platform_admin_trial_command(uuid,text,text,uuid,text,integer)',
+    'public.platform_admin_trial_command(uuid,text,text,uuid,text,integer,timestamp with time zone)',
     'EXECUTE'
   ),
   'anon cannot execute trial commands'
@@ -164,19 +165,43 @@ where trial.work_email = 'trial-founder@acme.test';
 
 set local role service_role;
 
-select throws_ok(
+select lives_ok(
   $$select pg_temp.submit_trial('other@acme.test', '198.51.100.11')$$,
-  '23505',
-  'a trial is already registered for this email domain',
-  'one corporate domain gets one trial'
+  'a second address on a new domain can request a trial before anyone is provisioned'
 );
 
-select throws_ok(
+select lives_ok(
   $$select pg_temp.submit_trial('trial-founder@acme.test', '198.51.100.12')$$,
-  '23505',
-  'a trial is already registered for this email',
-  'one email gets one trial'
+  'a repeated request does not reveal that the email is already stored'
 );
+
+reset role;
+
+select is(
+  (select email_key from private.trial_email_identity('A.B+tag@gmail.com')),
+  'ab@gmail.com',
+  'gmail dots, plus tags and googlemail collapse to one mailbox key'
+);
+
+select is(
+  (select email_key from private.trial_email_identity('ab@googlemail.com')),
+  'ab@gmail.com',
+  'googlemail.com is the same mailbox key as gmail.com'
+);
+
+select is(
+  (select domain_key from private.trial_email_identity('person@mail.acme.co.uk.')),
+  'acme.co.uk',
+  'the domain key is the registrable domain, without a trailing dot'
+);
+
+select is(
+  (select email_domain from private.trial_email_identity('user@bücher.example')),
+  'xn--bcher-kva.example',
+  'international domain labels are stored as punycode'
+);
+
+set local role service_role;
 
 select lives_ok(
   $$select pg_temp.submit_trial('one@gmail.com', '198.51.100.13')$$,
@@ -292,11 +317,12 @@ reset role;
 
 select is(
   (
-    select status
+    select count(*)
     from private.trial_requests
     where work_email = 'trial-founder@acme.test'
+      and status = 'provisioned'
   ),
-  'provisioned',
+  1::bigint,
   'founding provisions the matching trial request'
 );
 
@@ -305,6 +331,7 @@ select ok(
     select expires_at
     from private.trial_requests
     where work_email = 'trial-founder@acme.test'
+      and status = 'provisioned'
   ) > statement_timestamp() + interval '29 days',
   'the trial lasts 30 days'
 );
@@ -327,6 +354,57 @@ select is(
   ),
   true,
   'trial LeanAI credit policy is enforced'
+);
+
+select is(
+  (
+    select account.provider_customer_id
+    from public.organisation_billing_accounts account
+    join public.organisations organisation
+      on organisation.id = account.organisation_id
+    where organisation.name = 'Trial Org'
+  ),
+  null,
+  'a trial does not store a synthetic provider customer id'
+);
+
+select is(
+  (
+    select subscription.provider_subscription_id
+    from public.organisation_subscriptions subscription
+    join public.organisations organisation
+      on organisation.id = subscription.organisation_id
+    where organisation.name = 'Trial Org'
+  ),
+  null,
+  'a trial does not store a synthetic provider subscription id'
+);
+
+select is(
+  (
+    select subscription.last_provider_event_at
+    from public.organisation_subscriptions subscription
+    join public.organisations organisation
+      on organisation.id = subscription.organisation_id
+    where organisation.name = 'Trial Org'
+  ),
+  null,
+  'a synthetic trial does not advance the provider event watermark'
+);
+
+select throws_ok(
+  $$
+    update private.trial_requests
+    set status = 'provisioned',
+        user_id = 'd1000000-0000-4000-8000-000000000001',
+        organisation_id = (select id from public.organisations where name = 'Trial Org'),
+        provisioned_at = statement_timestamp(),
+        expires_at = statement_timestamp() + interval '30 days'
+    where work_email = 'other@acme.test'
+  $$,
+  '23505',
+  'duplicate key value violates unique constraint "trial_requests_domain_key"',
+  'a corporate domain can be provisioned only once'
 );
 
 select set_config(
@@ -369,8 +447,21 @@ select ok(
     select expires_at
     from private.trial_requests
     where work_email = 'trial-founder@acme.test'
+      and status = 'provisioned'
   ) > statement_timestamp() + interval '39 days',
   'extend adds days onto the trial'
+);
+
+select is(
+  (
+    select subscription.last_provider_event_at
+    from public.organisation_subscriptions subscription
+    join public.organisations organisation
+      on organisation.id = subscription.organisation_id
+    where organisation.name = 'Trial Org'
+  ),
+  null,
+  'extending a trial does not move the provider event watermark'
 );
 
 reset role;
@@ -380,6 +471,24 @@ select set_config(
   true
 );
 set local role authenticated;
+
+select is(
+  (public.claim_site_quantity_increase(2) ->> 'action'),
+  'update',
+  'a trial organisation can claim a higher site quantity for checkout'
+);
+
+select is(
+  (
+    select subscription.site_quantity
+    from public.organisation_subscriptions subscription
+    join public.organisations organisation
+      on organisation.id = subscription.organisation_id
+    where organisation.name = 'Trial Org'
+  ),
+  1,
+  'the checkout claim does not raise the live site quantity'
+);
 
 select throws_ok(
   format(
@@ -488,7 +597,8 @@ select lives_ok(
     '/org_admin/trials',
     (select id from trial_ids where key = 'founder'),
     'convert',
-    null
+    null,
+    statement_timestamp() + interval '30 days'
   )$$,
   'a platform admin can mark a trial converted'
 );
@@ -556,6 +666,214 @@ select lives_ok(
     'area'
   ),
   'a paid conversion lifts the read-only lock'
+);
+
+reset role;
+
+update public.organisation_subscriptions subscription
+set current_period_start = statement_timestamp() - interval '2 days',
+    current_period_end = statement_timestamp() - interval '1 minute'
+from public.organisations organisation
+where organisation.id = subscription.organisation_id
+  and organisation.name = 'Trial Org';
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"d1000000-0000-4000-8000-000000000001","role":"authenticated","session_id":"d2000000-0000-4000-8000-000000000001","email":"trial-founder@acme.test"}',
+  true
+);
+set local role authenticated;
+
+select throws_ok(
+  format(
+    'select public.create_organisation_unit(%L::uuid, %L::uuid, %L, %L, %L)',
+    (select id from public.organisations where name = 'Trial Org'),
+    (
+      select unit.id
+      from public.organisation_units unit
+      join public.organisations organisation
+        on organisation.id = unit.organisation_id
+      where organisation.name = 'Trial Org'
+        and unit.parent_unit_id is null
+    ),
+    'trial-area-lapsed',
+    'Lapsed area',
+    'area'
+  ),
+  '42501',
+  'unit creation is not authorised',
+  'a manual paid period becomes read-only after its end date'
+);
+
+reset role;
+
+select is(
+  public.apply_organisation_subscription_snapshot(
+    (select id from public.organisations where name = 'Trial Org'),
+    'fake',
+    'cus_x',
+    'sub_x',
+    'professional',
+    'monthly',
+    1,
+    'price_fake_professional_monthly',
+    'active',
+    'active',
+    statement_timestamp() - interval '1 day',
+    statement_timestamp() + interval '30 days',
+    false,
+    statement_timestamp() - interval '2 days'
+  ),
+  'applied',
+  'an earlier provider event still applies after a synthetic trial command'
+);
+
+select is(
+  (
+    select account.provider_customer_id
+    from public.organisation_billing_accounts account
+    join public.organisations organisation
+      on organisation.id = account.organisation_id
+    where organisation.name = 'Trial Org'
+  ),
+  'cus_x',
+  'checkout binds the real provider customer id'
+);
+
+select is(
+  (
+    select subscription.provider_subscription_id
+    from public.organisation_subscriptions subscription
+    join public.organisations organisation
+      on organisation.id = subscription.organisation_id
+    where organisation.name = 'Trial Org'
+  ),
+  'sub_x',
+  'the webhook stores the real provider subscription id'
+);
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"d1000000-0000-4000-8000-000000000001","role":"authenticated","session_id":"d2000000-0000-4000-8000-000000000001","email":"trial-founder@acme.test"}',
+  true
+);
+set local role authenticated;
+
+select lives_ok(
+  format(
+    'select public.create_organisation_unit(%L::uuid, %L::uuid, %L, %L, %L)',
+    (select id from public.organisations where name = 'Trial Org'),
+    (
+      select unit.id
+      from public.organisation_units unit
+      join public.organisations organisation
+        on organisation.id = unit.organisation_id
+      where organisation.name = 'Trial Org'
+        and unit.parent_unit_id is null
+    ),
+    'trial-area-webhook',
+    'Webhook area',
+    'area'
+  ),
+  'a paid webhook lifts the read-only lock'
+);
+
+reset role;
+
+update public.organisation_subscriptions subscription
+set provider_subscription_id = 'sub_stripe_trial',
+    billing_state = 'trialing',
+    site_quantity = 3
+from public.organisations organisation
+where organisation.id = subscription.organisation_id
+  and organisation.name = 'Trial Org';
+
+select is(
+  (
+    select subscription.site_quantity
+    from public.organisation_subscriptions subscription
+    join public.organisations organisation
+      on organisation.id = subscription.organisation_id
+    where organisation.name = 'Trial Org'
+  ),
+  3,
+  'a real trialing subscription can record more than one site'
+);
+
+select is(
+  (
+    select count(*)
+    from pg_policies policy
+    where policy.schemaname = 'public'
+      and policy.tablename = 'gemba_walk_observations'
+      and policy.policyname like 'trial_read_only_block_%'
+  ),
+  0::bigint,
+  'tables without an authenticated write grant get no trial read-only policy'
+);
+
+select ok(
+  not exists (
+    select 1
+    from pg_class relation
+    join pg_namespace namespace on namespace.oid = relation.relnamespace
+    where namespace.nspname = 'public'
+      and relation.relkind = 'r'
+      and relation.relrowsecurity
+      and exists (
+        select 1
+        from pg_attribute attribute
+        where attribute.attrelid = relation.oid
+          and attribute.attname = 'organisation_id'
+          and not attribute.attisdropped
+          and attribute.atttypid = 'uuid'::regtype
+      )
+      and relation.relname not in (
+        'security_audit_events',
+        'billing_webhook_events',
+        'organisation_subscriptions',
+        'organisation_billing_accounts'
+      )
+      and relation.relname not like 'notification%'
+      and relation.relname not like 'in\_app%' escape '\'
+      and not exists (
+        select 1
+        from pg_trigger guard
+        where guard.tgrelid = relation.oid
+          and guard.tgname = 'trial_read_only_guard'
+          and not guard.tgisinternal
+      )
+  ),
+  'every organisation-scoped RLS table has the trial read-only trigger, except the allowlist'
+);
+
+select is(
+  private.internal_trial_writes_blocked(
+    '00000000-0000-4000-8000-000000000099'::uuid
+  ),
+  false,
+  'an organisation without a trial is not write-blocked'
+);
+
+select lives_ok(
+  $$select public.consume_trial_request_rate_limit('unknown')$$,
+  'an unknown address does not use a shared rate-limit bucket'
+);
+
+select is(
+  (
+    select count(*)
+    from private.trial_request_rate_limits
+    where limiter_key = 'unknown'
+  ),
+  0::bigint,
+  'unknown addresses are not stored as one bucket'
+);
+
+select is(
+  private.sweep_expired_internal_trials(),
+  0,
+  'the expiry sweep is idempotent when nothing is due'
 );
 
 select * from finish();
