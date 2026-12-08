@@ -1,6 +1,6 @@
 begin;
 
-select plan(91);
+select plan(118);
 
 create function pg_temp.submit_trial(target_email text, target_ip text)
 returns uuid
@@ -711,6 +711,36 @@ select lives_ok(
   'a platform admin can mark a trial converted'
 );
 
+select throws_ok(
+  $$select public.platform_admin_trial_command(
+    'd1000000-0000-4000-8000-000000000002',
+    'aal2',
+    '/org_admin/trials',
+    (select id from trial_ids where key = 'founder'),
+    'convert',
+    null,
+    statement_timestamp() + interval '400 days'
+  )$$,
+  '22023',
+  'a manual paid period needs an end date',
+  'convert refuses a manual period beyond 366 days'
+);
+
+select throws_ok(
+  $$select public.platform_admin_trial_command(
+    'd1000000-0000-4000-8000-000000000002',
+    'aal2',
+    '/org_admin/trials',
+    (select id from trial_ids where key = 'founder'),
+    'convert',
+    null,
+    statement_timestamp() + interval '1 day'
+  )$$,
+  '22023',
+  'a manual paid period cannot be shortened',
+  'convert does not shorten an existing manual paid period'
+);
+
 select ok(
   (
     public.platform_admin_trial_directory(
@@ -726,6 +756,20 @@ select ok(
 );
 
 reset role;
+
+select ok(
+  (
+    select (event.detail ->> 'manual_period_end')::timestamptz = trial.expires_at
+      and trial.expires_at = private.trial_london_day_end(trial.expires_at)
+    from private.platform_admin_access_events event
+    join private.trial_requests trial
+      on trial.work_email = 'trial-founder@acme.test'
+    where event.action = 'trials.convert'
+    order by event.occurred_at, event.id
+    limit 1
+  ),
+  'the convert audit stores the snapped London end of day'
+);
 
 select is(
   (
@@ -814,6 +858,25 @@ select throws_ok(
 );
 
 reset role;
+select set_config('request.jwt.claims', '{}', true);
+
+select lives_ok(
+  $$select private.sweep_expired_internal_trials()$$,
+  'the expiry sweep runs when a manual paid period has lapsed'
+);
+
+select is(
+  (
+    select subscription.billing_state
+    from public.organisation_subscriptions subscription
+    join public.organisations organisation
+      on organisation.id = subscription.organisation_id
+    where organisation.name = 'Trial Org'
+  ),
+  'suspended',
+  'the expiry sweep moves a lapsed manual paid period off active'
+);
+
 select set_config('request.jwt.claims', '{}', true);
 set local role service_role;
 
@@ -909,6 +972,25 @@ select is(
   'sub_x',
   'the webhook stores the real provider subscription id'
 );
+
+set local role service_role;
+
+select throws_ok(
+  $$select public.platform_admin_trial_command(
+    'd1000000-0000-4000-8000-000000000002',
+    'aal2',
+    '/org_admin/trials',
+    (select id from trial_ids where key = 'founder'),
+    'convert',
+    null,
+    statement_timestamp() + interval '40 days'
+  )$$,
+  '22023',
+  'a provider subscription already covers this organisation',
+  'convert refuses when a real subscription exists'
+);
+
+reset role;
 
 select set_config(
   'request.jwt.claims',
@@ -1137,6 +1219,310 @@ select ok(
     'EXECUTE'
   ),
   'new trial helpers are not executable by anon or PUBLIC'
+);
+
+select ok(
+  (
+    select pg_catalog.strpos(
+        definition,
+        'not private.permission_is_trial_read(target_permission_key)'
+      ) > 0
+      and pg_catalog.strpos(
+        definition,
+        'not private.permission_is_trial_read(target_permission_key)'
+      ) < pg_catalog.strpos(
+        definition,
+        'private.internal_trial_writes_blocked(target_organisation_id)'
+      )
+    from (
+      select pg_catalog.pg_get_functiondef(
+        'private.has_scoped_permission(uuid,text,uuid,uuid)'::regprocedure
+      ) as definition
+    ) source
+  ),
+  'a trial read is checked before the write-block lookup'
+);
+
+insert into auth.users (
+  id, email, email_confirmed_at, created_at, updated_at,
+  raw_app_meta_data, raw_user_meta_data, is_sso_user, is_anonymous
+) values (
+  'd1000000-0000-4000-8000-000000000003',
+  'grant-lock@lockdomain.test',
+  statement_timestamp(), statement_timestamp(), statement_timestamp(),
+  '{"provider":"email","providers":["email"]}', '{}', false, false
+);
+
+select is(
+  private.grant_founding_internal_trial(
+    '00000000-0000-4000-8000-000000000099'::uuid,
+    'd1000000-0000-4000-8000-000000000003'
+  ),
+  false,
+  'grant returns false when no trial request matches'
+);
+
+select ok(
+  exists (
+    select 1
+    from pg_catalog.pg_locks lock_row
+    where lock_row.locktype = 'advisory'
+      and lock_row.classid = pg_catalog.hashtext('leh-trial-domain')::oid
+      and lock_row.objid = pg_catalog.hashtext('lockdomain.test')::oid
+      and lock_row.objsubid = 2
+      and lock_row.granted
+  ),
+  'the grant path takes an advisory lock on the normalised domain'
+);
+
+select ok(
+  pg_catalog.has_function_privilege(
+    'service_role',
+    'public.record_trial_owner_notification(uuid, text, integer)',
+    'EXECUTE'
+  )
+  and not pg_catalog.has_function_privilege(
+    'anon',
+    'public.record_trial_owner_notification(uuid, text, integer)',
+    'EXECUTE'
+  )
+  and not pg_catalog.has_function_privilege(
+    'authenticated',
+    'public.record_trial_owner_notification(uuid, text, integer)',
+    'EXECUTE'
+  )
+  and not pg_catalog.has_function_privilege(
+    'public',
+    'public.record_trial_owner_notification(uuid, text, integer)',
+    'EXECUTE'
+  )
+  and not pg_catalog.has_function_privilege(
+    'anon',
+    'private.record_trial_owner_notification(uuid, text, integer)',
+    'EXECUTE'
+  ),
+  'record_trial_owner_notification is executable by service_role only'
+);
+
+set local role service_role;
+
+select throws_ok(
+  $$select public.record_trial_owner_notification(
+    '00000000-0000-4000-8000-000000000099'::uuid,
+    'sent',
+    null
+  )$$,
+  'P0002',
+  'trial request was not found',
+  'an unknown trial id is refused'
+);
+
+select throws_ok(
+  $$select public.record_trial_owner_notification(
+    (select id from trial_ids where key = 'founder'),
+    'maybe',
+    null
+  )$$,
+  '22023',
+  'trial notification status is invalid',
+  'an unknown notification status is refused'
+);
+
+select throws_ok(
+  $$select public.record_trial_owner_notification(
+    (select id from trial_ids where key = 'founder'),
+    'sent',
+    500
+  )$$,
+  '22023',
+  'trial notification status is invalid',
+  'an HTTP status is only stored for a failure'
+);
+
+select lives_ok(
+  $$select public.record_trial_owner_notification(
+    (select id from trial_ids where key = 'founder'),
+    'failed',
+    502
+  )$$,
+  'a failure can be recorded'
+);
+
+reset role;
+
+select is(
+  (
+    select owner_notify_status
+    from private.trial_requests
+    where id = (select id from trial_ids where key = 'founder')
+  ),
+  'failed',
+  'the recorded failure is stored'
+);
+
+set local role service_role;
+
+select lives_ok(
+  $$select public.record_trial_owner_notification(
+    (select id from trial_ids where key = 'founder'),
+    'sent',
+    null
+  )$$,
+  'a later success replaces a failure'
+);
+
+reset role;
+
+select is(
+  (
+    select owner_notify_status
+    from private.trial_requests
+    where id = (select id from trial_ids where key = 'founder')
+  ),
+  'sent',
+  'sent is stored after a failure'
+);
+
+set local role service_role;
+
+select lives_ok(
+  $$select public.record_trial_owner_notification(
+    (select id from trial_ids where key = 'founder'),
+    'failed',
+    500
+  )$$,
+  'a later failure is accepted without changing sent'
+);
+
+reset role;
+
+select is(
+  (
+    select owner_notify_status
+    from private.trial_requests
+    where id = (select id from trial_ids where key = 'founder')
+  ),
+  'sent',
+  'a later failure does not overwrite sent'
+);
+
+select is(
+  (
+    select owner_notify_http_status
+    from private.trial_requests
+    where id = (select id from trial_ids where key = 'founder')
+  ),
+  null::integer,
+  'a later failure does not store an HTTP status over sent'
+);
+
+select ok(
+  pg_catalog.has_function_privilege(
+    'service_role',
+    'public.consume_trial_request_rate_limit(text, text)',
+    'EXECUTE'
+  )
+  and not pg_catalog.has_function_privilege(
+    'anon',
+    'public.consume_trial_request_rate_limit(text, text)',
+    'EXECUTE'
+  )
+  and not pg_catalog.has_function_privilege(
+    'authenticated',
+    'public.consume_trial_request_rate_limit(text, text)',
+    'EXECUTE'
+  )
+  and not pg_catalog.has_function_privilege(
+    'public',
+    'public.consume_trial_request_rate_limit(text, text)',
+    'EXECUTE'
+  )
+  and not pg_catalog.has_function_privilege(
+    'anon',
+    'private.consume_trial_rate_bucket(text, integer)',
+    'EXECUTE'
+  )
+  and not pg_catalog.has_function_privilege(
+    'public',
+    'private.consume_trial_rate_bucket(text, integer)',
+    'EXECUTE'
+  ),
+  'the email and domain limiter is executable by service_role only'
+);
+
+set local role service_role;
+
+select lives_ok(
+  $$
+  do $do$
+  begin
+    for index in 1..8 loop
+      perform public.consume_trial_request_rate_limit(
+        'unknown',
+        'person@emaillimit.test'
+      );
+    end loop;
+  end
+  $do$;
+  $$,
+  'eight attempts for one email are accepted when the address is unknown'
+);
+
+select throws_ok(
+  $$select public.consume_trial_request_rate_limit(
+    'unknown',
+    'person@emaillimit.test'
+  )$$,
+  'P0001',
+  'trial request rate limit exceeded',
+  'the ninth email attempt is refused when the address is unknown'
+);
+
+select throws_ok(
+  $$select public.consume_trial_request_rate_limit(
+    '',
+    'other@emaillimit.test'
+  )$$,
+  'P0001',
+  'trial request rate limit exceeded',
+  'the domain limiter still applies when the address is missing'
+);
+
+select lives_ok(
+  $$select public.consume_trial_request_rate_limit(
+    'unknown',
+    'person@other-limit.test'
+  )$$,
+  'a different domain is not blocked by the missing address'
+);
+
+select lives_ok(
+  $$
+  do $do$
+  begin
+    for index in 1..8 loop
+      perform public.consume_trial_request_rate_limit(
+        'unknown',
+        'shared' || index || '@gmail.com'
+      );
+    end loop;
+  end
+  $do$;
+  $$,
+  'shared inboxes do not share a domain rate-limit bucket'
+);
+
+reset role;
+
+select ok(
+  not exists (
+    select 1
+    from private.trial_request_rate_limits limiter
+    where limiter.limiter_key = 'unknown'
+      or limiter.limiter_key ilike '%emaillimit%'
+      or limiter.limiter_key ilike '%gmail%'
+  ),
+  'unknown addresses and emails are not stored as raw limiter keys'
 );
 
 select * from finish();

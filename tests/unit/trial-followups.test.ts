@@ -189,26 +189,66 @@ describe("London end of day", () => {
 });
 
 describe("durable trial rate limit", () => {
-  it("skips the limiter when the address is missing or unknown", async () => {
-    await expect(consumeTrialRequestRateLimit("")).resolves.toEqual({
-      ok: true,
-    });
-    await expect(consumeTrialRequestRateLimit(" unknown ")).resolves.toEqual({
-      ok: true,
-    });
+  it("skips only the IP bucket when the address is missing and there is no email", async () => {
+    await expect(
+      consumeTrialRequestRateLimit({ clientIp: "", workEmail: null }),
+    ).resolves.toEqual({ ok: true });
+    await expect(
+      consumeTrialRequestRateLimit({
+        clientIp: " unknown ",
+        workEmail: "  ",
+      }),
+    ).resolves.toEqual({ ok: true });
     expect(rpc).not.toHaveBeenCalled();
   });
 
-  it("returns not ok only for the limiter P0001 error", async () => {
-    rpc.mockResolvedValueOnce({ error: { code: "P0001" } });
-    await expect(consumeTrialRequestRateLimit("203.0.113.7")).resolves.toEqual({
-      ok: false,
+  it("still applies the email limiter when the address is missing or unknown", async () => {
+    rpc.mockResolvedValue({ error: null });
+    await consumeTrialRequestRateLimit({
+      clientIp: null,
+      workEmail: "alex@example.com",
     });
+    await consumeTrialRequestRateLimit({
+      clientIp: "unknown",
+      workEmail: "alex@example.com",
+    });
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(rpc).toHaveBeenNthCalledWith(
+      1,
+      "consume_trial_request_rate_limit",
+      { client_ip: "", work_email: "alex@example.com" },
+    );
+    expect(rpc).toHaveBeenNthCalledWith(
+      2,
+      "consume_trial_request_rate_limit",
+      { client_ip: "", work_email: "alex@example.com" },
+    );
+  });
+
+  it("returns 429 for P0001 and 503 for any other limiter failure", async () => {
+    rpc.mockResolvedValueOnce({ error: { code: "P0001" } });
+    await expect(
+      consumeTrialRequestRateLimit({
+        clientIp: "203.0.113.7",
+        workEmail: "alex@example.com",
+      }),
+    ).resolves.toEqual({ ok: false, status: 429 });
 
     rpc.mockResolvedValueOnce({ error: { code: "08006" } });
     vi.spyOn(console, "error").mockImplementation(() => {});
-    await expect(consumeTrialRequestRateLimit("203.0.113.7")).resolves.toEqual({
-      ok: true,
-    });
+    await expect(
+      consumeTrialRequestRateLimit({
+        clientIp: "203.0.113.7",
+        workEmail: null,
+      }),
+    ).resolves.toEqual({ ok: false, status: 503 });
+
+    rpc.mockRejectedValueOnce(new Error("network down"));
+    await expect(
+      consumeTrialRequestRateLimit({
+        clientIp: "203.0.113.7",
+        workEmail: null,
+      }),
+    ).resolves.toEqual({ ok: false, status: 503 });
   });
 });

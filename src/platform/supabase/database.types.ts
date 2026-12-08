@@ -13787,7 +13787,9 @@ export type Database = {
         Returns: boolean
       }
       consume_trial_request_rate_limit: {
-        Args: { client_ip: string }
+        Args:
+          | { client_ip: string }
+          | { client_ip: string; work_email: string }
         Returns: undefined
       }
       create_action: {
