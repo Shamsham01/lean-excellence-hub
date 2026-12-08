@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import type { PortfolioSiteScope } from "@/lib/organisation/portfolio-site-scope";
 import type { HomeVisibility } from "@/modules/platform-shell/home-sections";
 
 import { loadActionsAnalytics } from "./actions";
@@ -90,17 +91,28 @@ export async function loadPlatformHomeAnalytics(
   supabase: SupabaseClient,
   range: AnalyticsDateRange,
   visibility: HomeVisibility,
+  site: { scope: PortfolioSiteScope; siteUnitId?: string } = {
+    scope: { unitIds: null },
+  },
 ): Promise<HomeAnalyticsBundle> {
+  // An empty unit list matches no rows. Problem solving only accepts a site
+  // id, so skip it instead of calling the loader unscoped.
+  const problemSolving =
+    site.scope.unitIds?.length === 0
+      ? Promise.resolve(null)
+      : loadProblemSolvingAnalytics(supabase, range, site.siteUnitId).catch(
+          () => null,
+        );
   const [actions, pps, suggestions, fiveS] = await Promise.all([
     visibility.actionsMetric
-      ? loadActionsAnalytics(supabase, range)
+      ? loadActionsAnalytics(supabase, range, site.scope)
       : Promise.resolve(null),
-    loadProblemSolvingAnalytics(supabase, range).catch(() => null),
+    problemSolving,
     visibility.suggestions
-      ? loadSuggestionsAnalytics(supabase, range)
+      ? loadSuggestionsAnalytics(supabase, range, site.scope)
       : Promise.resolve(null),
     visibility.fiveSMetric
-      ? loadFiveSAnalytics(supabase, range)
+      ? loadFiveSAnalytics(supabase, range, site.scope)
       : Promise.resolve(null),
   ]);
 

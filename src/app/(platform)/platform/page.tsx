@@ -6,16 +6,22 @@ import { PlatformHomeAnalytics } from "@/components/platform/platform-home-analy
 import { PageHeader } from "@/components/platform/page-header";
 import { TimeGreeting } from "@/components/platform/time-greeting";
 import type { BenefitsOverview } from "@/lib/benefits/types";
+import { resolveActiveSiteScope } from "@/lib/organisation/portfolio-site-scope";
 import { AssessmentStatusBadge } from "@/modules/maturity/status-badges";
 import { parseAnalyticsRangeDays } from "@/modules/platform-analytics/date-range";
 import { buildAnalyticsDateRangeForOrganisation } from "@/modules/platform-analytics/date-range.server";
 import { loadPlatformHomeAnalytics } from "@/modules/platform-analytics/home";
+import {
+  homeAttentionOverviewArgs,
+  homeOverdueActionsCountQuery,
+} from "@/modules/platform-analytics/home-site-scope";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 import { AppLink } from "@/components/ui/app-link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { WorkplaceHomeActivity } from "@/components/workplace/workplace-home-activity";
 import { listEligibleOrganisations } from "@/modules/organisations/context";
+import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { buildQuickActions } from "@/modules/organisation-setup/readiness";
 import {
   loadOrganisationSetupSnapshot,
@@ -23,7 +29,10 @@ import {
 } from "@/modules/organisation-setup/queries";
 import { MATURITY_PERMISSIONS } from "@/modules/maturity/scoring";
 import { buildHomeAttentionItems } from "@/modules/platform-shell/home-attention";
-import { orgHasHomeOperationalActivity } from "@/modules/platform-shell/home-onboarding-visibility";
+import {
+  homeOnboardingAnalyticsHasData,
+  orgHasHomeOperationalActivity,
+} from "@/modules/platform-shell/home-onboarding-visibility";
 import { visibleHomeSections } from "@/modules/platform-shell/home-sections";
 import {
   currentMemberHasGrantPermission,
@@ -44,11 +53,13 @@ export default async function PlatformHomePage({
   const organisations = await listEligibleOrganisations();
   const currentOrg = organisations.find((o) => o.selected);
   const [
+    { context },
     setupSnapshot,
     setupPermissions,
     homePermissions,
     canReadCapabilityDashboard,
   ] = await Promise.all([
+    loadActiveSiteContext(),
     loadOrganisationSetupSnapshot(),
     loadSetupPermissions(),
     Promise.all([
@@ -110,6 +121,20 @@ export default async function PlatformHomePage({
           : "hidden",
   );
 
+  // Resolve before the analytics loaders. A scope failure must not be
+  // swallowed by loadProblemSolvingAnalytics(...).catch(() => null).
+  const scope = await resolveActiveSiteScope(supabase, context);
+  const siteRpcArgs = homeAttentionOverviewArgs(context);
+  const activeSite =
+    context.mode === "site"
+      ? context.sites.find((site) => site.id === context.activeSiteId)
+      : undefined;
+  const homeSiteScopeLabel =
+    context.mode === "legacy"
+      ? null
+      : `Showing: ${activeSite?.name ?? "All sites"}`;
+  const nowIso = new Date().toISOString();
+
   const [
     { data: latestResult },
     { count: openActions },
@@ -138,11 +163,7 @@ export default async function PlatformHomePage({
           .in("status", ["open", "in_progress"])
       : { count: null },
     home.actionsMetric
-      ? supabase
-          .from("actions")
-          .select("id", { count: "exact", head: true })
-          .in("status", ["open", "in_progress"])
-          .lt("due_at", new Date().toISOString())
+      ? homeOverdueActionsCountQuery(supabase, scope, nowIso)
       : { count: null },
     home.recentAssessments
       ? supabase
@@ -173,10 +194,17 @@ export default async function PlatformHomePage({
       ? supabase.rpc("get_capability_dashboard")
       : { data: null },
     canReadSuggestions
-      ? supabase.rpc("get_suggestions_overview")
+      ? supabase.rpc("get_suggestions_overview", siteRpcArgs)
       : { data: null },
-    canReadBenefits ? supabase.rpc("get_benefits_overview") : { data: null },
-    loadPlatformHomeAnalytics(supabase, analyticsRange, home),
+    canReadBenefits
+      ? supabase.rpc("get_benefits_overview", siteRpcArgs)
+      : { data: null },
+    loadPlatformHomeAnalytics(supabase, analyticsRange, home, {
+      scope,
+      ...(siteRpcArgs.target_site_unit_id
+        ? { siteUnitId: siteRpcArgs.target_site_unit_id }
+        : {}),
+    }),
   ]);
   const capabilityObj = capabilityDashboard as {
     training_compliance_percent?: number | null;
@@ -191,7 +219,10 @@ export default async function PlatformHomePage({
   const hasOperationalActivity = orgHasHomeOperationalActivity({
     openActions: home.actionsMetric ? (openActions ?? 0) : null,
     recentAssessmentCount: recentAssessments?.length ?? 0,
-    homeAnalyticsHasData: homeAnalytics.hasData,
+    homeAnalyticsHasData: homeOnboardingAnalyticsHasData({
+      scopeUnitIds: scope.unitIds,
+      analyticsHasData: homeAnalytics.hasData,
+    }),
   });
   const hideReadyOnboardingChrome =
     setupSnapshot.core.readyLabel === "ready" && hasOperationalActivity;
@@ -235,7 +266,10 @@ export default async function PlatformHomePage({
 
       <HomeAttentionStrip items={homeAttention} />
 
-      <PlatformHomeAnalytics data={homeAnalytics} />
+      <PlatformHomeAnalytics
+        data={homeAnalytics}
+        siteScopeLabel={homeSiteScopeLabel}
+      />
 
       {home.workplaceActivity ? <WorkplaceHomeActivity /> : null}
 
