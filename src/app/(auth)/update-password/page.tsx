@@ -6,10 +6,16 @@ import { AuthPageFrame } from "@/components/auth/auth-page-frame";
 import { AuthPageHeader } from "@/components/auth/auth-page-header";
 import { AuthPasswordInput } from "@/components/auth/auth-password-input";
 import { AuthStatus } from "@/components/auth/auth-status";
-import { updatePassword } from "./actions";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { AUTH_COPY } from "@/modules/identity/auth-copy";
+import {
+  passwordUpdateNeedsAuthenticator,
+  verifiedTotpFactorId,
+} from "@/modules/identity/password-update-mfa";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
+
+import { confirmPasswordUpdateMfa, updatePassword } from "./actions";
 
 function updatePasswordErrorCopy(error: string | undefined) {
   if (error === "weak") {
@@ -17,6 +23,22 @@ function updatePasswordErrorCopy(error: string | undefined) {
   }
   if (error === "failed") {
     return AUTH_COPY.updatePasswordFailed;
+  }
+  if (error === "mfa") {
+    return AUTH_COPY.updatePasswordMfaRequired;
+  }
+  return null;
+}
+
+function updatePasswordMfaErrorCopy(error: string | undefined) {
+  if (error === "mfa-code") {
+    return AUTH_COPY.updatePasswordMfaRejected;
+  }
+  if (error === "mfa-challenge") {
+    return AUTH_COPY.updatePasswordMfaChallenge;
+  }
+  if (error === "mfa") {
+    return AUTH_COPY.updatePasswordMfaRequired;
   }
   return null;
 }
@@ -52,6 +74,59 @@ export default async function UpdatePasswordPage({
             Back to sign in
           </Link>
         </footer>
+      </AuthPageFrame>
+    );
+  }
+
+  const [assurance, factors] = await Promise.all([
+    supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
+    supabase.auth.mfa.listFactors(),
+  ]);
+  const factorId = verifiedTotpFactorId(factors.data?.totp);
+  const needsAuthenticator = passwordUpdateNeedsAuthenticator({
+    currentLevel: assurance.data?.currentLevel,
+    verifiedTotpFactorId: factorId,
+  });
+
+  if (needsAuthenticator && factorId) {
+    const mfaError = updatePasswordMfaErrorCopy(error);
+    return (
+      <AuthPageFrame>
+        <AuthBackLink href="/login">Back to sign in</AuthBackLink>
+        <AuthPageHeader
+          title="Confirm your authenticator"
+          description="This account uses an authenticator app. Enter the current 6-digit code, then choose a new password."
+        />
+        {mfaError ? (
+          <AuthStatus testId="update-password-mfa-error" tone="danger">
+            {mfaError}
+          </AuthStatus>
+        ) : null}
+        <form
+          action={confirmPasswordUpdateMfa}
+          className="mt-6 flex flex-col gap-4"
+        >
+          <div className="flex flex-col gap-2">
+            <AuthFieldLabel htmlFor="mfa-code" required>
+              Authenticator code
+            </AuthFieldLabel>
+            <Input
+              id="mfa-code"
+              name="code"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              autoCorrect="off"
+              spellCheck={false}
+              pattern="[0-9]{6}"
+              minLength={6}
+              maxLength={6}
+              required
+            />
+          </div>
+          <Button type="submit" className="w-full">
+            Confirm code
+          </Button>
+        </form>
       </AuthPageFrame>
     );
   }
