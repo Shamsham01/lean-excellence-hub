@@ -3,7 +3,13 @@ import { Button } from "@/components/ui/button";
 import type { HomeAttentionItem } from "@/modules/platform-shell/home-attention";
 import { cn } from "@/lib/utils";
 
-export function HomeAttentionStrip({ items }: { items: HomeAttentionItem[] }) {
+export function HomeAttentionStrip({
+  items,
+  siteScopeLabel = null,
+}: {
+  items: HomeAttentionItem[];
+  siteScopeLabel?: string | null;
+}) {
   if (items.length === 0) {
     return null;
   }
@@ -22,6 +28,15 @@ export function HomeAttentionStrip({ items }: { items: HomeAttentionItem[] }) {
           >
             Needs attention
           </h2>
+          {siteScopeLabel ? (
+            <p
+              className="mt-1 text-sm text-muted-foreground"
+              data-testid="home-attention-site-scope"
+              aria-live="polite"
+            >
+              {siteScopeLabel}
+            </p>
+          ) : null}
           <p className="mt-1 text-sm text-muted-foreground">
             Prioritised items from your Lean system — open one to act.
           </p>

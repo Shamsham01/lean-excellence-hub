@@ -264,7 +264,10 @@ export default async function PlatformHomePage({
         <QuickActions actions={quickActions} />
       )}
 
-      <HomeAttentionStrip items={homeAttention} />
+      <HomeAttentionStrip
+        items={homeAttention}
+        siteScopeLabel={homeSiteScopeLabel}
+      />
 
       <PlatformHomeAnalytics
         data={homeAnalytics}
