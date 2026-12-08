@@ -63,8 +63,10 @@ That split is documented here only; M12 does not implement a background worker.
 `ai_usage_events` is append-only authoritative telemetry (input/output/cached/reasoning tokens,
 provider, model). No hard-coded pricing. Logical model classes (`economy`, `standard`, `deep`)
 are mapped server-side; see [ADR-0018](../adr/ADR-0018-general-leanai-coach-sessions.md).
-Current API defaults are `gpt-6-luna`, `gpt-6.1-terra`, and `gpt-6.1-sol`.
-Problem Solving uses `AI_MODEL_DEFAULT` (`gpt-6.1-sol` when unset). The
+Since ATL-50 (8 December 2026), Problem Solving uses the `standard` tier
+(`gpt-6.1-terra` when `AI_MODEL_STANDARD` is unset) and every other LeanAI task
+uses the `economy` tier (`gpt-6-luna` when `AI_MODEL_ECONOMY` is unset).
+`AI_MODEL_DEFAULT` and `AI_MODEL_DEEP` no longer select a LeanAI model. The
 operator procedure, reasoning precedence, and illustrative costs are in
 [LEANAI-MODEL-MIGRATION](../operations/LEANAI-MODEL-MIGRATION.md).
 

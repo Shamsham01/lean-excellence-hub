@@ -497,7 +497,7 @@ describe("runAiTurn stateless tool continuation", () => {
       conversationHistory: [],
     });
 
-    expect(createResponseCalls[0]?.model).toBe("gpt-test");
+    expect(createResponseCalls[0]?.model).toBe("gpt-6.1-terra");
     expect(createResponseCalls[0]?.reasoningEffort).toBe("high");
     expect(createResponseCalls[0]?.maxOutputTokens).toBe(14_000);
     const toolNames = (createResponseCalls[0]?.tools ?? []).map(
