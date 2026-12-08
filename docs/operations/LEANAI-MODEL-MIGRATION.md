@@ -87,8 +87,8 @@ id is known and the project cannot use it. A 404 with category
 | Workspace assistance | Luna | `low` | 3,000 |
 | 5S and Gemba setup | Luna | `low` | 5,500 |
 | Maturity framework builder | Luna | `medium` | 10,000 |
-| Problem Solving | Sol | `medium` | 10,000 |
-| Problem Solving challenge mode | Sol | `high` | 14,000 |
+| Problem Solving | Terra | `medium` | 10,000 |
+| Problem Solving challenge mode | Terra | `high` | 14,000 |
 
 Follow-up stays on `none` so the 1,500 token coach cap is not spent on
 reasoning. Luna and Sol default to `medium` when effort is omitted, so the
@@ -175,9 +175,10 @@ It is not used for explain.
 
 ## Remap and rollback
 
-Set `AI_MODEL_ECONOMY`, `AI_MODEL_STANDARD`, `AI_MODEL_DEEP`, or
-`AI_MODEL_DEFAULT` to another id the API project can call, then redeploy.
-Unsetting all four returns to the defaults in the table above.
+Set `AI_MODEL_ECONOMY` (non-Problem-Solving LeanAI) or `AI_MODEL_STANDARD`
+(Problem Solving) to another id the API project can call, then redeploy.
+`AI_MODEL_DEEP` and `AI_MODEL_DEFAULT` are ignored by LeanAI routing.
+Unsetting both returns to the defaults in the table above.
 
 Do not roll back to `gpt-4.1-nano`, `gpt-4.1-mini`, or `gpt-4.1`. Nano is
 already rejected. Mini and `gpt-4.1` shut down on 14 January 2027.

@@ -32,7 +32,7 @@ async function main(): Promise<void> {
   const systemPrompt = buildSystemPrompt("challenge", null);
   const prepared = prepareWorkflowModelCall({
     workflow: "problem_solving_challenge",
-    model: process.env.AI_MODEL_DEFAULT?.trim() || "gpt-6.1-sol",
+    model: process.env.AI_MODEL_STANDARD?.trim() || "gpt-6.1-terra",
     environment: {},
   });
 
