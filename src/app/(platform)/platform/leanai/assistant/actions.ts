@@ -23,6 +23,7 @@ import {
   assembleCoachExplainContext,
   COACH_ASSISTANT_CONTEXT_CONTRACT_VERSION,
 } from "@/modules/leanai-context/coach/context-assembly";
+import { loadCurrentOrganisationTrial } from "@/modules/trial/load";
 import {
   assessCoachAiEligibility,
   mapCoachRpcError,
@@ -331,6 +332,7 @@ export async function sendLeanAiAssistantMessageAction(input: {
       webSearchEnabled: view.capabilities.webSearchEnabled,
       page: coachPageContextFromView(view),
       contractVersion: COACH_ASSISTANT_CONTEXT_CONTRACT_VERSION,
+      trial: await loadCurrentOrganisationTrial(),
     });
 
     const resolved = await resolveWorkspaceAssistantSession(

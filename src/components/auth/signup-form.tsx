@@ -7,9 +7,11 @@ import { Input } from "@/components/ui/input";
 
 export function SignupForm({
   action,
+  defaultEmail,
   testId,
 }: {
   action: (formData: FormData) => Promise<void>;
+  defaultEmail?: string;
   testId?: string;
 }) {
   return (
@@ -24,6 +26,9 @@ export function SignupForm({
           type="email"
           autoComplete="email"
           required
+          {...(defaultEmail
+            ? { defaultValue: defaultEmail, readOnly: true }
+            : {})}
         />
       </div>
       <div className="flex flex-col gap-2">

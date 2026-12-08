@@ -20,6 +20,7 @@ import type {
 import { loadLeanAiContextualSnapshot } from "@/modules/leanai-context/queries";
 import { isSiteUnitType } from "@/modules/organisation/site-semantics";
 import { loadCurrentOrganisationIdentity } from "@/modules/organisations/context";
+import { loadCurrentOrganisationTrial } from "@/modules/trial/load";
 import { runCoachAiTurn } from "@/platform/ai/coach-orchestrator";
 import type { CoachEnvelope } from "@/platform/ai/types";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
@@ -185,6 +186,7 @@ export async function explainLeanAiCoachIntervention(input: {
       webSearchEnabled: false,
       multiSiteIntent: organisation.multiSiteIntent,
       siteNames: await loadCoachSiteNames(supabase),
+      trial: await loadCurrentOrganisationTrial(),
     });
 
     // The browser cannot select which AI conversation receives a Coach turn.

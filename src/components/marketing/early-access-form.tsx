@@ -67,6 +67,7 @@ export function EarlyAccessForm() {
     Partial<Record<EarlyAccessField, boolean>>
   >({});
   const [submitted, setSubmitted] = useState(false);
+  const [continuePath, setContinuePath] = useState("/signup");
   const [status, setStatus] = useState<Status>("idle");
   const [formError, setFormError] = useState<string | null>(null);
   const [serverErrors, setServerErrors] = useState<EarlyAccessErrors>({});
@@ -123,12 +124,17 @@ export function EarlyAccessForm() {
         }),
       });
       const body = (await response.json().catch(() => ({}))) as {
+        continuePath?: string;
         error?: string;
         message?: string;
         fields?: EarlyAccessErrors;
       };
 
       if (response.ok) {
+        setContinuePath(
+          body.continuePath ??
+            `/signup?email=${encodeURIComponent(values.workEmail)}`,
+        );
         setStatus("success");
         requestAnimationFrame(() => successRef.current?.focus());
         return;
@@ -138,6 +144,10 @@ export function EarlyAccessForm() {
       if (response.status === 422 && body.fields) {
         setServerErrors(body.fields);
         focusFirstInvalid(body.fields);
+        return;
+      }
+      if (response.status === 409) {
+        setFormError(body.message ?? earlyAccessMessages.failed);
         return;
       }
       if (response.status === 503) {
@@ -162,6 +172,9 @@ export function EarlyAccessForm() {
           {copy.access.successTitle}
         </h3>
         <p>{copy.access.successBody}</p>
+        <Button asChild className="min-h-11">
+          <Link href={continuePath}>Create your account</Link>
+        </Button>
         <RequestDemoControl />
       </div>
     );

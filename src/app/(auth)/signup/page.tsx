@@ -12,9 +12,13 @@ import { createFoundingAccount } from "./actions";
 export default async function FoundingSignupPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string; error?: string }>;
+  searchParams: Promise<{ email?: string; status?: string; error?: string }>;
 }) {
-  const { status, error } = await searchParams;
+  const { email, status, error } = await searchParams;
+  const trialEmail =
+    typeof email === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)
+      ? email.trim().toLowerCase()
+      : undefined;
 
   if (status === "check-email") {
     return (
@@ -47,7 +51,11 @@ export default async function FoundingSignupPage({
       <AuthBackLink href="/login">Back to sign in</AuthBackLink>
       <AuthPageHeader
         title="Create your account"
-        description="Create a founder account first. Organisation setup follows after you confirm your email. Joining an existing organisation still requires an invitation."
+        description={
+          trialEmail
+            ? "Use the work email from your trial request. Organisation setup follows after you confirm your email."
+            : "Create a founder account first. Organisation setup follows after you confirm your email. Joining an existing organisation still requires an invitation."
+        }
       />
       <div className="mt-6 flex flex-col gap-4">
         {error ? (
@@ -58,6 +66,7 @@ export default async function FoundingSignupPage({
         ) : null}
         <SignupForm
           action={createFoundingAccount}
+          {...(trialEmail ? { defaultEmail: trialEmail } : {})}
           testId="founding-signup-form"
         />
         <footer className="flex flex-col gap-2 text-center text-sm text-muted-foreground">

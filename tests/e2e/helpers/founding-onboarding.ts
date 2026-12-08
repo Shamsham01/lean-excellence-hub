@@ -46,7 +46,9 @@ function resolveSupabaseEnv() {
   }
 }
 
-export async function provisionFoundingE2eUser(): Promise<FoundingE2eUser> {
+export async function provisionFoundingE2eUser(options?: {
+  emailDomain?: string;
+}): Promise<FoundingE2eUser> {
   const { url, serviceRoleKey } = resolveSupabaseEnv();
   if (!url || !serviceRoleKey) {
     throw new Error(
@@ -55,8 +57,9 @@ export async function provisionFoundingE2eUser(): Promise<FoundingE2eUser> {
   }
 
   const suffix = Date.now().toString(36);
+  const emailDomain = options?.emailDomain ?? "example.test";
   const user: FoundingE2eUser = {
-    email: `founding-e2e-${suffix}@example.test`,
+    email: `founding-e2e-${suffix}@${emailDomain}`,
     password: "FoundingE2ePassword123!",
     organisationName: `Founding E2E ${suffix}`,
     firstSiteName: `Founding Site ${suffix}`,

@@ -11,6 +11,7 @@ const LINKS = [
   { href: "/org_admin/organisations", label: "Organisations" },
   { href: "/org_admin/leanai-cost", label: "LeanAI cost" },
   { href: "/org_admin/notifications", label: "Notifications" },
+  { href: "/org_admin/trials", label: "Trials" },
 ] as const;
 
 export function PlatformConsoleShell({

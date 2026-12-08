@@ -188,6 +188,7 @@ const context: CoachExplainContext = {
     facts: ["Draft-only is not enough."],
     recommendedPath: "/platform/maturity/models",
   },
+  trial: { active: false },
 };
 
 describe("runCoachAiTurn", () => {
