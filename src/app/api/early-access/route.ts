@@ -7,6 +7,9 @@ import {
   validateEarlyAccess,
 } from "@/lib/marketing/early-access";
 import { earlyAccessRateLimiter } from "@/lib/marketing/rate-limit";
+import { notifyTrialOwner } from "@/modules/trial/notify-owner";
+import { consumeTrialRequestRateLimit } from "@/modules/trial/rate-limit";
+import { submitTrialRequest } from "@/modules/trial/submit";
 
 export const dynamic = "force-dynamic";
 
@@ -98,16 +101,58 @@ export async function POST(request: NextRequest) {
 
   const result = validateEarlyAccess(body);
   if (!result.ok) {
+    const limited = await consumeTrialRequestRateLimit(clientKey(request));
+    if (!limited.ok) {
+      return json({ error: earlyAccessMessages.rateLimited }, 429);
+    }
     return json({ error: "invalid", fields: result.errors }, 422);
   }
 
-  const webhook = process.env.MAKE_EARLY_ACCESS_WEBHOOK_URL?.trim();
-  if (!webhook) {
+  const page = sourcePage(request, body.sourcePage);
+  const limited = await consumeTrialRequestRateLimit(clientKey(request));
+  if (!limited.ok) {
+    return json({ error: earlyAccessMessages.rateLimited }, 429);
+  }
+
+  const stored = await submitTrialRequest({
+    clientIp: clientKey(request),
+    sourcePage: page,
+    value: result.value,
+  });
+  if (!stored.ok && stored.status !== 409) {
     return json(
-      { error: "not_configured", message: earlyAccessMessages.notConfigured },
-      503,
+      {
+        error:
+          stored.status === 429
+            ? "rate_limited"
+            : stored.status === 422
+              ? "invalid"
+              : "not_configured",
+        message: stored.message,
+      },
+      stored.status,
     );
   }
+
+  const continuePath = `/signup?email=${encodeURIComponent(result.value.workEmail)}`;
+  if (!stored.ok) {
+    return json({ ok: true, continuePath }, 200);
+  }
+  await Promise.allSettled([
+    notifyTrialOwner({ sourcePage: page, value: result.value }),
+    forwardTrialWebhook(result.value, page),
+  ]);
+
+  return json({ ok: true, continuePath }, 200);
+}
+
+/** Optional Make sidecar. A missing or failed webhook never rejects the trial. */
+async function forwardTrialWebhook(
+  value: Parameters<typeof buildWebhookPayload>[0],
+  page: string,
+) {
+  const webhook = process.env.MAKE_EARLY_ACCESS_WEBHOOK_URL?.trim();
+  if (!webhook) return;
 
   let url: URL;
   try {
@@ -115,22 +160,16 @@ export async function POST(request: NextRequest) {
     if (url.protocol !== "https:") throw new Error("insecure");
   } catch {
     console.error("[early-access] MAKE_EARLY_ACCESS_WEBHOOK_URL is invalid");
-    return json(
-      { error: "not_configured", message: earlyAccessMessages.notConfigured },
-      503,
-    );
+    return;
   }
-
-  const payload = buildWebhookPayload(result.value, {
-    now: new Date(),
-    sourcePage: sourcePage(request, body.sourcePage),
-  });
 
   try {
     const response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(
+        buildWebhookPayload(value, { now: new Date(), sourcePage: page }),
+      ),
       signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
       cache: "no-store",
     });
@@ -138,12 +177,8 @@ export async function POST(request: NextRequest) {
       console.error(
         `[early-access] webhook responded with status ${response.status}`,
       );
-      return json({ error: earlyAccessMessages.failed }, 502);
     }
   } catch {
     console.error("[early-access] webhook request failed");
-    return json({ error: earlyAccessMessages.failed }, 502);
   }
-
-  return json({ ok: true }, 200);
 }

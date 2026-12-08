@@ -1,4 +1,5 @@
 import { LeanAiCoach } from "@/components/leanai/leanai-coach";
+import { TrialAccessNotice } from "@/components/trial/trial-access-notice";
 import { StructureFirstWorkspace } from "@/components/onboarding/structure-first-workspace";
 import { requireClaims } from "@/modules/identity/session";
 import { loadStructureFirstSnapshot } from "@/modules/organisation-onboarding/queries";
@@ -47,10 +48,13 @@ export default async function OnboardingSetupPage({
   const snapshot = await loadStructureFirstSnapshot(params.step);
 
   return (
-    <StructureFirstWorkspace
-      snapshot={snapshot}
-      completeError={params.error === "complete"}
-      coach={<LeanAiCoach surface="onboarding" presentation="compact" />}
-    />
+    <div className="flex flex-col gap-6">
+      <TrialAccessNotice showChecklist />
+      <StructureFirstWorkspace
+        snapshot={snapshot}
+        completeError={params.error === "complete"}
+        coach={<LeanAiCoach surface="onboarding" presentation="compact" />}
+      />
+    </div>
   );
 }

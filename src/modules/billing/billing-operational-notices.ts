@@ -1,4 +1,5 @@
 import { formatBillingStateLabel } from "./display-labels";
+import { billingProviderIdForUse } from "./provider-ids";
 
 export type BillingOperationalNotice = {
   tone: "info" | "warning" | "critical";
@@ -21,6 +22,7 @@ export type BillingNoticeSnapshot = {
   grace_expires_at?: string | null;
   cancel_at_period_end?: boolean | null;
   plan_code?: string | null;
+  provider_customer_id?: string | null;
 };
 
 export function buildBillingOperationalNotices(
@@ -34,12 +36,19 @@ export function buildBillingOperationalNotices(
   const state = snapshot.billing_state;
 
   if (state === "trialing") {
+    const hasRealCustomer =
+      !("provider_customer_id" in snapshot) ||
+      billingProviderIdForUse(snapshot.provider_customer_id) !== null;
     notices.push({
       tone: "info",
       title: "Trial in progress",
-      body: snapshot.current_period_end
-        ? `Your trial runs until ${formatEnGbDate(snapshot.current_period_end)}. Add payment details in Manage billing before then to keep access.`
-        : "Your organisation is in a Stripe trial. Add payment details before the trial ends to keep access.",
+      body: hasRealCustomer
+        ? snapshot.current_period_end
+          ? `Your trial runs until ${formatEnGbDate(snapshot.current_period_end)}. Add payment details in Manage billing before then to keep access.`
+          : "Your organisation is in a Stripe trial. Add payment details before the trial ends to keep access."
+        : snapshot.current_period_end
+          ? `Your trial runs until ${formatEnGbDate(snapshot.current_period_end)}. Contact us when you are ready to continue.`
+          : "Your organisation is in a trial. Contact us when you are ready to continue.",
       testId: "billing-trial-notice",
     });
   }

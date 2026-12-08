@@ -7,6 +7,7 @@ import { PlatformSidebar } from "@/components/platform/platform-sidebar";
 import { PlatformNotificationBell } from "@/components/platform/platform-notification-bell";
 import { PlatformShellFrame } from "@/components/platform/platform-shell-frame";
 import { PlatformTopbar } from "@/components/platform/platform-topbar";
+import { TrialAccessNotice } from "@/components/trial/trial-access-notice";
 import { settingsNavigationItem } from "@/modules/platform-shell/navigation";
 import {
   parseSidebarCollapsedCookie,
@@ -89,6 +90,7 @@ export async function PlatformShell({
           >
             <div className="platform-main-viewport flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-contain">
               <div className="platform-main-inner mx-auto w-full max-w-[1600px] flex-1 px-4 py-5 sm:px-6 lg:px-8">
+                <TrialAccessNotice />
                 {children}
               </div>
             </div>

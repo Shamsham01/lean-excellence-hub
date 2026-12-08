@@ -1,18 +1,18 @@
 /** Copy for the early-access page and its form. */
 export const earlyAccessCopy = {
   access: {
-    kicker: "Early access",
+    kicker: "30-day trial",
     title: "Get free access.",
     intro:
-      "Lean Excellence Hub is in early access. Tell us about your site and we will set it up with you.",
+      "Start a 30-day Professional trial. Tell us about your organisation, then create your account and set up one site yourself. No card is required.",
     demoTitle: "Prefer to see it first?",
     submitting: "Sending…",
-    successTitle: "Thanks. We have your details.",
+    successTitle: "Next, create your account.",
     successBody:
-      "We will be in touch to set up your early access. Want to see it sooner? Book a 30-minute live walkthrough.",
+      "Create your account with this work email. You will set up one organisation and one site. No card is needed.",
     /** LAUNCH form-consent-copy.md: line under the submit button. */
     privacyNote:
-      "We'll use your details to set up early access and contact you about Lean Excellence Hub.",
+      "We'll use your details to set up your 30-day trial and contact you about Lean Excellence Hub.",
   },
   fields: {
     fullName: { label: "Full name", placeholder: "Your full name" },

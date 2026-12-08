@@ -21,6 +21,7 @@ import {
 } from "@/modules/billing/module-entitlements";
 import { loadCurrentOrganisationBillingManagement } from "@/modules/billing/current-billing";
 import { isFakeBillingEnabled } from "@/modules/billing/env";
+import { billingProviderIdForUse } from "@/modules/billing/provider-ids";
 import { loadProviderPendingSiteQuantity } from "@/modules/billing/increase-site-quantity";
 import {
   asBillingState,
@@ -178,7 +179,7 @@ export default async function OrganisationBillingSettingsPage({
         </CardContent>
       </Card>
 
-      {snapshot?.provider_customer_id ? (
+      {billingProviderIdForUse(snapshot?.provider_customer_id) ? (
         <form
           action={createCustomerPortalSession}
           className="flex flex-col gap-2"

@@ -107,8 +107,11 @@ describe("Get free access form", () => {
     fireEvent.click(screen.getByRole("button", { name: "Get free access" }));
 
     await screen.findByRole("heading", {
-      name: "Thanks. We have your details.",
+      name: "Next, create your account.",
     });
+    expect(
+      screen.getByRole("link", { name: "Create your account" }),
+    ).toHaveAttribute("href", "/signup?email=alex%40example.com");
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe("/api/early-access");
     const body = JSON.parse(init.body);

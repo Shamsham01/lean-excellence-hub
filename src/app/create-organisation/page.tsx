@@ -3,6 +3,7 @@ import { AuthBrandMark } from "@/components/brand/auth-brand-mark";
 import { FoundingOrganisationDomainHint } from "@/components/onboarding/founding-organisation-domain-hint";
 import { FoundingOrganisationForm } from "@/components/onboarding/founding-organisation-form";
 import { loadFoundingOrganisationDomainHint } from "@/modules/onboarding/founding-organisation-hint";
+import { loadFounderTrialPending } from "@/modules/trial/load";
 import { requireClaims } from "@/modules/identity/session";
 import { pathForOrganisationStatus } from "@/modules/organisations/access-path";
 import { listEligibleOrganisations } from "@/modules/organisations/context";
@@ -37,6 +38,7 @@ export default async function CreateOrganisationPage({
   }
 
   const { error } = await searchParams;
+  const trialPending = await loadFounderTrialPending();
   const domainHint = await loadFoundingOrganisationDomainHint(async () =>
     supabase.rpc("current_founding_organisation_domain_hint"),
   );
@@ -50,7 +52,11 @@ export default async function CreateOrganisationPage({
       <div className="w-full max-w-lg">
         <AuthCard
           title="Create your organisation"
-          description="Name the company or group first, then the site where you are starting Lean Excellence Hub. Billing confirms the organisation before setup continues."
+          description={
+            trialPending
+              ? "Name the company or group first, then the site where you are starting. This trial includes one site for 30 days. No card is required."
+              : "Name the company or group first, then the site where you are starting Lean Excellence Hub. Billing confirms the organisation before setup continues."
+          }
         >
           {domainHint === "possible_existing_organisation" ? (
             <div className="mb-6">
@@ -59,6 +65,7 @@ export default async function CreateOrganisationPage({
           ) : null}
           <FoundingOrganisationForm
             action={createFoundingOrganisation}
+            trialPending={trialPending}
             {...(error ? { error } : {})}
           />
         </AuthCard>

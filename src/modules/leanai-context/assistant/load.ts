@@ -16,6 +16,8 @@ import {
 } from "@/modules/maturity/templates";
 import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { loadCurrentOrganisationIdentity } from "@/modules/organisations/context";
+import { trialGuidanceFacts } from "@/modules/trial/facts";
+import { loadCurrentOrganisationTrial } from "@/modules/trial/load";
 import {
   currentMemberHasPermission,
   prefetchMemberPermissions,
@@ -135,15 +137,23 @@ export async function resolveLeanAiAssistantView(
   ]);
 
   const supabase = await createServerSupabaseClient();
-  const [snapshot, permissions, site, canUseAi, eligibility, organisation] =
-    await Promise.all([
-      loadLeanAiContextualSnapshot(),
-      loadLeanAiInterventionPermissions(),
-      loadActiveSiteContext(),
-      currentMemberHasPermission(AI_PERMISSIONS.use),
-      assessCoachAiEligibility(supabase),
-      loadCurrentOrganisationIdentity(),
-    ]);
+  const [
+    snapshot,
+    permissions,
+    site,
+    canUseAi,
+    eligibility,
+    organisation,
+    trial,
+  ] = await Promise.all([
+    loadLeanAiContextualSnapshot(),
+    loadLeanAiInterventionPermissions(),
+    loadActiveSiteContext(),
+    currentMemberHasPermission(AI_PERMISSIONS.use),
+    assessCoachAiEligibility(supabase),
+    loadCurrentOrganisationIdentity(),
+    loadCurrentOrganisationTrial(),
+  ]);
 
   if (
     !organisation ||
@@ -169,20 +179,24 @@ export async function resolveLeanAiAssistantView(
   const readinessAllowsUser =
     leanAiItem?.supportingMetrics.current_user_can_use !== false;
 
+  const trialReadOnly = trial.active && trial.readOnly;
   const conversationAvailable =
+    !trialReadOnly &&
     eligibility.ok &&
     snapshot.applicationAiAvailable &&
     organisationAiEnabled &&
     canUseAiForChat &&
     readinessAllowsUser;
 
-  const conversationUnavailableReason = conversationUnavailableCopy({
-    eligible: eligibility.ok,
-    eligibilityMessage: eligibility.ok ? null : eligibility.message,
-    applicationAvailable: snapshot.applicationAiAvailable,
-    organisationEnabled: organisationAiEnabled,
-    canUseConversation: canUseAiForChat && readinessAllowsUser,
-  });
+  const conversationUnavailableReason = trialReadOnly
+    ? "The trial has ended. LeanAI is paused until the organisation subscribes."
+    : conversationUnavailableCopy({
+        eligible: eligibility.ok,
+        eligibilityMessage: eligibility.ok ? null : eligibility.message,
+        applicationAvailable: snapshot.applicationAiAvailable,
+        organisationEnabled: organisationAiEnabled,
+        canUseConversation: canUseAiForChat && readinessAllowsUser,
+      });
 
   const eligibilityDenied =
     !eligibility.ok && eligibility.reason === "entitlement_denied";
@@ -540,7 +554,7 @@ export async function resolveLeanAiAssistantView(
     allowedActions:
       allowedActions.length > 0 ? allowedActions : grantedActions.slice(0, 6),
     fieldGuidance: [...(definition.fieldGuidance ?? [])],
-    guidanceFacts: [...definition.facts],
+    guidanceFacts: [...definition.facts, ...trialGuidanceFacts(trial)],
     recommendation,
   };
 }

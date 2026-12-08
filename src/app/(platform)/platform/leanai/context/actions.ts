@@ -7,6 +7,7 @@ import {
   recordLeanAiSemanticEvent,
 } from "@/modules/leanai-context/queries";
 import type { LeanAiSemanticEventInput } from "@/modules/leanai-context/types";
+import { loadCurrentOrganisationTrial } from "@/modules/trial/load";
 
 export async function getLeanAiContextualSnapshotAction() {
   try {
@@ -26,6 +27,10 @@ export async function recordLeanAiSemanticEventAction(
   input: LeanAiSemanticEventInput,
 ) {
   try {
+    const trial = await loadCurrentOrganisationTrial();
+    if (trial.active && trial.readOnly) {
+      return { ok: true as const, data: { eventId: null, skipped: true } };
+    }
     const data = await recordLeanAiSemanticEvent(input);
     if (input.eventKey.startsWith("leanai.intervention_")) {
       revalidatePath("/platform", "layout");

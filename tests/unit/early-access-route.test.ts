@@ -3,6 +3,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { POST } from "@/app/api/early-access/route";
 import { earlyAccessRateLimiter } from "@/lib/marketing/rate-limit";
+import { notifyTrialOwner } from "@/modules/trial/notify-owner";
+import { submitTrialRequest } from "@/modules/trial/submit";
+
+vi.mock("@/modules/trial/submit", () => ({
+  submitTrialRequest: vi.fn(),
+}));
+
+vi.mock("@/modules/trial/rate-limit", () => ({
+  consumeTrialRequestRateLimit: vi.fn(async () => ({ ok: true })),
+}));
+
+vi.mock("@/modules/trial/notify-owner", () => ({
+  notifyTrialOwner: vi.fn(async () => ({
+    delivered: false,
+    reason: "not_configured",
+  })),
+}));
 
 const WEBHOOK = "https://hook.eu1.make.com/test-only";
 
@@ -47,6 +64,12 @@ describe("POST /api/early-access", () => {
     fetchMock.mockResolvedValue(new Response("Accepted", { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     vi.stubEnv("MAKE_EARLY_ACCESS_WEBHOOK_URL", WEBHOOK);
+    vi.mocked(submitTrialRequest).mockReset();
+    vi.mocked(submitTrialRequest).mockResolvedValue({
+      ok: true,
+      id: "trial-id",
+    });
+    vi.mocked(notifyTrialOwner).mockClear();
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
 
@@ -59,7 +82,21 @@ describe("POST /api/early-access", () => {
   it("validates and forwards the submission with consent records", async () => {
     const response = await POST(request(valid));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true });
+    expect(await response.json()).toEqual({
+      ok: true,
+      continuePath: "/signup?email=alex%40example.com",
+    });
+    expect(submitTrialRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        clientIp: "203.0.113.7",
+        sourcePage: "/",
+        value: expect.objectContaining({
+          workEmail: "alex@example.com",
+          ciAreas: ["Actions"],
+        }),
+      }),
+    );
+    expect(notifyTrialOwner).toHaveBeenCalledTimes(1);
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0]!;
@@ -85,21 +122,35 @@ describe("POST /api/early-access", () => {
     expect(payload).not.toHaveProperty("website");
   });
 
-  it("returns 503 not configured when the webhook env var is unset", async () => {
+  it("stores the trial when the Make webhook is unset", async () => {
     vi.stubEnv("MAKE_EARLY_ACCESS_WEBHOOK_URL", "");
     const response = await POST(request(valid));
-    expect(response.status).toBe(503);
-    const body = await response.json();
-    expect(body.error).toBe("not_configured");
-    expect(body.message).toMatch(/not switched on yet/);
+    expect(response.status).toBe(200);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(submitTrialRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("stores the trial when the webhook URL is not https", async () => {
+    vi.stubEnv("MAKE_EARLY_ACCESS_WEBHOOK_URL", "http://hook.example.com/x");
+    const response = await POST(request(valid));
+    expect(response.status).toBe(200);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("refuses a non-https webhook URL as not configured", async () => {
-    vi.stubEnv("MAKE_EARLY_ACCESS_WEBHOOK_URL", "http://hook.example.com/x");
+  it("returns the same continue path for a duplicate without calling the webhook", async () => {
+    vi.mocked(submitTrialRequest).mockResolvedValue({
+      ok: false,
+      status: 409,
+      message: "Continue and create your account with this work email.",
+    });
     const response = await POST(request(valid));
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      ok: true,
+      continuePath: "/signup?email=alex%40example.com",
+    });
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(notifyTrialOwner).not.toHaveBeenCalled();
   });
 
   it("returns field errors for an invalid submission", async () => {
@@ -157,13 +208,13 @@ describe("POST /api/early-access", () => {
     expect(other.status).toBe(200);
   });
 
-  it("reports a webhook failure as 502 without leaking details", async () => {
+  it("keeps the trial when the webhook fails", async () => {
     fetchMock.mockResolvedValueOnce(new Response("nope", { status: 500 }));
     const response = await POST(request(valid));
-    expect(response.status).toBe(502);
+    expect(response.status).toBe(200);
     expect(JSON.stringify(await response.json())).not.toContain("make.com");
 
     fetchMock.mockRejectedValueOnce(new Error("network down"));
-    expect((await POST(request(valid))).status).toBe(502);
+    expect((await POST(request(valid))).status).toBe(200);
   });
 });

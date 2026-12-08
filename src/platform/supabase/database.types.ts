@@ -13786,6 +13786,10 @@ export type Database = {
         }
         Returns: boolean
       }
+      consume_trial_request_rate_limit: {
+        Args: { client_ip: string }
+        Returns: undefined
+      }
       create_action: {
         Args: {
           target_description?: string
@@ -14474,6 +14478,7 @@ export type Database = {
       }
       current_can_found_organisation: { Args: never; Returns: boolean }
       current_can_manage_billing: { Args: never; Returns: boolean }
+      current_founder_trial_pending: { Args: never; Returns: boolean }
       current_founding_organisation_domain_hint: { Args: never; Returns: Json }
       current_identity_state: {
         Args: never
@@ -14909,6 +14914,7 @@ export type Database = {
           site_quantity: number
         }[]
       }
+      get_current_organisation_trial: { Args: never; Returns: Json }
       get_delegatable_access_offers: { Args: never; Returns: Json }
       get_eligible_benefit_validators: {
         Args: { target_benefit_id: string }
@@ -15618,6 +15624,29 @@ export type Database = {
           actor_user_id: string
           authenticator_assurance_level: string
           request_path: string
+        }
+        Returns: Json
+      }
+      platform_admin_trial_command: {
+        Args: {
+          actor_user_id: string
+          authenticator_assurance_level: string
+          command: string
+          extend_days: number
+          manual_period_end?: string
+          request_path: string
+          target_trial_id: string
+        }
+        Returns: Json
+      }
+      platform_admin_trial_directory: {
+        Args: {
+          actor_user_id: string
+          authenticator_assurance_level: string
+          request_path: string
+          result_limit: number
+          result_offset: number
+          status_filter: string
         }
         Returns: Json
       }
@@ -16446,6 +16475,27 @@ export type Database = {
       submit_suggestion: {
         Args: { target_suggestion_id: string }
         Returns: boolean
+      }
+      submit_trial_request: {
+        Args: {
+          ci_areas: string[]
+          client_ip: string
+          company: string
+          consent: boolean
+          consent_label: string
+          consent_version: string
+          employee_range: string
+          full_name: string
+          marketing_label: string
+          marketing_opt_in: boolean
+          privacy_version: string
+          role_title: string
+          site_count: number
+          source_page: string
+          terms_version: string
+          work_email: string
+        }
+        Returns: string
       }
       submit_workforce_import_rows: {
         Args: { target_import_job_id: string; target_rows: Json }

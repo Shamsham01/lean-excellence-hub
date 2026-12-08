@@ -1,4 +1,5 @@
 import { CoreSetupBanner } from "@/components/onboarding/core-setup-banner";
+import { TrialSetupSection } from "@/components/trial/trial-access-notice";
 import { QuickActions } from "@/components/onboarding/quick-actions";
 import { HomeAttentionStrip } from "@/components/platform/home-attention-strip";
 import { PlatformHomeAnalytics } from "@/components/platform/platform-home-analytics";
@@ -210,6 +211,7 @@ export default async function PlatformHomePage({
 
   return (
     <div className="flex flex-col gap-8" data-testid="platform-home-page">
+      <TrialSetupSection />
       <PageHeader
         title={<TimeGreeting />}
         description={
