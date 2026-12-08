@@ -358,7 +358,7 @@ describe("runCoachAiTurn", () => {
     expect(createResponseCalls[0]?.model).not.toBe("gpt-6.1-sol");
   });
 
-  it("uses standard routing for workspace assistant setup_conversation", async () => {
+  it("uses economy (Luna) routing for workspace assistant setup_conversation", async () => {
     const supabase = {
       rpc: vi.fn().mockImplementation((name: string) => {
         if (name === "start_ai_run") {
@@ -382,8 +382,8 @@ describe("runCoachAiTurn", () => {
       provenanceHash: "assistant-hash",
     });
 
-    expect(result.logicalModelClass).toBe("standard");
-    expect(result.model).toBe("gpt-6.1-terra");
+    expect(result.logicalModelClass).toBe("economy");
+    expect(result.model).toBe("gpt-6-luna");
     expect(createResponseCalls[0]?.reasoningEffort).toBe("low");
     expect(createResponseCalls[0]?.maxOutputTokens).toBe(3000);
     expect(createResponseCalls[0]?.model).not.toBe("gpt-6.1-sol");

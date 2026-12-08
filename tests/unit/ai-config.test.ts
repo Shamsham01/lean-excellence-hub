@@ -27,8 +27,8 @@ describe("parseAiEnvironment", () => {
     expect(AI_DEFAULTS.maxOutputTokens).toBe(6000);
   });
 
-  it("defaults Problem Solving to gpt-6.1-sol when AI_MODEL_DEFAULT is unset", () => {
-    expect(AI_DEFAULTS.model).toBe("gpt-6.1-sol");
+  it("defaults Problem Solving to gpt-6.1-terra when AI_MODEL_DEFAULT is unset", () => {
+    expect(AI_DEFAULTS.model).toBe("gpt-6.1-terra");
   });
 
   it("treats AI_ENABLED=0 as a disabled application provider", () => {

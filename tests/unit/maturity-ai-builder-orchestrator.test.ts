@@ -120,7 +120,7 @@ beforeEach(() => {
 });
 
 describe("runMaturityBuilderTurn", () => {
-  it("runs discovery through the shared run path with no tools and standard class", async () => {
+  it("runs discovery through the shared run path with no tools and economy (Luna) class", async () => {
     const result = await run("Assess how our sites apply standards");
 
     expect(result).toMatchObject({
@@ -132,7 +132,7 @@ describe("runMaturityBuilderTurn", () => {
     const [start] = rpcCalls("start_ai_run");
     const startArgs = start?.[1] as Record<string, string>;
     expect(startArgs.target_ai_session_id).toBe(BUILDER_SESSION_ID);
-    expect(startArgs.target_model).toBe("gpt-6.1-terra");
+    expect(startArgs.target_model).toBe("gpt-6-luna");
     expect(startArgs.target_prompt_key).toBe(
       "leanai-maturity-framework-builder",
     );
@@ -143,7 +143,7 @@ describe("runMaturityBuilderTurn", () => {
 
     const [call] = providerCalls;
     expect(call?.tools).toEqual([]);
-    expect(call?.model).toBe("gpt-6.1-terra");
+    expect(call?.model).toBe("gpt-6-luna");
     expect(call?.reasoningEffort).toBe("medium");
     expect(call?.maxOutputTokens).toBe(9000);
     expect(call?.maxRetries).toBe(0);
@@ -167,7 +167,7 @@ describe("runMaturityBuilderTurn", () => {
       proposal_status: "none",
     });
     expect(finishArgs.target_manifest_json).toMatchObject({
-      logical_model_class: "standard",
+      logical_model_class: "economy",
       intervention_key: "maturity_framework_builder",
       denied_tool_count: 0,
     });

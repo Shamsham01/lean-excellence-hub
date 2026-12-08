@@ -51,7 +51,8 @@ export function getAiEnvironment(): AiEnvironment {
 }
 
 export const AI_DEFAULTS = {
-  model: "gpt-6.1-sol",
+  /** Problem Solving default (standard tier). Runtime routing lives in model-routing.ts. */
+  model: "gpt-6.1-terra",
   maxOutputTokens: 6000,
   maxToolCalls: 8,
   /** Bounded tool loop for one-click stage drafts (must finish inside host limit). */

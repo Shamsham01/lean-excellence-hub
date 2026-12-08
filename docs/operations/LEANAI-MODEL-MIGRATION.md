@@ -23,13 +23,19 @@ These are API model ids, not ChatGPT product names.
 
 | Role | Environment variable | Default API id |
 | --- | --- | --- |
-| Economy (explain, follow-up) | `AI_MODEL_ECONOMY` | `gpt-6-luna` |
-| Standard (workspace coach, 5S/Gemba setup, maturity builder) | `AI_MODEL_STANDARD` | `gpt-6.1-terra` |
-| Deep | `AI_MODEL_DEEP` | `gpt-6.1-sol` |
-| Problem Solving | `AI_MODEL_DEFAULT` | `gpt-6.1-sol` |
+Since 8 December 2026 (ATL-50, cost saving while we build), Problem Solving
+uses GPT-6.1 Terra and every other LeanAI task uses GPT-6 Luna:
 
-`AI_MODEL_STANDARD` does not fall back to `AI_MODEL_DEFAULT`. That variable is
-the Problem Solving model. Reusing it would send ordinary coaching to Sol.
+| Role | Environment variable | Default API id |
+| --- | --- | --- |
+| All non-Problem-Solving LeanAI (explain, follow-up, workspace assistant, 5S/Gemba and skills setup, maturity builder) | `AI_MODEL_ECONOMY` | `gpt-6-luna` |
+| Problem Solving (facilitate, ask, review, challenge, stage drafts) | `AI_MODEL_STANDARD` | `gpt-6.1-terra` |
+| Unused | `AI_MODEL_DEEP` | `gpt-6-luna` (no task routes here) |
+| Unused | `AI_MODEL_DEFAULT` | ignored by LeanAI routing |
+
+`AI_MODEL_DEFAULT` and `AI_MODEL_DEEP` no longer select a LeanAI model, so a
+deployment that still sets them to `gpt-6.1-sol` does not move any LeanAI task
+onto Sol.
 
 `gpt-4.1` and `gpt-4.1-mini` are scheduled to shut down on 14 January 2027.
 They are not a rollback target.
@@ -41,9 +47,10 @@ Set these server-only variables. Do not prefix them with `NEXT_PUBLIC_`.
 ```env
 AI_MODEL_ECONOMY=gpt-6-luna
 AI_MODEL_STANDARD=gpt-6.1-terra
-AI_MODEL_DEEP=gpt-6.1-sol
-AI_MODEL_DEFAULT=gpt-6.1-sol
 ```
+
+`AI_MODEL_DEEP` and `AI_MODEL_DEFAULT` can be removed; they no longer select a
+LeanAI model. Leaving an old `gpt-6.1-sol` value there is harmless.
 
 Also:
 
@@ -77,11 +84,11 @@ id is known and the project cannot use it. A 404 with category
 | --- | --- | --- | --- |
 | Explain page or module | Luna | `none` | 1,500 |
 | Follow-up explanation | Luna | `none` | 1,500 |
-| Workspace assistance | Terra | `low` | 3,000 |
-| 5S and Gemba setup | Terra | `low` | 5,500 |
-| Maturity framework builder | Terra | `medium` | 10,000 |
-| Problem Solving | Sol | `medium` | 10,000 |
-| Problem Solving challenge mode | Sol | `high` | 14,000 |
+| Workspace assistance | Luna | `low` | 3,000 |
+| 5S and Gemba setup | Luna | `low` | 5,500 |
+| Maturity framework builder | Luna | `medium` | 10,000 |
+| Problem Solving | Terra | `medium` | 10,000 |
+| Problem Solving challenge mode | Terra | `high` | 14,000 |
 
 Follow-up stays on `none` so the 1,500 token coach cap is not spent on
 reasoning. Luna and Sol default to `medium` when effort is omitted, so the
@@ -111,7 +118,7 @@ runs.
 4. Confirm the reply is a normal coach answer, not a provider 404.
 5. In `ai_usage_events` for that organisation, confirm the explain row uses
    `gpt-6-luna` and that input, output, cached, and reasoning counts were
-   stored. Problem Solving rows should use `gpt-6.1-sol`.
+   stored. Problem Solving rows should use `gpt-6.1-terra`; other LeanAI rows should use `gpt-6-luna`.
 
 Server logs under `[lean-ai:provider]` include the model, HTTP status, provider
 error code, and `x-request-id` when the provider sent one. They do not include
@@ -168,9 +175,10 @@ It is not used for explain.
 
 ## Remap and rollback
 
-Set `AI_MODEL_ECONOMY`, `AI_MODEL_STANDARD`, `AI_MODEL_DEEP`, or
-`AI_MODEL_DEFAULT` to another id the API project can call, then redeploy.
-Unsetting all four returns to the defaults in the table above.
+Set `AI_MODEL_ECONOMY` (non-Problem-Solving LeanAI) or `AI_MODEL_STANDARD`
+(Problem Solving) to another id the API project can call, then redeploy.
+`AI_MODEL_DEEP` and `AI_MODEL_DEFAULT` are ignored by LeanAI routing.
+Unsetting both returns to the defaults in the table above.
 
 Do not roll back to `gpt-4.1-nano`, `gpt-4.1-mini`, or `gpt-4.1`. Nano is
 already rejected. Mini and `gpt-4.1` shut down on 14 January 2027.
