@@ -1,6 +1,6 @@
 begin;
 
-select plan(66);
+select plan(91);
 
 create function pg_temp.submit_trial(target_email text, target_ip text)
 returns uuid
@@ -148,6 +148,19 @@ select lives_ok(
 
 reset role;
 
+select ok(
+  exists (
+    select 1
+    from pg_catalog.pg_locks lock_row
+    where lock_row.locktype = 'advisory'
+      and lock_row.classid = pg_catalog.hashtext('leh-trial-domain')::oid
+      and lock_row.objid = pg_catalog.hashtext('acme.test')::oid
+      and lock_row.objsubid = 2
+      and lock_row.granted
+  ),
+  'a trial request holds an advisory lock on the normalised domain'
+);
+
 select is(
   (
     select ci_areas
@@ -170,9 +183,18 @@ select lives_ok(
   'a second address on a new domain can request a trial before anyone is provisioned'
 );
 
-select lives_ok(
+select throws_ok(
   $$select pg_temp.submit_trial('trial-founder@acme.test', '198.51.100.12')$$,
-  'a repeated request does not reveal that the email is already stored'
+  '23505',
+  'a trial is already registered for this email',
+  'a repeated request does not create another row'
+);
+
+select throws_ok(
+  $$select pg_temp.submit_trial('trial-founder+tag@acme.test', '198.51.100.19')$$,
+  '23505',
+  'a trial is already registered for this email',
+  'a plus-tag on the same mailbox does not create another request'
 );
 
 reset role;
@@ -193,6 +215,66 @@ select is(
   (select domain_key from private.trial_email_identity('person@mail.acme.co.uk.')),
   'acme.co.uk',
   'the domain key is the registrable domain, without a trailing dot'
+);
+
+select is(
+  (select domain_key from private.trial_email_identity('lead@mail.clinic.nhs.uk')),
+  'clinic.nhs.uk',
+  'an NHS mailbox uses the trust domain, not nhs.uk'
+);
+
+select is(
+  (select domain_key from private.trial_email_identity('lead@other.nhs.uk')),
+  'other.nhs.uk',
+  'a second NHS organisation does not share the first trust domain'
+);
+
+select is(
+  (select domain_key from private.trial_email_identity('head@primary.school.sch.uk')),
+  'school.sch.uk',
+  'a school mailbox uses the school domain, not sch.uk'
+);
+
+select is(
+  (select email_key from private.trial_email_identity('Person+Tag@clinic.nhs.uk')),
+  'person@clinic.nhs.uk',
+  'a plus-tag is stripped before a corporate mailbox is matched'
+);
+
+select is(
+  (select domain_key from private.trial_email_identity('one+tag@outlook.com')),
+  null,
+  'a shared consumer provider stays per address'
+);
+
+select is(
+  private.trial_london_day_end('2026-01-15 15:00:00+00'::timestamptz),
+  '2026-01-16 00:00:00+00'::timestamptz,
+  'a winter instant ends at the next London midnight'
+);
+
+select is(
+  private.trial_london_day_end('2026-07-15 15:00:00+00'::timestamptz),
+  '2026-07-15 23:00:00+00'::timestamptz,
+  'a summer instant ends at London midnight'
+);
+
+select is(
+  private.trial_london_day_end('2026-07-15 23:00:00+00'::timestamptz),
+  '2026-07-15 23:00:00+00'::timestamptz,
+  'London midnight is already an end-of-day boundary'
+);
+
+select is(
+  private.trial_london_day_end('2026-03-29 00:30:00+00'::timestamptz),
+  '2026-03-29 23:00:00+00'::timestamptz,
+  'the spring-forward London day ends at the next midnight'
+);
+
+select is(
+  private.trial_london_day_end('2026-10-25 00:30:00+00'::timestamptz),
+  '2026-10-26 00:00:00+00'::timestamptz,
+  'the autumn clock change still ends on the London civil day'
 );
 
 select is(
@@ -334,6 +416,17 @@ select ok(
       and status = 'provisioned'
   ) > statement_timestamp() + interval '29 days',
   'the trial lasts 30 days'
+);
+
+select is(
+  (
+    select expires_at = private.trial_london_day_end(expires_at)
+    from private.trial_requests
+    where work_email = 'trial-founder@acme.test'
+      and status = 'provisioned'
+  ),
+  true,
+  'a granted trial ends at the end of a London day'
 );
 
 select is(
@@ -590,6 +683,21 @@ select throws_ok(
 select set_config('request.jwt.claims', '{}', true);
 set local role service_role;
 
+select throws_ok(
+  $$select public.platform_admin_trial_command(
+    'd1000000-0000-4000-8000-000000000002',
+    'aal2',
+    '/org_admin/trials',
+    (select id from trial_ids where key = 'founder'),
+    'convert',
+    null,
+    null
+  )$$,
+  '22023',
+  'a manual paid period needs an end date',
+  'convert without an end date is rejected'
+);
+
 select lives_ok(
   $$select public.platform_admin_trial_command(
     'd1000000-0000-4000-8000-000000000002',
@@ -703,6 +811,56 @@ select throws_ok(
   '42501',
   'unit creation is not authorised',
   'a manual paid period becomes read-only after its end date'
+);
+
+reset role;
+select set_config('request.jwt.claims', '{}', true);
+set local role service_role;
+
+select lives_ok(
+  $$select public.platform_admin_trial_command(
+    'd1000000-0000-4000-8000-000000000002',
+    'aal2',
+    '/org_admin/trials',
+    (select id from trial_ids where key = 'founder'),
+    'convert',
+    null,
+    statement_timestamp() + interval '20 days'
+  )$$,
+  'a manual invoice can be renewed after the paid period ends'
+);
+
+reset role;
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"d1000000-0000-4000-8000-000000000001","role":"authenticated","session_id":"d2000000-0000-4000-8000-000000000001","email":"trial-founder@acme.test"}',
+  true
+);
+set local role authenticated;
+
+select lives_ok(
+  format(
+    'select public.create_organisation_unit(%L::uuid, %L::uuid, %L, %L, %L)',
+    (select id from public.organisations where name = 'Trial Org'),
+    (
+      select unit.id
+      from public.organisation_units unit
+      join public.organisations organisation
+        on organisation.id = unit.organisation_id
+      where organisation.name = 'Trial Org'
+        and unit.parent_unit_id is null
+    ),
+    'trial-area-renewed',
+    'Renewed area',
+    'area'
+  ),
+  'a manual invoice renewal clears read-only'
+);
+
+select is(
+  (public.get_current_organisation_trial() ->> 'active')::boolean,
+  false,
+  'the member trial state clears read-only after a manual renewal'
 );
 
 reset role;
@@ -874,6 +1032,111 @@ select is(
   private.sweep_expired_internal_trials(),
   0,
   'the expiry sweep is idempotent when nothing is due'
+);
+
+select ok(
+  exists (
+    select 1
+    from pg_catalog.pg_trigger guard
+    where guard.tgrelid = 'public.organisations'::regclass
+      and guard.tgname = 'trial_read_only_guard'
+      and not guard.tgisinternal
+  ),
+  'public.organisations writes are covered by the trial read-only trigger'
+);
+
+set local role service_role;
+
+select lives_ok(
+  $$select pg_temp.submit_trial('release-me@other.test', '198.51.100.80')$$,
+  'a fresh address can request a trial'
+);
+
+reset role;
+
+insert into trial_ids (key, id)
+select 'release', id
+from private.trial_requests
+where work_email = 'release-me@other.test';
+
+set local role service_role;
+
+select lives_ok(
+  $$select public.platform_admin_trial_command(
+    'd1000000-0000-4000-8000-000000000002',
+    'aal2',
+    '/org_admin/trials',
+    (select id from trial_ids where key = 'release'),
+    'reject',
+    null,
+    null
+  )$$,
+  'a platform admin can reject a request'
+);
+
+reset role;
+
+select is(
+  (
+    select status
+    from private.trial_requests
+    where work_email = 'release-me@other.test'
+  ),
+  'rejected',
+  'reject marks the request rejected'
+);
+
+select is(
+  (
+    select count(*)
+    from private.platform_admin_access_events event
+    where event.action = 'trials.reject'
+      and event.outcome = 'allowed'
+  ),
+  1::bigint,
+  'reject is audited'
+);
+
+select ok(
+  (
+    select bool_and(proc.proowner = 'lean_hub_private_owner'::regrole)
+    from pg_catalog.pg_proc proc
+    join pg_catalog.pg_namespace namespace
+      on namespace.oid = proc.pronamespace
+    where namespace.nspname = 'private'
+      and proc.proname in (
+        'trial_ci_areas_valid',
+        'internal_trial_leanai_credit_cap',
+        'permission_is_trial_read',
+        'trial_days_left',
+        'trial_london_day_end',
+        'trial_acquire_domain_lock'
+      )
+  ),
+  'trial helper functions are owned by lean_hub_private_owner'
+);
+
+select ok(
+  not pg_catalog.has_function_privilege(
+    'lean_hub_private_owner',
+    'private.invoke_internal_trial_expiry_sweeper()',
+    'EXECUTE'
+  ),
+  'the trial cron entry point is not executable by lean_hub_private_owner'
+);
+
+select ok(
+  not pg_catalog.has_function_privilege(
+    'anon',
+    'private.trial_london_day_end(timestamptz)',
+    'EXECUTE'
+  )
+  and not pg_catalog.has_function_privilege(
+    'public',
+    'private.trial_london_day_end(timestamptz)',
+    'EXECUTE'
+  ),
+  'new trial helpers are not executable by anon or PUBLIC'
 );
 
 select * from finish();

@@ -16,12 +16,13 @@ export function TrialRowActions({
   trialStatus: string;
 }) {
   const live = trialStatus === "provisioned" || trialStatus === "expired";
+  const renewable = live || trialStatus === "converted";
   const rejectable =
     trialStatus === "requested" ||
     trialStatus === "provisioned" ||
     trialStatus === "expired";
 
-  if (!live && !rejectable) return "—";
+  if (!renewable && !rejectable) return "—";
 
   return (
     <div className="flex flex-col gap-2">
@@ -65,35 +66,41 @@ export function TrialRowActions({
               Expire now
             </button>
           </form>
-          <form
-            action={commandTrial}
-            className="flex flex-col gap-2"
-            onSubmit={(event) => {
-              if (
-                !window.confirm(
-                  "Record a manual paid period until this date? This does not record a payment.",
-                )
-              ) {
-                event.preventDefault();
-              }
-            }}
-          >
-            <input name="command" type="hidden" value="convert" />
-            <input name="page" type="hidden" value={page} />
-            <input name="status" type="hidden" value={status} />
-            <input name="trialId" type="hidden" value={trialId} />
-            <input
-              aria-label={`Paid period end for ${company}`}
-              className="rounded-md border border-border bg-elevated px-2 text-sm"
-              name="manualPeriodEnd"
-              required
-              type="date"
-            />
-            <button className="text-left text-sm underline" type="submit">
-              Record paid period
-            </button>
-          </form>
         </>
+      ) : null}
+      {renewable ? (
+        <form
+          action={commandTrial}
+          className="flex flex-col gap-2"
+          onSubmit={(event) => {
+            if (
+              !window.confirm(
+                trialStatus === "converted"
+                  ? "Renew the manual paid period until this date? This does not record a payment."
+                  : "Record a manual paid period until this date? This does not record a payment.",
+              )
+            ) {
+              event.preventDefault();
+            }
+          }}
+        >
+          <input name="command" type="hidden" value="convert" />
+          <input name="page" type="hidden" value={page} />
+          <input name="status" type="hidden" value={status} />
+          <input name="trialId" type="hidden" value={trialId} />
+          <input
+            aria-label={`Paid period end for ${company}`}
+            className="rounded-md border border-border bg-elevated px-2 text-sm"
+            name="manualPeriodEnd"
+            required
+            type="date"
+          />
+          <button className="text-left text-sm underline" type="submit">
+            {trialStatus === "converted"
+              ? "Renew paid period"
+              : "Record paid period"}
+          </button>
+        </form>
       ) : null}
       {rejectable ? (
         <form

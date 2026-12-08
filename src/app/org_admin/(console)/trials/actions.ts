@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { resolvePlatformConsoleAccess } from "@/modules/platform-admin/gate";
+import { londonDateEnd } from "@/modules/trial/london-day";
 import {
   commandPlatformTrial,
   TRIAL_STATUSES,
@@ -54,7 +55,7 @@ export async function commandTrial(formData: FormData) {
           : null,
       manualPeriodEnd:
         parsed.data.command === "convert" && parsed.data.manualPeriodEnd
-          ? `${parsed.data.manualPeriodEnd}T23:59:59.000Z`
+          ? londonDateEnd(parsed.data.manualPeriodEnd).toISOString()
           : null,
       requestPath: await readRequestPathname(),
       trialId: parsed.data.trialId,

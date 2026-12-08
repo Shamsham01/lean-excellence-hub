@@ -15961,6 +15961,14 @@ export type Database = {
         }
         Returns: string
       }
+      record_trial_owner_notification: {
+        Args: {
+          target_http_status: number
+          target_status: string
+          target_trial_id: string
+        }
+        Returns: undefined
+      }
       record_workforce_auth_created: {
         Args: { target_auth_user_id: string; target_intent_id: string }
         Returns: boolean

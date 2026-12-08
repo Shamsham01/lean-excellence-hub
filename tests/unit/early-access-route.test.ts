@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/early-access/route";
 import { earlyAccessRateLimiter } from "@/lib/marketing/rate-limit";
 import { notifyTrialOwner } from "@/modules/trial/notify-owner";
+import { recordTrialOwnerNotification } from "@/modules/trial/record-owner-notification";
 import { submitTrialRequest } from "@/modules/trial/submit";
 
 vi.mock("@/modules/trial/submit", () => ({
@@ -16,9 +17,13 @@ vi.mock("@/modules/trial/rate-limit", () => ({
 
 vi.mock("@/modules/trial/notify-owner", () => ({
   notifyTrialOwner: vi.fn(async () => ({
-    delivered: false,
-    reason: "not_configured",
+    httpStatus: null,
+    status: "not_configured",
   })),
+}));
+
+vi.mock("@/modules/trial/record-owner-notification", () => ({
+  recordTrialOwnerNotification: vi.fn(async () => undefined),
 }));
 
 const WEBHOOK = "https://hook.eu1.make.com/test-only";
@@ -42,15 +47,19 @@ function request(
   headers: Record<string, string> = {},
   raw?: string,
 ) {
+  const headerBag: Record<string, string> = {
+    "content-type": "application/json",
+    host: "leanexcellencehub.com",
+    origin: "https://leanexcellencehub.com",
+    "x-nf-client-connection-ip": "203.0.113.7",
+    ...headers,
+  };
+  if (!headerBag["x-nf-client-connection-ip"]?.trim()) {
+    delete headerBag["x-nf-client-connection-ip"];
+  }
   return new NextRequest("https://leanexcellencehub.com/api/early-access", {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-      host: "leanexcellencehub.com",
-      origin: "https://leanexcellencehub.com",
-      "x-nf-client-connection-ip": "203.0.113.7",
-      ...headers,
-    },
+    headers: headerBag,
     body: raw ?? JSON.stringify(body),
   });
 }
@@ -70,6 +79,7 @@ describe("POST /api/early-access", () => {
       id: "trial-id",
     });
     vi.mocked(notifyTrialOwner).mockClear();
+    vi.mocked(recordTrialOwnerNotification).mockClear();
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
 
@@ -97,6 +107,10 @@ describe("POST /api/early-access", () => {
       }),
     );
     expect(notifyTrialOwner).toHaveBeenCalledTimes(1);
+    expect(recordTrialOwnerNotification).toHaveBeenCalledWith({
+      outcome: { httpStatus: null, status: "not_configured" },
+      trialId: "trial-id",
+    });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0]!;
@@ -151,6 +165,18 @@ describe("POST /api/early-access", () => {
     });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(notifyTrialOwner).not.toHaveBeenCalled();
+    expect(recordTrialOwnerNotification).not.toHaveBeenCalled();
+  });
+
+  it("does not share one in-memory bucket when the client address is missing", async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 9; i += 1) {
+      statuses.push(
+        (await POST(request(valid, { "x-nf-client-connection-ip": "" })))
+          .status,
+      );
+    }
+    expect(statuses.every((status) => status === 200)).toBe(true);
   });
 
   it("returns field errors for an invalid submission", async () => {
