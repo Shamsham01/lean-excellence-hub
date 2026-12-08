@@ -66,6 +66,28 @@ function json(body: Record<string, unknown>, status: number) {
   });
 }
 
+/** P0001 is 429. Any other limiter failure is 503 and does not store the trial. */
+async function durableTrialLimit(
+  clientIp: string | null,
+  workEmail: string | null,
+) {
+  const limited = await consumeTrialRequestRateLimit({ clientIp, workEmail });
+  if (limited.ok) return null;
+  return json(
+    {
+      error:
+        limited.status === 429
+          ? earlyAccessMessages.rateLimited
+          : earlyAccessMessages.failed,
+    },
+    limited.status,
+  );
+}
+
+function claimedWorkEmail(body: Record<string, unknown>) {
+  return typeof body.workEmail === "string" ? body.workEmail : null;
+}
+
 export async function POST(request: NextRequest) {
   if (!sameOrigin(request)) {
     return json({ error: earlyAccessMessages.failed }, 403);
@@ -105,19 +127,16 @@ export async function POST(request: NextRequest) {
   }
 
   const result = validateEarlyAccess(body);
+  const workEmail = result.ok ? result.value.workEmail : claimedWorkEmail(body);
   if (!result.ok) {
-    const limited = await consumeTrialRequestRateLimit(address ?? "unknown");
-    if (!limited.ok) {
-      return json({ error: earlyAccessMessages.rateLimited }, 429);
-    }
+    const limited = await durableTrialLimit(address, workEmail);
+    if (limited) return limited;
     return json({ error: "invalid", fields: result.errors }, 422);
   }
 
   const page = sourcePage(request, body.sourcePage);
-  const limited = await consumeTrialRequestRateLimit(address ?? "unknown");
-  if (!limited.ok) {
-    return json({ error: earlyAccessMessages.rateLimited }, 429);
-  }
+  const limited = await durableTrialLimit(address, workEmail);
+  if (limited) return limited;
 
   const stored = await submitTrialRequest({
     clientIp: address ?? "unknown",

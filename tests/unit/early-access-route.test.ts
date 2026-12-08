@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/early-access/route";
 import { earlyAccessRateLimiter } from "@/lib/marketing/rate-limit";
 import { notifyTrialOwner } from "@/modules/trial/notify-owner";
+import { consumeTrialRequestRateLimit } from "@/modules/trial/rate-limit";
 import { recordTrialOwnerNotification } from "@/modules/trial/record-owner-notification";
 import { submitTrialRequest } from "@/modules/trial/submit";
 
@@ -232,6 +233,24 @@ describe("POST /api/early-access", () => {
       request(valid, { "x-nf-client-connection-ip": "198.51.100.2" }),
     );
     expect(other.status).toBe(200);
+  });
+
+  it("still asks the durable limiter for the email when the client address is missing", async () => {
+    await POST(request(valid, { "x-nf-client-connection-ip": "" }));
+    expect(consumeTrialRequestRateLimit).toHaveBeenCalledWith({
+      clientIp: null,
+      workEmail: "alex@example.com",
+    });
+  });
+
+  it("fails closed when the durable limiter errors", async () => {
+    vi.mocked(consumeTrialRequestRateLimit).mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+    });
+    const response = await POST(request(valid));
+    expect(response.status).toBe(503);
+    expect(submitTrialRequest).not.toHaveBeenCalled();
   });
 
   it("keeps the trial when the webhook fails", async () => {
