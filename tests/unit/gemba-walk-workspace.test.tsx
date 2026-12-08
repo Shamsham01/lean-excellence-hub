@@ -27,6 +27,16 @@ import {
 } from "@/components/gemba/walk-workspace";
 import { gembaWalkPromptStorageKey } from "@/modules/operational/gemba-walk-prompt";
 
+/** Complete walk reads observation integrity from an effect. Retry the click until the dialog opens. */
+async function openCompleteWalkDialog() {
+  await waitFor(() => {
+    fireEvent.click(screen.getByTestId("gemba-complete-walk"));
+    expect(
+      screen.getByTestId("gemba-completion-observation-count"),
+    ).toBeInTheDocument();
+  });
+}
+
 const searchParamsState = vi.hoisted(() => ({
   prompt: null as string | null,
 }));
@@ -1309,7 +1319,7 @@ describe("GembaWalkWorkspace answer state", () => {
       expect(screen.getByText("Labels are current.")).toBeVisible();
     });
 
-    fireEvent.click(screen.getByTestId("gemba-complete-walk"));
+    await openCompleteWalkDialog();
     expect(
       screen.getByTestId("gemba-completion-observation-count"),
     ).toHaveTextContent("Positive practice 1");
@@ -1333,7 +1343,7 @@ describe("GembaWalkWorkspace answer state", () => {
       "issue",
     );
 
-    fireEvent.click(screen.getByTestId("gemba-complete-walk"));
+    await openCompleteWalkDialog();
     expect(
       screen.getByTestId("gemba-completion-observation-count"),
     ).toHaveTextContent("Issue 1");
@@ -1345,7 +1355,7 @@ describe("GembaWalkWorkspace answer state", () => {
       expect(screen.getByText("No observations captured yet.")).toBeVisible();
     });
 
-    fireEvent.click(screen.getByTestId("gemba-complete-walk"));
+    await openCompleteWalkDialog();
     expect(
       screen.getByTestId("gemba-completion-observation-count"),
     ).toHaveTextContent("Observations: 0");
