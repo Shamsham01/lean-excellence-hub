@@ -23,7 +23,5 @@ export function passwordUpdateNeedsAuthenticator(input: {
   currentLevel: string | null | undefined;
   verifiedTotpFactorId: string | null;
 }): boolean {
-  return (
-    input.verifiedTotpFactorId !== null && input.currentLevel !== "aal2"
-  );
+  return input.verifiedTotpFactorId !== null && input.currentLevel !== "aal2";
 }

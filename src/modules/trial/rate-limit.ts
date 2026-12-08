@@ -3,8 +3,7 @@ import "server-only";
 import { createSecretClient } from "@/platform/supabase/secret";
 
 export type TrialRateLimitResult =
-  | { ok: true }
-  | { ok: false; status: 429 | 503 };
+  { ok: true } | { ok: false; status: 429 | 503 };
 
 function blank(value: string | null | undefined) {
   const trimmed = value?.trim() ?? "";

@@ -92,7 +92,9 @@ describe("update password page session guard", () => {
     expect(screen.getByTestId("update-password-error")).toHaveTextContent(
       AUTH_COPY.updatePasswordWeak,
     );
-    expect(screen.queryByLabelText(/Authenticator code/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText(/Authenticator code/),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the authenticator requirement when the password change is refused", async () => {
@@ -118,7 +120,9 @@ describe("update password page session guard", () => {
     await renderUpdatePassword({ error: "mfa-code" });
 
     expect(screen.getByLabelText(/Authenticator code/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Confirm code" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Confirm code" }),
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Update password" }),
     ).not.toBeInTheDocument();
@@ -143,6 +147,8 @@ describe("update password page session guard", () => {
     expect(
       screen.getByRole("button", { name: "Update password" }),
     ).toBeInTheDocument();
-    expect(screen.queryByLabelText(/Authenticator code/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText(/Authenticator code/),
+    ).not.toBeInTheDocument();
   });
 });

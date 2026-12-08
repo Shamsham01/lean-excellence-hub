@@ -168,7 +168,9 @@ test.describe("Password recovery", () => {
     expect(factorId).toBeTruthy();
     expect(secret).toBeTruthy();
     const enrolledCode = totpCode(secret!);
-    const enrolledChallenge = await user.auth.mfa.challenge({ factorId: factorId! });
+    const enrolledChallenge = await user.auth.mfa.challenge({
+      factorId: factorId!,
+    });
     expect(enrolledChallenge.error).toBeNull();
     const enrolledVerify = await user.auth.mfa.verify({
       challengeId: enrolledChallenge.data!.id,
@@ -199,7 +201,9 @@ test.describe("Password recovery", () => {
     );
     await expect(page.locator("#password")).toHaveCount(0);
 
-    await page.locator("#mfa-code").fill(await freshTotp(secret!, enrolledCode));
+    await page
+      .locator("#mfa-code")
+      .fill(await freshTotp(secret!, enrolledCode));
     await page.getByRole("button", { name: "Confirm code" }).click();
     await expect(
       page.getByRole("heading", { name: "Set a new password" }),

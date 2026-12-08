@@ -213,16 +213,14 @@ describe("durable trial rate limit", () => {
       workEmail: "alex@example.com",
     });
     expect(rpc).toHaveBeenCalledTimes(2);
-    expect(rpc).toHaveBeenNthCalledWith(
-      1,
-      "consume_trial_request_rate_limit",
-      { client_ip: "", work_email: "alex@example.com" },
-    );
-    expect(rpc).toHaveBeenNthCalledWith(
-      2,
-      "consume_trial_request_rate_limit",
-      { client_ip: "", work_email: "alex@example.com" },
-    );
+    expect(rpc).toHaveBeenNthCalledWith(1, "consume_trial_request_rate_limit", {
+      client_ip: "",
+      work_email: "alex@example.com",
+    });
+    expect(rpc).toHaveBeenNthCalledWith(2, "consume_trial_request_rate_limit", {
+      client_ip: "",
+      work_email: "alex@example.com",
+    });
   });
 
   it("returns 429 for P0001 and 503 for any other limiter failure", async () => {
