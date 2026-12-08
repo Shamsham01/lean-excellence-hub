@@ -40,7 +40,9 @@ export async function commandTrial(formData: FormData) {
   const page = parsed.success ? (parsed.data.page ?? 1) : 1;
   const redirectTo = trialRedirect(status, page);
   if (!parsed.success) {
-    redirect(`${redirectTo}${redirectTo.includes("?") ? "&" : "?"}notice=invalid`);
+    redirect(
+      `${redirectTo}${redirectTo.includes("?") ? "&" : "?"}notice=invalid`,
+    );
   }
 
   try {

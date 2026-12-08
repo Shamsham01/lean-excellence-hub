@@ -3,9 +3,9 @@ import "server-only";
 import { createSecretClient } from "@/platform/supabase/secret";
 
 /** Durable per-IP limit. A missing address is not given a shared bucket. */
-export async function consumeTrialRequestRateLimit(clientIp: string): Promise<
-  { ok: true } | { ok: false }
-> {
+export async function consumeTrialRequestRateLimit(
+  clientIp: string,
+): Promise<{ ok: true } | { ok: false }> {
   const address = clientIp.trim();
   if (!address || address.toLowerCase() === "unknown") return { ok: true };
 

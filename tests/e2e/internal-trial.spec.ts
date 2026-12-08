@@ -162,8 +162,12 @@ test.describe("integrated 30-day trial", () => {
       target_price_id: "price_fake_professional_monthly",
       target_provider_status: "active",
       target_billing_state: "active",
-      target_current_period_start: new Date(Date.now() - 86_400_000).toISOString(),
-      target_current_period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+      target_current_period_start: new Date(
+        Date.now() - 86_400_000,
+      ).toISOString(),
+      target_current_period_end: new Date(
+        Date.now() + 30 * 86_400_000,
+      ).toISOString(),
       target_cancel_at_period_end: false,
       target_event_at: new Date(Date.now() - 3_600_000).toISOString(),
     });

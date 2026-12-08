@@ -247,9 +247,8 @@ export async function increaseCurrentOrganisationSiteQuantity(
       expectedPriceId: binding.provider_price_id,
     };
 
-    let providerSubscription = await provider.retrieveSubscription(
-      subscriptionId,
-    );
+    let providerSubscription =
+      await provider.retrieveSubscription(subscriptionId);
 
     if (claim.reason === "superseded") {
       const latest = await loadCurrentOrganisationBillingManagement(supabase);
@@ -305,9 +304,8 @@ export async function increaseCurrentOrganisationSiteQuantity(
         ) {
           throw cause;
         }
-        providerSubscription = await provider.retrieveSubscription(
-          subscriptionId,
-        );
+        providerSubscription =
+          await provider.retrieveSubscription(subscriptionId);
       }
     }
 
