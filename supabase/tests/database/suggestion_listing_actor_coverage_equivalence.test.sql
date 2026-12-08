@@ -546,7 +546,10 @@ select is(
 -- Expired grant (re-grant then expire)
 -- ---------------------------------------------------------------------------
 
--- grant_role_version is EXECUTE-granted to authenticated only; call it as the owner session.
+-- 20261208040000 revoked PUBLIC EXECUTE on public.grant_role_version, so
+-- lean_hub_private_owner (the role used for fixture setup here) can no longer
+-- execute the wrapper. Call it as authenticated; the organisation-owner JWT
+-- claims set above persist, so the private function authorises as the owner.
 set local role authenticated;
 
 insert into cov_ids (key, id)
@@ -582,7 +585,10 @@ select is(
 -- Active grant restored for inactive membership test
 -- ---------------------------------------------------------------------------
 
--- grant_role_version is EXECUTE-granted to authenticated only; call it as the owner session.
+-- 20261208040000 revoked PUBLIC EXECUTE on public.grant_role_version, so
+-- lean_hub_private_owner (the role used for fixture setup here) can no longer
+-- execute the wrapper. Call it as authenticated; the organisation-owner JWT
+-- claims set above persist, so the private function authorises as the owner.
 set local role authenticated;
 
 insert into cov_ids (key, id)

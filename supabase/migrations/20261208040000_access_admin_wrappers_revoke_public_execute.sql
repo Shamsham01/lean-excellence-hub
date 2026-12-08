@@ -34,3 +34,13 @@ begin
   end loop;
 end
 $$;
+
+-- Colleague CSV import of unit rows runs inside
+-- private.process_people_invitation_import_row (SECURITY DEFINER, owner
+-- lean_hub_private_owner; 20261107190000:1235), which calls this wrapper.
+-- lean_hub_private_owner is not a member of authenticated and held EXECUTE on
+-- the wrapper only through PUBLIC, so without this explicit grant every unit
+-- row would fail with "permission denied for function
+-- create_organisation_unit". Same pattern as public.member_has_permission
+-- (20260925122602). PUBLIC and anon stay revoked.
+grant execute on function public.create_organisation_unit(uuid,uuid,text,text,text) to lean_hub_private_owner;

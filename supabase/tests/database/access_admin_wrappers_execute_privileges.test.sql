@@ -1,6 +1,6 @@
 begin;
 
-select plan(4);
+select plan(5);
 
 -- SENTINEL #438 follow-up (20261208040000): the public access-administration
 -- wrappers are executable by authenticated only, not by PUBLIC or anon.
@@ -59,6 +59,14 @@ select is_empty(
     )
   $q$,
   'authenticated can still execute every wrapper'
+);
+
+-- Definer import path: private.process_people_invitation_import_row (owner
+-- lean_hub_private_owner) calls public.create_organisation_unit for unit rows.
+select ok(
+  pg_catalog.has_function_privilege('lean_hub_private_owner',
+    'public.create_organisation_unit(uuid,uuid,text,text,text)'::regprocedure, 'execute'),
+  'lean_hub_private_owner can still execute create_organisation_unit (import definer path)'
 );
 
 select * from finish();
