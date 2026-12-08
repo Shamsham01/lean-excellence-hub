@@ -546,6 +546,12 @@ select is(
 -- Expired grant (re-grant then expire)
 -- ---------------------------------------------------------------------------
 
+-- 20261208040000 revoked PUBLIC EXECUTE on public.grant_role_version, so
+-- lean_hub_private_owner (the role used for fixture setup here) can no longer
+-- execute the wrapper. Call it as authenticated; the organisation-owner JWT
+-- claims set above persist, so the private function authorises as the owner.
+set local role authenticated;
+
 insert into cov_ids (key, id)
 select 'manager_grant_2', public.grant_role_version(
   (select id from cov_ids where key = 'organisation'),
@@ -554,6 +560,8 @@ select 'manager_grant_2', public.grant_role_version(
   'unit_subtree',
   (select id from cov_ids where key = 'bodmin_area')
 );
+
+set local role lean_hub_private_owner;
 
 update public.access_grants grant_row
 set status = 'expired'
@@ -577,6 +585,12 @@ select is(
 -- Active grant restored for inactive membership test
 -- ---------------------------------------------------------------------------
 
+-- 20261208040000 revoked PUBLIC EXECUTE on public.grant_role_version, so
+-- lean_hub_private_owner (the role used for fixture setup here) can no longer
+-- execute the wrapper. Call it as authenticated; the organisation-owner JWT
+-- claims set above persist, so the private function authorises as the owner.
+set local role authenticated;
+
 insert into cov_ids (key, id)
 select 'manager_grant_3', public.grant_role_version(
   (select id from cov_ids where key = 'organisation'),
@@ -585,6 +599,8 @@ select 'manager_grant_3', public.grant_role_version(
   'unit_subtree',
   (select id from cov_ids where key = 'bodmin_area')
 );
+
+set local role lean_hub_private_owner;
 
 update public.organisation_memberships membership_row
 set
