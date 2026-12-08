@@ -9,6 +9,7 @@ import {
 import { earlyAccessRateLimiter } from "@/lib/marketing/rate-limit";
 import { notifyTrialOwner } from "@/modules/trial/notify-owner";
 import { consumeTrialRequestRateLimit } from "@/modules/trial/rate-limit";
+import { recordTrialOwnerNotification } from "@/modules/trial/record-owner-notification";
 import { submitTrialRequest } from "@/modules/trial/submit";
 
 export const dynamic = "force-dynamic";
@@ -16,13 +17,16 @@ export const dynamic = "force-dynamic";
 const MAX_BODY_BYTES = 8_192;
 const WEBHOOK_TIMEOUT_MS = 8_000;
 
-function clientKey(request: NextRequest) {
-  return (
+/** A missing or unknown address is null so it does not share one limiter bucket. */
+function clientIp(request: NextRequest) {
+  const value = (
     request.headers.get("x-nf-client-connection-ip") ??
     request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
     request.headers.get("x-real-ip") ??
-    "unknown"
-  );
+    ""
+  ).trim();
+  if (!value || value.toLowerCase() === "unknown") return null;
+  return value;
 }
 
 /** Browsers send Origin on cross-site POSTs; it must match this host. */
@@ -73,7 +77,8 @@ export async function POST(request: NextRequest) {
     return json({ error: earlyAccessMessages.failed }, 415);
   }
 
-  if (!earlyAccessRateLimiter.hit(clientKey(request))) {
+  const address = clientIp(request);
+  if (address && !earlyAccessRateLimiter.hit(address)) {
     return json({ error: earlyAccessMessages.rateLimited }, 429);
   }
 
@@ -101,7 +106,7 @@ export async function POST(request: NextRequest) {
 
   const result = validateEarlyAccess(body);
   if (!result.ok) {
-    const limited = await consumeTrialRequestRateLimit(clientKey(request));
+    const limited = await consumeTrialRequestRateLimit(address ?? "unknown");
     if (!limited.ok) {
       return json({ error: earlyAccessMessages.rateLimited }, 429);
     }
@@ -109,17 +114,22 @@ export async function POST(request: NextRequest) {
   }
 
   const page = sourcePage(request, body.sourcePage);
-  const limited = await consumeTrialRequestRateLimit(clientKey(request));
+  const limited = await consumeTrialRequestRateLimit(address ?? "unknown");
   if (!limited.ok) {
     return json({ error: earlyAccessMessages.rateLimited }, 429);
   }
 
   const stored = await submitTrialRequest({
-    clientIp: clientKey(request),
+    clientIp: address ?? "unknown",
     sourcePage: page,
     value: result.value,
   });
-  if (!stored.ok && stored.status !== 409) {
+  const continuePath = `/signup?email=${encodeURIComponent(result.value.workEmail)}`;
+  // Duplicate email: same continue response, and do not email the owner again.
+  if (!stored.ok && stored.status === 409) {
+    return json({ ok: true, continuePath }, 200);
+  }
+  if (!stored.ok) {
     return json(
       {
         error:
@@ -134,14 +144,17 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const continuePath = `/signup?email=${encodeURIComponent(result.value.workEmail)}`;
-  if (!stored.ok) {
-    return json({ ok: true, continuePath }, 200);
-  }
-  await Promise.allSettled([
+  const [notifyResult] = await Promise.allSettled([
     notifyTrialOwner({ sourcePage: page, value: result.value }),
     forwardTrialWebhook(result.value, page),
   ]);
+  await recordTrialOwnerNotification({
+    outcome:
+      notifyResult.status === "fulfilled"
+        ? notifyResult.value
+        : { httpStatus: null, status: "failed" },
+    trialId: stored.id,
+  });
 
   return json({ ok: true, continuePath }, 200);
 }

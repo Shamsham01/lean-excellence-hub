@@ -54,6 +54,24 @@ function formatWhen(value: string | null) {
   }).format(new Date(value));
 }
 
+function formatOwnerNotify(row: {
+  ownerNotifyAt: string | null;
+  ownerNotifyHttpStatus: number | null;
+  ownerNotifyStatus: "sent" | "not_configured" | "failed" | null;
+}) {
+  if (!row.ownerNotifyStatus) return "—";
+  const when = formatWhen(row.ownerNotifyAt);
+  if (row.ownerNotifyStatus === "sent") return `Sent · ${when}`;
+  if (row.ownerNotifyStatus === "not_configured") {
+    return `Not configured · ${when}`;
+  }
+  const http =
+    row.ownerNotifyHttpStatus == null
+      ? ""
+      : ` HTTP ${row.ownerNotifyHttpStatus}`;
+  return `Failed${http} · ${when}`;
+}
+
 function trialsHref(status: TrialStatusFilter, page: number) {
   const params = new URLSearchParams();
   if (status !== "all") params.set("status", status);
@@ -141,6 +159,7 @@ export default async function PlatformTrialsPage({
                   "Provisioned",
                   "Expires",
                   "Days left",
+                  "Owner email",
                   "Actions",
                 ].map((heading) => (
                   <th key={heading} className={styles.headCell} scope="col">
@@ -171,6 +190,7 @@ export default async function PlatformTrialsPage({
                   <td className={styles.cell}>
                     {row.daysLeft == null ? "—" : row.daysLeft}
                   </td>
+                  <td className={styles.cell}>{formatOwnerNotify(row)}</td>
                   <td className={styles.cell}>
                     <TrialRowActions
                       company={row.company}
