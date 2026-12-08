@@ -546,6 +546,9 @@ select is(
 -- Expired grant (re-grant then expire)
 -- ---------------------------------------------------------------------------
 
+-- grant_role_version is EXECUTE-granted to authenticated only; call it as the owner session.
+set local role authenticated;
+
 insert into cov_ids (key, id)
 select 'manager_grant_2', public.grant_role_version(
   (select id from cov_ids where key = 'organisation'),
@@ -554,6 +557,8 @@ select 'manager_grant_2', public.grant_role_version(
   'unit_subtree',
   (select id from cov_ids where key = 'bodmin_area')
 );
+
+set local role lean_hub_private_owner;
 
 update public.access_grants grant_row
 set status = 'expired'
@@ -577,6 +582,9 @@ select is(
 -- Active grant restored for inactive membership test
 -- ---------------------------------------------------------------------------
 
+-- grant_role_version is EXECUTE-granted to authenticated only; call it as the owner session.
+set local role authenticated;
+
 insert into cov_ids (key, id)
 select 'manager_grant_3', public.grant_role_version(
   (select id from cov_ids where key = 'organisation'),
@@ -585,6 +593,8 @@ select 'manager_grant_3', public.grant_role_version(
   'unit_subtree',
   (select id from cov_ids where key = 'bodmin_area')
 );
+
+set local role lean_hub_private_owner;
 
 update public.organisation_memberships membership_row
 set
