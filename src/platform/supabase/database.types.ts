@@ -13786,10 +13786,12 @@ export type Database = {
         }
         Returns: boolean
       }
-      consume_trial_request_rate_limit: {
-        Args: { client_ip: string }
-        Returns: undefined
-      }
+      consume_trial_request_rate_limit:
+        | { Args: { client_ip: string }; Returns: undefined }
+        | {
+            Args: { client_ip: string; work_email: string }
+            Returns: undefined
+          }
       create_action: {
         Args: {
           target_description?: string
@@ -15960,6 +15962,14 @@ export type Database = {
           target_validity_days_override?: number
         }
         Returns: string
+      }
+      record_trial_owner_notification: {
+        Args: {
+          target_http_status: number
+          target_status: string
+          target_trial_id: string
+        }
+        Returns: undefined
       }
       record_workforce_auth_created: {
         Args: { target_auth_user_id: string; target_intent_id: string }

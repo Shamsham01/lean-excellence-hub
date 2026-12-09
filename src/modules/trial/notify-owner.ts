@@ -15,17 +15,25 @@ function senderAddress() {
     : `Lean Excellence Hub <${configured}>`;
 }
 
+export type TrialOwnerNotifyStatus = "sent" | "not_configured" | "failed";
+
+/** Delivery outcome only. Never includes the message body or a secret. */
+export type TrialOwnerNotifyOutcome = {
+  httpStatus: number | null;
+  status: TrialOwnerNotifyStatus;
+};
+
 /** Tell the platform owner a trial was stored. Never throws. */
 export async function notifyTrialOwner(input: {
   sourcePage: string;
   value: EarlyAccessInput;
-}): Promise<{ delivered: boolean; reason?: string }> {
+}): Promise<TrialOwnerNotifyOutcome> {
   const recipient = process.env.TRIAL_NOTIFY_EMAIL?.trim() ?? "";
   const apiKey = process.env.RESEND_API_KEY?.trim() ?? "";
   const from = senderAddress();
   if (!recipient || !apiKey || !from) {
     console.info("[trial] owner notification skipped: mail is not configured");
-    return { delivered: false, reason: "not_configured" };
+    return { httpStatus: null, status: "not_configured" };
   }
 
   const { value } = input;
@@ -63,11 +71,11 @@ export async function notifyTrialOwner(input: {
       console.error(
         `[trial] owner notification failed with status ${response.status}`,
       );
-      return { delivered: false, reason: "send_failed" };
+      return { httpStatus: response.status, status: "failed" };
     }
-    return { delivered: true };
-  } catch (cause) {
-    console.error("[trial] owner notification failed", cause);
-    return { delivered: false, reason: "send_failed" };
+    return { httpStatus: null, status: "sent" };
+  } catch {
+    console.error("[trial] owner notification failed");
+    return { httpStatus: null, status: "failed" };
   }
 }
