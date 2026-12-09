@@ -4,17 +4,11 @@ export type HomeOperationalActivityInput = {
   homeAnalyticsHasData: boolean;
 };
 
-/**
- * Onboarding chrome stays org-wide. Site mode ignores the scoped analytics
- * bundle so an empty active site cannot reveal the hero while open actions
- * or assessments still exist elsewhere. All-sites and legacy views pass the
- * unscoped bundle through unchanged.
- */
+/** Org-wide Home analytics activity for onboarding; independent of active-site scope. */
 export function homeOnboardingAnalyticsHasData(input: {
-  scopeUnitIds: string[] | null;
-  analyticsHasData: boolean;
+  orgWideAnalyticsHasData: boolean;
 }): boolean {
-  return input.scopeUnitIds === null ? input.analyticsHasData : false;
+  return input.orgWideAnalyticsHasData;
 }
 
 /** Hide the ready-state onboarding hero when the org already has operational records. */

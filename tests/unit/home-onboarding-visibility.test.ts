@@ -48,11 +48,7 @@ describe("orgHasHomeOperationalActivity", () => {
 
   it("ignores a site-scoped empty analytics bundle when org-wide probes show activity", () => {
     const homeAnalyticsHasData = homeOnboardingAnalyticsHasData({
-      scopeUnitIds: [
-        "10000000-0000-4000-8000-000000000002",
-        "10000000-0000-4000-8000-000000000003",
-      ],
-      analyticsHasData: false,
+      orgWideAnalyticsHasData: false,
     });
 
     expect(homeAnalyticsHasData).toBe(false);
@@ -72,11 +68,28 @@ describe("orgHasHomeOperationalActivity", () => {
     ).toBe(true);
   });
 
-  it("keeps the unscoped analytics signal for all-sites and legacy views", () => {
+  it("hides onboarding in site view when org-wide analytics has activity but the active site is empty", () => {
+    const siteScopedAnalyticsHasData = false;
+    const orgWideAnalyticsHasData = true;
+
+    expect(siteScopedAnalyticsHasData).toBe(false);
+    const homeAnalyticsHasData = homeOnboardingAnalyticsHasData({
+      orgWideAnalyticsHasData,
+    });
+    expect(homeAnalyticsHasData).toBe(true);
+    expect(
+      orgHasHomeOperationalActivity({
+        openActions: 0,
+        recentAssessmentCount: 0,
+        homeAnalyticsHasData,
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps the org-wide analytics signal for all-sites and legacy views", () => {
     expect(
       homeOnboardingAnalyticsHasData({
-        scopeUnitIds: null,
-        analyticsHasData: true,
+        orgWideAnalyticsHasData: true,
       }),
     ).toBe(true);
     expect(
@@ -84,18 +97,25 @@ describe("orgHasHomeOperationalActivity", () => {
         openActions: 0,
         recentAssessmentCount: 0,
         homeAnalyticsHasData: homeOnboardingAnalyticsHasData({
-          scopeUnitIds: null,
-          analyticsHasData: true,
+          orgWideAnalyticsHasData: true,
         }),
       }),
     ).toBe(true);
   });
 
-  it("does not let site-scoped analytics activity decide onboarding", () => {
+  it("does not treat site-scoped analytics alone as org-wide onboarding activity", () => {
     expect(
       homeOnboardingAnalyticsHasData({
-        scopeUnitIds: [],
-        analyticsHasData: true,
+        orgWideAnalyticsHasData: false,
+      }),
+    ).toBe(false);
+    expect(
+      orgHasHomeOperationalActivity({
+        openActions: 0,
+        recentAssessmentCount: 0,
+        homeAnalyticsHasData: homeOnboardingAnalyticsHasData({
+          orgWideAnalyticsHasData: false,
+        }),
       }),
     ).toBe(false);
   });

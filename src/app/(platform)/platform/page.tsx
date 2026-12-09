@@ -147,6 +147,7 @@ export default async function PlatformHomePage({
     { data: suggestionsData },
     { data: benefitsData },
     homeAnalytics,
+    orgWideHomeAnalytics,
   ] = await Promise.all([
     home.maturityMetric
       ? supabase
@@ -205,6 +206,11 @@ export default async function PlatformHomePage({
         ? { siteUnitId: siteRpcArgs.target_site_unit_id }
         : {}),
     }),
+    scope.unitIds === null
+      ? Promise.resolve(null)
+      : loadPlatformHomeAnalytics(supabase, analyticsRange, home, {
+          scope: { unitIds: null },
+        }),
   ]);
   const capabilityObj = capabilityDashboard as {
     training_compliance_percent?: number | null;
@@ -220,8 +226,10 @@ export default async function PlatformHomePage({
     openActions: home.actionsMetric ? (openActions ?? 0) : null,
     recentAssessmentCount: recentAssessments?.length ?? 0,
     homeAnalyticsHasData: homeOnboardingAnalyticsHasData({
-      scopeUnitIds: scope.unitIds,
-      analyticsHasData: homeAnalytics.hasData,
+      orgWideAnalyticsHasData:
+        scope.unitIds === null
+          ? homeAnalytics.hasData
+          : (orgWideHomeAnalytics?.hasData ?? false),
     }),
   });
   const hideReadyOnboardingChrome =
