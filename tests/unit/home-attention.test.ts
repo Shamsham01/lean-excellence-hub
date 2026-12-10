@@ -40,34 +40,52 @@ describe("buildHomeAttentionItems", () => {
     ).toEqual(["overdue-actions", "suggestions-review", "benefits-validation"]);
   });
 
-  it("links each count to the matching filtered list", () => {
-    const hrefs = (flags: {
-      canReviewSuggestions?: boolean;
-      canValidateBenefits?: boolean;
-    }) =>
-      Object.fromEntries(
-        buildHomeAttentionItems({
-          canReadActions: true,
-          canReadSuggestions: true,
-          canReadBenefits: true,
-          ...flags,
-          overdueActions: 2,
-          ideasAwaitingReview: 4,
-          benefitsAwaitingValidation: 1,
-        }).map((item) => [item.id, item.href]),
-      );
+  it("keeps overdue actions on the overdue list", () => {
+    const [item] = buildHomeAttentionItems({
+      canReadActions: true,
+      canReadSuggestions: false,
+      canReadBenefits: false,
+      overdueActions: 2,
+      ideasAwaitingReview: null,
+      benefitsAwaitingValidation: null,
+    });
 
-    expect(hrefs({})).toEqual({
-      "overdue-actions": "/platform/actions?due=overdue",
-      "suggestions-review": "/platform/suggestions",
-      "benefits-validation": "/platform/benefits?status=submitted",
-    });
-    expect(
-      hrefs({ canReviewSuggestions: true, canValidateBenefits: true }),
-    ).toEqual({
-      "overdue-actions": "/platform/actions?due=overdue",
-      "suggestions-review": "/platform/suggestions/review",
-      "benefits-validation": "/platform/benefits/validation",
-    });
+    expect(item?.href).toBe("/platform/actions?due=overdue");
+  });
+
+  it("links ideas awaiting review to the combined portfolio filter for reviewers and non-reviewers", () => {
+    const hrefFor = (canReviewSuggestions: boolean) =>
+      buildHomeAttentionItems({
+        canReadActions: false,
+        canReadSuggestions: true,
+        canReadBenefits: false,
+        canReviewSuggestions,
+        overdueActions: null,
+        ideasAwaitingReview: 4,
+        benefitsAwaitingValidation: null,
+      })[0]?.href;
+
+    expect(hrefFor(false)).toBe("/platform/suggestions?status=awaiting_review");
+    expect(hrefFor(true)).toBe("/platform/suggestions?status=awaiting_review");
+  });
+
+  it("links benefits awaiting validation to submitted benefits and realisation entries for validators and non-validators", () => {
+    const hrefFor = (canValidateBenefits: boolean) =>
+      buildHomeAttentionItems({
+        canReadActions: false,
+        canReadSuggestions: false,
+        canReadBenefits: true,
+        canValidateBenefits,
+        overdueActions: null,
+        ideasAwaitingReview: null,
+        benefitsAwaitingValidation: 3,
+      })[0]?.href;
+
+    expect(hrefFor(false)).toBe(
+      "/platform/benefits?attention=awaiting_validation",
+    );
+    expect(hrefFor(true)).toBe(
+      "/platform/benefits?attention=awaiting_validation",
+    );
   });
 });

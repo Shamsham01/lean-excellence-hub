@@ -31,6 +31,16 @@ describe("suggestion portfolio query helpers", () => {
     ).toBeNull();
   });
 
+  it("keeps the combined awaiting-review status", () => {
+    expect(
+      parseSuggestionPortfolioSearchParams({ status: "awaiting_review" })
+        .status,
+    ).toBe("awaiting_review");
+    expect(suggestionPortfolioHref({ status: "awaiting_review" })).toBe(
+      "/platform/suggestions?status=awaiting_review",
+    );
+  });
+
   it("normalizes invalid uuid filters to null", () => {
     expect(
       parseSuggestionPortfolioSearchParams({

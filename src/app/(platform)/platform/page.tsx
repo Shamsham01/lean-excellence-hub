@@ -80,17 +80,6 @@ export default async function PlatformHomePage({
     ]),
     currentMemberHasScopedPermission("people.capability.read"),
   ]);
-  const [canReviewSuggestions, canValidateBenefits] = await Promise.all([
-    Promise.all([
-      currentMemberHasPermission("suggestions.review"),
-      currentMemberHasPermission("suggestions.manage"),
-    ]).then((grants) => grants.some(Boolean)),
-    Promise.all([
-      currentMemberHasPermission("benefits.validate.ci"),
-      currentMemberHasPermission("benefits.validate.finance"),
-      currentMemberHasPermission("benefits.realisation.validate"),
-    ]).then((grants) => grants.some(Boolean)),
-  ]);
   const [
     canReadMaturity,
     canManageMaturity,
@@ -250,8 +239,6 @@ export default async function PlatformHomePage({
     canReadActions: Boolean(home.actionsMetric),
     canReadSuggestions,
     canReadBenefits,
-    canReviewSuggestions,
-    canValidateBenefits,
     overdueActions: home.actionsMetric ? (overdueActions ?? 0) : null,
     ideasAwaitingReview: canReadSuggestions
       ? ((suggestionsOverview?.awaiting_review as number) ?? 0)

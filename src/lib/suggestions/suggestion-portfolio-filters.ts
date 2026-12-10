@@ -1,4 +1,7 @@
-import { SUGGESTION_STATUSES } from "@/lib/suggestions/status";
+import {
+  SUGGESTION_AWAITING_REVIEW_FILTER,
+  SUGGESTION_STATUSES,
+} from "@/lib/suggestions/status";
 
 import type { SuggestionPortfolioSort } from "./suggestion-portfolio-query";
 
@@ -21,6 +24,10 @@ export function normalizeStatusFilter(
 ): string | null {
   if (!value) {
     return null;
+  }
+
+  if (value === SUGGESTION_AWAITING_REVIEW_FILTER) {
+    return value;
   }
 
   return SUGGESTION_STATUSES.includes(

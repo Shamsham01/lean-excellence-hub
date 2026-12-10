@@ -14,6 +14,7 @@ import {
 import {
   formatSuggestionReference,
   portfolioFilterStatuses,
+  SUGGESTION_AWAITING_REVIEW_FILTER,
   suggestionStatusBadgeVariant,
   suggestionStatusLabel,
 } from "@/lib/suggestions/status";
@@ -349,6 +350,14 @@ export function SuggestionPortfolio({
             >
               {totalCount} suggestions
             </p>
+            {filters.status === SUGGESTION_AWAITING_REVIEW_FILTER ? (
+              <p
+                className="mt-1 text-sm text-muted-foreground"
+                data-testid="suggestion-portfolio-awaiting-review-note"
+              >
+                Submitted and under review.
+              </p>
+            ) : null}
           </div>
           {filtersActive ? (
             <SuggestionPortfolioClearFiltersControl
@@ -384,6 +393,9 @@ export function SuggestionPortfolio({
               data-testid="suggestion-portfolio-status"
             >
               <option value="">All statuses</option>
+              <option value={SUGGESTION_AWAITING_REVIEW_FILTER}>
+                Awaiting review
+              </option>
               {portfolioFilterStatuses().map((status) => (
                 <option key={status} value={status}>
                   {suggestionStatusLabel(status)}
