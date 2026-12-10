@@ -63,6 +63,9 @@ export type ResponsiveFormDialogProps = {
   guardDraftFieldNames?: string[];
   onGuardReset?: () => void;
   guardDiscardTestId?: string;
+  guardDiscardDialogTestId?: string;
+  /** Custom draft check; replaces the form-field check when provided. */
+  guardHasDraft?: () => boolean;
 };
 
 export function ResponsiveFormDialog({
@@ -82,6 +85,8 @@ export function ResponsiveFormDialog({
   guardDraftFieldNames,
   onGuardReset,
   guardDiscardTestId,
+  guardDiscardDialogTestId,
+  guardHasDraft,
 }: ResponsiveFormDialogProps) {
   const mobile = useMobileFormSheet();
   const [guardPendingInternal, setGuardPendingInternal] = useState(false);
@@ -96,6 +101,10 @@ export function ResponsiveFormDialog({
     ...(guardDraftFieldNames ? { draftFieldNames: guardDraftFieldNames } : {}),
     ...(onGuardReset ? { onReset: onGuardReset } : {}),
     ...(guardDiscardTestId ? { discardTestId: guardDiscardTestId } : {}),
+    ...(guardDiscardDialogTestId
+      ? { discardDialogTestId: guardDiscardDialogTestId }
+      : {}),
+    ...(guardHasDraft ? { hasDraft: guardHasDraft } : {}),
   });
 
   const useBuiltInGuard = enableGuard;

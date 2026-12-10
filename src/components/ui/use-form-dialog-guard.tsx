@@ -80,6 +80,14 @@ export type UseFormDialogGuardOptions = {
   draftFieldNames?: string[];
   onReset?: () => void;
   discardTestId?: string;
+  /** Test id for the discard confirmation dialog itself. */
+  discardDialogTestId?: string;
+  /**
+   * Custom draft check for dialogs whose edits live in React state (pickers,
+   * chips, uploads) rather than only in named form fields. Replaces the
+   * form-field check when provided.
+   */
+  hasDraft?: () => boolean;
 };
 
 export function useFormDialogGuard({
@@ -91,6 +99,8 @@ export function useFormDialogGuard({
   draftFieldNames,
   onReset,
   discardTestId = "form-dialog-discard-confirm",
+  discardDialogTestId = "form-dialog-discard-dialog",
+  hasDraft: hasDraftOverride,
 }: UseFormDialogGuardOptions) {
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -102,8 +112,9 @@ export function useFormDialogGuard({
   }, [formRef]);
 
   const hasDraft = useCallback(() => {
+    if (hasDraftOverride) return hasDraftOverride();
     return formHasUserDraft(resolveForm(), draftFieldNames);
-  }, [draftFieldNames, resolveForm]);
+  }, [draftFieldNames, hasDraftOverride, resolveForm]);
 
   const resetForm = useCallback(() => {
     resolveForm()?.reset();
@@ -176,7 +187,7 @@ export function useFormDialogGuard({
   const DiscardConfirmDialog = (
     <Dialog open={discardConfirmOpen} onOpenChange={setDiscardConfirmOpen}>
       <DialogContent
-        data-testid="form-dialog-discard-dialog"
+        data-testid={discardDialogTestId}
         className="max-w-md"
         onPointerDownOutside={(event) => event.preventDefault()}
       >
