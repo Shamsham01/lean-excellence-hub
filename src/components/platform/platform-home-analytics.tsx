@@ -34,7 +34,13 @@ const HOME_ICONS: Record<string, LucideIcon> = {
   default: ListChecks,
 };
 
-export function PlatformHomeAnalytics({ data }: { data: HomeAnalyticsBundle }) {
+export function PlatformHomeAnalytics({
+  data,
+  siteScopeLabel = null,
+}: {
+  data: HomeAnalyticsBundle;
+  siteScopeLabel?: string | null;
+}) {
   const donutTotal = data.workloadDonut.reduce((s, r) => s + r.value, 0);
 
   return (
@@ -43,9 +49,20 @@ export function PlatformHomeAnalytics({ data }: { data: HomeAnalyticsBundle }) {
       data-testid="platform-home-analytics"
     >
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h2 className="text-base font-semibold text-foreground">
-          Operational analytics
-        </h2>
+        <div className="flex min-w-0 flex-col gap-1">
+          <h2 className="text-base font-semibold text-foreground">
+            Operational analytics
+          </h2>
+          {siteScopeLabel ? (
+            <p
+              className="text-sm text-muted-foreground"
+              data-testid="home-site-scope"
+              aria-live="polite"
+            >
+              {siteScopeLabel}
+            </p>
+          ) : null}
+        </div>
         <Suspense fallback={null}>
           <AnalyticsDateRangeToolbar />
         </Suspense>
