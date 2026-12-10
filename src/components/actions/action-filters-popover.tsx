@@ -32,6 +32,7 @@ function countActiveFilters(filters: ActionListFilters): number {
   if (filters.pillar) count += 1;
   if (filters.criterion) count += 1;
   if (filters.audit) count += 1;
+  if (filters.due) count += 1;
   return count;
 }
 
@@ -136,6 +137,23 @@ export function ActionFiltersPopover({
                   {actionStatusLabel(status)}
                 </option>
               ))}
+            </select>
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="action-due">Due date</Label>
+            <select
+              id="action-due"
+              name="due"
+              value={filters.due ?? ""}
+              className="min-h-9 rounded-md border border-border bg-background px-3 text-sm"
+              onChange={(event) =>
+                applyChange({
+                  due: event.target.value === "overdue" ? "overdue" : null,
+                })
+              }
+            >
+              <option value="">Any due date</option>
+              <option value="overdue">Overdue</option>
             </select>
           </div>
           <div className="flex flex-col gap-2">

@@ -6,7 +6,10 @@ import { ModulePageInsightsDeferred } from "@/components/platform/module-page-in
 import { PageHeader } from "@/components/platform/page-header";
 import { parseAnalyticsRangeDays } from "@/modules/platform-analytics/date-range";
 import { buildAnalyticsDateRangeForOrganisation } from "@/modules/platform-analytics/date-range.server";
-import { parseActionListFilters } from "@/lib/actions/action-filters";
+import {
+  OPEN_ACTION_STATUSES,
+  parseActionListFilters,
+} from "@/lib/actions/action-filters";
 import { loadActionPlannerSummaries } from "@/lib/actions/load-planner-summaries";
 import {
   narrowToActiveSite,
@@ -65,6 +68,11 @@ export default async function ActionsPage({
   }
   if (filters.unit) {
     actionQuery = actionQuery.eq("unit_id", filters.unit);
+  }
+  if (filters.due === "overdue") {
+    actionQuery = actionQuery
+      .in("status", [...OPEN_ACTION_STATUSES])
+      .lt("due_at", new Date().toISOString());
   }
 
   let actions: Array<{

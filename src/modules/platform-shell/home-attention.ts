@@ -1,3 +1,5 @@
+import { OVERDUE_ACTIONS_HREF } from "@/lib/actions/action-filters";
+
 export type HomeAttentionItem = {
   id: string;
   label: string;
@@ -10,6 +12,10 @@ export function buildHomeAttentionItems(input: {
   canReadActions: boolean;
   canReadSuggestions: boolean;
   canReadBenefits: boolean;
+  /** Reviewers open the suggestion review queue rather than the portfolio. */
+  canReviewSuggestions?: boolean;
+  /** Validators open the benefit validation queue rather than the portfolio. */
+  canValidateBenefits?: boolean;
   overdueActions: number | null;
   ideasAwaitingReview: number | null;
   benefitsAwaitingValidation: number | null;
@@ -25,7 +31,7 @@ export function buildHomeAttentionItems(input: {
       id: "overdue-actions",
       label: "Overdue actions",
       count: input.overdueActions,
-      href: "/platform/actions",
+      href: OVERDUE_ACTIONS_HREF,
       tone: "urgent",
     });
   }
@@ -39,7 +45,9 @@ export function buildHomeAttentionItems(input: {
       id: "suggestions-review",
       label: "Ideas awaiting review",
       count: input.ideasAwaitingReview,
-      href: "/platform/suggestions",
+      href: input.canReviewSuggestions
+        ? "/platform/suggestions/review"
+        : "/platform/suggestions",
       tone: "default",
     });
   }
@@ -53,7 +61,9 @@ export function buildHomeAttentionItems(input: {
       id: "benefits-validation",
       label: "Benefits awaiting validation",
       count: input.benefitsAwaitingValidation,
-      href: "/platform/benefits",
+      href: input.canValidateBenefits
+        ? "/platform/benefits/validation"
+        : "/platform/benefits?status=submitted",
       tone: "default",
     });
   }

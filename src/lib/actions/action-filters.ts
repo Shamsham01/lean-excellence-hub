@@ -21,7 +21,17 @@ export type ActionListFilters = {
   pillar: string | null;
   criterion: string | null;
   audit: string | null;
+  /** "overdue" narrows to open or in-progress actions past their due date. */
+  due: ActionDueFilter;
 };
+
+export type ActionDueFilter = "overdue" | null;
+
+/** Statuses that count as still open for the overdue filter and Home count. */
+export const OPEN_ACTION_STATUSES = ["open", "in_progress"] as const;
+
+/** List of overdue actions, matching the Home "Needs attention" count. */
+export const OVERDUE_ACTIONS_HREF = "/platform/actions?due=overdue";
 
 const SOURCE_VALUES = new Set<string>(
   ACTION_SOURCE_FILTERS.map((entry) => entry.value),
@@ -44,6 +54,7 @@ export function parseActionListFilters(
     pillar: emptyToNull(firstParam(searchParams.pillar)),
     criterion: emptyToNull(firstParam(searchParams.criterion)),
     audit: emptyToNull(firstParam(searchParams.audit)),
+    due: firstParam(searchParams.due) === "overdue" ? "overdue" : null,
   };
 }
 
@@ -57,6 +68,7 @@ export function buildActionListQuery(filters: ActionListFilters): string {
   if (filters.pillar) params.set("pillar", filters.pillar);
   if (filters.criterion) params.set("criterion", filters.criterion);
   if (filters.audit) params.set("audit", filters.audit);
+  if (filters.due) params.set("due", filters.due);
   return params.toString();
 }
 
@@ -70,6 +82,7 @@ export function assessmentActionsHref(assessmentId: string): string {
     pillar: null,
     criterion: null,
     audit: null,
+    due: null,
   })}`;
 }
 
@@ -83,6 +96,7 @@ export function fiveSAuditActionsHref(auditId: string): string {
     pillar: null,
     criterion: null,
     audit: auditId,
+    due: null,
   })}`;
 }
 

@@ -29,7 +29,15 @@ describe("action list filters", () => {
       pillar: "pillar-1",
       criterion: "crit-1",
       audit: null,
+      due: null,
     });
+  });
+
+  it("parses and round-trips the overdue due-date filter", () => {
+    const filters = parseActionListFilters({ due: "overdue" });
+    expect(filters.due).toBe("overdue");
+    expect(buildActionListQuery(filters)).toBe("due=overdue");
+    expect(parseActionListFilters({ due: "soon" }).due).toBeNull();
   });
 
   it("ignores unknown source values", () => {
@@ -49,6 +57,7 @@ describe("action list filters", () => {
         pillar: null,
         criterion: null,
         audit: null,
+        due: null,
       }),
     ).toBe("source=maturity_assessment&assessment=assess-1");
     expect(assessmentActionsHref("assess-1")).toBe(
