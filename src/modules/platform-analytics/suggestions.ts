@@ -49,12 +49,13 @@ export async function loadSuggestionsAnalytics(
 
   // "Awaiting review" is a point-in-time backlog, so it is counted across the
   // whole portfolio rather than only suggestions created in the date window.
+  const awaitingBase = supabase
+    .from("improvement_suggestions")
+    .select("id", { count: "exact", head: true })
+    .eq("organisation_id", organisationId)
+    .in("status", awaitingStatuses);
   const { count: awaitingCount } = await narrowToActiveSite(
-    supabase
-      .from("improvement_suggestions")
-      .select("id", { count: "exact", head: true })
-      .eq("organisation_id", organisationId)
-      .in("status", [...SUGGESTION_AWAITING_REVIEW_STATUSES]),
+    awaitingBase,
     siteScope,
   );
 

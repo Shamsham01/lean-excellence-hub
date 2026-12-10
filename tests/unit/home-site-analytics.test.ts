@@ -147,7 +147,10 @@ describe("loadPlatformHomeAnalytics site scope", () => {
         expect(request.url.searchParams.get("organisation_id")).toBe(
           `eq.${organisationId}`,
         );
-        expect(request.url.searchParams.get("limit")).not.toBeNull();
+        // Point-in-time backlog counts use head requests without a row cap.
+        if (request.method !== "HEAD") {
+          expect(request.url.searchParams.get("limit")).not.toBeNull();
+        }
       }
     }
     expect(query("organisation_unit_closure").get("ancestor_unit_id")).toBe(
