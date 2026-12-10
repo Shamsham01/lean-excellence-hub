@@ -1,6 +1,6 @@
 begin;
 
-select plan(86);
+select plan(95);
 
 insert into auth.users (
   id, email, email_confirmed_at, created_at, updated_at,
@@ -400,6 +400,89 @@ select is(
   3,
   'Suggestions overview: explicit NULL preserves unscoped counts'
 );
+
+select is(
+  (public.get_benefits_list(target_status => 'submitted') ->> 'total_count')::int,
+  (public.get_benefits_overview() -> 'awaiting_validation' ->> 'benefits')::int,
+  'Submitted benefits list matches the awaiting-validation benefit count'
+);
+
+-- Mix statuses, then prove the portfolio's awaiting_review filter is the
+-- overview count. Roll back so later site-scope assertions keep the fixtures.
+savepoint home_attention_filters;
+reset role;
+update public.improvement_suggestions
+set status = 'under_review'
+where id = (select id from query_ids where key = 'suggestion_unit_a');
+update public.improvement_suggestions
+set status = 'accepted'
+where id = (select id from query_ids where key = 'suggestion_unit_b');
+set local role authenticated;
+
+select is(
+  (public.get_suggestion_portfolio(target_status => 'awaiting_review') ->> 'total_count')::int,
+  (public.get_suggestions_overview() ->> 'awaiting_review')::int,
+  'Awaiting-review portfolio total matches the overview count'
+);
+
+select is(
+  (public.get_suggestions_overview() ->> 'awaiting_review')::int,
+  2,
+  'Awaiting review counts submitted and under review, not accepted'
+);
+
+select is(
+  (public.get_suggestions_overview(target_site_unit_id => (select id from query_ids where key = 'unit_a')) ->> 'awaiting_review')::int,
+  2,
+  'Site A awaiting review keeps its submitted and under-review suggestions'
+);
+
+select is(
+  (public.get_suggestion_portfolio(
+    target_status => 'awaiting_review',
+    target_site_unit_id => (select id from query_ids where key = 'unit_a')
+  ) ->> 'total_count')::int,
+  (public.get_suggestions_overview(target_site_unit_id => (select id from query_ids where key = 'unit_a')) ->> 'awaiting_review')::int,
+  'Site A awaiting-review portfolio matches the site overview'
+);
+
+select is(
+  (public.get_suggestion_portfolio(
+    target_status => 'awaiting_review',
+    target_site_unit_id => (select id from query_ids where key = 'unit_b')
+  ) ->> 'total_count')::int,
+  0,
+  'Site B awaiting-review portfolio excludes the accepted suggestion'
+);
+
+select is(
+  (public.get_suggestion_portfolio(target_status => 'submitted') ->> 'total_count')::int,
+  1,
+  'A single submitted status is only part of awaiting review'
+);
+
+select ok(
+  (
+    select coalesce(bool_and(item->>'status' in ('submitted', 'under_review')), false)
+    from jsonb_array_elements(
+      public.get_suggestion_portfolio(target_status => 'awaiting_review') -> 'items'
+    ) item
+  ),
+  'Awaiting-review portfolio items are submitted or under review'
+);
+
+select ok(
+  not exists (
+    select 1
+    from jsonb_array_elements(
+      public.get_suggestion_portfolio(target_status => 'awaiting_review') -> 'items'
+    ) item
+    where item->>'id' = (select id from query_ids where key = 'suggestion_unit_b')::text
+  ),
+  'Accepted suggestion is absent from the awaiting-review portfolio'
+);
+
+rollback to savepoint home_attention_filters;
 
 select is(
   jsonb_array_length(public.get_suggestion_review_queue(target_site_unit_id => (select id from query_ids where key = 'unit_a')) -> 'items'),

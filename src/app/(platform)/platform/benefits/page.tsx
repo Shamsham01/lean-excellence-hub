@@ -1,6 +1,7 @@
 import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { withActiveSiteRpcArgs } from "@/lib/organisation/portfolio-site-scope";
 import { BenefitPortfolio } from "@/components/benefits/benefit-portfolio";
+import { BenefitsAwaitingValidationList } from "@/components/benefits/benefits-awaiting-validation-list";
 import { ModulePageInsightsDeferred } from "@/components/platform/module-page-insights-deferred";
 import { PageHeader } from "@/components/platform/page-header";
 import { parseAnalyticsRangeDays } from "@/modules/platform-analytics/date-range";
@@ -9,6 +10,12 @@ import { WorkplaceSharedRecords } from "@/components/workplace/workplace-shared-
 import { ModulePortfolioNewLink } from "@/components/billing/module-portfolio-actions";
 import { AppLink } from "@/components/ui/app-link";
 import { Button } from "@/components/ui/button";
+import {
+  isBenefitsAwaitingValidationAttention,
+  parseAttentionPage,
+  submittedBenefitListArgs,
+} from "@/lib/benefits/awaiting-validation";
+import { loadAwaitingValidationEntries } from "@/lib/benefits/load-awaiting-validation-entries";
 import { callBenefitRpc } from "@/lib/benefits/supabase-untyped";
 import type {
   BenefitsListResponse,
@@ -28,6 +35,8 @@ export default async function BenefitsPortfolioPage({
     benefit_class?: string;
     range?: string;
     page?: string;
+    attention?: string;
+    entriesPage?: string;
   }>;
 }) {
   const params = await searchParams;
@@ -56,23 +65,33 @@ export default async function BenefitsPortfolioPage({
     withActiveSiteRpcArgs({}, context),
   );
 
+  const awaitingValidation = isBenefitsAwaitingValidationAttention(
+    params.attention,
+  );
+  const benefitPage = parseAttentionPage(params.page);
   const { data: listData } = await callBenefitRpc<BenefitsListResponse>(
     supabase,
     "get_benefits_list",
     withActiveSiteRpcArgs(
-      {
-        target_search: params.search ?? null,
-        target_status: params.status ?? null,
-        target_benefit_class: params.benefit_class ?? null,
-        target_page: Math.min(
-          100000,
-          Math.max(1, Number.parseInt(params.page ?? "", 10) || 1),
-        ),
-        target_page_size: 25,
-      },
+      awaitingValidation
+        ? submittedBenefitListArgs(benefitPage)
+        : {
+            target_search: params.search ?? null,
+            target_status: params.status ?? null,
+            target_benefit_class: params.benefit_class ?? null,
+            target_page: benefitPage,
+            target_page_size: 25,
+          },
       context,
     ),
   );
+  const realisationEntries = awaitingValidation
+    ? await loadAwaitingValidationEntries(
+        supabase,
+        context,
+        parseAttentionPage(params.entriesPage),
+      )
+    : null;
 
   const portfolio = listData ?? {
     items: [],
@@ -122,29 +141,48 @@ export default async function BenefitsPortfolioPage({
           Showing: {activeSite?.name ?? "All sites"}
         </p>
       ) : null}
-      <BenefitPortfolio
-        items={portfolio.items}
-        totalCount={portfolio.total_count}
-        overview={overviewData}
-        siteName={activeSite?.name}
-        canSwitchToAllSites={Boolean(activeSite && !context.locked)}
-        page={portfolio.page}
-        pageSize={portfolio.page_size}
-        range={params.range}
-        statusFilter={params.status ?? null}
-        searchFilter={params.search ?? null}
-        benefitClassFilter={params.benefit_class ?? null}
-        canCreate={canCreate}
-      />
-      <ModulePageInsightsDeferred
-        key={activeSite?.id ?? "all"}
-        module="benefits"
-        rangeDays={analyticsRange.days}
-        testId="benefits-analytics"
-        donutCenterLabel="Benefits"
-        showAgeingTable={false}
-      />
-      {!activeSite ? <WorkplaceSharedRecords module="benefits" /> : null}
+      {realisationEntries ? (
+        <BenefitsAwaitingValidationList
+          benefits={portfolio.items}
+          benefitTotalCount={portfolio.total_count}
+          benefitPage={portfolio.page}
+          benefitPageSize={portfolio.page_size}
+          entries={realisationEntries.items}
+          entryTotalCount={realisationEntries.totalCount}
+          entryPage={realisationEntries.page}
+          entryPageSize={realisationEntries.pageSize}
+          siteName={activeSite?.name}
+          canSwitchToAllSites={Boolean(activeSite && !context.locked)}
+        />
+      ) : (
+        <BenefitPortfolio
+          items={portfolio.items}
+          totalCount={portfolio.total_count}
+          overview={overviewData}
+          siteName={activeSite?.name}
+          canSwitchToAllSites={Boolean(activeSite && !context.locked)}
+          page={portfolio.page}
+          pageSize={portfolio.page_size}
+          range={params.range}
+          statusFilter={params.status ?? null}
+          searchFilter={params.search ?? null}
+          benefitClassFilter={params.benefit_class ?? null}
+          canCreate={canCreate}
+        />
+      )}
+      {realisationEntries ? null : (
+        <>
+          <ModulePageInsightsDeferred
+            key={activeSite?.id ?? "all"}
+            module="benefits"
+            rangeDays={analyticsRange.days}
+            testId="benefits-analytics"
+            donutCenterLabel="Benefits"
+            showAgeingTable={false}
+          />
+          {!activeSite ? <WorkplaceSharedRecords module="benefits" /> : null}
+        </>
+      )}
     </div>
   );
 }

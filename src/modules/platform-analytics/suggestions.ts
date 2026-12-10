@@ -4,17 +4,12 @@ import {
   narrowToActiveSite,
   type PortfolioSiteScope,
 } from "@/lib/organisation/portfolio-site-scope";
+import { SUGGESTION_AWAITING_REVIEW_STATUSES } from "@/lib/suggestions/status";
 
 import type { AnalyticsDateRange } from "./date-range";
 import { resolveAnalyticsOrganisationId } from "./org-scope";
 import { bucketDailyCounts, comparePeriods } from "./trend";
 import type { ModuleAnalyticsSnapshot } from "./types";
-
-/** Suggestions waiting on a reviewer decision (see src/lib/suggestions/status.ts). */
-export const SUGGESTION_AWAITING_REVIEW_STATUSES = [
-  "submitted",
-  "under_review",
-] as const;
 
 const awaitingStatuses: readonly string[] = SUGGESTION_AWAITING_REVIEW_STATUSES;
 
