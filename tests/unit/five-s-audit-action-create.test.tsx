@@ -150,6 +150,7 @@ describe("5S audit action filters", () => {
       pillar: null,
       criterion: null,
       audit: "audit-77",
+      due: null,
     });
 
     expect(
@@ -162,6 +163,7 @@ describe("5S audit action filters", () => {
         pillar: null,
         criterion: null,
         audit: "audit-77",
+        due: null,
       }),
     ).toBe("source=five_s_audit&audit=audit-77");
   });
