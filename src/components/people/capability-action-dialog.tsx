@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 
 import { createCapabilityAction } from "@/app/(platform)/platform/training/actions";
 import { Button } from "@/components/ui/button";
+import { DialogClose } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ResponsiveFormDialog } from "@/components/ui/responsive-form-dialog";
@@ -166,14 +167,18 @@ export function CapabilityActionDialog({
           </p>
         ) : null}
         <div className="flex justify-end gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => handleDialogOpenChange(false)}
-            disabled={pending}
-          >
-            Cancel
-          </Button>
+          {/* Close through the dialog root so Cancel goes through the same
+              discard-draft guard as Escape and clicking outside. */}
+          <DialogClose asChild>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              data-testid="capability-action-cancel"
+            >
+              Cancel
+            </Button>
+          </DialogClose>
           <Button
             type="submit"
             disabled={pending || !title.trim()}

@@ -118,6 +118,41 @@ describe("CapabilityActionDialog shared shell", () => {
     expect(createCapabilityAction).not.toHaveBeenCalled();
   });
 
+  it("closes on Cancel without a prompt when only the default title is present", async () => {
+    render(<Harness />);
+    await screen.findByTestId("capability-action-dialog");
+    fireEvent.click(screen.getByTestId("capability-action-cancel"));
+    await waitFor(() =>
+      expect(screen.getByTestId("harness-open")).toHaveTextContent("closed"),
+    );
+    expect(screen.queryByTestId("form-dialog-discard-dialog")).toBeNull();
+  });
+
+  it.each([false, true])(
+    "asks before Cancel discards a dirty draft (phone sheet: %s)",
+    async (mobile) => {
+      mockViewport(mobile);
+      render(<Harness />);
+      await screen.findByTestId("capability-action-dialog");
+      fireEvent.change(screen.getByLabelText("Title"), {
+        target: { value: "Refresher with a buddy" },
+      });
+      fireEvent.click(screen.getByTestId("capability-action-cancel"));
+      expect(
+        await screen.findByTestId("form-dialog-discard-dialog"),
+      ).toBeInTheDocument();
+      expect(screen.getByTestId("harness-open")).toHaveTextContent("open");
+      expect(screen.getByLabelText("Title")).toHaveValue(
+        "Refresher with a buddy",
+      );
+      fireEvent.click(screen.getByTestId("capability-action-discard-confirm"));
+      await waitFor(() =>
+        expect(screen.getByTestId("harness-open")).toHaveTextContent("closed"),
+      );
+      expect(createCapabilityAction).not.toHaveBeenCalled();
+    },
+  );
+
   it("asks before discarding when the prefilled title is cleared", async () => {
     render(<Harness />);
     await screen.findByTestId("capability-action-dialog");
