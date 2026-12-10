@@ -10,6 +10,8 @@ import { resolveAnalyticsOrganisationId } from "./org-scope";
 import { bucketDailyCounts, comparePeriods, type TrendDelta } from "./trend";
 import type { ModuleAnalyticsSnapshot } from "./types";
 
+export const ACTION_OPEN_STATUSES = ["open", "in_progress"] as const;
+
 type ActionRow = {
   id: string;
   title: string;
@@ -49,14 +51,36 @@ export async function loadActionsAnalytics(
   ).length;
   const createdTrend = comparePeriods(createdCurrent, createdPrevious);
 
-  const openStatuses = new Set(["open", "in_progress"]);
-  const openNow = actions.filter((a) => openStatuses.has(a.status)).length;
-  const overdueNow = actions.filter(
-    (a) =>
-      openStatuses.has(a.status) &&
-      a.due_at &&
-      new Date(a.due_at).getTime() < now,
-  ).length;
+  const openStatuses = new Set<string>(ACTION_OPEN_STATUSES);
+
+  // "Open now" and "Overdue" are point-in-time backlogs: count them across the
+  // whole portfolio, not only actions created in the window (or the row cap).
+  const openBase = supabase
+    .from("actions")
+    .select("id", { count: "exact", head: true })
+    .eq("organisation_id", organisationId)
+    .in("status", [...ACTION_OPEN_STATUSES]);
+  const overdueBase = supabase
+    .from("actions")
+    .select("id", { count: "exact", head: true })
+    .eq("organisation_id", organisationId)
+    .in("status", [...ACTION_OPEN_STATUSES])
+    .lt("due_at", new Date(now).toISOString());
+  const [{ count: openCount }, { count: overdueCount }] = await Promise.all([
+    narrowToActiveSite(openBase, scope),
+    narrowToActiveSite(overdueBase, scope),
+  ]);
+
+  const openNow =
+    openCount ?? actions.filter((a) => openStatuses.has(a.status)).length;
+  const overdueNow =
+    overdueCount ??
+    actions.filter(
+      (a) =>
+        openStatuses.has(a.status) &&
+        a.due_at &&
+        new Date(a.due_at).getTime() < now,
+    ).length;
 
   const completedCurrent = actions.filter(
     (a) =>

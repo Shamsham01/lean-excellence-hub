@@ -10,6 +10,14 @@ import { resolveAnalyticsOrganisationId } from "./org-scope";
 import { bucketDailyCounts, comparePeriods } from "./trend";
 import type { ModuleAnalyticsSnapshot } from "./types";
 
+/** Suggestions waiting on a reviewer decision (see src/lib/suggestions/status.ts). */
+export const SUGGESTION_AWAITING_REVIEW_STATUSES = [
+  "submitted",
+  "under_review",
+] as const;
+
+const awaitingStatuses: readonly string[] = SUGGESTION_AWAITING_REVIEW_STATUSES;
+
 type SuggestionRow = {
   id: string;
   title: string;
@@ -39,6 +47,18 @@ export async function loadSuggestionsAnalytics(
 
   const suggestions = (rows ?? []) as SuggestionRow[];
 
+  // "Awaiting review" is a point-in-time backlog, so it is counted across the
+  // whole portfolio rather than only suggestions created in the date window.
+  const awaitingBase = supabase
+    .from("improvement_suggestions")
+    .select("id", { count: "exact", head: true })
+    .eq("organisation_id", organisationId)
+    .in("status", awaitingStatuses);
+  const { count: awaitingCount } = await narrowToActiveSite(
+    awaitingBase,
+    siteScope,
+  );
+
   const submittedCurrent = suggestions.filter(
     (s) =>
       s.submitted_at &&
@@ -52,9 +72,9 @@ export async function loadSuggestionsAnalytics(
       s.submitted_at < range.previousEnd,
   ).length;
 
-  const awaitingReview = suggestions.filter((s) =>
-    ["submitted", "in_review"].includes(s.status),
-  ).length;
+  const awaitingReview =
+    awaitingCount ??
+    suggestions.filter((s) => awaitingStatuses.includes(s.status)).length;
   const implemented = suggestions.filter(
     (s) => s.status === "implemented",
   ).length;
@@ -66,7 +86,7 @@ export async function loadSuggestionsAnalytics(
 
   const unitCounts = new Map<string, number>();
   for (const s of suggestions) {
-    if (!["submitted", "in_review"].includes(s.status)) continue;
+    if (!awaitingStatuses.includes(s.status)) continue;
     unitCounts.set(
       s.origin_unit_id,
       (unitCounts.get(s.origin_unit_id) ?? 0) + 1,
@@ -83,12 +103,12 @@ export async function loadSuggestionsAnalytics(
   const unitName = new Map((units ?? []).map((u) => [u.id, u.name]));
 
   const ageingRows = suggestions
-    .filter((s) => ["submitted", "in_review"].includes(s.status))
+    .filter((s) => awaitingStatuses.includes(s.status))
     .map((s) => ({
       id: s.id,
       label: s.title,
       ...(s.suggestion_number ? { meta: s.suggestion_number } : {}),
-      metric: s.status === "in_review" ? "In review" : "Awaiting review",
+      metric: s.status === "under_review" ? "Under review" : "Awaiting review",
       href: `/platform/suggestions/${s.id}`,
     }))
     .slice(0, 8);
