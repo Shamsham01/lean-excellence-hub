@@ -1,20 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { createCapabilityAction } from "@/app/(platform)/platform/training/actions";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { ResponsiveFormDialog } from "@/components/ui/responsive-form-dialog";
 import { Textarea } from "@/components/ui/textarea";
 
 type CapabilityActionDialogProps = {
@@ -44,101 +37,152 @@ export function CapabilityActionDialog({
   const [dueAt, setDueAt] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const submitting = useRef(false);
 
-  function reset() {
+  function resetDraft() {
     setTitle(defaultTitle);
     setDescription("");
     setDueAt("");
-    setPending(false);
     setError(null);
   }
 
-  async function handleCreate() {
-    setPending(true);
-    setError(null);
-    const result = await createCapabilityAction({
-      title,
-      gapType,
-      membershipId,
-      ...(courseId ? { courseId } : {}),
-      ...(skillId ? { skillId } : {}),
-      ...(description ? { description } : {}),
-      ...(dueAt ? { dueAt: new Date(dueAt).toISOString() } : {}),
-    });
-    setPending(false);
-    if (result.error) {
-      setError(result.error);
+  // The parent opens the dialog directly, so start each open from the
+  // current gap's default title rather than a stale draft.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) resetDraft();
+  }
+
+  function handleDialogOpenChange(next: boolean) {
+    if (submitting.current) return;
+    onOpenChange(next);
+  }
+
+  // The prefilled title is not a user edit; changing it (including clearing
+  // it) is, so the discard guard engages only after a real change.
+  const titleEdited = title.trim() !== defaultTitle.trim();
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!open || submitting.current || pending) return;
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle) {
+      setError("Title is required.");
       return;
     }
+    submitting.current = true;
+    setPending(true);
+    setError(null);
+    try {
+      const result = await createCapabilityAction({
+        title: trimmedTitle,
+        gapType,
+        membershipId,
+        ...(courseId ? { courseId } : {}),
+        ...(skillId ? { skillId } : {}),
+        ...(description.trim() ? { description: description.trim() } : {}),
+        ...(dueAt ? { dueAt: new Date(dueAt).toISOString() } : {}),
+      });
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+    } catch {
+      setError("The action could not be created. Try again.");
+      return;
+    } finally {
+      submitting.current = false;
+      setPending(false);
+    }
+    resetDraft();
     onOpenChange(false);
-    reset();
     router.refresh();
   }
 
   return (
-    <Dialog
+    <ResponsiveFormDialog
       open={open}
-      onOpenChange={(value) => {
-        onOpenChange(value);
-        if (!value) reset();
-        else setTitle(defaultTitle);
-      }}
+      onOpenChange={handleDialogOpenChange}
+      title="Create action"
+      description={`Link a Universal Action to ${displayName}'s capability gap. Actions are never auto-created from gaps.`}
+      testId="capability-action-dialog"
+      enableGuard
+      guardPending={pending}
+      guardFormRef={formRef}
+      guardDraftFieldNames={["description", "due_at", "title_edited"]}
+      onGuardReset={resetDraft}
+      guardDiscardTestId="capability-action-discard-confirm"
     >
-      <DialogContent data-testid="capability-action-dialog">
-        <DialogHeader>
-          <DialogTitle>Create capability action</DialogTitle>
-          <DialogDescription>
-            Link a Universal Action to {displayName}&apos;s capability gap.
-            Actions are never auto-created from gaps.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="action-title">Title</Label>
-            <Input
-              id="action-title"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              data-testid="capability-action-title"
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="action-description">Description</Label>
-            <Textarea
-              id="action-description"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              rows={3}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="action-due">Due date (optional)</Label>
-            <Input
-              id="action-due"
-              type="date"
-              value={dueAt}
-              onChange={(e) => setDueAt(e.target.value)}
-            />
-          </div>
-          {error ? <p className="text-sm text-destructive">{error}</p> : null}
+      <form
+        ref={formRef}
+        className="flex min-w-0 flex-col gap-4"
+        onSubmit={handleSubmit}
+        data-testid="capability-action-form"
+      >
+        <input
+          type="hidden"
+          name="title_edited"
+          value={titleEdited ? "1" : ""}
+        />
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="capability-action-title">Title</Label>
+          <Input
+            id="capability-action-title"
+            name="title"
+            value={title}
+            disabled={pending}
+            onChange={(e) => setTitle(e.target.value)}
+            data-testid="capability-action-title"
+            required
+          />
         </div>
-        <DialogFooter>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="capability-action-description">Description</Label>
+          <Textarea
+            id="capability-action-description"
+            name="description"
+            value={description}
+            disabled={pending}
+            onChange={(e) => setDescription(e.target.value)}
+            rows={3}
+          />
+        </div>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="capability-action-due">Due date (optional)</Label>
+          <Input
+            id="capability-action-due"
+            name="due_at"
+            type="date"
+            value={dueAt}
+            disabled={pending}
+            onChange={(e) => setDueAt(e.target.value)}
+          />
+        </div>
+        {error ? (
+          <p className="text-sm text-destructive" role="alert">
+            {error}
+          </p>
+        ) : null}
+        <div className="flex justify-end gap-2">
           <Button
+            type="button"
             variant="outline"
-            onClick={() => onOpenChange(false)}
+            onClick={() => handleDialogOpenChange(false)}
             disabled={pending}
           >
             Cancel
           </Button>
           <Button
-            onClick={handleCreate}
+            type="submit"
             disabled={pending || !title.trim()}
             data-testid="capability-action-create"
           >
             {pending ? "Creating…" : "Create action"}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </div>
+      </form>
+    </ResponsiveFormDialog>
   );
 }
