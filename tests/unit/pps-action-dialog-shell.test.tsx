@@ -124,6 +124,55 @@ describe("ProblemSolvingActionDialog shared shell", () => {
     expect(createProblemSolvingAction).not.toHaveBeenCalled();
   });
 
+  it("asks before discarding when only the assignee changed", async () => {
+    vi.mocked(loadActionCreateContext).mockResolvedValue({
+      assignablePeople: [
+        { membership_id: "member-1", display_name: "Sam" },
+        { membership_id: "member-2", display_name: "Alex" },
+      ],
+    } as unknown as Awaited<ReturnType<typeof loadActionCreateContext>>);
+    render(<Harness defaultMembershipId="member-1" />);
+    await screen.findByRole("option", { name: "Alex" });
+    fireEvent.change(screen.getByTestId("pps-action-create-assignee"), {
+      target: { value: "member-2" },
+    });
+    fireEvent.keyDown(screen.getByTestId("pps-action-create-assignee"), {
+      key: "Escape",
+    });
+    expect(
+      await screen.findByTestId("form-dialog-discard-dialog"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("harness-open")).toHaveTextContent("open");
+  });
+
+  it("asks before discarding when the prefilled title is cleared", async () => {
+    render(<Harness />);
+    await screen.findByTestId("pps-action-create-dialog");
+    fireEvent.change(screen.getByLabelText("Title"), {
+      target: { value: "" },
+    });
+    fireEvent.keyDown(screen.getByLabelText("Title"), { key: "Escape" });
+    expect(
+      await screen.findByTestId("form-dialog-discard-dialog"),
+    ).toBeInTheDocument();
+  });
+
+  it("does not treat the sole-person auto-select as an edit", async () => {
+    render(<Harness />);
+    await waitFor(() =>
+      expect(screen.getByTestId("pps-action-create-assignee")).toHaveValue(
+        "member-1",
+      ),
+    );
+    fireEvent.keyDown(screen.getByTestId("pps-action-create-assignee"), {
+      key: "Escape",
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("harness-open")).toHaveTextContent("closed"),
+    );
+    expect(screen.queryByTestId("form-dialog-discard-dialog")).toBeNull();
+  });
+
   it("submits the PPS action with containment link ids and the sole assignee", async () => {
     const onCreated = vi.fn();
     render(<Harness onCreated={onCreated} />);

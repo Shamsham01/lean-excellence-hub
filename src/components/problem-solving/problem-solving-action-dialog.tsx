@@ -50,6 +50,10 @@ export function ProblemSolvingActionDialog({
   const [projectId, setProjectId] = useState<string | null>(null);
   const [createdActionId, setCreatedActionId] = useState<string | null>(null);
   const [assigneeId, setAssigneeId] = useState(defaultMembershipId ?? "");
+  // The assignee the dialog prefilled (default or sole-person auto-select).
+  const [baselineAssigneeId, setBaselineAssigneeId] = useState(
+    defaultMembershipId ?? "",
+  );
   const [assignablePeople, setAssignablePeople] = useState<
     Array<{ membership_id: string; display_name: string }>
   >([]);
@@ -77,6 +81,7 @@ export function ProblemSolvingActionDialog({
         solePerson
       ) {
         setAssigneeId(solePerson.membership_id);
+        setBaselineAssigneeId(solePerson.membership_id);
       }
     });
     return () => {
@@ -87,6 +92,7 @@ export function ProblemSolvingActionDialog({
   function resetDraft() {
     setTitle(defaultTitle);
     setAssigneeId(defaultMembershipId ?? "");
+    setBaselineAssigneeId(defaultMembershipId ?? "");
     setDueAt("");
     setProjectId(null);
     setCreatedActionId(null);
@@ -103,13 +109,16 @@ export function ProblemSolvingActionDialog({
 
   // Prefilled defaults (title, assignee) are not user edits, so the discard
   // guard only engages once the user changes something or an action exists.
+  // Changing a prefilled field (including clearing it) counts as an edit.
+  const prefillEdited =
+    title.trim() !== defaultTitle.trim() || assigneeId !== baselineAssigneeId;
   const guardDraftFieldNames = [
     "description",
     "expected_result",
     "due_at",
     "project_id",
     "created_action_id",
-    ...(title.trim() !== defaultTitle.trim() ? ["title"] : []),
+    "prefill_edited",
   ];
 
   async function handleSubmit(event: React.FormEvent) {
@@ -208,6 +217,11 @@ export function ProblemSolvingActionDialog({
           type="hidden"
           name="created_action_id"
           value={createdActionId ?? ""}
+        />
+        <input
+          type="hidden"
+          name="prefill_edited"
+          value={prefillEdited ? "1" : ""}
         />
         <div className="flex flex-col gap-2">
           <Label htmlFor="pps-action-title">Title</Label>
