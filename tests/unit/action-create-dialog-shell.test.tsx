@@ -3,6 +3,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -17,6 +18,7 @@ import {
 } from "@/app/(platform)/platform/actions/actions";
 import { ActionCreateDialog } from "@/components/actions/action-create-form";
 import { ResponsiveFormDialog } from "@/components/ui/responsive-form-dialog";
+import { useFormDialogGuard } from "@/components/ui/use-form-dialog-guard";
 
 vi.mock("@/app/(platform)/platform/actions/actions", () => ({
   createPlannerAction: vi.fn(),
@@ -349,5 +351,28 @@ describe("ResponsiveFormDialog guard extensions", () => {
       expect(screen.getByTestId("guard-open")).toHaveTextContent("closed"),
     );
     expect(screen.queryByTestId("custom-discard-dialog")).toBeNull();
+  });
+
+  it("ignores dismiss events once the dialog is already closed", () => {
+    // After a successful create the dialog closes and the detail sheet opens;
+    // focus moving into that sheet must not raise the discard confirmation.
+    const onOpenChange = vi.fn();
+    const { result } = renderHook(() =>
+      useFormDialogGuard({
+        open: false,
+        onOpenChange,
+        pending: false,
+        hasDraft: () => true,
+      }),
+    );
+    const event = new Event("focusin", { cancelable: true });
+    act(() => {
+      result.current.onInteractOutside(event);
+      result.current.requestDismiss();
+    });
+    expect(event.defaultPrevented).toBe(false);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    render(result.current.DiscardConfirmDialog);
+    expect(screen.queryByTestId("form-dialog-discard-dialog")).toBeNull();
   });
 });

@@ -128,17 +128,23 @@ export function useFormDialogGuard({
     resetForm();
   }, [onOpenChange, resetForm]);
 
+  // A dialog that is already closed (e.g. a successful submit closed it and
+  // opened another sheet) can still receive focus-outside events while its
+  // exit animation runs. There is no draft to protect at that point, so never
+  // raise the discard confirmation over whatever opened next.
   const requestDismiss = useCallback(() => {
+    if (!open) return;
     if (pending) return;
     if (!hasDraft()) {
       closeAndReset();
       return;
     }
     setDiscardConfirmOpen(true);
-  }, [closeAndReset, hasDraft, pending]);
+  }, [closeAndReset, hasDraft, open, pending]);
 
   const guardDismiss = useCallback(
     (event: Event) => {
+      if (!open) return;
       if (pending) {
         event.preventDefault();
         return;
@@ -148,7 +154,7 @@ export function useFormDialogGuard({
         setDiscardConfirmOpen(true);
       }
     },
-    [hasDraft, pending],
+    [hasDraft, open, pending],
   );
 
   const guardedOnOpenChange = useCallback(
