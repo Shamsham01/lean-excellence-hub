@@ -8,15 +8,24 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createMaturityAction } from "@/app/(platform)/platform/maturity/actions";
-import { AssessmentActionForm } from "@/components/maturity/assessment-action-form";
+import { ActionCreateDialog } from "@/components/actions/action-create-form";
 
 vi.mock("@/app/(platform)/platform/maturity/actions", () => ({
   createMaturityAction: vi.fn(),
 }));
 
+vi.mock("@/app/(platform)/platform/actions/actions", () => ({
+  loadActionCreateContext: vi.fn(),
+  createPlannerAction: vi.fn(),
+  createFiveSPlannerAction: vi.fn(),
+  createGembaPlannerAction: vi.fn(),
+  initiateActionEvidenceUpload: vi.fn(),
+  confirmActionEvidenceUpload: vi.fn(),
+}));
+
 const createAction = vi.mocked(createMaturityAction);
 
-describe("AssessmentActionForm context", () => {
+describe("ActionCreateDialog maturity context", () => {
   afterEach(() => {
     cleanup();
   });
@@ -26,25 +35,32 @@ describe("AssessmentActionForm context", () => {
     createAction.mockResolvedValue({ actionId: "action-99" });
   });
 
-  it("submits the visible criterion rather than a page-level first criterion", async () => {
+  it("submits the dialog's own assessment criterion and selected question", async () => {
+    const onCreated = vi.fn();
+    const onOpenChange = vi.fn();
     render(
-      <AssessmentActionForm
-        assessmentId="assess-1"
-        pillarId="pillar-ops"
-        criterionId="criterion-kpi"
-        questions={[
-          { id: "question-kpi", prompt: "How are losses controlled?" },
-        ]}
+      <ActionCreateDialog
+        open
+        onOpenChange={onOpenChange}
+        onCreated={onCreated}
+        maturityContext={{
+          assessmentId: "assess-1",
+          pillarId: "pillar-ops",
+          criterionId: "criterion-kpi",
+          questions: [
+            { id: "question-kpi", prompt: "How are losses controlled?" },
+          ],
+        }}
       />,
     );
 
-    fireEvent.change(screen.getByLabelText("Create action"), {
+    fireEvent.change(screen.getByLabelText("Title"), {
       target: { value: "Stabilise KPI board" },
     });
     fireEvent.change(screen.getByLabelText("Related question"), {
       target: { value: "question-kpi" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Create action" }));
+    fireEvent.click(screen.getByTestId("assessment-action-submit"));
 
     await waitFor(() => {
       expect(createAction).toHaveBeenCalledTimes(1);
@@ -56,8 +72,9 @@ describe("AssessmentActionForm context", () => {
     expect(formData.get("criterionId")).toBe("criterion-kpi");
     expect(formData.get("questionId")).toBe("question-kpi");
     expect(formData.get("title")).toBe("Stabilise KPI board");
-    expect(screen.getByTestId("action-created")).toHaveTextContent(
-      "Open action",
-    );
+    await waitFor(() => {
+      expect(onCreated).toHaveBeenCalledWith("action-99");
+    });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });
