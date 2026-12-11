@@ -80,6 +80,14 @@ export type UseFormDialogGuardOptions = {
   draftFieldNames?: string[];
   onReset?: () => void;
   discardTestId?: string;
+  /** Test id for the discard confirmation dialog itself. */
+  discardDialogTestId?: string;
+  /**
+   * Custom draft check for dialogs whose edits live in React state (pickers,
+   * chips, uploads) rather than only in named form fields. Replaces the
+   * form-field check when provided.
+   */
+  hasDraft?: () => boolean;
 };
 
 export function useFormDialogGuard({
@@ -91,6 +99,8 @@ export function useFormDialogGuard({
   draftFieldNames,
   onReset,
   discardTestId = "form-dialog-discard-confirm",
+  discardDialogTestId = "form-dialog-discard-dialog",
+  hasDraft: hasDraftOverride,
 }: UseFormDialogGuardOptions) {
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -102,8 +112,9 @@ export function useFormDialogGuard({
   }, [formRef]);
 
   const hasDraft = useCallback(() => {
+    if (hasDraftOverride) return hasDraftOverride();
     return formHasUserDraft(resolveForm(), draftFieldNames);
-  }, [draftFieldNames, resolveForm]);
+  }, [draftFieldNames, hasDraftOverride, resolveForm]);
 
   const resetForm = useCallback(() => {
     resolveForm()?.reset();
@@ -117,17 +128,23 @@ export function useFormDialogGuard({
     resetForm();
   }, [onOpenChange, resetForm]);
 
+  // A dialog that is already closed (e.g. a successful submit closed it and
+  // opened another sheet) can still receive focus-outside events while its
+  // exit animation runs. There is no draft to protect at that point, so never
+  // raise the discard confirmation over whatever opened next.
   const requestDismiss = useCallback(() => {
+    if (!open) return;
     if (pending) return;
     if (!hasDraft()) {
       closeAndReset();
       return;
     }
     setDiscardConfirmOpen(true);
-  }, [closeAndReset, hasDraft, pending]);
+  }, [closeAndReset, hasDraft, open, pending]);
 
   const guardDismiss = useCallback(
     (event: Event) => {
+      if (!open) return;
       if (pending) {
         event.preventDefault();
         return;
@@ -137,7 +154,7 @@ export function useFormDialogGuard({
         setDiscardConfirmOpen(true);
       }
     },
-    [hasDraft, pending],
+    [hasDraft, open, pending],
   );
 
   const guardedOnOpenChange = useCallback(
@@ -176,7 +193,7 @@ export function useFormDialogGuard({
   const DiscardConfirmDialog = (
     <Dialog open={discardConfirmOpen} onOpenChange={setDiscardConfirmOpen}>
       <DialogContent
-        data-testid="form-dialog-discard-dialog"
+        data-testid={discardDialogTestId}
         className="max-w-md"
         onPointerDownOutside={(event) => event.preventDefault()}
       >

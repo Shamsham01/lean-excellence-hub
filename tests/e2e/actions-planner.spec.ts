@@ -128,9 +128,9 @@ test.describe("Actions planner workspace", () => {
     await page
       .locator("#action-create-description")
       .fill("Observation note.\n".repeat(80));
-    const scroller = page.locator(
-      '[data-testid="actions-create-dialog"] [data-dialog-scroll]',
-    );
+    // Below 640px the dialog opens as the shared bottom sheet, which is
+    // itself the scroll container (no inner [data-dialog-scroll] region).
+    const scroller = page.getByTestId("actions-create-dialog");
     const overflow = await scroller.evaluate((el) => ({
       scrollHeight: el.scrollHeight,
       clientHeight: el.clientHeight,

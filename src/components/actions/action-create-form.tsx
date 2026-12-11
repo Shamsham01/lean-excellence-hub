@@ -22,17 +22,11 @@ import { labelChipTextClass } from "@/lib/actions/label-contrast";
 import type { ActionLabel, AssignablePerson } from "@/lib/actions/types";
 import { RelatedRecordsPanel } from "@/components/improvement/related-records-panel";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { DialogClose, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { EphemeralToast } from "@/components/ui/ephemeral-toast";
+import { ResponsiveFormDialog } from "@/components/ui/responsive-form-dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { uploadEvidenceFileClient } from "@/lib/attachments/upload-evidence-client";
 import type { ProjectPickerOptions } from "@/lib/projects/load-project-picker-options";
@@ -98,17 +92,19 @@ export function ActionCreateDialog({
   const wasOpenRef = useRef(false);
   const idempotencyKeyRef = useRef<string | null>(null);
   const createWarningRef = useRef<string | undefined>(undefined);
+  const submittingRef = useRef(false);
   const [queryText, setQueryText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
 
   const [catalogLabels, setCatalogLabels] = useState<ActionLabel[]>([]);
   const [assignablePeople, setAssignablePeople] = useState<AssignablePerson[]>(
     [],
   );
   const [assigneeId, setAssigneeId] = useState("");
+  // Assignee pre-selected for audit-raised actions; not a user edit.
+  const [defaultAssigneeId, setDefaultAssigneeId] = useState("");
   const [dueAt, setDueAt] = useState("");
   const [projectPicker, setProjectPicker] = useState<ProjectPickerOptions>();
   const [projectId, setProjectId] = useState<string | null>(null);
@@ -166,6 +162,7 @@ export function ActionCreateDialog({
         )
       ) {
         setAssigneeId(ctx.currentMembershipId);
+        setDefaultAssigneeId(ctx.currentMembershipId);
       }
       setCreateContextLoaded(true);
     });
@@ -204,6 +201,7 @@ export function ActionCreateDialog({
 
   function resetPlannerFields() {
     setAssigneeId("");
+    setDefaultAssigneeId("");
     setDueAt("");
     setProjectId(null);
     setProjectLinked(false);
@@ -225,25 +223,32 @@ export function ActionCreateDialog({
     setQueryText("");
     setError(null);
     setPending(false);
-    setDiscardConfirmOpen(false);
     resetPlannerFields();
     setCreateContextLoaded(false);
     setCanAssignOthers(true);
     idempotencyKeyRef.current = null;
   }
 
-  function closeAndReset() {
-    onOpenChange(false);
-    resetForm();
+  function handleShellOpenChange(next: boolean) {
+    if (next) setCreateContextLoaded(false);
+    onOpenChange(next);
   }
 
+  // Prefilled values (audit title/description, auto-selected assignee) are
+  // not user edits; only real changes engage the discard guard.
   function hasDraft() {
     if (createdActionId) return true;
     const { title, description } = readDraftFromForm(formRef.current);
-    if (title || description) return true;
+    const linkContext = fiveSLinkContext ?? gembaLinkContext;
+    const defaultTitle = linkContext?.defaultTitle.trim() ?? "";
+    const defaultDescription =
+      gembaLinkContext?.defaultDescription?.trim() ?? "";
+    if (title !== defaultTitle || description !== defaultDescription) {
+      return true;
+    }
     if (!plannerMode) return false;
     return Boolean(
-      assigneeId ||
+      assigneeId !== defaultAssigneeId ||
       dueAt ||
       projectId ||
       selectedLabelIds.length > 0 ||
@@ -251,31 +256,6 @@ export function ActionCreateDialog({
       checklistDraft.trim() ||
       evidenceDrafts.length > 0,
     );
-  }
-
-  function requestDismiss() {
-    if (pending) return;
-    if (!hasDraft()) {
-      closeAndReset();
-      return;
-    }
-    setDiscardConfirmOpen(true);
-  }
-
-  function confirmDiscard() {
-    setDiscardConfirmOpen(false);
-    closeAndReset();
-  }
-
-  function guardDismiss(event: Event) {
-    if (pending) {
-      event.preventDefault();
-      return;
-    }
-    if (hasDraft()) {
-      event.preventDefault();
-      setDiscardConfirmOpen(true);
-    }
   }
 
   function toggleCreateLabel(labelId: string) {
@@ -299,10 +279,19 @@ export function ActionCreateDialog({
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    // The ref blocks a second submit before the pending state re-renders.
+    if (pending || submittingRef.current) return;
+    submittingRef.current = true;
+    try {
+      await submitCreate(new FormData(event.currentTarget));
+    } finally {
+      submittingRef.current = false;
+    }
+  }
+
+  async function submitCreate(formData: FormData) {
     setPending(true);
     setError(null);
-    const formData = new FormData(event.currentTarget);
 
     if (maturityContext) {
       const result = await createMaturityAction(formData);
@@ -481,398 +470,347 @@ export function ActionCreateDialog({
 
   return (
     <>
-      <Dialog
+      <ResponsiveFormDialog
         open={open}
-        onOpenChange={(next) => {
-          if (next) {
-            setCreateContextLoaded(false);
-            onOpenChange(true);
-            return;
-          }
-          requestDismiss();
-        }}
+        onOpenChange={handleShellOpenChange}
+        title="Create action"
+        description={
+          plannerMode
+            ? raisedFromAudit
+              ? "Assign an owner and due date before raising this corrective action."
+              : "Add title, assignee, due date, labels, and checklist items."
+            : "Add a title and description. Save when you are ready."
+        }
+        testId="actions-create-dialog"
+        enableGuard
+        guardPending={pending}
+        guardFormRef={formRef}
+        guardHasDraft={hasDraft}
+        onGuardReset={resetForm}
+        guardDiscardTestId="actions-create-discard-confirm"
+        guardDiscardDialogTestId="actions-create-discard-dialog"
       >
-        <DialogContent
-          data-testid="actions-create-dialog"
-          className={cn(
-            "max-w-lg",
-            pending &&
-              "[&_button[aria-label='Close']]:pointer-events-none [&_button[aria-label='Close']]:opacity-40",
-          )}
-          onPointerDownOutside={guardDismiss}
-          onEscapeKeyDown={guardDismiss}
+        <form
+          ref={formRef}
+          id="actions-create-form"
+          data-testid="actions-create-form"
+          onSubmit={handleSubmit}
+          onInput={syncQueryFromForm}
+          className="flex min-w-0 flex-col gap-4"
         >
-          <DialogHeader>
-            <DialogTitle>Create action</DialogTitle>
-            <DialogDescription>
-              {plannerMode
-                ? raisedFromAudit
-                  ? "Assign an owner and due date before raising this corrective action."
-                  : "Add title, assignee, due date, labels, and checklist items."
-                : "Add a title and description. Save when you are ready."}
-            </DialogDescription>
-          </DialogHeader>
-
-          <form
-            ref={formRef}
-            id="actions-create-form"
-            data-testid="actions-create-form"
-            onSubmit={handleSubmit}
-            onInput={syncQueryFromForm}
-            className="flex min-w-0 flex-col gap-4"
-          >
-            {maturityContext ? (
-              <>
-                <input
-                  type="hidden"
-                  name="assessmentId"
-                  value={maturityContext.assessmentId}
-                />
-                <input
-                  type="hidden"
-                  name="pillarId"
-                  value={maturityContext.pillarId}
-                />
-                <input
-                  type="hidden"
-                  name="criterionId"
-                  value={maturityContext.criterionId}
-                />
-              </>
-            ) : null}
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="action-create-title">Title</Label>
-              <Input
-                id="action-create-title"
-                name="title"
-                required
-                placeholder="Action title"
-                disabled={pending || Boolean(createdActionId)}
-                defaultValue={
-                  fiveSLinkContext?.defaultTitle ??
-                  gembaLinkContext?.defaultTitle ??
-                  undefined
-                }
-                key={
-                  fiveSLinkContext
-                    ? `five-s-title-${fiveSLinkContext.questionId}-${open ? "open" : "closed"}`
-                    : gembaLinkContext
-                      ? `gemba-title-${gembaLinkContext.observationId ?? "walk"}-${open ? "open" : "closed"}`
-                      : "planner-title"
-                }
+          {maturityContext ? (
+            <>
+              <input
+                type="hidden"
+                name="assessmentId"
+                value={maturityContext.assessmentId}
               />
-            </div>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="action-create-description">Description</Label>
-              <Textarea
-                id="action-create-description"
-                name="description"
-                key={JSON.stringify([
-                  gembaLinkContext?.questionId,
-                  gembaLinkContext?.observationId,
-                  open,
-                  gembaLinkContext?.defaultDescription,
-                ])}
-                defaultValue={gembaLinkContext?.defaultDescription}
-                rows={3}
-                disabled={pending || Boolean(createdActionId)}
+              <input
+                type="hidden"
+                name="pillarId"
+                value={maturityContext.pillarId}
               />
-            </div>
+              <input
+                type="hidden"
+                name="criterionId"
+                value={maturityContext.criterionId}
+              />
+            </>
+          ) : null}
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="action-create-title">Title</Label>
+            <Input
+              id="action-create-title"
+              name="title"
+              required
+              placeholder="Action title"
+              disabled={pending || Boolean(createdActionId)}
+              defaultValue={
+                fiveSLinkContext?.defaultTitle ??
+                gembaLinkContext?.defaultTitle ??
+                undefined
+              }
+              key={
+                fiveSLinkContext
+                  ? `five-s-title-${fiveSLinkContext.questionId}-${open ? "open" : "closed"}`
+                  : gembaLinkContext
+                    ? `gemba-title-${gembaLinkContext.observationId ?? "walk"}-${open ? "open" : "closed"}`
+                    : "planner-title"
+              }
+            />
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="action-create-description">Description</Label>
+            <Textarea
+              id="action-create-description"
+              name="description"
+              key={JSON.stringify([
+                gembaLinkContext?.questionId,
+                gembaLinkContext?.observationId,
+                open,
+                gembaLinkContext?.defaultDescription,
+              ])}
+              defaultValue={gembaLinkContext?.defaultDescription}
+              rows={3}
+              disabled={pending || Boolean(createdActionId)}
+            />
+          </div>
 
-            {plannerMode ? (
-              <>
-                {projectPicker ? (
-                  <ActionProjectPicker
-                    picker={projectPicker}
-                    value={projectId}
-                    onChange={setProjectId}
-                    disabled={pending || projectLinked}
-                  />
-                ) : null}
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="action-create-assignee">
-                    Assignee{raisedFromAudit ? " *" : ""}
-                  </Label>
-                  <select
-                    id="action-create-assignee"
-                    className="min-h-9 rounded-md border border-border bg-background px-3 text-sm"
-                    value={assigneeId}
-                    required={raisedFromAudit}
-                    disabled={
-                      pending ||
-                      assignablePeople.length === 0 ||
-                      (raisedFromAudit && !canAssignOthers)
-                    }
-                    data-testid="action-create-assignee"
-                    onChange={(event) => setAssigneeId(event.target.value)}
-                  >
-                    <option value="">
-                      {raisedFromAudit ? "Select assignee…" : "Unassigned"}
-                    </option>
-                    {assignablePeople.map((person) => (
-                      <option
-                        key={person.membership_id}
-                        value={person.membership_id}
-                      >
-                        {person.display_name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="action-create-due">
-                    Due date{raisedFromAudit ? " *" : ""}
-                  </Label>
-                  <Input
-                    id="action-create-due"
-                    type="date"
-                    value={dueAt}
-                    required={raisedFromAudit}
-                    disabled={pending}
-                    data-testid="action-create-due"
-                    onChange={(event) => setDueAt(event.target.value)}
-                  />
-                </div>
-                <div
-                  role="group"
-                  aria-labelledby="action-create-labels-heading"
-                  className="flex flex-col gap-2"
-                  data-testid="action-create-labels"
-                  data-labels-ready={labelsLoading ? "loading" : "ready"}
-                >
-                  <Label id="action-create-labels-heading">Labels</Label>
-                  {labelsLoading ? (
-                    <p className="text-xs text-muted-foreground">
-                      Loading labels…
-                    </p>
-                  ) : catalogLabels.length === 0 ? (
-                    <p
-                      className="text-xs text-muted-foreground"
-                      data-testid="action-create-labels-empty"
-                    >
-                      No labels in the catalogue yet.
-                    </p>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {catalogLabels.map((label) => {
-                        const active = selectedLabelIds.includes(label.id);
-                        return (
-                          <Button
-                            key={label.id}
-                            type="button"
-                            size="sm"
-                            variant={active ? "default" : "outline"}
-                            disabled={pending}
-                            aria-pressed={active}
-                            data-testid={`action-create-label-${label.id}`}
-                            className={cn(
-                              "h-7 text-xs",
-                              active && labelChipTextClass(label.color),
-                            )}
-                            style={
-                              active
-                                ? {
-                                    backgroundColor: label.color,
-                                    borderColor: label.color,
-                                  }
-                                : undefined
-                            }
-                            onClick={() => toggleCreateLabel(label.id)}
-                          >
-                            {label.name}
-                          </Button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-                {gembaLinkContext?.evidenceNames?.map((name, index) => (
-                  <p key={index} className="text-sm text-muted-foreground">
-                    Observation evidence: {name}
-                  </p>
-                ))}
-                <ActionCreateEvidencePicker
-                  drafts={evidenceDrafts}
-                  disabled={pending}
-                  error={evidenceError}
-                  onPickError={(message) => setEvidenceError(message)}
-                  onChange={(next) => {
-                    setEvidenceDrafts(next);
-                    setEvidenceError(null);
-                  }}
+          {plannerMode ? (
+            <>
+              {projectPicker ? (
+                <ActionProjectPicker
+                  picker={projectPicker}
+                  value={projectId}
+                  onChange={setProjectId}
+                  disabled={pending || projectLinked}
                 />
-                <div
-                  className="flex flex-col gap-2"
-                  data-testid="action-create-checklist"
-                >
-                  <Label htmlFor="action-create-checklist-input">
-                    Checklist
-                  </Label>
-                  <ul className="flex flex-col gap-1">
-                    {checklistTitles.map((title, index) => (
-                      <li
-                        key={`${title}-${index}`}
-                        className="flex items-center gap-2"
-                      >
-                        <span className="min-w-0 flex-1 truncate text-sm">
-                          {title}
-                        </span>
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="ghost"
-                          className="size-7"
-                          aria-label={`Remove ${title}`}
-                          disabled={pending}
-                          onClick={() => removeChecklistLine(index)}
-                        >
-                          <X className="size-4" />
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="flex gap-2">
-                    <Input
-                      id="action-create-checklist-input"
-                      value={checklistDraft}
-                      onChange={(event) =>
-                        setChecklistDraft(event.target.value)
-                      }
-                      placeholder="Add checklist item"
-                      disabled={pending}
-                      data-testid="action-create-checklist-add"
-                      aria-label="New checklist item"
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          addChecklistLine();
-                        }
-                      }}
-                    />
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      disabled={pending || !checklistDraft.trim()}
-                      onClick={addChecklistLine}
-                      aria-label="Add checklist item"
-                    >
-                      <Plus className="size-4" />
-                    </Button>
-                  </div>
-                </div>
-              </>
-            ) : null}
-
-            {maturityContext && maturityContext.questions.length > 0 ? (
+              ) : null}
               <div className="flex flex-col gap-2">
-                <Label
-                  htmlFor={`action-question-${maturityContext.criterionId}`}
-                >
-                  Related question
+                <Label htmlFor="action-create-assignee">
+                  Assignee{raisedFromAudit ? " *" : ""}
                 </Label>
                 <select
-                  id={`action-question-${maturityContext.criterionId}`}
-                  name="questionId"
+                  id="action-create-assignee"
                   className="min-h-9 rounded-md border border-border bg-background px-3 text-sm"
-                  defaultValue=""
-                  disabled={pending}
+                  value={assigneeId}
+                  required={raisedFromAudit}
+                  disabled={
+                    pending ||
+                    assignablePeople.length === 0 ||
+                    (raisedFromAudit && !canAssignOthers)
+                  }
+                  data-testid="action-create-assignee"
+                  onChange={(event) => setAssigneeId(event.target.value)}
                 >
-                  <option value="">This criterion</option>
-                  {maturityContext.questions.map((question) => (
-                    <option key={question.id} value={question.id}>
-                      {question.prompt}
+                  <option value="">
+                    {raisedFromAudit ? "Select assignee…" : "Unassigned"}
+                  </option>
+                  {assignablePeople.map((person) => (
+                    <option
+                      key={person.membership_id}
+                      value={person.membership_id}
+                    >
+                      {person.display_name}
                     </option>
                   ))}
                 </select>
               </div>
-            ) : null}
-            {error ? (
-              <p className="text-sm text-destructive" role="alert">
-                {error}
-              </p>
-            ) : null}
-
-            {maturityContext ? null : (
-              <RelatedRecordsPanel
-                recordType="action"
-                compactHelp
-                queryText={queryText}
-                resolveQuery={() => {
-                  const { title, description } = readDraftFromForm(
-                    formRef.current,
-                  );
-                  if (title || description) {
-                    return `${title} ${description}`.trim();
-                  }
-                  return queryText;
-                }}
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="action-create-due">
+                  Due date{raisedFromAudit ? " *" : ""}
+                </Label>
+                <Input
+                  id="action-create-due"
+                  type="date"
+                  value={dueAt}
+                  required={raisedFromAudit}
+                  disabled={pending}
+                  data-testid="action-create-due"
+                  onChange={(event) => setDueAt(event.target.value)}
+                />
+              </div>
+              <div
+                role="group"
+                aria-labelledby="action-create-labels-heading"
+                className="flex flex-col gap-2"
+                data-testid="action-create-labels"
+                data-labels-ready={labelsLoading ? "loading" : "ready"}
+              >
+                <Label id="action-create-labels-heading">Labels</Label>
+                {labelsLoading ? (
+                  <p className="text-xs text-muted-foreground">
+                    Loading labels…
+                  </p>
+                ) : catalogLabels.length === 0 ? (
+                  <p
+                    className="text-xs text-muted-foreground"
+                    data-testid="action-create-labels-empty"
+                  >
+                    No labels in the catalogue yet.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {catalogLabels.map((label) => {
+                      const active = selectedLabelIds.includes(label.id);
+                      return (
+                        <Button
+                          key={label.id}
+                          type="button"
+                          size="sm"
+                          variant={active ? "default" : "outline"}
+                          disabled={pending}
+                          aria-pressed={active}
+                          data-testid={`action-create-label-${label.id}`}
+                          className={cn(
+                            "h-7 text-xs",
+                            active && labelChipTextClass(label.color),
+                          )}
+                          style={
+                            active
+                              ? {
+                                  backgroundColor: label.color,
+                                  borderColor: label.color,
+                                }
+                              : undefined
+                          }
+                          onClick={() => toggleCreateLabel(label.id)}
+                        >
+                          {label.name}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              {gembaLinkContext?.evidenceNames?.map((name, index) => (
+                <p key={index} className="text-sm text-muted-foreground">
+                  Observation evidence: {name}
+                </p>
+              ))}
+              <ActionCreateEvidencePicker
+                drafts={evidenceDrafts}
                 disabled={pending}
+                error={evidenceError}
+                onPickError={(message) => setEvidenceError(message)}
+                onChange={(next) => {
+                  setEvidenceDrafts(next);
+                  setEvidenceError(null);
+                }}
               />
-            )}
+              <div
+                className="flex flex-col gap-2"
+                data-testid="action-create-checklist"
+              >
+                <Label htmlFor="action-create-checklist-input">Checklist</Label>
+                <ul className="flex flex-col gap-1">
+                  {checklistTitles.map((title, index) => (
+                    <li
+                      key={`${title}-${index}`}
+                      className="flex items-center gap-2"
+                    >
+                      <span className="min-w-0 flex-1 truncate text-sm">
+                        {title}
+                      </span>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="size-7"
+                        aria-label={`Remove ${title}`}
+                        disabled={pending}
+                        onClick={() => removeChecklistLine(index)}
+                      >
+                        <X className="size-4" />
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex gap-2">
+                  <Input
+                    id="action-create-checklist-input"
+                    value={checklistDraft}
+                    onChange={(event) => setChecklistDraft(event.target.value)}
+                    placeholder="Add checklist item"
+                    disabled={pending}
+                    data-testid="action-create-checklist-add"
+                    aria-label="New checklist item"
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        addChecklistLine();
+                      }
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={pending || !checklistDraft.trim()}
+                    onClick={addChecklistLine}
+                    aria-label="Add checklist item"
+                  >
+                    <Plus className="size-4" />
+                  </Button>
+                </div>
+              </div>
+            </>
+          ) : null}
 
-            <DialogFooter className="gap-2 sm:gap-0">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={requestDismiss}
+          {maturityContext && maturityContext.questions.length > 0 ? (
+            <div className="flex flex-col gap-2">
+              <Label htmlFor={`action-question-${maturityContext.criterionId}`}>
+                Related question
+              </Label>
+              <select
+                id={`action-question-${maturityContext.criterionId}`}
+                name="questionId"
+                className="min-h-9 rounded-md border border-border bg-background px-3 text-sm"
+                defaultValue=""
                 disabled={pending}
               >
+                <option value="">This criterion</option>
+                {maturityContext.questions.map((question) => (
+                  <option key={question.id} value={question.id}>
+                    {question.prompt}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+          {error ? (
+            <p className="text-sm text-destructive" role="alert">
+              {error}
+            </p>
+          ) : null}
+
+          {maturityContext ? null : (
+            <RelatedRecordsPanel
+              recordType="action"
+              compactHelp
+              queryText={queryText}
+              resolveQuery={() => {
+                const { title, description } = readDraftFromForm(
+                  formRef.current,
+                );
+                if (title || description) {
+                  return `${title} ${description}`.trim();
+                }
+                return queryText;
+              }}
+              disabled={pending}
+            />
+          )}
+
+          <DialogFooter className="gap-2 sm:gap-0">
+            {/* Close through the dialog root so Cancel goes through the same
+                  discard-draft guard as Escape and clicking outside. */}
+            <DialogClose asChild>
+              <Button type="button" variant="outline" disabled={pending}>
                 Cancel
               </Button>
-              <Button
-                type="submit"
-                disabled={pending}
-                data-testid={
-                  maturityContext
-                    ? "assessment-action-submit"
-                    : "actions-create-submit"
-                }
-              >
-                {pending
-                  ? createdActionId
-                    ? "Saving…"
-                    : "Creating…"
-                  : createdActionId
-                    ? evidenceError
-                      ? "Retry upload"
-                      : "Finish setup"
-                    : "Create action"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={discardConfirmOpen} onOpenChange={setDiscardConfirmOpen}>
-        <DialogContent
-          data-testid="actions-create-discard-dialog"
-          className="max-w-md"
-        >
-          <DialogHeader>
-            <DialogTitle>Discard draft?</DialogTitle>
-            <DialogDescription>
-              Your changes will be cleared. This cannot be undone.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="gap-2 sm:gap-0">
+            </DialogClose>
             <Button
-              type="button"
-              variant="outline"
-              onClick={() => setDiscardConfirmOpen(false)}
+              type="submit"
+              disabled={pending}
+              data-testid={
+                maturityContext
+                  ? "assessment-action-submit"
+                  : "actions-create-submit"
+              }
             >
-              Keep editing
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={confirmDiscard}
-              data-testid="actions-create-discard-confirm"
-            >
-              Discard draft
+              {pending
+                ? createdActionId
+                  ? "Saving…"
+                  : "Creating…"
+                : createdActionId
+                  ? evidenceError
+                    ? "Retry upload"
+                    : "Finish setup"
+                  : "Create action"}
             </Button>
           </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        </form>
+      </ResponsiveFormDialog>
       <EphemeralToast
         message={toastMessage}
         tone="warning"
