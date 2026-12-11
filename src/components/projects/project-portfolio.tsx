@@ -1,14 +1,12 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-
 import { MetricCard } from "@/components/platform/metric-card";
 import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
 import { AppLink } from "@/components/ui/app-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { PortfolioFilterBar } from "@/components/ui/portfolio-filter-bar";
 import { computePortfolioMetrics } from "@/lib/projects/portfolio-metrics";
 import {
   portfolioFilterStatuses,
@@ -44,22 +42,11 @@ export function ProjectPortfolio({
   searchFilter,
   canManage,
 }: ProjectPortfolioProps) {
-  const router = useRouter();
   const computed = computePortfolioMetrics(
     items,
     metrics.openActions,
     metrics.meetingTarget,
   );
-
-  function applyFilters(formData: FormData) {
-    const params = new URLSearchParams();
-    const status = formData.get("status")?.toString();
-    const search = formData.get("search")?.toString();
-    if (status) params.set("status", status);
-    if (search) params.set("search", search);
-    const query = params.toString();
-    router.push(query ? `/platform/projects?${query}` : "/platform/projects");
-  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -89,41 +76,28 @@ export function ProjectPortfolio({
               {totalCount} projects
             </p>
           </div>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              applyFilters(new FormData(event.currentTarget));
-            }}
-            className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-end"
-          >
-            <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm sm:min-w-[200px]">
-              <span className="text-muted-foreground">Search</span>
-              <Input
-                name="search"
-                defaultValue={searchFilter ?? ""}
-                placeholder="Number or title"
-                className="min-h-11"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm sm:w-40">
-              <span className="text-muted-foreground">Status</span>
-              <select
-                name="status"
-                defaultValue={statusFilter ?? ""}
-                className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
-              >
-                <option value="">All statuses</option>
-                {portfolioFilterStatuses().map((status) => (
-                  <option key={status} value={status}>
-                    {projectStatusLabel(status)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Button type="submit" variant="outline" className="min-h-11">
-              Apply
-            </Button>
-          </form>
+          <PortfolioFilterBar
+            action="/platform/projects"
+            values={{ status: statusFilter, search: searchFilter }}
+            queryOrder={["status", "search"]}
+            fields={[
+              {
+                type: "search",
+                name: "search",
+                placeholder: "Number or title",
+              },
+              {
+                type: "select",
+                name: "status",
+                label: "Status",
+                emptyLabel: "All statuses",
+                options: portfolioFilterStatuses().map((status) => ({
+                  value: status,
+                  label: projectStatusLabel(status),
+                })),
+              },
+            ]}
+          />
         </CardHeader>
         <CardContent className="flex flex-col gap-2 pt-4">
           {items.length === 0 ? (

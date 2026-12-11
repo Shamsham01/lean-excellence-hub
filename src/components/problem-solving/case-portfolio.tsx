@@ -1,15 +1,16 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-
 import { MetricCard } from "@/components/platform/metric-card";
 import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
 import { AppLink } from "@/components/ui/app-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { problemSolvingPortfolioHref } from "@/lib/problem-solving/portfolio-scope";
+import { PortfolioFilterBar } from "@/components/ui/portfolio-filter-bar";
+import {
+  PROBLEM_SOLVING_PORTFOLIO_PATH,
+  problemSolvingPortfolioHref,
+} from "@/lib/problem-solving/portfolio-scope";
 import {
   portfolioFilterStatuses,
   problemSolvingStatusBadgeVariant,
@@ -53,8 +54,6 @@ export function CasePortfolio({
   showScope,
   canSwitchToAllSites,
 }: CasePortfolioProps) {
-  const router = useRouter();
-
   const pipeline = overview?.status_pipeline ?? {};
   const severity = overview?.severity_breakdown ?? {};
   const pageCount = Math.ceil(totalCount / pageSize);
@@ -65,17 +64,6 @@ export function CasePortfolio({
     range: range ?? "",
   };
   const filtered = Boolean(statusFilter || searchFilter || severityFilter);
-
-  function applyFilters(formData: FormData) {
-    router.push(
-      problemSolvingPortfolioHref({
-        status: formData.get("status")?.toString() ?? "",
-        search: formData.get("search")?.toString() ?? "",
-        severity: formData.get("severity")?.toString() ?? "",
-        range: filters.range,
-      }),
-    );
-  }
 
   return (
     <div
@@ -126,60 +114,46 @@ export function CasePortfolio({
               {totalCount} {totalCount === 1 ? "case" : "cases"}
             </p>
           </div>
-          <form
-            key={problemSolvingPortfolioHref(filters)}
-            onSubmit={(event) => {
-              event.preventDefault();
-              applyFilters(new FormData(event.currentTarget));
+          <PortfolioFilterBar
+            action={PROBLEM_SOLVING_PORTFOLIO_PATH}
+            values={{
+              status: statusFilter,
+              search: searchFilter,
+              severity: severityFilter,
             }}
-            className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-end"
-          >
-            <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm sm:min-w-[200px]">
-              <span className="text-muted-foreground">Search</span>
-              <Input
-                name="search"
-                defaultValue={searchFilter ?? ""}
-                placeholder="Number or title"
-                className="min-h-11"
-                data-testid="problem-solving-portfolio-search"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm sm:w-40">
-              <span className="text-muted-foreground">Status</span>
-              <select
-                name="status"
-                defaultValue={statusFilter ?? ""}
-                className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
-                data-testid="problem-solving-portfolio-status"
-              >
-                <option value="">All statuses</option>
-                {portfolioFilterStatuses().map((status) => (
-                  <option key={status} value={status}>
-                    {problemSolvingStatusLabel(status)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-sm sm:w-40">
-              <span className="text-muted-foreground">Severity</span>
-              <select
-                name="severity"
-                defaultValue={severityFilter ?? ""}
-                className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
-                data-testid="problem-solving-portfolio-severity"
-              >
-                <option value="">All severities</option>
-                {SEVERITIES.map((value) => (
-                  <option key={value} value={value}>
-                    {severityLabel(value)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Button type="submit" variant="outline" className="min-h-11">
-              Apply
-            </Button>
-          </form>
+            preserve={{ range: filters.range }}
+            queryOrder={["status", "search", "severity"]}
+            fields={[
+              {
+                type: "search",
+                name: "search",
+                placeholder: "Number or title",
+                testId: "problem-solving-portfolio-search",
+              },
+              {
+                type: "select",
+                name: "status",
+                label: "Status",
+                emptyLabel: "All statuses",
+                testId: "problem-solving-portfolio-status",
+                options: portfolioFilterStatuses().map((status) => ({
+                  value: status,
+                  label: problemSolvingStatusLabel(status),
+                })),
+              },
+              {
+                type: "select",
+                name: "severity",
+                label: "Severity",
+                emptyLabel: "All severities",
+                testId: "problem-solving-portfolio-severity",
+                options: SEVERITIES.map((value) => ({
+                  value,
+                  label: severityLabel(value),
+                })),
+              },
+            ]}
+          />
         </CardHeader>
         <CardContent className="flex flex-col gap-2 pt-4">
           {items.length === 0 ? (
