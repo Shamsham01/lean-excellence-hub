@@ -7,9 +7,16 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }),
 }));
 
+vi.mock("@/app/(platform)/platform/actions/actions", () => ({
+  loadActionCreateContext: vi.fn(),
+  createPlannerAction: vi.fn(),
+  createFiveSPlannerAction: vi.fn(),
+  createGembaPlannerAction: vi.fn(),
+  createSuggestionPlannerAction: vi.fn(),
+}));
+
 vi.mock("@/app/(platform)/platform/suggestions/actions", () => ({
   createProjectFromSuggestion: vi.fn(),
-  createSuggestionAction: vi.fn(),
   markSuggestionImplemented: vi.fn(),
 }));
 
