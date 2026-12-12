@@ -31,6 +31,11 @@ export type FilterBarField =
       label: string;
       options: ReadonlyArray<{ value: string; label: string }>;
       emptyLabel?: string;
+      /**
+       * Value used when the URL has none (e.g. a default sort). When set, no
+       * empty option is rendered and this value is left out of the URL.
+       */
+      defaultValue?: string;
     })
   | (FieldBase & { type: "checkbox"; label: string });
 
@@ -48,6 +53,10 @@ export type PortfolioFilterBarProps = {
   submitLabel?: string;
   className?: string;
   testId?: string;
+  /** Test id for the Apply button. */
+  submitTestId?: string;
+  /** Test id for the Clear filters link. Defaults to `${testId}-clear`. */
+  clearTestId?: string;
 };
 
 // 44px touch target on small screens, compact 36px from desktop widths.
@@ -63,18 +72,38 @@ export function PortfolioFilterBar({
   submitLabel = "Apply",
   className,
   testId,
+  submitTestId,
+  clearTestId,
 }: PortfolioFilterBarProps) {
   const router = useRouter();
   const order = queryOrder ?? fields.map((field) => field.name);
+
+  // A select left on its default value is not a filter and stays out of the URL.
+  function withoutDefaults(source: FilterValues): FilterValues {
+    const next: FilterValues = { ...source };
+    for (const field of fields) {
+      if (
+        field.type === "select" &&
+        field.defaultValue !== undefined &&
+        next[field.name] === field.defaultValue
+      ) {
+        next[field.name] = "";
+      }
+    }
+    return next;
+  }
+
+  const activeValues = withoutDefaults(values);
   const hasActiveFilter = fields.some((field) =>
-    isActiveFilterValue(values[field.name]),
+    isActiveFilterValue(activeValues[field.name]),
   );
 
   function orderedValues(source: FilterValues): FilterValues {
+    const cleaned = withoutDefaults(source);
     const next: FilterValues = {};
-    for (const name of order) next[name] = source[name];
+    for (const name of order) next[name] = cleaned[name];
     for (const field of fields) {
-      if (!(field.name in next)) next[field.name] = source[field.name];
+      if (!(field.name in next)) next[field.name] = cleaned[field.name];
     }
     return { ...next, ...preserve };
   }
@@ -134,11 +163,17 @@ export function PortfolioFilterBar({
               <span className="text-muted-foreground">{field.label}</span>
               <Select
                 name={field.name}
-                defaultValue={typeof value === "string" ? value : ""}
+                defaultValue={
+                  typeof value === "string" && value
+                    ? value
+                    : (field.defaultValue ?? "")
+                }
                 className={controlClass}
                 data-testid={field.testId}
               >
-                <option value="">{field.emptyLabel ?? "All"}</option>
+                {field.defaultValue === undefined ? (
+                  <option value="">{field.emptyLabel ?? "All"}</option>
+                ) : null}
                 {field.options.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
@@ -167,7 +202,12 @@ export function PortfolioFilterBar({
         );
       })}
       <div className="flex items-center gap-3">
-        <Button type="submit" variant="outline" className={controlClass}>
+        <Button
+          type="submit"
+          variant="outline"
+          className={controlClass}
+          data-testid={submitTestId}
+        >
           {submitLabel}
         </Button>
         {hasActiveFilter ? (
@@ -177,7 +217,9 @@ export function PortfolioFilterBar({
               "inline-flex items-center text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground",
               controlClass,
             )}
-            data-testid={testId ? `${testId}-clear` : undefined}
+            data-testid={
+              clearTestId ?? (testId ? `${testId}-clear` : undefined)
+            }
           >
             Clear filters
           </AppLink>

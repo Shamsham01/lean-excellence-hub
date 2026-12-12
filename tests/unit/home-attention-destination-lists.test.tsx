@@ -7,6 +7,9 @@ import type { BenefitPortfolioItem } from "@/lib/benefits/types";
 import type { SuggestionPortfolioItem } from "@/lib/suggestions/types";
 import { parseSuggestionPortfolioSearchParams } from "@/lib/suggestions/suggestion-portfolio-query";
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }),
+}));
 vi.mock("@/app/(platform)/site-context/actions", () => ({
   setActiveSiteContext: vi.fn(async () => ({ ok: true })),
 }));
