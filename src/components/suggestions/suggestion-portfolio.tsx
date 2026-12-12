@@ -4,9 +4,11 @@ import { AppLink } from "@/components/ui/app-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { PortfolioFilterBar } from "@/components/ui/portfolio-filter-bar";
 import {
   ALLOWED_PAGE_SIZES,
+  DEFAULT_PAGE_SIZE,
+  DEFAULT_SORT,
   hasActiveSuggestionPortfolioFilters,
   suggestionPortfolioHref,
   type SuggestionPortfolioFilters,
@@ -48,15 +50,13 @@ function formatSubmittedDate(value: string | null): string {
 
 function SuggestionPortfolioClearFiltersControl({
   testId,
-  variant,
   className,
 }: {
   testId?: string;
-  variant: "ghost" | "outline";
   className?: string;
 }) {
   return (
-    <Button variant={variant} size="sm" className={className} asChild>
+    <Button variant="outline" size="sm" className={className} asChild>
       <AppLink href={SUGGESTION_PORTFOLIO_CLEAR_HREF} data-testid={testId}>
         Clear filters
       </AppLink>
@@ -359,162 +359,129 @@ export function SuggestionPortfolio({
               </p>
             ) : null}
           </div>
-          {filtersActive ? (
-            <SuggestionPortfolioClearFiltersControl
-              variant="ghost"
-              className="min-h-11 self-start sm:self-auto"
-              testId="suggestion-portfolio-clear-filters"
-            />
-          ) : null}
         </div>
 
-        <form
-          method="get"
+        <PortfolioFilterBar
           action="/platform/suggestions"
-          className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6"
-        >
-          <label className="flex min-w-0 flex-col gap-1 text-sm sm:col-span-2 xl:col-span-3 2xl:col-span-2">
-            <span className="text-muted-foreground">Search</span>
-            <Input
-              name="q"
-              defaultValue={filters.q ?? ""}
-              placeholder="ID or title"
-              className="min-h-11"
-              data-testid="suggestion-portfolio-search"
-            />
-          </label>
-
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Status</span>
-            <select
-              name="status"
-              defaultValue={filters.status ?? ""}
-              className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
-              data-testid="suggestion-portfolio-status"
-            >
-              <option value="">All statuses</option>
-              <option value={SUGGESTION_AWAITING_REVIEW_FILTER}>
-                Awaiting review
-              </option>
-              {portfolioFilterStatuses().map((status) => (
-                <option key={status} value={status}>
-                  {suggestionStatusLabel(status)}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Programme</span>
-            <select
-              name="programme"
-              defaultValue={filters.programme ?? ""}
-              className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
-              data-testid="suggestion-portfolio-programme"
-            >
-              <option value="">All programmes</option>
-              {filterOptions.programmes.map((programme) => (
-                <option key={programme.id} value={programme.id}>
-                  {programme.name}
-                  {programme.status === "deactivated" ? " (inactive)" : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Category</span>
-            <select
-              name="category"
-              defaultValue={filters.category ?? ""}
-              className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
-              data-testid="suggestion-portfolio-category"
-            >
-              <option value="">All categories</option>
-              {filterOptions.categories.map((category) => (
-                <option key={category.id} value={category.id}>
-                  {category.name}
-                  {category.status === "deactivated" ? " (inactive)" : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Origin unit</span>
-            <select
-              name="unit"
-              defaultValue={filters.originUnit ?? ""}
-              className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
-              data-testid="suggestion-portfolio-origin-unit"
-            >
-              <option value="">All origin units</option>
-              {filterOptions.originUnits.map((unit) => (
-                <option key={unit.id} value={unit.id}>
-                  {unit.name}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {showReviewerWorkflow ? (
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Reviewer</span>
-              <select
-                name="reviewer"
-                defaultValue={filters.reviewer}
-                className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
-                data-testid="suggestion-portfolio-reviewer"
-              >
-                <option value="all">All</option>
-                <option value="mine">Assigned to me</option>
-                <option value="unassigned">Unassigned</option>
-              </select>
-            </label>
-          ) : null}
-
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Sort</span>
-            <select
-              name="sort"
-              defaultValue={filters.sort}
-              className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
-              data-testid="suggestion-portfolio-sort"
-            >
-              <option value="newest">Newest first</option>
-              <option value="oldest">Oldest first</option>
-              <option value="updated">Recently updated</option>
-              <option value="title_asc">Title A–Z</option>
-            </select>
-          </label>
-
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Page size</span>
-            <select
-              name="pageSize"
-              defaultValue={String(pageSize)}
-              className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
-              data-testid="suggestion-portfolio-page-size"
-            >
-              {ALLOWED_PAGE_SIZES.map((size) => (
-                <option key={size} value={size}>
-                  {size}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <div className="flex items-end sm:col-span-2 xl:col-span-1">
-            <Button
-              type="submit"
-              variant="outline"
-              className="min-h-11 w-full"
-              data-testid="suggestion-portfolio-apply"
-            >
-              Apply
-            </Button>
-          </div>
-        </form>
+          testId="suggestion-portfolio-filters"
+          submitTestId="suggestion-portfolio-apply"
+          clearTestId="suggestion-portfolio-clear-filters"
+          clearHref={SUGGESTION_PORTFOLIO_CLEAR_HREF}
+          values={{
+            q: filters.q,
+            status: filters.status,
+            programme: filters.programme,
+            category: filters.category,
+            unit: filters.originUnit,
+            reviewer: showReviewerWorkflow ? filters.reviewer : null,
+            sort: filters.sort,
+            pageSize: String(pageSize),
+          }}
+          fields={[
+            {
+              type: "search",
+              name: "q",
+              placeholder: "ID or title",
+              testId: "suggestion-portfolio-search",
+            },
+            {
+              type: "select",
+              name: "status",
+              label: "Status",
+              emptyLabel: "All statuses",
+              testId: "suggestion-portfolio-status",
+              options: [
+                {
+                  value: SUGGESTION_AWAITING_REVIEW_FILTER,
+                  label: "Awaiting review",
+                },
+                ...portfolioFilterStatuses().map((status) => ({
+                  value: status,
+                  label: suggestionStatusLabel(status),
+                })),
+              ],
+            },
+            {
+              type: "select",
+              name: "programme",
+              label: "Programme",
+              emptyLabel: "All programmes",
+              testId: "suggestion-portfolio-programme",
+              options: filterOptions.programmes.map((programme) => ({
+                value: programme.id,
+                label:
+                  programme.status === "deactivated"
+                    ? `${programme.name} (inactive)`
+                    : programme.name,
+              })),
+            },
+            {
+              type: "select",
+              name: "category",
+              label: "Category",
+              emptyLabel: "All categories",
+              testId: "suggestion-portfolio-category",
+              options: filterOptions.categories.map((category) => ({
+                value: category.id,
+                label:
+                  category.status === "deactivated"
+                    ? `${category.name} (inactive)`
+                    : category.name,
+              })),
+            },
+            {
+              type: "select",
+              name: "unit",
+              label: "Origin unit",
+              emptyLabel: "All origin units",
+              testId: "suggestion-portfolio-origin-unit",
+              options: filterOptions.originUnits.map((unit) => ({
+                value: unit.id,
+                label: unit.name,
+              })),
+            },
+            ...(showReviewerWorkflow
+              ? [
+                  {
+                    type: "select" as const,
+                    name: "reviewer",
+                    label: "Reviewer",
+                    defaultValue: "all",
+                    testId: "suggestion-portfolio-reviewer",
+                    options: [
+                      { value: "all", label: "All" },
+                      { value: "mine", label: "Assigned to me" },
+                      { value: "unassigned", label: "Unassigned" },
+                    ],
+                  },
+                ]
+              : []),
+            {
+              type: "select",
+              name: "sort",
+              label: "Sort",
+              defaultValue: DEFAULT_SORT,
+              testId: "suggestion-portfolio-sort",
+              options: [
+                { value: "newest", label: "Newest first" },
+                { value: "oldest", label: "Oldest first" },
+                { value: "updated", label: "Recently updated" },
+                { value: "title_asc", label: "Title A–Z" },
+              ],
+            },
+            {
+              type: "select",
+              name: "pageSize",
+              label: "Page size",
+              defaultValue: String(DEFAULT_PAGE_SIZE),
+              testId: "suggestion-portfolio-page-size",
+              options: ALLOWED_PAGE_SIZES.map((size) => ({
+                value: String(size),
+                label: String(size),
+              })),
+            },
+          ]}
+        />
       </CardHeader>
 
       <CardContent className="pt-4">
@@ -536,7 +503,6 @@ export function SuggestionPortfolio({
             ) : null}
             {filteredEmpty ? (
               <SuggestionPortfolioClearFiltersControl
-                variant="outline"
                 className="mt-4 min-h-11"
                 testId="suggestion-portfolio-empty-clear-filters"
               />

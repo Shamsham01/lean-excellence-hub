@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -9,6 +9,9 @@ import {
 } from "@/lib/suggestions/suggestion-portfolio-query";
 import type { SuggestionPortfolioItem } from "@/lib/suggestions/types";
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }),
+}));
 vi.mock("@/app/(platform)/site-context/actions", () => ({
   setActiveSiteContext: vi.fn(async () => ({ ok: true })),
 }));
@@ -92,7 +95,16 @@ describe("SuggestionPortfolio clear filters control", () => {
     expect(clearFilters).toHaveAttribute("href", suggestionPortfolioHref({}));
     expect(clearFilters).toHaveAttribute("href", "/platform/suggestions");
     expect(clearFilters).not.toHaveAttribute("data-next-link");
-    expect(clearFilters.closest("form")).toBeNull();
+    // Clear filters now lives in the shared portfolio filter bar, inside its
+    // GET form. It must stay a plain document navigation: activating it must
+    // never submit the filter form (which would keep the current query).
+    expect(clearFilters).not.toHaveAttribute("type");
+    expect(clearFilters.closest("button")).toBeNull();
+    const form = clearFilters.closest("form");
+    const onSubmit = vi.fn((event: Event) => event.preventDefault());
+    form?.addEventListener("submit", onSubmit);
+    fireEvent.click(clearFilters);
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it("hides the control when the portfolio is unfiltered", () => {
