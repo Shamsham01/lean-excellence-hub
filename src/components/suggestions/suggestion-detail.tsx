@@ -1,13 +1,13 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import {
   createProjectFromSuggestion,
-  createSuggestionAction,
   markSuggestionImplemented,
 } from "@/app/(platform)/platform/suggestions/actions";
+import { ActionCreateDialog } from "@/components/actions/action-create-form";
 import type { EvidenceItem } from "@/components/attachments/evidence-uploader";
 import {
   ResourceComments,
@@ -100,18 +100,38 @@ export function SuggestionDetail({
     ? (detail.linked_projects as LinkedSuggestionProject[])
     : [];
 
-  async function handleAction() {
-    const title = `Action: ${detail.title as string}`;
-    const result = await createSuggestionAction(id, title);
-    if (result.error) {
-      setMessage(result.error);
-      setCreatedAction(null);
+  const [actionDialogOpen, setActionDialogOpen] = useState(false);
+  const suggestionTitle = (detail.title as string | undefined) ?? "";
+  const proposedIdea = (detail.proposed_idea as string | undefined)?.trim();
+  const suggestionLinkContext = useMemo(
+    () => ({
+      suggestionId: id,
+      defaultTitle: `Action: ${suggestionTitle}`,
+      ...(proposedIdea ? { defaultDescription: proposedIdea } : {}),
+    }),
+    [id, suggestionTitle, proposedIdea],
+  );
+
+  function handleAction() {
+    // A suggestion keeps a single linked action; the create RPC hands back the
+    // existing one, so show it instead of opening an empty create dialog.
+    const existing = linkedActions[0];
+    if (existing) {
+      setCreatedAction({ id: existing.id, title: existing.title });
+      setMessage("This suggestion already has a linked action.");
       return;
     }
-    setCreatedAction(result.id ? { id: result.id, title } : null);
-    const alreadyLinked = linkedActions.some(
-      (action) => action.id === result.id,
-    );
+    setActionDialogOpen(true);
+  }
+
+  function handleActionPersisted(actionId: string, submittedTitle?: string) {
+    const linked = linkedActions.find((action) => action.id === actionId);
+    // No submitted title means the server returned an existing action.
+    const alreadyLinked = Boolean(linked) || !submittedTitle;
+    setCreatedAction({
+      id: actionId,
+      title: submittedTitle || linked?.title || "Linked action",
+    });
     setMessage(
       alreadyLinked
         ? "This suggestion already has a linked action."
@@ -399,6 +419,12 @@ export function SuggestionDetail({
                     >
                       Create action
                     </Button>
+                    <ActionCreateDialog
+                      open={actionDialogOpen}
+                      onOpenChange={setActionDialogOpen}
+                      suggestionLinkContext={suggestionLinkContext}
+                      onActionPersisted={handleActionPersisted}
+                    />
                     {canCreateProject ? (
                       <Button
                         size="sm"

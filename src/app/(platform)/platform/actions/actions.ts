@@ -28,6 +28,8 @@ type ActionResult = {
   ok?: true;
   id?: string;
   warning?: string;
+  /** The id is an action that already existed; nothing new was applied. */
+  existing?: true;
 };
 
 function revalidateActionPaths(actionId?: string, suggestionId?: string) {
@@ -478,6 +480,110 @@ export async function createPlannerAction(input: {
   }
 
   revalidateActionPaths(actionId);
+  return { ok: true, id: actionId };
+}
+
+/**
+ * Creates the action for an accepted suggestion through the shared create
+ * dialog. The create_suggestion_action RPC owns authorisation and the
+ * suggestion linkage (action source, suggestion_action_context and
+ * implementation link); the extra planner fields are applied afterwards the
+ * same way as a manual planner action, but only to a newly created action.
+ */
+export async function createSuggestionPlannerAction(input: {
+  suggestionId: string;
+  title: string;
+  description: string;
+  dueAt: string | null;
+  assigneeMembershipId: string | null;
+  labelIds: string[];
+  checklistTitles: string[];
+}): Promise<ActionResult> {
+  const title = input.title.trim();
+  if (!title) return { error: "Title is required." };
+
+  const supabase = await createServerSupabaseClient();
+
+  // The RPC returns the existing linked action instead of creating a second
+  // one; never apply this dialog's fields to that earlier action. The RPC
+  // creates suggestion actions with source_resource_id = the suggestion, and
+  // `actions` is readable by members (suggestion_action_context is not), so
+  // snapshot the suggestion's actions before calling it. Fail closed: if the
+  // snapshot cannot be read, stop before anything is created or changed.
+  const { data: existingRows, error: existingError } = await supabase
+    .from("actions")
+    .select("id")
+    .eq("source_resource_id", input.suggestionId);
+  if (existingError) {
+    return {
+      error:
+        "Could not check this suggestion's existing actions. Nothing was created — please try again.",
+    };
+  }
+  const existingActionIds = new Set((existingRows ?? []).map((row) => row.id));
+
+  const { data, error } = await supabase.rpc("create_suggestion_action", {
+    target_suggestion_id: input.suggestionId,
+    target_title: title,
+    ...(input.description.trim()
+      ? { target_description: input.description.trim() }
+      : {}),
+    target_priority: "normal",
+    ...(input.dueAt ? { target_due_at: input.dueAt } : {}),
+  });
+  if (error) return { error: error.message };
+  const actionId = data as string;
+
+  if (existingActionIds.has(actionId)) {
+    revalidateActionPaths(actionId, input.suggestionId);
+    return {
+      ok: true,
+      id: actionId,
+      existing: true,
+      warning:
+        "This suggestion already has a linked action. Open it to make changes.",
+    };
+  }
+
+  function partialSuccess(failedStep: string, message: string): ActionResult {
+    revalidateActionPaths(actionId, input.suggestionId);
+    return {
+      ok: true,
+      id: actionId,
+      warning: `${failedStep} could not be applied: ${message} The action was created — open it to finish setup.`,
+    };
+  }
+
+  if (input.assigneeMembershipId) {
+    const assignResult = await setActionAssignee({
+      actionId,
+      membershipId: input.assigneeMembershipId,
+    });
+    if (assignResult.error) {
+      return partialSuccess("Assignee", assignResult.error);
+    }
+  }
+
+  if (input.labelIds.length > 0) {
+    const labelResult = await setActionLabelsForAction(
+      actionId,
+      input.labelIds,
+    );
+    if (labelResult.error) {
+      return partialSuccess("Labels", labelResult.error);
+    }
+  }
+
+  for (const checklistTitle of input.checklistTitles) {
+    const trimmed = checklistTitle.trim();
+    if (!trimmed) continue;
+    const itemResult = await addActionChecklistItem(actionId, trimmed);
+    if (itemResult.error) {
+      return partialSuccess("Checklist", itemResult.error);
+    }
+  }
+
+  revalidateActionPaths(actionId, input.suggestionId);
   return { ok: true, id: actionId };
 }
 

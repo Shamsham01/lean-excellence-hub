@@ -277,6 +277,10 @@ test.describe("NAV-CLICK-001 Suggestions navigation", () => {
     await page.getByRole("tab", { name: "Implementation" }).click();
 
     await page.getByTestId("suggestion-create-action").click();
+    const actionDialog = page.getByTestId("actions-create-dialog");
+    await expect(actionDialog).toBeVisible();
+    await actionDialog.getByTestId("actions-create-submit").click();
+    await expect(actionDialog).not.toBeVisible({ timeout: 30_000 });
     const openCreatedAction = page.getByTestId(
       "suggestion-open-created-action",
     );

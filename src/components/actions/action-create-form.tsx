@@ -8,6 +8,7 @@ import {
   createFiveSPlannerAction,
   createGembaPlannerAction,
   createPlannerAction,
+  createSuggestionPlannerAction,
   initiateActionEvidenceUpload,
   loadActionCreateContext,
 } from "@/app/(platform)/platform/actions/actions";
@@ -58,16 +59,28 @@ export type GembaActionLinkContext = {
   siteUnitId?: string | null;
 };
 
+/** Links a new action to the accepted suggestion it implements. */
+export type SuggestionActionLinkContext = {
+  suggestionId: string;
+  defaultTitle: string;
+  defaultDescription?: string;
+};
+
 type ActionCreateDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Fires when the action record exists; uploads may still be in flight. */
-  onActionPersisted?: (actionId: string) => void;
+  /**
+   * Fires when the action record exists; uploads may still be in flight.
+   * `title` is the submitted title when a new action was created, and is
+   * omitted when the server returned an action that already existed.
+   */
+  onActionPersisted?: (actionId: string, title?: string) => void;
   /** Fires when create and all pending uploads succeeded, before the dialog closes. */
   onCreated?: (actionId: string) => void;
   maturityContext?: MaturityActionContext;
   fiveSLinkContext?: FiveSActionLinkContext;
   gembaLinkContext?: GembaActionLinkContext;
+  suggestionLinkContext?: SuggestionActionLinkContext;
 };
 
 function readDraftFromForm(form: HTMLFormElement | null) {
@@ -87,6 +100,7 @@ export function ActionCreateDialog({
   maturityContext,
   fiveSLinkContext,
   gembaLinkContext,
+  suggestionLinkContext,
 }: ActionCreateDialogProps) {
   const formRef = useRef<HTMLFormElement>(null);
   const wasOpenRef = useRef(false);
@@ -172,7 +186,8 @@ export function ActionCreateDialog({
   }, [open, plannerMode, raisedFromAudit, siteUnitId]);
 
   useEffect(() => {
-    const linkContext = fiveSLinkContext ?? gembaLinkContext;
+    const linkContext =
+      fiveSLinkContext ?? gembaLinkContext ?? suggestionLinkContext;
     if (!open || !linkContext || !formRef.current) return;
     const titleInput = formRef.current.elements.namedItem(
       "title",
@@ -183,15 +198,18 @@ export function ActionCreateDialog({
     const descriptionInput = formRef.current.elements.namedItem(
       "description",
     ) as HTMLTextAreaElement | null;
+    const defaultDescription =
+      gembaLinkContext?.defaultDescription ??
+      suggestionLinkContext?.defaultDescription;
     if (
       descriptionInput &&
       !descriptionInput.value.trim() &&
-      gembaLinkContext?.defaultDescription
+      defaultDescription
     ) {
-      descriptionInput.value = gembaLinkContext.defaultDescription;
+      descriptionInput.value = defaultDescription;
     }
     syncQueryFromForm();
-  }, [open, fiveSLinkContext, gembaLinkContext]);
+  }, [open, fiveSLinkContext, gembaLinkContext, suggestionLinkContext]);
 
   function syncQueryFromForm() {
     if (!formRef.current) return;
@@ -239,10 +257,14 @@ export function ActionCreateDialog({
   function hasDraft() {
     if (createdActionId) return true;
     const { title, description } = readDraftFromForm(formRef.current);
-    const linkContext = fiveSLinkContext ?? gembaLinkContext;
+    const linkContext =
+      fiveSLinkContext ?? gembaLinkContext ?? suggestionLinkContext;
     const defaultTitle = linkContext?.defaultTitle.trim() ?? "";
     const defaultDescription =
-      gembaLinkContext?.defaultDescription?.trim() ?? "";
+      (
+        gembaLinkContext?.defaultDescription ??
+        suggestionLinkContext?.defaultDescription
+      )?.trim() ?? "";
     if (title !== defaultTitle || description !== defaultDescription) {
       return true;
     }
@@ -405,16 +427,28 @@ export function ActionCreateDialog({
                 labelIds: selectedLabelIds,
                 checklistTitles: allChecklist,
               })
-            : await createPlannerAction({
-                title,
-                description,
-                dueAt: dueAt
-                  ? new Date(`${dueAt}T12:00:00`).toISOString()
-                  : null,
-                assigneeMembershipId: assigneeId || null,
-                labelIds: selectedLabelIds,
-                checklistTitles: allChecklist,
-              });
+            : suggestionLinkContext
+              ? await createSuggestionPlannerAction({
+                  suggestionId: suggestionLinkContext.suggestionId,
+                  title,
+                  description,
+                  dueAt: dueAt
+                    ? new Date(`${dueAt}T12:00:00`).toISOString()
+                    : null,
+                  assigneeMembershipId: assigneeId || null,
+                  labelIds: selectedLabelIds,
+                  checklistTitles: allChecklist,
+                })
+              : await createPlannerAction({
+                  title,
+                  description,
+                  dueAt: dueAt
+                    ? new Date(`${dueAt}T12:00:00`).toISOString()
+                    : null,
+                  assigneeMembershipId: assigneeId || null,
+                  labelIds: selectedLabelIds,
+                  checklistTitles: allChecklist,
+                });
         if (result.error && !result.id) {
           setError(result.error);
           return;
@@ -423,8 +457,18 @@ export function ActionCreateDialog({
           return;
         }
         actionId = result.id;
+        if ("existing" in result && result.existing) {
+          // The server handed back an action that already existed (e.g. the
+          // suggestion's linked action from a stale tab). Never apply this
+          // dialog's project link or evidence to it.
+          onActionPersisted?.(result.id);
+          idempotencyKeyRef.current = null;
+          onOpenChange(false);
+          if (result.warning) setToastMessage(result.warning);
+          return;
+        }
         setCreatedActionId(result.id);
-        onActionPersisted?.(result.id);
+        onActionPersisted?.(result.id, title.trim());
         createWarningRef.current = result.warning;
       }
 
@@ -528,6 +572,7 @@ export function ActionCreateDialog({
               defaultValue={
                 fiveSLinkContext?.defaultTitle ??
                 gembaLinkContext?.defaultTitle ??
+                suggestionLinkContext?.defaultTitle ??
                 undefined
               }
               key={
@@ -535,7 +580,9 @@ export function ActionCreateDialog({
                   ? `five-s-title-${fiveSLinkContext.questionId}-${open ? "open" : "closed"}`
                   : gembaLinkContext
                     ? `gemba-title-${gembaLinkContext.observationId ?? "walk"}-${open ? "open" : "closed"}`
-                    : "planner-title"
+                    : suggestionLinkContext
+                      ? `suggestion-title-${suggestionLinkContext.suggestionId}-${open ? "open" : "closed"}`
+                      : "planner-title"
               }
             />
           </div>
@@ -549,8 +596,13 @@ export function ActionCreateDialog({
                 gembaLinkContext?.observationId,
                 open,
                 gembaLinkContext?.defaultDescription,
+                suggestionLinkContext?.suggestionId,
+                suggestionLinkContext?.defaultDescription,
               ])}
-              defaultValue={gembaLinkContext?.defaultDescription}
+              defaultValue={
+                gembaLinkContext?.defaultDescription ??
+                suggestionLinkContext?.defaultDescription
+              }
               rows={3}
               disabled={pending || Boolean(createdActionId)}
             />
