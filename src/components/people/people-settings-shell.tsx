@@ -150,7 +150,10 @@ export function PeopleSettingsShell({
       </div>
 
       {tab === "people" && directory ? (
-        <PeopleDirectory {...directory} />
+        <PeopleDirectory
+          {...directory}
+          filterAction="/platform/settings/people"
+        />
       ) : null}
 
       {tab === "pending" && canManageInvitations ? (
