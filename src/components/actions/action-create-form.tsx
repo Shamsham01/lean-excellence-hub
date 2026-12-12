@@ -69,8 +69,12 @@ export type SuggestionActionLinkContext = {
 type ActionCreateDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Fires when the action record exists; uploads may still be in flight. */
-  onActionPersisted?: (actionId: string) => void;
+  /**
+   * Fires when the action record exists; uploads may still be in flight.
+   * `title` is the submitted title when a new action was created, and is
+   * omitted when the server returned an action that already existed.
+   */
+  onActionPersisted?: (actionId: string, title?: string) => void;
   /** Fires when create and all pending uploads succeeded, before the dialog closes. */
   onCreated?: (actionId: string) => void;
   maturityContext?: MaturityActionContext;
@@ -453,8 +457,18 @@ export function ActionCreateDialog({
           return;
         }
         actionId = result.id;
+        if ("existing" in result && result.existing) {
+          // The server handed back an action that already existed (e.g. the
+          // suggestion's linked action from a stale tab). Never apply this
+          // dialog's project link or evidence to it.
+          onActionPersisted?.(result.id);
+          idempotencyKeyRef.current = null;
+          onOpenChange(false);
+          if (result.warning) setToastMessage(result.warning);
+          return;
+        }
         setCreatedActionId(result.id);
-        onActionPersisted?.(result.id);
+        onActionPersisted?.(result.id, title.trim());
         createWarningRef.current = result.warning;
       }
 

@@ -124,13 +124,13 @@ export function SuggestionDetail({
     setActionDialogOpen(true);
   }
 
-  function handleActionPersisted(actionId: string) {
-    const alreadyLinked = linkedActions.some(
-      (action) => action.id === actionId,
-    );
+  function handleActionPersisted(actionId: string, submittedTitle?: string) {
+    const linked = linkedActions.find((action) => action.id === actionId);
+    // No submitted title means the server returned an existing action.
+    const alreadyLinked = Boolean(linked) || !submittedTitle;
     setCreatedAction({
       id: actionId,
-      title: suggestionLinkContext.defaultTitle,
+      title: submittedTitle || linked?.title || "Linked action",
     });
     setMessage(
       alreadyLinked

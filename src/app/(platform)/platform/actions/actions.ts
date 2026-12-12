@@ -28,6 +28,8 @@ type ActionResult = {
   ok?: true;
   id?: string;
   warning?: string;
+  /** The id is an action that already existed; nothing new was applied. */
+  existing?: true;
 };
 
 function revalidateActionPaths(actionId?: string, suggestionId?: string) {
@@ -486,7 +488,7 @@ export async function createPlannerAction(input: {
  * dialog. The create_suggestion_action RPC owns authorisation and the
  * suggestion linkage (action source, suggestion_action_context and
  * implementation link); the extra planner fields are applied afterwards the
- * same way as a manual planner action.
+ * same way as a manual planner action, but only to a newly created action.
  */
 export async function createSuggestionPlannerAction(input: {
   suggestionId: string;
@@ -503,14 +505,22 @@ export async function createSuggestionPlannerAction(input: {
   const supabase = await createServerSupabaseClient();
 
   // The RPC returns the existing linked action instead of creating a second
-  // one; never apply this dialog's fields to that earlier action.
-  const { data: existingRows } = await supabase
-    .from("suggestion_action_context")
-    .select("action_id")
-    .eq("suggestion_id", input.suggestionId);
-  const existingActionIds = new Set(
-    (existingRows ?? []).map((row) => row.action_id),
-  );
+  // one; never apply this dialog's fields to that earlier action. The RPC
+  // creates suggestion actions with source_resource_id = the suggestion, and
+  // `actions` is readable by members (suggestion_action_context is not), so
+  // snapshot the suggestion's actions before calling it. Fail closed: if the
+  // snapshot cannot be read, stop before anything is created or changed.
+  const { data: existingRows, error: existingError } = await supabase
+    .from("actions")
+    .select("id")
+    .eq("source_resource_id", input.suggestionId);
+  if (existingError) {
+    return {
+      error:
+        "Could not check this suggestion's existing actions. Nothing was created — please try again.",
+    };
+  }
+  const existingActionIds = new Set((existingRows ?? []).map((row) => row.id));
 
   const { data, error } = await supabase.rpc("create_suggestion_action", {
     target_suggestion_id: input.suggestionId,
@@ -529,6 +539,7 @@ export async function createSuggestionPlannerAction(input: {
     return {
       ok: true,
       id: actionId,
+      existing: true,
       warning:
         "This suggestion already has a linked action. Open it to make changes.",
     };

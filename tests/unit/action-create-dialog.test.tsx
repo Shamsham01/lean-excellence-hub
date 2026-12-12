@@ -241,7 +241,10 @@ describe("ActionCreateDialog", () => {
 
     await waitFor(() => {
       expect(createPlannerActionMock).toHaveBeenCalledTimes(1);
-      expect(onActionPersisted).toHaveBeenCalledWith("action-retry");
+      expect(onActionPersisted).toHaveBeenCalledWith(
+        "action-retry",
+        "Retry upload case",
+      );
     });
     expect(onCreated).not.toHaveBeenCalled();
     expect(screen.getByTestId("actions-create-submit")).toHaveTextContent(
@@ -290,7 +293,10 @@ describe("ActionCreateDialog", () => {
     );
 
     await waitFor(() =>
-      expect(onActionPersisted).toHaveBeenCalledWith("action-late"),
+      expect(onActionPersisted).toHaveBeenCalledWith(
+        "action-late",
+        "Late complete",
+      ),
     );
     expect(onCreated).not.toHaveBeenCalled();
     expect(screen.getByTestId("actions-create-dialog")).toBeVisible();

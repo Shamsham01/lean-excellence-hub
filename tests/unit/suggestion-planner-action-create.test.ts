@@ -1,15 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { rpc, from, existingRows, revalidatePath } = vi.hoisted(() => {
-  const existingRows: { action_id: string }[] = [];
-  const eq = vi.fn(async () => ({ data: existingRows, error: null }));
-  const select = vi.fn(() => ({ eq }));
-  return {
-    rpc: vi.fn(),
-    from: vi.fn(() => ({ select })),
-    existingRows,
-    revalidatePath: vi.fn(),
-  };
+const { rpc, from, eq, lookup, revalidatePath } = vi.hoisted(() => {
+  // Only `actions` is readable by the authenticated role; the
+  // suggestion_action_context table is not (SELECT revoked), so any read of it
+  // fails here exactly as it does on the hosted database.
+  const lookup: {
+    rows: { id: string }[];
+    error: { message: string } | null;
+  } = { rows: [], error: null };
+  const eq = vi.fn(async () =>
+    lookup.error
+      ? { data: null, error: lookup.error }
+      : { data: lookup.rows, error: null },
+  );
+  const deniedEq = vi.fn(async () => ({
+    data: null,
+    error: { message: "permission denied for table suggestion_action_context" },
+  }));
+  const from = vi.fn((table: string) => ({
+    select: vi.fn(() => ({ eq: table === "actions" ? eq : deniedEq })),
+  }));
+  return { rpc: vi.fn(), from, eq, lookup, revalidatePath: vi.fn() };
 });
 
 vi.mock("server-only", () => ({}));
@@ -38,8 +49,11 @@ const input = {
 describe("createSuggestionPlannerAction", () => {
   beforeEach(() => {
     rpc.mockReset();
+    from.mockClear();
+    eq.mockClear();
     revalidatePath.mockReset();
-    existingRows.length = 0;
+    lookup.rows = [];
+    lookup.error = null;
     rpc.mockImplementation(async (fn: string) =>
       fn === "create_suggestion_action"
         ? { data: "action-new", error: null }
@@ -51,11 +65,16 @@ describe("createSuggestionPlannerAction", () => {
   });
 
   it("creates through the suggestion RPC so the action stays linked, then applies planner fields", async () => {
+    lookup.rows = [{ id: "action-unrelated" }];
+
     await expect(createSuggestionPlannerAction(input)).resolves.toEqual({
       ok: true,
       id: "action-new",
     });
 
+    expect(from).toHaveBeenCalledWith("actions");
+    expect(from).not.toHaveBeenCalledWith("suggestion_action_context");
+    expect(eq).toHaveBeenCalledWith("source_resource_id", suggestionId);
     expect(rpc).toHaveBeenNthCalledWith(1, "create_suggestion_action", {
       target_suggestion_id: suggestionId,
       target_title: "Action: Pre-stage tooling",
@@ -78,13 +97,32 @@ describe("createSuggestionPlannerAction", () => {
   });
 
   it("never applies the dialog fields to an action the suggestion already had", async () => {
-    existingRows.push({ action_id: "action-new" });
+    lookup.rows = [{ id: "action-new" }];
 
     const result = await createSuggestionPlannerAction(input);
 
-    expect(result).toMatchObject({ ok: true, id: "action-new" });
+    expect(result).toMatchObject({
+      ok: true,
+      id: "action-new",
+      existing: true,
+    });
     expect(result.warning).toMatch(/already has a linked action/);
     expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith(
+      "create_suggestion_action",
+      expect.anything(),
+    );
+  });
+
+  it("fails closed when the existing-action lookup errors", async () => {
+    lookup.error = { message: "permission denied" };
+
+    const result = await createSuggestionPlannerAction(input);
+
+    expect(result.ok).toBeUndefined();
+    expect(result.id).toBeUndefined();
+    expect(result.error).toMatch(/Nothing was created/);
+    expect(rpc).not.toHaveBeenCalled();
   });
 
   it("surfaces RPC errors without touching planner fields", async () => {

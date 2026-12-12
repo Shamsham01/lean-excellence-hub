@@ -143,6 +143,33 @@ describe("suggestion Create action opens the shared action dialog", () => {
     expect(refresh).toHaveBeenCalled();
   });
 
+  it("closes without applying dialog setup when the server returns an existing action", async () => {
+    const existingId = "33333333-3333-4333-8333-333333333333";
+    createSuggestionAction.mockResolvedValue({
+      ok: true,
+      id: existingId,
+      existing: true,
+      warning:
+        "This suggestion already has a linked action. Open it to make changes.",
+    });
+    renderDetail();
+
+    fireEvent.click(screen.getByTestId("suggestion-create-action"));
+    await screen.findByTestId("actions-create-dialog");
+    fireEvent.click(screen.getByTestId("actions-create-submit"));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("actions-create-dialog")).toBeNull();
+    });
+    expect(createSuggestionAction).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("suggestion-handoff-message")).toHaveTextContent(
+      "already has a linked action",
+    );
+    expect(
+      screen.getByTestId("suggestion-open-created-action"),
+    ).toHaveAttribute("href", `/platform/actions/${existingId}`);
+  });
+
   it("shows the existing linked action instead of opening the dialog", () => {
     renderDetail([
       {
