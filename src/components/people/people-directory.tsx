@@ -11,10 +11,11 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { PortfolioFilterBar } from "@/components/ui/portfolio-filter-bar";
 import { formatLongDate } from "@/lib/dates/format-long-date";
 import {
   hasActivePeopleDirectoryFilters,
+  PEOPLE_DIRECTORY_DEFAULT_PAGE_SIZE,
   PEOPLE_DIRECTORY_PAGE_SIZES,
   peopleDirectoryHref,
   type PeopleDirectoryFilters,
@@ -39,8 +40,14 @@ type PeopleDirectoryProps = {
   canImportColleagues?: boolean;
   siteName?: string;
   canSwitchToAllSites?: boolean;
+  /**
+   * Pathname the filter bar applies to. Defaults to the People page; the
+   * settings People tab passes its own path so filtering stays on that page.
+   */
+  filterAction?: string;
 };
 
+const PEOPLE_DIRECTORY_PATH = "/platform/people";
 const CLEAR_FILTERS_HREF = peopleDirectoryHref({});
 
 function formatJoinedDate(value: string | null): string {
@@ -219,6 +226,7 @@ export function PeopleDirectory({
   canImportColleagues = false,
   siteName,
   canSwitchToAllSites = false,
+  filterAction = PEOPLE_DIRECTORY_PATH,
 }: PeopleDirectoryProps) {
   const filteredEmpty =
     people.length === 0 && hasActivePeopleDirectoryFilters(filters);
@@ -265,109 +273,77 @@ export function PeopleDirectory({
           ) : null}
         </div>
 
-        <form
-          method="get"
-          className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5"
-          data-testid="people-directory-filters"
-        >
-          <label className="flex flex-col gap-1 text-sm sm:col-span-2 lg:col-span-2">
-            <span className="text-muted-foreground">Search</span>
-            <Input
-              name="q"
-              defaultValue={filters.q ?? ""}
-              placeholder="Search by name or email"
-              className="min-h-11"
-              data-testid="people-directory-search"
-            />
-          </label>
-
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Department / unit</span>
-            <select
-              name="unit"
-              defaultValue={filters.unitId ?? ""}
-              className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
-              data-testid="people-directory-unit-filter"
-            >
-              <option value="">All units</option>
-              {units.map((unit) => (
-                <option key={unit.id} value={unit.id}>
-                  {unit.code} — {unit.name}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Status</span>
-            <select
-              name="status"
-              defaultValue={filters.status ?? ""}
-              className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
-              data-testid="people-directory-status-filter"
-            >
-              <option value="">Active members</option>
-              <option value="all">All visible statuses</option>
-              <option value="active">Active</option>
-              <option value="pending">Invited / onboarding</option>
-              {canIncludeInactive ? (
-                <option value="inactive">Inactive</option>
-              ) : null}
-            </select>
-          </label>
-
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Page size</span>
-            <select
-              name="pageSize"
-              defaultValue={String(pageSize)}
-              className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
-              data-testid="people-directory-page-size"
-            >
-              {PEOPLE_DIRECTORY_PAGE_SIZES.map((size) => (
-                <option key={size} value={size}>
-                  {size}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {canIncludeInactive ? (
-            <label className="flex min-h-11 items-end gap-2 text-sm">
-              <input
-                type="checkbox"
-                name="includeInactive"
-                value="1"
-                defaultChecked={filters.includeInactive}
-                className="border-input size-4 rounded border"
-                data-testid="people-directory-include-inactive"
-              />
-              <span>Include inactive in default view</span>
-            </label>
-          ) : null}
-
-          <div className="flex flex-wrap items-end gap-2 sm:col-span-2 lg:col-span-4 xl:col-span-5">
-            <Button
-              type="submit"
-              variant="default"
-              className="min-h-11"
-              data-testid="people-directory-apply-filters"
-            >
-              Apply
-            </Button>
-            {hasActivePeopleDirectoryFilters(filters) ? (
-              <Button
-                type="button"
-                variant="outline"
-                className="min-h-11"
-                asChild
-                data-testid="people-directory-clear-filters"
-              >
-                <AppLink href={CLEAR_FILTERS_HREF}>Clear filters</AppLink>
-              </Button>
-            ) : null}
-          </div>
-        </form>
+        <PortfolioFilterBar
+          action={filterAction}
+          testId="people-directory-filters"
+          submitTestId="people-directory-apply-filters"
+          clearTestId="people-directory-clear-filters"
+          clearHref={CLEAR_FILTERS_HREF}
+          values={{
+            q: filters.q,
+            unit: filters.unitId,
+            status: filters.status,
+            pageSize: String(pageSize),
+            includeInactive: canIncludeInactive
+              ? filters.includeInactive
+              : null,
+          }}
+          fields={[
+            {
+              type: "search",
+              name: "q",
+              placeholder: "Search by name or email",
+              testId: "people-directory-search",
+            },
+            {
+              type: "select",
+              name: "unit",
+              label: "Department / unit",
+              emptyLabel: "All units",
+              testId: "people-directory-unit-filter",
+              options: units.map((unit) => ({
+                value: unit.id,
+                label: `${unit.code} — ${unit.name}`,
+              })),
+            },
+            {
+              type: "select",
+              name: "status",
+              label: "Status",
+              emptyLabel: "Active members",
+              testId: "people-directory-status-filter",
+              options: [
+                { value: "all", label: "All visible statuses" },
+                { value: "active", label: "Active" },
+                { value: "pending", label: "Invited / onboarding" },
+                ...(canIncludeInactive
+                  ? [{ value: "inactive", label: "Inactive" }]
+                  : []),
+              ],
+            },
+            {
+              type: "select",
+              name: "pageSize",
+              label: "Page size",
+              defaultValue: String(PEOPLE_DIRECTORY_DEFAULT_PAGE_SIZE),
+              testId: "people-directory-page-size",
+              options: PEOPLE_DIRECTORY_PAGE_SIZES.map((size) => ({
+                value: String(size),
+                label: String(size),
+              })),
+            },
+            ...(canIncludeInactive
+              ? [
+                  {
+                    type: "checkbox" as const,
+                    name: "includeInactive",
+                    label: "Include inactive in default view",
+                    testId: "people-directory-include-inactive",
+                  },
+                ]
+              : []),
+          ]}
+        />
       </CardHeader>
 
       <CardContent className="pt-4">
