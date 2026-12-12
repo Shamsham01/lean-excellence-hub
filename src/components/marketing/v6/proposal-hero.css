@@ -1,0 +1,362 @@
+.proposal-hero {
+  --proposal-hero-accent: #465fff;
+  --proposal-hero-small-accent: #3445d6;
+  --proposal-hero-page: #f8fafc;
+  --proposal-hero-window-bg: #f8fafc;
+  --proposal-hero-bar: #ffffff;
+  --proposal-hero-side: #f8fafc;
+  --proposal-hero-edge: #e2e8f0;
+  --proposal-hero-tile-top: #ffffff;
+  --proposal-hero-tile-bottom: #f1f5f9;
+  --proposal-hero-tile-ink: #334155;
+  --proposal-hero-haze: rgb(70 95 255 / 0.15);
+  --proposal-hero-board-shadow: rgb(15 23 42 / 0.12);
+  box-sizing: border-box;
+  isolation: isolate;
+  overflow: clip;
+  padding: clamp(34px, 3.06vw, 44px) 0 0;
+  scroll-margin-top: 64px;
+}
+
+html.dark .proposal-hero {
+  --proposal-hero-page: #090e17;
+  --proposal-hero-window-bg: #090e17;
+  --proposal-hero-bar: #121b2a;
+  --proposal-hero-side: #0d1421;
+  --proposal-hero-edge: #1e2d42;
+  --proposal-hero-small-accent: #7b8cff;
+  --proposal-hero-tile-top: #202d43;
+  --proposal-hero-tile-bottom: #111927;
+  --proposal-hero-tile-ink: #d3ddf2;
+  --proposal-hero-haze: rgb(70 95 255 / 0.19);
+  --proposal-hero-board-shadow: rgb(0 0 0 / 0.48);
+}
+
+.proposal-hero::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 58% 45% at 50% 2%,
+    var(--proposal-hero-haze),
+    transparent 86%
+  );
+  pointer-events: none;
+  content: "";
+}
+
+.proposal-hero-copy {
+  position: relative;
+  z-index: 3;
+  width: min(100% - 40px, 1250px);
+  margin-inline: auto;
+  text-align: center;
+}
+
+.proposal-hero-copy h1 {
+  margin: 0;
+  color: var(--ink);
+  font-size: clamp(38px, 6vw, 86px);
+  font-weight: 750;
+  letter-spacing: -0.058em;
+  line-height: 1.03;
+  text-wrap: balance;
+}
+
+.proposal-hero-copy h1 span {
+  color: var(--proposal-hero-accent);
+  white-space: nowrap;
+}
+
+.proposal-hero-actions {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 14px;
+  margin-top: clamp(24px, 2vw, 29px);
+}
+
+.leh-v6 .proposal-hero-actions .v6-btn {
+  min-height: 50px;
+  padding-inline: 25px;
+}
+
+.leh-v6 .proposal-hero-actions .v6-btn-secondary {
+  border-color: var(--proposal-hero-edge);
+}
+
+.proposal-hero-window {
+  position: relative;
+  z-index: 1;
+  width: min(100% - 56px, 1120px);
+  margin: clamp(38px, 4.17vw, 60px) auto 0;
+  contain: layout;
+}
+
+.proposal-hero-window::before {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: 23px 23px 0 0;
+  box-shadow:
+    0 -35px 104px -36px var(--proposal-hero-haze),
+    0 -10px 54px -20px var(--proposal-hero-board-shadow);
+  pointer-events: none;
+  content: "";
+}
+
+.proposal-hero-window::after {
+  position: absolute;
+  z-index: 1;
+  inset: auto 0 0;
+  height: clamp(36px, 8vw, 112px);
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    var(--proposal-hero-page)
+  );
+  pointer-events: none;
+  content: "";
+}
+
+.proposal-hero-window-inside {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--proposal-hero-edge);
+  border-bottom: 0;
+  border-radius: 23px 23px 0 0;
+  background: var(--proposal-hero-window-bg);
+}
+
+.proposal-hero-window-bar {
+  display: flex;
+  min-height: 35px;
+  align-items: center;
+  gap: 7px;
+  padding-inline: 17px;
+  border-bottom: 1px solid var(--proposal-hero-edge);
+  background: var(--proposal-hero-bar);
+}
+
+.proposal-hero-window-bar i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--proposal-hero-edge);
+}
+
+.proposal-hero-workspace {
+  display: grid;
+  grid-template-columns: 18.3% minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.proposal-hero-sidebar {
+  min-width: 0;
+  padding: clamp(12px, 1.5vw, 21px) clamp(8px, 1.05vw, 15px);
+  border-right: 1px solid var(--proposal-hero-edge);
+  background: var(--proposal-hero-side);
+}
+
+.proposal-hero-sidebar img {
+  width: min(114px, 100%);
+  height: auto;
+  margin: 0 3px 16px;
+}
+
+.proposal-hero-sidebar ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.proposal-hero-sidebar-row,
+.proposal-hero-sidebar-group {
+  display: flex;
+  min-height: clamp(24px, 2.17vw, 31px);
+  align-items: center;
+  gap: 8px;
+  padding-inline: clamp(4px, 0.65vw, 9px);
+  border-radius: 8px;
+  font-size: clamp(9px, 0.93vw, 13px);
+}
+
+.proposal-hero-sidebar-row {
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.proposal-hero-sidebar-row svg {
+  flex: none;
+}
+
+.proposal-hero-sidebar-row[data-current="true"] {
+  background: color-mix(in srgb, var(--proposal-hero-accent) 15%, transparent);
+  color: var(--proposal-hero-small-accent);
+}
+
+.proposal-hero-sidebar-group {
+  align-items: end;
+  padding-bottom: 4px;
+  color: var(--ink-3);
+  font-size: clamp(7.5px, 0.75vw, 10px);
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.proposal-hero-board-inset {
+  min-width: 0;
+  padding-inline: clamp(10px, 1.67vw, 24px);
+}
+
+.proposal-hero-board img {
+  width: 100%;
+  height: auto;
+}
+
+.proposal-hero-motion {
+  display: none;
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  pointer-events: none;
+}
+
+.proposal-hero-light {
+  position: absolute;
+  inset: 18% 15% 0;
+  background: radial-gradient(
+    ellipse 45% 41% at 50% 64%,
+    color-mix(in srgb, #465fff 36%, transparent),
+    color-mix(in srgb, #7b8cff 13%, transparent) 62%,
+    transparent 100%
+  );
+  opacity: 0;
+}
+
+.proposal-hero-tile {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--proposal-hero-edge);
+  border-radius: 22%;
+  background: linear-gradient(
+    140deg,
+    var(--proposal-hero-tile-top),
+    var(--proposal-hero-tile-bottom)
+  );
+  color: var(--proposal-hero-tile-ink);
+  box-shadow:
+    0 10px 27px var(--proposal-hero-board-shadow),
+    inset 0 1px rgb(255 255 255 / 0.12);
+  opacity: 0;
+}
+
+.proposal-hero-tile svg {
+  width: 45%;
+  height: 45%;
+}
+
+.proposal-hero-tile[data-accent="true"] {
+  border-color: color-mix(
+    in srgb,
+    var(--proposal-hero-small-accent) 37%,
+    var(--proposal-hero-edge)
+  );
+  background: linear-gradient(
+    140deg,
+    color-mix(in srgb, #465fff 22%, var(--proposal-hero-tile-top)),
+    color-mix(in srgb, #465fff 12%, var(--proposal-hero-tile-bottom))
+  );
+  color: var(--proposal-hero-small-accent);
+}
+
+@media (min-width: 768px) and (prefers-reduced-motion: no-preference) {
+  .proposal-hero[data-hero-playing] .proposal-hero-motion {
+    display: block;
+  }
+  .proposal-hero[data-hero-playing] .proposal-hero-tile {
+    will-change: transform, opacity;
+  }
+  .proposal-hero[data-hero-playing] .proposal-hero-workspace {
+    opacity: var(--proposal-hero-wake, 0.1);
+  }
+  .proposal-hero[data-hero-playing] h1 {
+    animation: proposal-hero-reveal 700ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+  .proposal-hero[data-hero-playing] h1 span {
+    animation: proposal-hero-ink 4.5s ease-in-out both;
+  }
+  .proposal-hero[data-hero-playing] .proposal-hero-actions:not(:focus-within) {
+    animation: proposal-hero-reveal 680ms 180ms cubic-bezier(0.2, 0.7, 0.2, 1)
+      both;
+  }
+}
+
+@keyframes proposal-hero-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes proposal-hero-ink {
+  0%,
+  61% {
+    color: #64748b;
+  }
+  100% {
+    color: var(--proposal-hero-accent);
+  }
+}
+
+@media (max-width: 767px) {
+  .proposal-hero {
+    padding-top: 34px;
+  }
+  .proposal-hero-copy {
+    width: min(100% - 40px, 490px);
+  }
+  .proposal-hero-copy h1 {
+    font-size: clamp(36px, 12.8vw, 60px);
+    line-height: 1.02;
+  }
+  .proposal-hero-actions {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 11px;
+    margin-top: 30px;
+  }
+  .leh-v6 .proposal-hero-actions .v6-btn {
+    height: 52px;
+    min-height: 52px;
+  }
+  .proposal-hero-window {
+    width: min(100% - 40px, 500px);
+    margin-top: 44px;
+  }
+  .proposal-hero-window-inside {
+    border-radius: 20px 20px 0 0;
+  }
+  .proposal-hero-window-bar {
+    min-height: 32px;
+  }
+  .proposal-hero-workspace {
+    display: block;
+  }
+  .proposal-hero-sidebar {
+    display: none;
+  }
+  .proposal-hero-board-inset {
+    padding-inline: 9px;
+  }
+  .proposal-hero-window::after {
+    height: 24px;
+  }
+}

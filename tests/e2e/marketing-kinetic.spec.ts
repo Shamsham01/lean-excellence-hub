@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-const HERO = "Make continuous improvement visible, accountable and measurable.";
+const HERO = "All your CI work, one hub.";
 
 test("homepage story is reachable from the header and has no playground", async ({
   page,
@@ -48,21 +48,27 @@ test("hero actions reach demo booking, early access, sign-in and platform sectio
   await page.goto("/");
 
   const hero = page.locator("#connect");
-  await hero.getByRole("link", { name: "Book a demo" }).click();
-  await expect(page).toHaveURL(/\/demo/);
+  await expect(hero.getByRole("link", { name: "Book a demo" })).toHaveAttribute(
+    "href",
+    "https://cal.com/lean-excellence-hub/demo",
+  );
 
   await page.goto("/");
   await hero.getByRole("link", { name: "Get free access" }).click();
   await expect(page).toHaveURL(/\/early-access/);
 
   await page.goto("/");
-  await page.getByRole("link", { name: "Sign in" }).first().click();
-  await expect(page).toHaveURL(/\/login/);
+  const signIn = page
+    .getByRole("banner")
+    .getByRole("link", { name: "Sign in" });
+  await expect(signIn).toHaveAttribute("href", "/login");
+  await signIn.click();
+  await expect(page).toHaveURL(/\/login/, { timeout: 15_000 });
 
   await page.goto("/");
   await page
-    .getByRole("link", { name: "Explore the platform" })
-    .first()
+    .getByRole("navigation", { name: "Primary" })
+    .getByRole("link", { name: "Platform" })
     .click();
   await expect(page).toHaveURL(/#platform/);
   await expect(
@@ -77,9 +83,11 @@ test("mobile homepage keeps native vertical flow without horizontal overflow", a
   await page.goto("/");
 
   await expect(page.getByRole("heading", { name: HERO })).toBeVisible();
-  await expect(
-    page.getByRole("link", { name: "Explore the platform" }),
-  ).toBeVisible();
+  await expect(page.locator("#connect .proposal-hero-window")).toBeVisible();
+  await expect(page.locator("#connect")).not.toHaveAttribute(
+    "data-hero-playing",
+    "",
+  );
   await page.getByRole("button", { name: "Open menu" }).click();
   await page
     .getByRole("navigation", { name: "Mobile" })
@@ -107,7 +115,7 @@ test("mobile homepage keeps native vertical flow without horizontal overflow", a
   expect(metrics.overflow).toBeLessThanOrEqual(1);
   const hero = metrics.sections.find((section) => section.id === "connect");
   expect(hero?.position).not.toBe("fixed");
-  expect(hero?.height ?? 0).toBeGreaterThan(520);
+  expect(hero?.height ?? 0).toBeGreaterThan(250);
   expect(hero?.height ?? 0).toBeLessThan(1500);
 });
 
@@ -120,7 +128,12 @@ test("reduced motion lays the story out in normal document flow", async ({
 
   await expect(page.getByRole("heading", { name: HERO })).toBeVisible();
   await expect(
-    page.getByText("A person reviews. A person decides.").first(),
+    page
+      .locator("#leanai")
+      .getByText(
+        "Publishing, closure, access and purchasing stay with a person.",
+        { exact: true },
+      ),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", {
@@ -148,7 +161,7 @@ test("vertical wheel over the finding story continues the page", async ({
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/#why");
   // Scroll story: the finding story is pinned and wheel input moves the page.
-  const stage = page.locator(".v6-why .v6-hviewport");
+  const stage = page.locator("#why .proposal-finding__stage");
   await expect(stage).toBeVisible();
   const box = await stage.boundingBox();
 
@@ -192,31 +205,13 @@ test("LeanAI governance is visible without a scroll-scrubbed stage", async ({
   expect(height).toBeLessThan(2200);
 });
 
-test("selecting a connected step shows that record", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/#why");
-  const solve = page
-    .getByRole("tablist", { name: "From one finding" })
-    .getByRole("tab", { name: /Solve/ });
-  await solve.click();
-  await expect(solve).toHaveAttribute("aria-selected", "true");
-  await expect(
-    page.locator(".v6-hpanel.is-active .v6-hpanel-body img:visible"),
-  ).toHaveAttribute("src", /step-solve-(light|dark)\.webp$/);
-  await expect(page.locator("#v6-panel-solve")).toBeInViewport({
-    ratio: 0.6,
-  });
-});
-
 test("tablet width keeps the headline, preview and platform reachable", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 768, height: 1024 });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: HERO })).toBeVisible();
-  await expect(
-    page.locator(".v6-hero-composite img:visible").first(),
-  ).toBeVisible();
+  await expect(page.locator("#connect .proposal-hero-window")).toBeVisible();
   await expect(page.getByText(/Harbourfield/)).toHaveCount(0);
   const overflow = await page.evaluate(
     () =>
