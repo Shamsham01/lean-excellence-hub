@@ -4,6 +4,13 @@ import { z } from "zod";
 
 import { createSecretClient } from "@/platform/supabase/secret";
 
+import type { TrialStatusFilter } from "@/modules/platform-admin/trial-query";
+
+export {
+  TRIAL_STATUSES,
+  type TrialStatusFilter,
+} from "@/modules/platform-admin/trial-query";
+
 const trialRowSchema = z.object({
   ciAreas: z.array(z.string()),
   company: z.string(),
@@ -40,17 +47,6 @@ const trialDirectorySchema = z.object({
 
 export type PlatformTrialRow = z.infer<typeof trialRowSchema>;
 export type PlatformTrialDirectory = z.infer<typeof trialDirectorySchema>;
-
-export const TRIAL_STATUSES = [
-  "all",
-  "requested",
-  "provisioned",
-  "expired",
-  "converted",
-  "rejected",
-] as const;
-
-export type TrialStatusFilter = (typeof TRIAL_STATUSES)[number];
 
 async function callTrialRpc(name: string, args: Record<string, unknown>) {
   const client = createSecretClient();
