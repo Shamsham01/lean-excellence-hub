@@ -1,3 +1,5 @@
+import { filterHref } from "@/lib/filters/portfolio-filters";
+
 const STATUS_FILTERS = [
   "all",
   "provisioning",
@@ -8,6 +10,34 @@ const STATUS_FILTERS = [
 ] as const;
 
 export type PlatformDirectoryStatus = (typeof STATUS_FILTERS)[number];
+
+export const PLATFORM_DIRECTORY_PATH = "/org_admin/organisations";
+
+/** Status filter options; "all" is the default and stays out of the URL. */
+export const PLATFORM_DIRECTORY_STATUS_OPTIONS: ReadonlyArray<{
+  label: string;
+  value: PlatformDirectoryStatus;
+}> = [
+  { label: "All", value: "all" },
+  { label: "Provisioning", value: "provisioning" },
+  { label: "Active", value: "active" },
+  { label: "Suspended", value: "suspended" },
+  { label: "Closed", value: "closed" },
+  { label: "Needs attention", value: "attention" },
+];
+
+/** Directory href with `q`, `status` (omitted when "all") and `page` (omitted when 1). */
+export function platformDirectoryHref(
+  search: string | null,
+  status: PlatformDirectoryStatus,
+  page: number,
+) {
+  return filterHref(PLATFORM_DIRECTORY_PATH, {
+    q: search,
+    status: status === "all" ? null : status,
+    page: page > 1 ? String(page) : null,
+  });
+}
 
 const PAGE_SIZE = 25;
 
