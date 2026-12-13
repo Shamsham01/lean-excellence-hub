@@ -8,6 +8,27 @@ export const LEH_CHART_COLORS = {
   series: ["#465FFF", "#10B981", "#F59E0B", "#6366F1", "#EF4444"],
 } as const;
 
+/**
+ * Ordered low → high maturity level ramp (red → amber → indigo → blue →
+ * green) so L1–L2 clusters stand out. Mid-saturation hexes stay legible on
+ * both light and dark cards.
+ */
+export const LEH_CHART_LEVEL_RAMP = [
+  LEH_CHART_COLORS.critical,
+  LEH_CHART_COLORS.warning,
+  "#6366F1",
+  LEH_CHART_COLORS.accent,
+  LEH_CHART_COLORS.success,
+] as const;
+
+/** Colour for level `index` of `count` levels, spread across the ramp. */
+export function levelRampColor(index: number, count: number): string {
+  const ramp = LEH_CHART_LEVEL_RAMP;
+  if (count <= 1) return ramp[ramp.length - 1]!;
+  const position = Math.round((index / (count - 1)) * (ramp.length - 1));
+  return ramp[Math.min(ramp.length - 1, Math.max(0, position))]!;
+}
+
 export const chartTickStyle = {
   fill: "var(--muted-foreground)",
   fontSize: 11,

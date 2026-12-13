@@ -16,6 +16,7 @@ import { buildAnalyticsDateRangeForOrganisation } from "@/modules/platform-analy
 import { ModuleReadError } from "@/components/workplace/module-read-error";
 import { WorkplaceSharedRecords } from "@/components/workplace/workplace-shared-records";
 import {
+  MaturityCriterionLevelDistributionChart,
   MaturityCycleRadarChart,
   MaturityPillarDeltaTable,
   PillarScoreList,
@@ -36,6 +37,12 @@ import {
   loadUnitFormalCycleRows,
   selectFormalCycles,
 } from "@/modules/maturity/formal-cycle-comparison";
+import {
+  buildCriterionLevelDistribution,
+  distributionLevelsFromSnapshot,
+  type CriterionLevelDistribution,
+  type DistributionPillarRow,
+} from "@/modules/maturity/criterion-level-distribution";
 import { AssessmentStatusBadge } from "@/modules/maturity/status-badges";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
@@ -145,21 +152,36 @@ export default async function MaturityOverviewPage({
   const latestCycle = formalCycles[0] ?? null;
   const previousCycle = formalCycles[1] ?? null;
 
+  const officialPillarRows = latestCycle
+    ? ((
+        await supabase
+          .from("maturity_official_result_pillars")
+          .select(
+            "official_result_id, pillar_id, pillar_name, pillar_position, score",
+          )
+          .in(
+            "official_result_id",
+            formalCycles.map((row) => row.id),
+          )
+      ).data ?? [])
+    : [];
   const pillarCycleRows = latestCycle
     ? buildPillarCycleDeltas(
         latestCycle.id,
         previousCycle?.id ?? null,
-        (
-          await supabase
-            .from("maturity_official_result_pillars")
-            .select("official_result_id, pillar_name, pillar_position, score")
-            .in(
-              "official_result_id",
-              formalCycles.map((row) => row.id),
-            )
-        ).data ?? [],
+        officialPillarRows,
       )
     : [];
+  // Criterion level distribution: latest official (formal) result only.
+  const criterionLevelDistribution = latestCycle
+    ? await loadCriterionLevelDistribution(
+        supabase,
+        latestCycle,
+        officialPillarRows.filter(
+          (row) => row.official_result_id === latestCycle.id,
+        ),
+      )
+    : null;
   const pillarScores = pillarCycleRows
     .filter((row) => row.latest != null)
     .map((row) => ({ name: row.pillar, score: row.latest ?? 0 }));
@@ -353,6 +375,14 @@ export default async function MaturityOverviewPage({
               </CardContent>
             </Card>
           )}
+          <MaturityCriterionLevelDistributionChart
+            distribution={criterionLevelDistribution}
+            emptyMessage={
+              latestCycle
+                ? "No criterion scores are recorded for the latest official formal result."
+                : "Publish an official formal assessment result to see how criteria spread across levels."
+            }
+          />
         </div>
 
         <Card>
@@ -390,4 +420,40 @@ export default async function MaturityOverviewPage({
       ) : null}
     </div>
   );
+}
+
+async function loadCriterionLevelDistribution(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  latest: { id: string; assessment_id: string },
+  pillars: DistributionPillarRow[],
+): Promise<CriterionLevelDistribution | null> {
+  const [{ data: scores }, { data: levelSnapshots }] = await Promise.all([
+    supabase
+      .from("maturity_assessment_scores")
+      .select("entity_id, score")
+      .eq("assessment_id", latest.assessment_id)
+      .eq("score_level", "criterion"),
+    supabase
+      .from("maturity_official_result_levels")
+      .select("level_number, name")
+      .eq("official_result_id", latest.id),
+  ]);
+  const criterionIds = [
+    ...new Set(
+      (scores ?? [])
+        .map((row) => row.entity_id)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  if (criterionIds.length === 0 || pillars.length === 0) return null;
+  const { data: criteria } = await supabase
+    .from("maturity_criteria")
+    .select("id, pillar_id")
+    .in("id", criterionIds);
+  return buildCriterionLevelDistribution({
+    levels: distributionLevelsFromSnapshot(levelSnapshots),
+    pillars,
+    criteria: criteria ?? [],
+    scores: scores ?? [],
+  });
 }

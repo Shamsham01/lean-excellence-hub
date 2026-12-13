@@ -14,12 +14,15 @@ import { ChartCard } from "@/components/charts/chart-card";
 import {
   LEH_CHART_COLORS,
   chartTickStyle,
+  levelRampColor,
 } from "@/components/charts/chart-theme";
+import { LehStackedHorizontalBarChart } from "@/components/charts/leh-stacked-bar-chart";
 import {
   dedupePillarScores,
   type PillarScoreRow,
 } from "@/components/maturity/pillar-scores-dedupe";
 import { Badge } from "@/components/ui/badge";
+import type { CriterionLevelDistribution } from "@/modules/maturity/criterion-level-distribution";
 import type { PillarCycleDeltaRow } from "@/modules/maturity/formal-cycle-comparison";
 
 type PillarScore = PillarScoreRow;
@@ -272,6 +275,98 @@ export function MaturityPillarDeltaTable({
           </tbody>
         </table>
       </div>
+    </ChartCard>
+  );
+}
+
+/**
+ * Criterion level distribution (KAIZEN analytics spec): stacked horizontal
+ * bar of how many criteria sit at each level per pillar, from the latest
+ * official formal result only. Exposes L1–L2 clusters that averages hide.
+ */
+export function MaturityCriterionLevelDistributionChart({
+  distribution,
+  emptyMessage,
+}: {
+  distribution: CriterionLevelDistribution | null;
+  emptyMessage: string;
+}) {
+  const rows = distribution?.rows ?? [];
+  const levels = distribution?.levels ?? [];
+  const outOfScale = distribution?.outOfScaleCount ?? 0;
+  const series = levels.map((level, index) => ({
+    key: `level_${level.levelNumber}`,
+    name: `L${level.levelNumber} ${level.name}`,
+    color: levelRampColor(index, levels.length),
+  }));
+  const data = rows.map((row) => ({
+    label: row.pillar,
+    ...Object.fromEntries(
+      levels.map((level) => [
+        `level_${level.levelNumber}`,
+        row.counts[level.levelNumber] ?? 0,
+      ]),
+    ),
+  }));
+
+  return (
+    <ChartCard
+      title="Criterion level distribution"
+      description="Criteria at each level per pillar · latest official formal assessment"
+      testId="maturity-criterion-level-distribution"
+    >
+      {rows.length === 0 ? (
+        <p
+          className="text-sm text-muted-foreground"
+          role="status"
+          data-testid="maturity-criterion-level-distribution-empty"
+        >
+          {emptyMessage}
+        </p>
+      ) : (
+        <>
+          <LehStackedHorizontalBarChart
+            data={data}
+            series={series}
+            ariaLabel="Criterion level distribution by pillar"
+          />
+          {outOfScale > 0 ? (
+            <p
+              className="mt-2 text-xs text-muted-foreground"
+              data-testid="maturity-criterion-level-out-of-scale"
+            >
+              {outOfScale} scored{" "}
+              {outOfScale === 1 ? "criterion is" : "criteria are"} outside the
+              framework&apos;s level scale and not shown.
+            </p>
+          ) : null}
+          <table className="sr-only mt-4 w-full text-sm">
+            <caption>Criteria per level by pillar</caption>
+            <thead>
+              <tr>
+                <th>Pillar</th>
+                {levels.map((level) => (
+                  <th key={level.levelNumber}>
+                    L{level.levelNumber} {level.name}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={`${row.position}-${row.pillar}`}>
+                  <td>{row.pillar}</td>
+                  {levels.map((level) => (
+                    <td key={level.levelNumber}>
+                      {row.counts[level.levelNumber] ?? 0}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
     </ChartCard>
   );
 }
