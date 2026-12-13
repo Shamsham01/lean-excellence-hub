@@ -1,29 +1,20 @@
 import type { Metadata } from "next";
 
 import styles from "@/components/platform-admin/directory-table.module.css";
+import { TrialDirectoryFilters } from "@/components/platform-admin/trial-directory-filters";
 import { TrialRowActions } from "@/components/platform-admin/trial-row-actions";
 import { AppLink } from "@/components/ui/app-link";
-import { Label } from "@/components/ui/label";
 import { resolvePlatformConsoleAccess } from "@/modules/platform-admin/gate";
 import {
-  loadPlatformTrialDirectory,
-  TRIAL_STATUSES,
-  type TrialStatusFilter,
-} from "@/modules/platform-admin/trials";
+  parseTrialStatus,
+  trialDirectoryHref,
+} from "@/modules/platform-admin/trial-query";
+import { loadPlatformTrialDirectory } from "@/modules/platform-admin/trials";
 import { readRequestPathname } from "@/platform/http/request-path";
 
 export const metadata: Metadata = {
   title: "Trials",
 };
-
-const FILTERS: Array<{ label: string; value: TrialStatusFilter }> = [
-  { label: "All", value: "all" },
-  { label: "Requested", value: "requested" },
-  { label: "Provisioned", value: "provisioned" },
-  { label: "Expired", value: "expired" },
-  { label: "Converted", value: "converted" },
-  { label: "Rejected", value: "rejected" },
-];
 
 const NOTICES: Record<string, string> = {
   convert:
@@ -34,12 +25,6 @@ const NOTICES: Record<string, string> = {
   invalid: "That trial command was not valid.",
   reject: "Trial rejected. The email and domain can be used again.",
 };
-
-function parseStatus(value: string | undefined): TrialStatusFilter {
-  return TRIAL_STATUSES.includes(value as TrialStatusFilter)
-    ? (value as TrialStatusFilter)
-    : "all";
-}
 
 function formatWhen(value: string | null) {
   if (!value) return "—";
@@ -72,14 +57,6 @@ function formatOwnerNotify(row: {
   return `Failed${http} · ${when}`;
 }
 
-function trialsHref(status: TrialStatusFilter, page: number) {
-  const params = new URLSearchParams();
-  if (status !== "all") params.set("status", status);
-  if (page > 1) params.set("page", String(page));
-  const query = params.toString();
-  return query ? `/org_admin/trials?${query}` : "/org_admin/trials";
-}
-
 export default async function PlatformTrialsPage({
   searchParams,
 }: {
@@ -91,7 +68,7 @@ export default async function PlatformTrialsPage({
     return null;
   }
 
-  const status = parseStatus(params.status);
+  const status = parseTrialStatus(params.status);
   const page = Math.max(1, Number(params.page) || 1);
   const limit = 50;
   const directory = await loadPlatformTrialDirectory({
@@ -117,33 +94,7 @@ export default async function PlatformTrialsPage({
           {notice}
         </p>
       ) : null}
-      <form
-        action="/org_admin/trials"
-        className="flex flex-col gap-3 sm:flex-row sm:items-end"
-        method="get"
-      >
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="trial-status">Status</Label>
-          <select
-            className="min-h-11 rounded-md border border-border bg-elevated px-3 text-sm"
-            defaultValue={status}
-            id="trial-status"
-            name="status"
-          >
-            {FILTERS.map((filter) => (
-              <option key={filter.value} value={filter.value}>
-                {filter.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <button
-          className="min-h-11 rounded-md bg-primary px-4 text-sm text-primary-foreground"
-          type="submit"
-        >
-          Filter
-        </button>
-      </form>
+      <TrialDirectoryFilters status={status} />
       {directory.rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">No trials match.</p>
       ) : (
@@ -208,7 +159,9 @@ export default async function PlatformTrialsPage({
       )}
       <nav aria-label="Trial pages" className="flex items-center gap-3 text-sm">
         {page > 1 ? (
-          <AppLink href={trialsHref(status, page - 1)}>Previous</AppLink>
+          <AppLink href={trialDirectoryHref(status, page - 1)}>
+            Previous
+          </AppLink>
         ) : (
           <span className="text-muted-foreground">Previous</span>
         )}
@@ -216,7 +169,7 @@ export default async function PlatformTrialsPage({
           Page {page} of {Math.max(1, Math.ceil(directory.total / limit))}
         </span>
         {page * limit < directory.total ? (
-          <AppLink href={trialsHref(status, page + 1)}>Next</AppLink>
+          <AppLink href={trialDirectoryHref(status, page + 1)}>Next</AppLink>
         ) : (
           <span className="text-muted-foreground">Next</span>
         )}

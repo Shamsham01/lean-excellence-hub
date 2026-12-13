@@ -6,9 +6,10 @@ import { z } from "zod";
 import { resolvePlatformConsoleAccess } from "@/modules/platform-admin/gate";
 import { londonDateEnd } from "@/modules/trial/london-day";
 import {
-  commandPlatformTrial,
   TRIAL_STATUSES,
-} from "@/modules/platform-admin/trials";
+  trialDirectoryHref,
+} from "@/modules/platform-admin/trial-query";
+import { commandPlatformTrial } from "@/modules/platform-admin/trials";
 import { readRequestPathname } from "@/platform/http/request-path";
 
 const commandSchema = z.object({
@@ -39,7 +40,7 @@ export async function commandTrial(formData: FormData) {
   });
   const status = parsed.success ? parsed.data.status : "all";
   const page = parsed.success ? (parsed.data.page ?? 1) : 1;
-  const redirectTo = trialRedirect(status, page);
+  const redirectTo = trialDirectoryHref(status, page);
   if (!parsed.success) {
     redirect(
       `${redirectTo}${redirectTo.includes("?") ? "&" : "?"}notice=invalid`,
@@ -70,12 +71,4 @@ export async function commandTrial(formData: FormData) {
   redirect(
     `${redirectTo}${redirectTo.includes("?") ? "&" : "?"}notice=${parsed.data.command}`,
   );
-}
-
-function trialRedirect(status: string, page: number) {
-  const params = new URLSearchParams();
-  if (status !== "all") params.set("status", status);
-  if (page > 1) params.set("page", String(page));
-  const query = params.toString();
-  return query ? `/org_admin/trials?${query}` : "/org_admin/trials";
 }
