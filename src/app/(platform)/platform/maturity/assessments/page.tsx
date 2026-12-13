@@ -14,8 +14,19 @@ import { currentMemberHasPermission } from "@/modules/platform-shell/permissions
 import { loadWorkplaceModuleView } from "@/modules/workplace/access";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 import { AppLink } from "@/components/ui/app-link";
+import { PortfolioFilterBar } from "@/components/ui/portfolio-filter-bar";
+import {
+  hasMaturityAssessmentFilters,
+  MATURITY_ASSESSMENT_STATUS_OPTIONS,
+  MATURITY_ASSESSMENT_TYPE_OPTIONS,
+  parseMaturityAssessmentFilters,
+} from "@/lib/filters/maturity-assessment-filters";
 
-export default async function AssessmentsListPage() {
+export default async function AssessmentsListPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const workplaceView = await loadWorkplaceModuleView({
     readPermission: MATURITY_PERMISSIONS.read,
     module: "maturity",
@@ -24,10 +35,13 @@ export default async function AssessmentsListPage() {
   });
   if (workplaceView) return workplaceView;
 
-  const [supabase, { context }] = await Promise.all([
+  const [supabase, { context }, params] = await Promise.all([
     createServerSupabaseClient(),
     loadActiveSiteContext(),
+    searchParams,
   ]);
+  const filters = parseMaturityAssessmentFilters(params);
+  const filtered = hasMaturityAssessmentFilters(filters);
   const scope = await resolveActiveSiteScope(supabase, context);
   const siteName = context.sites.find(
     (site) => site.id === context.activeSiteId,
@@ -41,10 +55,17 @@ export default async function AssessmentsListPage() {
   const startAssessmentProps = canStart
     ? await loadStartAssessmentDialogProps()
     : null;
+  let assessmentsQuery = supabase
+    .from("maturity_assessments")
+    .select("id, status, assessment_type, updated_at, unit_id");
+  if (filters.status) {
+    assessmentsQuery = assessmentsQuery.eq("status", filters.status);
+  }
+  if (filters.type) {
+    assessmentsQuery = assessmentsQuery.eq("assessment_type", filters.type);
+  }
   const { data: assessments, error } = await narrowToActiveSite(
-    supabase
-      .from("maturity_assessments")
-      .select("id, status, assessment_type, updated_at, unit_id"),
+    assessmentsQuery,
     scope,
   ).order("updated_at", { ascending: false });
 
@@ -100,6 +121,29 @@ export default async function AssessmentsListPage() {
       >
         Showing: {siteName ?? "All sites"}
       </p>
+      <PortfolioFilterBar
+        action="/platform/maturity/assessments"
+        values={{ status: filters.status, type: filters.type }}
+        testId="maturity-assessments-filters"
+        fields={[
+          {
+            type: "select",
+            name: "status",
+            label: "Status",
+            options: MATURITY_ASSESSMENT_STATUS_OPTIONS,
+            emptyLabel: "All statuses",
+            testId: "maturity-assessments-filters-status",
+          },
+          {
+            type: "select",
+            name: "type",
+            label: "Type",
+            options: MATURITY_ASSESSMENT_TYPE_OPTIONS,
+            emptyLabel: "All types",
+            testId: "maturity-assessments-filters-type",
+          },
+        ]}
+      />
       {!assessments?.length ? (
         <div
           className="space-y-1"
@@ -107,11 +151,13 @@ export default async function AssessmentsListPage() {
           data-testid="maturity-assessments-site-empty"
         >
           <p className="text-sm text-muted-foreground">
-            {siteName
-              ? `No assessments for ${siteName} yet.`
-              : "No assessments yet."}
+            {filtered
+              ? "No assessments match these filters."
+              : siteName
+                ? `No assessments for ${siteName} yet.`
+                : "No assessments yet."}
           </p>
-          {showAll ? <PortfolioShowAllSitesButton /> : null}
+          {showAll && !filtered ? <PortfolioShowAllSitesButton /> : null}
         </div>
       ) : null}
       <div
