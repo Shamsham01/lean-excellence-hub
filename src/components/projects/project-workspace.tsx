@@ -779,6 +779,7 @@ export function ProjectWorkspace({
                     open={actionDialogOpen}
                     onOpenChange={setActionDialogOpen}
                     onCreated={handleActionCreated}
+                    onActionPersisted={() => router.refresh()}
                     projectLinkContext={{
                       projectId: detail.id,
                       projectLabel: formatProjectReference(
