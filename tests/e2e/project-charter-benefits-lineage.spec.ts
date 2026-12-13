@@ -139,8 +139,13 @@ test.describe("Project charter lifecycle and benefits lineage", () => {
         "Linked actions count towards project progress once the project is Active.",
       ),
     ).toBeVisible();
-    await page.getByTestId("project-action-title").fill(actionTitle);
     await page.getByTestId("project-add-action").click();
+    const dialog = page.getByTestId("actions-create-dialog");
+    await expect(
+      dialog.getByTestId("action-create-project-context"),
+    ).toBeVisible();
+    await dialog.getByLabel("Title", { exact: true }).fill(actionTitle);
+    await dialog.getByTestId("actions-create-submit").click();
     await expect(page.getByTestId("project-workspace-message")).toContainText(
       "Action created",
     );

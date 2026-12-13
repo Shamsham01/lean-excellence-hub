@@ -8,6 +8,7 @@ import {
   createFiveSPlannerAction,
   createGembaPlannerAction,
   createPlannerAction,
+  createProjectPlannerAction,
   createSuggestionPlannerAction,
   initiateActionEvidenceUpload,
   loadActionCreateContext,
@@ -66,6 +67,13 @@ export type SuggestionActionLinkContext = {
   defaultDescription?: string;
 };
 
+/** Creates the action inside a CI project, linked from the start. */
+export type ProjectActionLinkContext = {
+  projectId: string;
+  /** Shown in the dialog so the user sees where the action will live. */
+  projectLabel: string;
+};
+
 type ActionCreateDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -81,6 +89,7 @@ type ActionCreateDialogProps = {
   fiveSLinkContext?: FiveSActionLinkContext;
   gembaLinkContext?: GembaActionLinkContext;
   suggestionLinkContext?: SuggestionActionLinkContext;
+  projectLinkContext?: ProjectActionLinkContext;
 };
 
 function readDraftFromForm(form: HTMLFormElement | null) {
@@ -101,6 +110,7 @@ export function ActionCreateDialog({
   fiveSLinkContext,
   gembaLinkContext,
   suggestionLinkContext,
+  projectLinkContext,
 }: ActionCreateDialogProps) {
   const formRef = useRef<HTMLFormElement>(null);
   const wasOpenRef = useRef(false);
@@ -439,16 +449,28 @@ export function ActionCreateDialog({
                   labelIds: selectedLabelIds,
                   checklistTitles: allChecklist,
                 })
-              : await createPlannerAction({
-                  title,
-                  description,
-                  dueAt: dueAt
-                    ? new Date(`${dueAt}T12:00:00`).toISOString()
-                    : null,
-                  assigneeMembershipId: assigneeId || null,
-                  labelIds: selectedLabelIds,
-                  checklistTitles: allChecklist,
-                });
+              : projectLinkContext
+                ? await createProjectPlannerAction({
+                    projectId: projectLinkContext.projectId,
+                    title,
+                    description,
+                    dueAt: dueAt
+                      ? new Date(`${dueAt}T12:00:00`).toISOString()
+                      : null,
+                    assigneeMembershipId: assigneeId || null,
+                    labelIds: selectedLabelIds,
+                    checklistTitles: allChecklist,
+                  })
+                : await createPlannerAction({
+                    title,
+                    description,
+                    dueAt: dueAt
+                      ? new Date(`${dueAt}T12:00:00`).toISOString()
+                      : null,
+                    assigneeMembershipId: assigneeId || null,
+                    labelIds: selectedLabelIds,
+                    checklistTitles: allChecklist,
+                  });
         if (result.error && !result.id) {
           setError(result.error);
           return;
@@ -610,7 +632,17 @@ export function ActionCreateDialog({
 
           {plannerMode ? (
             <>
-              {projectPicker ? (
+              {projectLinkContext ? (
+                <p
+                  className="text-sm text-muted-foreground"
+                  data-testid="action-create-project-context"
+                >
+                  Linked to project{" "}
+                  <span className="font-medium text-foreground">
+                    {projectLinkContext.projectLabel}
+                  </span>
+                </p>
+              ) : projectPicker ? (
                 <ActionProjectPicker
                   picker={projectPicker}
                   value={projectId}
