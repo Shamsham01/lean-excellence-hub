@@ -22,6 +22,7 @@ import { loadActiveSiteContext } from "@/modules/organisation/site-context-serve
 import { ACTIONS_PERMISSIONS } from "@/modules/operational/permissions";
 import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
+import { mapProjectMutationError } from "@/lib/projects/errors";
 
 type ActionResult = {
   error?: string;
@@ -584,6 +585,84 @@ export async function createSuggestionPlannerAction(input: {
   }
 
   revalidateActionPaths(actionId, input.suggestionId);
+  return { ok: true, id: actionId };
+}
+
+/**
+ * Creates an action from a CI project's Actions tab through the project RPC,
+ * so it inherits the project's unit and project action context, then applies
+ * the shared dialog's planner fields.
+ */
+export async function createProjectPlannerAction(input: {
+  projectId: string;
+  title: string;
+  description: string;
+  dueAt: string | null;
+  assigneeMembershipId: string | null;
+  labelIds: string[];
+  checklistTitles: string[];
+}): Promise<ActionResult> {
+  const title = input.title.trim();
+  if (!title) return { error: "Title is required." };
+
+  const supabase = await createServerSupabaseClient();
+  const description = input.description.trim();
+  const { data, error } = await supabase.rpc("create_project_action", {
+    target_title: title,
+    target_project_id: input.projectId,
+    ...(description ? { target_description: description } : {}),
+    target_priority: "normal",
+    ...(input.dueAt ? { target_due_at: input.dueAt } : {}),
+  });
+  if (error) return { error: mapProjectMutationError(error) };
+  const actionId = data as string;
+  if (!actionId) return { error: "The action could not be created." };
+
+  function revalidateProjectAction() {
+    revalidateActionPaths(actionId);
+    revalidatePath(`/platform/projects/${input.projectId}`);
+    revalidatePath("/platform/projects");
+  }
+
+  function partialSuccess(failedStep: string, message: string): ActionResult {
+    revalidateProjectAction();
+    return {
+      ok: true,
+      id: actionId,
+      warning: `${failedStep} could not be applied: ${message} The action was created — open it to finish setup.`,
+    };
+  }
+
+  if (input.assigneeMembershipId) {
+    const assignResult = await setActionAssignee({
+      actionId,
+      membershipId: input.assigneeMembershipId,
+    });
+    if (assignResult.error) {
+      return partialSuccess("Assignee", assignResult.error);
+    }
+  }
+
+  if (input.labelIds.length > 0) {
+    const labelResult = await setActionLabelsForAction(
+      actionId,
+      input.labelIds,
+    );
+    if (labelResult.error) {
+      return partialSuccess("Labels", labelResult.error);
+    }
+  }
+
+  for (const checklistTitle of input.checklistTitles) {
+    const trimmed = checklistTitle.trim();
+    if (!trimmed) continue;
+    const itemResult = await addActionChecklistItem(actionId, trimmed);
+    if (itemResult.error) {
+      return partialSuccess("Checklist", itemResult.error);
+    }
+  }
+
+  revalidateProjectAction();
   return { ok: true, id: actionId };
 }
 

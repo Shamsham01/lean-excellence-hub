@@ -7,7 +7,6 @@ import {
   approveProject,
   assignProjectTeamMember,
   completeProjectPhase,
-  createProjectAction,
   createProjectMetric,
   recordMetricMeasurement,
   returnProjectToDraft,
@@ -15,6 +14,7 @@ import {
   submitProject,
   updateProjectDraft,
 } from "@/app/(platform)/platform/projects/actions";
+import { ActionCreateDialog } from "@/components/actions/action-create-form";
 import type { EvidenceItem } from "@/components/attachments/evidence-uploader";
 import {
   ResourceComments,
@@ -143,7 +143,7 @@ export function ProjectWorkspace({
   const router = useRouter();
   const [message, setMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [actionTitle, setActionTitle] = useState("");
+  const [actionDialogOpen, setActionDialogOpen] = useState(false);
   const [metricValues, setMetricValues] = useState<Record<string, string>>({});
   const [title, setTitle] = useState(detail.title);
   const [problem, setProblem] = useState(detail.problem_statement ?? "");
@@ -289,17 +289,7 @@ export function ProjectWorkspace({
     router.refresh();
   }
 
-  async function handleCreateAction() {
-    if (!actionTitle.trim()) return;
-    const result = await createProjectAction({
-      projectId: detail.id,
-      title: actionTitle.trim(),
-    });
-    if (result.error) {
-      setMessage(result.error);
-      return;
-    }
-    setActionTitle("");
+  function handleActionCreated() {
     setMessage("Action created");
     router.refresh();
   }
@@ -777,20 +767,26 @@ export function ProjectWorkspace({
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
               {canCreateActions ? (
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <Input
-                    value={actionTitle}
-                    onChange={(event) => setActionTitle(event.target.value)}
-                    placeholder="New action title"
-                    data-testid="project-action-title"
-                  />
+                <div>
                   <Button
                     size="sm"
-                    onClick={() => void handleCreateAction()}
+                    onClick={() => setActionDialogOpen(true)}
                     data-testid="project-add-action"
                   >
                     Add action
                   </Button>
+                  <ActionCreateDialog
+                    open={actionDialogOpen}
+                    onOpenChange={setActionDialogOpen}
+                    onCreated={handleActionCreated}
+                    projectLinkContext={{
+                      projectId: detail.id,
+                      projectLabel: formatProjectReference(
+                        detail.project_number,
+                        detail.title,
+                      ),
+                    }}
+                  />
                 </div>
               ) : null}
               {actions.length === 0 ? (
