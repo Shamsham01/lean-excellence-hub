@@ -5,6 +5,7 @@ import { Plus, X } from "lucide-react";
 
 import {
   confirmActionEvidenceUpload,
+  createCapabilityPlannerAction,
   createFiveSPlannerAction,
   createGembaPlannerAction,
   createPlannerAction,
@@ -90,6 +91,21 @@ export type ProblemSolvingActionLinkContext = {
   siteUnitId?: string | null;
 };
 
+/**
+ * Creates the action from a People capability gap through the capability RPC,
+ * which links it to the person and course/skill. The RPC only takes a title,
+ * description and due date, so owner, labels, checklist, project and evidence
+ * are not offered here; they are set on the action after it is created.
+ */
+export type CapabilityActionLinkContext = {
+  membershipId: string;
+  displayName: string;
+  gapType: "training_gap" | "skill_gap" | "skill_assessment_follow_up";
+  courseId?: string;
+  skillId?: string;
+  defaultTitle: string;
+};
+
 type ActionCreateDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -114,6 +130,7 @@ type ActionCreateDialogProps = {
   suggestionLinkContext?: SuggestionActionLinkContext;
   projectLinkContext?: ProjectActionLinkContext;
   problemSolvingLinkContext?: ProblemSolvingActionLinkContext;
+  capabilityLinkContext?: CapabilityActionLinkContext;
 };
 
 function readDraftFromForm(form: HTMLFormElement | null) {
@@ -136,6 +153,7 @@ export function ActionCreateDialog({
   suggestionLinkContext,
   projectLinkContext,
   problemSolvingLinkContext,
+  capabilityLinkContext,
 }: ActionCreateDialogProps) {
   const formRef = useRef<HTMLFormElement>(null);
   const wasOpenRef = useRef(false);
@@ -170,7 +188,9 @@ export function ActionCreateDialog({
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
   const [createdActionId, setCreatedActionId] = useState<string | null>(null);
 
-  const plannerMode = !maturityContext;
+  // Maturity and capability actions go through their own RPCs, which do not
+  // take the planner extras (owner, labels, checklist, project, evidence).
+  const plannerMode = !maturityContext && !capabilityLinkContext;
   const raisedFromAudit = Boolean(fiveSLinkContext ?? gembaLinkContext);
   // Audit and Problem Solving actions both need an owner and a due date.
   const ownerAndDueRequired =
@@ -254,7 +274,8 @@ export function ActionCreateDialog({
       fiveSLinkContext ??
       gembaLinkContext ??
       suggestionLinkContext ??
-      problemSolvingLinkContext;
+      problemSolvingLinkContext ??
+      capabilityLinkContext;
     if (!open || !linkContext || !formRef.current) return;
     const titleInput = formRef.current.elements.namedItem(
       "title",
@@ -282,6 +303,7 @@ export function ActionCreateDialog({
     gembaLinkContext,
     suggestionLinkContext,
     problemSolvingLinkContext,
+    capabilityLinkContext,
   ]);
 
   function syncQueryFromForm() {
@@ -337,7 +359,8 @@ export function ActionCreateDialog({
       fiveSLinkContext ??
       gembaLinkContext ??
       suggestionLinkContext ??
-      problemSolvingLinkContext;
+      problemSolvingLinkContext ??
+      capabilityLinkContext;
     const defaultTitle = linkContext?.defaultTitle.trim() ?? "";
     const defaultDescription =
       (
@@ -347,7 +370,7 @@ export function ActionCreateDialog({
     if (title !== defaultTitle || description !== defaultDescription) {
       return true;
     }
-    if (!plannerMode) return false;
+    if (!plannerMode) return Boolean(dueAt);
     return Boolean(
       assigneeId !== defaultAssigneeId ||
       dueAt ||
@@ -417,6 +440,43 @@ export function ActionCreateDialog({
     }
 
     const { title, description } = readDraftFromForm(formRef.current);
+
+    if (capabilityLinkContext) {
+      if (!title) {
+        setError("Title is required.");
+        setPending(false);
+        return;
+      }
+      try {
+        const result = await createCapabilityPlannerAction({
+          gapType: capabilityLinkContext.gapType,
+          membershipId: capabilityLinkContext.membershipId,
+          ...(capabilityLinkContext.courseId
+            ? { courseId: capabilityLinkContext.courseId }
+            : {}),
+          ...(capabilityLinkContext.skillId
+            ? { skillId: capabilityLinkContext.skillId }
+            : {}),
+          title,
+          description,
+          dueAt: dueAt ? new Date(`${dueAt}T12:00:00`).toISOString() : null,
+        });
+        if (result.error || !result.id) {
+          setError(result.error ?? "The action could not be created.");
+          return;
+        }
+        const createdId = result.id;
+        onOpenChange(false);
+        resetForm();
+        onCreated?.(createdId);
+      } catch {
+        setError("The action could not be created. Try again.");
+      } finally {
+        setPending(false);
+      }
+      return;
+    }
+
     if (ownerAndDueRequired) {
       if (!assigneeId) {
         setError("Assignee is required.");
@@ -648,7 +708,9 @@ export function ActionCreateDialog({
               : raisedFromAudit
                 ? "Assign an owner and due date before raising this corrective action."
                 : "Add title, assignee, due date, labels, and checklist items."
-            : "Add a title and description. Save when you are ready."
+            : capabilityLinkContext
+              ? `Link a Universal Action to ${capabilityLinkContext.displayName}'s capability gap. Actions are never auto-created from gaps.`
+              : "Add a title and description. Save when you are ready."
         }
         testId="actions-create-dialog"
         enableGuard
@@ -699,6 +761,7 @@ export function ActionCreateDialog({
                 gembaLinkContext?.defaultTitle ??
                 suggestionLinkContext?.defaultTitle ??
                 problemSolvingLinkContext?.defaultTitle ??
+                capabilityLinkContext?.defaultTitle ??
                 undefined
               }
               key={
@@ -710,7 +773,9 @@ export function ActionCreateDialog({
                       ? `suggestion-title-${suggestionLinkContext.suggestionId}-${open ? "open" : "closed"}`
                       : problemSolvingLinkContext
                         ? `problem-solving-title-${problemSolvingLinkContext.containmentId ?? problemSolvingLinkContext.countermeasureId ?? "case"}-${open ? "open" : "closed"}`
-                        : "planner-title"
+                        : capabilityLinkContext
+                          ? `capability-title-${capabilityLinkContext.gapType}-${capabilityLinkContext.courseId ?? capabilityLinkContext.skillId ?? "member"}-${open ? "open" : "closed"}`
+                          : "planner-title"
               }
             />
           </div>
@@ -752,6 +817,29 @@ export function ActionCreateDialog({
                 placeholder="What should change after this action is done?"
               />
             </div>
+          ) : null}
+
+          {capabilityLinkContext ? (
+            <>
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="action-create-due">Due date (optional)</Label>
+                <Input
+                  id="action-create-due"
+                  type="date"
+                  value={dueAt}
+                  disabled={pending}
+                  data-testid="action-create-due"
+                  onChange={(event) => setDueAt(event.target.value)}
+                />
+              </div>
+              <p
+                className="text-sm text-muted-foreground"
+                data-testid="action-create-capability-note"
+              >
+                Assignee, labels, checklist, project and evidence can be added
+                on the action after it is created.
+              </p>
+            </>
           ) : null}
 
           {plannerMode ? (
@@ -971,7 +1059,7 @@ export function ActionCreateDialog({
             </p>
           ) : null}
 
-          {maturityContext ? null : (
+          {plannerMode ? (
             <RelatedRecordsPanel
               recordType="action"
               compactHelp
@@ -987,7 +1075,7 @@ export function ActionCreateDialog({
               }}
               disabled={pending}
             />
-          )}
+          ) : null}
 
           <DialogFooter className="gap-2 sm:gap-0">
             {/* Close through the dialog root so Cancel goes through the same

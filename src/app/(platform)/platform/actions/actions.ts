@@ -24,6 +24,7 @@ import { currentMemberHasPermission } from "@/modules/platform-shell/permissions
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 import { mapProjectMutationError } from "@/lib/projects/errors";
 import { createProblemSolvingAction } from "@/app/(platform)/platform/problem-solving/actions";
+import { createCapabilityAction } from "@/app/(platform)/platform/training/actions";
 
 type ActionResult = {
   error?: string;
@@ -741,6 +742,40 @@ export async function createProblemSolvingPlannerAction(input: {
 
   revalidateActionPaths(actionId);
   return { ok: true, id: actionId };
+}
+
+/**
+ * Creates an action from a People capability gap through the existing
+ * capability RPC (permission and training module checks unchanged). The RPC
+ * takes no owner, labels or checklist, so the dialog does not offer them.
+ */
+export async function createCapabilityPlannerAction(input: {
+  gapType: "training_gap" | "skill_gap" | "skill_assessment_follow_up";
+  membershipId: string;
+  courseId?: string;
+  skillId?: string;
+  title: string;
+  description: string;
+  dueAt: string | null;
+}): Promise<ActionResult> {
+  const title = input.title.trim();
+  if (!title) return { error: "Title is required." };
+
+  const description = input.description.trim();
+  const created = await createCapabilityAction({
+    title,
+    gapType: input.gapType,
+    membershipId: input.membershipId,
+    ...(input.courseId ? { courseId: input.courseId } : {}),
+    ...(input.skillId ? { skillId: input.skillId } : {}),
+    ...(description ? { description } : {}),
+    ...(input.dueAt ? { dueAt: input.dueAt } : {}),
+  });
+  if ("error" in created && created.error) return { error: created.error };
+  if (!("actionId" in created) || !created.actionId) {
+    return { error: "The action could not be created." };
+  }
+  return { ok: true, id: created.actionId };
 }
 
 export async function createFiveSPlannerAction(input: {
