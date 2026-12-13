@@ -23,6 +23,7 @@ import { ACTIONS_PERMISSIONS } from "@/modules/operational/permissions";
 import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 import { mapProjectMutationError } from "@/lib/projects/errors";
+import { createProblemSolvingAction } from "@/app/(platform)/platform/problem-solving/actions";
 
 type ActionResult = {
   error?: string;
@@ -663,6 +664,82 @@ export async function createProjectPlannerAction(input: {
   }
 
   revalidateProjectAction();
+  return { ok: true, id: actionId };
+}
+
+/**
+ * Creates an action from a Problem Solving containment or countermeasure
+ * through the existing problem-solving action path (module gate, RPC
+ * permission checks and case links unchanged), then applies the shared
+ * dialog's labels and checklist.
+ */
+export async function createProblemSolvingPlannerAction(input: {
+  caseId: string;
+  contextRole: "containment" | "countermeasure";
+  containmentId: string | null;
+  countermeasureId: string | null;
+  title: string;
+  description: string;
+  expectedResult: string;
+  dueAt: string | null;
+  assigneeMembershipId: string | null;
+  labelIds: string[];
+  checklistTitles: string[];
+}): Promise<ActionResult> {
+  const title = input.title.trim();
+  if (!title) return { error: "Title is required." };
+
+  const description = input.description.trim();
+  const expectedResult = input.expectedResult.trim();
+  const created = await createProblemSolvingAction({
+    caseId: input.caseId,
+    title,
+    contextRole: input.contextRole,
+    ...(input.containmentId ? { containmentId: input.containmentId } : {}),
+    ...(input.countermeasureId
+      ? { countermeasureId: input.countermeasureId }
+      : {}),
+    ...(description ? { description } : {}),
+    ...(expectedResult ? { expectedResult } : {}),
+    ...(input.dueAt ? { dueAt: input.dueAt } : {}),
+    ...(input.assigneeMembershipId
+      ? { assigneeMembershipId: input.assigneeMembershipId }
+      : {}),
+  });
+  if (created.error || !created.id) {
+    return { error: created.error ?? "The action could not be created." };
+  }
+  const actionId = created.id;
+
+  function partialSuccess(failedStep: string, message: string): ActionResult {
+    revalidateActionPaths(actionId);
+    return {
+      ok: true,
+      id: actionId,
+      warning: `${failedStep} could not be applied: ${message} The action was created — open it to finish setup.`,
+    };
+  }
+
+  if (input.labelIds.length > 0) {
+    const labelResult = await setActionLabelsForAction(
+      actionId,
+      input.labelIds,
+    );
+    if (labelResult.error) {
+      return partialSuccess("Labels", labelResult.error);
+    }
+  }
+
+  for (const checklistTitle of input.checklistTitles) {
+    const trimmed = checklistTitle.trim();
+    if (!trimmed) continue;
+    const itemResult = await addActionChecklistItem(actionId, trimmed);
+    if (itemResult.error) {
+      return partialSuccess("Checklist", itemResult.error);
+    }
+  }
+
+  revalidateActionPaths(actionId);
   return { ok: true, id: actionId };
 }
 

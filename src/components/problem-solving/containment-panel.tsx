@@ -1,13 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import {
   createContainment,
   releaseContainment,
 } from "@/app/(platform)/platform/problem-solving/actions";
-import { ProblemSolvingActionDialog } from "@/components/problem-solving/problem-solving-action-dialog";
+import { ActionCreateDialog } from "@/components/actions/action-create-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -36,6 +36,19 @@ export function ContainmentPanel({
   const [rationale, setRationale] = useState("");
   const [actionDialogFor, setActionDialogFor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // Stable identity so the dialog's prefill effect does not re-run on
+  // unrelated panel renders.
+  const actionLinkContext = useMemo(
+    () => ({
+      caseId,
+      siteUnitId,
+      contextRole: "containment" as const,
+      containmentId: actionDialogFor,
+      defaultTitle: "Containment follow-up",
+      defaultAssigneeMembershipId: defaultAssigneeMembershipId ?? null,
+    }),
+    [caseId, siteUnitId, actionDialogFor, defaultAssigneeMembershipId],
+  );
   const [message, setMessage] = useState<string | null>(null);
 
   async function handleCreate(event: React.FormEvent) {
@@ -160,18 +173,13 @@ export function ContainmentPanel({
       {message ? (
         <p className="text-sm text-muted-foreground">{message}</p>
       ) : null}
-      <ProblemSolvingActionDialog
+      <ActionCreateDialog
         key={actionDialogFor ?? "closed"}
         open={actionDialogFor != null}
         onOpenChange={(open) => {
           if (!open) setActionDialogFor(null);
         }}
-        caseId={caseId}
-        siteUnitId={siteUnitId}
-        contextRole="containment"
-        containmentId={actionDialogFor}
-        defaultTitle="Containment follow-up"
-        defaultMembershipId={defaultAssigneeMembershipId ?? null}
+        problemSolvingLinkContext={actionLinkContext}
         onCreated={() => {
           setMessage("Containment action linked");
           router.refresh();

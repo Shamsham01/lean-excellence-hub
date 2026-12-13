@@ -8,8 +8,10 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { loadActionCreateContext } from "@/app/(platform)/platform/actions/actions";
-import { createProblemSolvingAction } from "@/app/(platform)/platform/problem-solving/actions";
+import {
+  createProblemSolvingPlannerAction,
+  loadActionCreateContext,
+} from "@/app/(platform)/platform/actions/actions";
 import { linkActionToCiProject } from "@/app/(platform)/platform/projects/linking-actions";
 import { CountermeasuresPanel } from "@/components/problem-solving/countermeasures-panel";
 import type {
@@ -19,12 +21,27 @@ import type {
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/app/(platform)/platform/problem-solving/actions", () => ({
-  createProblemSolvingAction: vi.fn(),
+  createCountermeasure: vi.fn(),
+  linkCountermeasureCauses: vi.fn(),
+  selectCountermeasure: vi.fn(),
 }));
 vi.mock("@/app/(platform)/platform/actions/actions", () => ({
+  createProblemSolvingPlannerAction: vi.fn(),
+  initiateActionEvidenceUpload: vi.fn(),
+  confirmActionEvidenceUpload: vi.fn(),
   loadActionCreateContext: vi.fn().mockResolvedValue({
-    assignablePeople: [{ membership_id: "member-1", display_name: "Sam" }],
+    labels: [],
+    assignablePeople: [
+      { membership_id: "member-1", display_name: "Sam", avatar_url: null },
+    ],
+    canManageLabels: false,
+    canAssign: true,
+    currentMembershipId: null,
+    projectPicker: { requiresSiteSelection: false, projects: [] },
   }),
+}));
+vi.mock("@/lib/attachments/upload-evidence-client", () => ({
+  uploadEvidenceFileClient: vi.fn(),
 }));
 vi.mock("@/app/(platform)/platform/projects/linking-actions", () => ({
   linkActionToCiProject: vi.fn(),
@@ -92,8 +109,8 @@ it("shows an existing linked action and disables Raise action for the same cause
 });
 
 it("saves the expected result separately and prevents a second action while pending or awaiting refresh", async () => {
-  let finish!: (result: { id: string }) => void;
-  vi.mocked(createProblemSolvingAction).mockReturnValue(
+  let finish!: (result: { ok: true; id: string }) => void;
+  vi.mocked(createProblemSolvingPlannerAction).mockReturnValue(
     new Promise((resolve) => {
       finish = resolve;
     }),
@@ -117,17 +134,17 @@ it("saves the expected result separately and prevents a second action while pend
   fireEvent.change(screen.getByLabelText("Expected result"), {
     target: { value: " Defects fall below 2% " },
   });
-  fireEvent.change(screen.getByLabelText("Due date"), {
+  fireEvent.change(screen.getByTestId("action-create-due"), {
     target: { value: "2026-12-01" },
   });
 
-  const submit = screen.getByTestId("pps-action-create-submit");
+  const submit = screen.getByTestId("actions-create-submit");
   const form = submit.closest("form")!;
   fireEvent.submit(form);
   expect(submit).toBeDisabled();
   fireEvent.submit(form);
-  expect(createProblemSolvingAction).toHaveBeenCalledTimes(1);
-  expect(createProblemSolvingAction).toHaveBeenCalledWith(
+  expect(createProblemSolvingPlannerAction).toHaveBeenCalledTimes(1);
+  expect(createProblemSolvingPlannerAction).toHaveBeenCalledWith(
     expect.objectContaining({
       countermeasureId: "cm-1",
       description: "Center the guide",
@@ -135,7 +152,7 @@ it("saves the expected result separately and prevents a second action while pend
     }),
   );
 
-  finish({ id: "action-2" });
+  finish({ ok: true, id: "action-2" });
   await waitFor(() =>
     expect(
       screen.getByTestId("link-countermeasure-action-cm-2"),
@@ -166,7 +183,8 @@ it("retries linking a Draft project and immediately shows the created countermea
       ],
     },
   });
-  vi.mocked(createProblemSolvingAction).mockResolvedValueOnce({
+  vi.mocked(createProblemSolvingPlannerAction).mockResolvedValueOnce({
+    ok: true,
     id: "action-3",
   });
   vi.mocked(linkActionToCiProject)
@@ -189,14 +207,14 @@ it("retries linking a Draft project and immediately shows the created countermea
   fireEvent.change(expectedResult, {
     target: { value: " Defects fall below 2% " },
   });
-  fireEvent.change(screen.getByLabelText("Due date"), {
+  fireEvent.change(screen.getByTestId("action-create-due"), {
     target: { value: "2026-12-01" },
   });
   fireEvent.click(
     await screen.findByRole("combobox", { name: "CI project (optional)" }),
   );
   fireEvent.click(screen.getByRole("option", { name: /PRJ-1/ }));
-  const submit = screen.getByTestId("pps-action-create-submit");
+  const submit = screen.getByTestId("actions-create-submit");
   const form = submit.closest("form")!;
   fireEvent.submit(form);
 
@@ -208,7 +226,7 @@ it("retries linking a Draft project and immediately shows the created countermea
   fireEvent.submit(form);
 
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(createProblemSolvingAction).toHaveBeenCalledTimes(1);
+  expect(createProblemSolvingPlannerAction).toHaveBeenCalledTimes(1);
   expect(linkActionToCiProject).toHaveBeenCalledTimes(2);
   expect(linkActionToCiProject).toHaveBeenNthCalledWith(
     1,

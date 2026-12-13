@@ -8,6 +8,7 @@ import {
   createFiveSPlannerAction,
   createGembaPlannerAction,
   createPlannerAction,
+  createProblemSolvingPlannerAction,
   createProjectPlannerAction,
   createSuggestionPlannerAction,
   initiateActionEvidenceUpload,
@@ -74,6 +75,21 @@ export type ProjectActionLinkContext = {
   projectLabel: string;
 };
 
+/**
+ * Creates the action from a Problem Solving containment or countermeasure,
+ * linked to the case and that record from the start.
+ */
+export type ProblemSolvingActionLinkContext = {
+  caseId: string;
+  contextRole: "containment" | "countermeasure";
+  containmentId?: string | null;
+  countermeasureId?: string | null;
+  defaultTitle: string;
+  /** Pre-selected owner; when absent a sole assignable person is picked. */
+  defaultAssigneeMembershipId?: string | null;
+  siteUnitId?: string | null;
+};
+
 type ActionCreateDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -83,13 +99,21 @@ type ActionCreateDialogProps = {
    * omitted when the server returned an action that already existed.
    */
   onActionPersisted?: (actionId: string, title?: string) => void;
-  /** Fires when create and all pending uploads succeeded, before the dialog closes. */
-  onCreated?: (actionId: string) => void;
+  /**
+   * Fires when create and all pending uploads succeeded, before the dialog
+   * closes. Problem Solving callers also get `details` with the submitted
+   * title and expected result.
+   */
+  onCreated?: (
+    actionId: string,
+    details?: { title: string; expectedResult: string | null },
+  ) => void;
   maturityContext?: MaturityActionContext;
   fiveSLinkContext?: FiveSActionLinkContext;
   gembaLinkContext?: GembaActionLinkContext;
   suggestionLinkContext?: SuggestionActionLinkContext;
   projectLinkContext?: ProjectActionLinkContext;
+  problemSolvingLinkContext?: ProblemSolvingActionLinkContext;
 };
 
 function readDraftFromForm(form: HTMLFormElement | null) {
@@ -111,6 +135,7 @@ export function ActionCreateDialog({
   gembaLinkContext,
   suggestionLinkContext,
   projectLinkContext,
+  problemSolvingLinkContext,
 }: ActionCreateDialogProps) {
   const formRef = useRef<HTMLFormElement>(null);
   const wasOpenRef = useRef(false);
@@ -130,6 +155,7 @@ export function ActionCreateDialog({
   // Assignee pre-selected for audit-raised actions; not a user edit.
   const [defaultAssigneeId, setDefaultAssigneeId] = useState("");
   const [dueAt, setDueAt] = useState("");
+  const [expectedResult, setExpectedResult] = useState("");
   const [projectPicker, setProjectPicker] = useState<ProjectPickerOptions>();
   const [projectId, setProjectId] = useState<string | null>(null);
   const [projectLinked, setProjectLinked] = useState(false);
@@ -146,7 +172,17 @@ export function ActionCreateDialog({
 
   const plannerMode = !maturityContext;
   const raisedFromAudit = Boolean(fiveSLinkContext ?? gembaLinkContext);
-  const siteUnitId = (fiveSLinkContext ?? gembaLinkContext)?.siteUnitId ?? null;
+  // Audit and Problem Solving actions both need an owner and a due date.
+  const ownerAndDueRequired =
+    raisedFromAudit || Boolean(problemSolvingLinkContext);
+  const showsExpectedResult =
+    problemSolvingLinkContext?.contextRole === "countermeasure";
+  const psDefaultAssigneeId =
+    problemSolvingLinkContext?.defaultAssigneeMembershipId ?? "";
+  const hasProblemSolvingContext = Boolean(problemSolvingLinkContext);
+  const siteUnitId =
+    (fiveSLinkContext ?? gembaLinkContext ?? problemSolvingLinkContext)
+      ?.siteUnitId ?? null;
   const labelsLoading = plannerMode && open && !createContextLoaded;
 
   useEffect(() => {
@@ -188,16 +224,37 @@ export function ActionCreateDialog({
         setAssigneeId(ctx.currentMembershipId);
         setDefaultAssigneeId(ctx.currentMembershipId);
       }
+      if (hasProblemSolvingContext) {
+        // Problem Solving prefills the case's default owner, or the only
+        // person who can be assigned. Neither counts as a user edit.
+        const solePerson =
+          ctx.assignablePeople.length === 1 ? ctx.assignablePeople[0] : null;
+        const prefill = psDefaultAssigneeId || solePerson?.membership_id || "";
+        if (prefill) {
+          setAssigneeId(prefill);
+          setDefaultAssigneeId(prefill);
+        }
+      }
       setCreateContextLoaded(true);
     });
     return () => {
       cancelled = true;
     };
-  }, [open, plannerMode, raisedFromAudit, siteUnitId]);
+  }, [
+    open,
+    plannerMode,
+    raisedFromAudit,
+    siteUnitId,
+    hasProblemSolvingContext,
+    psDefaultAssigneeId,
+  ]);
 
   useEffect(() => {
     const linkContext =
-      fiveSLinkContext ?? gembaLinkContext ?? suggestionLinkContext;
+      fiveSLinkContext ??
+      gembaLinkContext ??
+      suggestionLinkContext ??
+      problemSolvingLinkContext;
     if (!open || !linkContext || !formRef.current) return;
     const titleInput = formRef.current.elements.namedItem(
       "title",
@@ -219,7 +276,13 @@ export function ActionCreateDialog({
       descriptionInput.value = defaultDescription;
     }
     syncQueryFromForm();
-  }, [open, fiveSLinkContext, gembaLinkContext, suggestionLinkContext]);
+  }, [
+    open,
+    fiveSLinkContext,
+    gembaLinkContext,
+    suggestionLinkContext,
+    problemSolvingLinkContext,
+  ]);
 
   function syncQueryFromForm() {
     if (!formRef.current) return;
@@ -228,9 +291,12 @@ export function ActionCreateDialog({
   }
 
   function resetPlannerFields() {
-    setAssigneeId("");
-    setDefaultAssigneeId("");
+    // Problem Solving's default owner is known up front, so it is selected
+    // straight away rather than after the create context loads.
+    setAssigneeId(psDefaultAssigneeId);
+    setDefaultAssigneeId(psDefaultAssigneeId);
     setDueAt("");
+    setExpectedResult("");
     setProjectId(null);
     setProjectLinked(false);
     setProjectPicker(undefined);
@@ -268,7 +334,10 @@ export function ActionCreateDialog({
     if (createdActionId) return true;
     const { title, description } = readDraftFromForm(formRef.current);
     const linkContext =
-      fiveSLinkContext ?? gembaLinkContext ?? suggestionLinkContext;
+      fiveSLinkContext ??
+      gembaLinkContext ??
+      suggestionLinkContext ??
+      problemSolvingLinkContext;
     const defaultTitle = linkContext?.defaultTitle.trim() ?? "";
     const defaultDescription =
       (
@@ -282,6 +351,7 @@ export function ActionCreateDialog({
     return Boolean(
       assigneeId !== defaultAssigneeId ||
       dueAt ||
+      expectedResult.trim() ||
       projectId ||
       selectedLabelIds.length > 0 ||
       checklistTitles.length > 0 ||
@@ -347,7 +417,7 @@ export function ActionCreateDialog({
     }
 
     const { title, description } = readDraftFromForm(formRef.current);
-    if (raisedFromAudit) {
+    if (ownerAndDueRequired) {
       if (!assigneeId) {
         setError("Assignee is required.");
         setPending(false);
@@ -449,11 +519,19 @@ export function ActionCreateDialog({
                   labelIds: selectedLabelIds,
                   checklistTitles: allChecklist,
                 })
-              : projectLinkContext
-                ? await createProjectPlannerAction({
-                    projectId: projectLinkContext.projectId,
+              : problemSolvingLinkContext
+                ? await createProblemSolvingPlannerAction({
+                    caseId: problemSolvingLinkContext.caseId,
+                    contextRole: problemSolvingLinkContext.contextRole,
+                    containmentId:
+                      problemSolvingLinkContext.containmentId ?? null,
+                    countermeasureId:
+                      problemSolvingLinkContext.countermeasureId ?? null,
                     title,
                     description,
+                    expectedResult: showsExpectedResult
+                      ? expectedResult.trim()
+                      : "",
                     dueAt: dueAt
                       ? new Date(`${dueAt}T12:00:00`).toISOString()
                       : null,
@@ -461,16 +539,28 @@ export function ActionCreateDialog({
                     labelIds: selectedLabelIds,
                     checklistTitles: allChecklist,
                   })
-                : await createPlannerAction({
-                    title,
-                    description,
-                    dueAt: dueAt
-                      ? new Date(`${dueAt}T12:00:00`).toISOString()
-                      : null,
-                    assigneeMembershipId: assigneeId || null,
-                    labelIds: selectedLabelIds,
-                    checklistTitles: allChecklist,
-                  });
+                : projectLinkContext
+                  ? await createProjectPlannerAction({
+                      projectId: projectLinkContext.projectId,
+                      title,
+                      description,
+                      dueAt: dueAt
+                        ? new Date(`${dueAt}T12:00:00`).toISOString()
+                        : null,
+                      assigneeMembershipId: assigneeId || null,
+                      labelIds: selectedLabelIds,
+                      checklistTitles: allChecklist,
+                    })
+                  : await createPlannerAction({
+                      title,
+                      description,
+                      dueAt: dueAt
+                        ? new Date(`${dueAt}T12:00:00`).toISOString()
+                        : null,
+                      assigneeMembershipId: assigneeId || null,
+                      labelIds: selectedLabelIds,
+                      checklistTitles: allChecklist,
+                    });
         if (result.error && !result.id) {
           setError(result.error);
           return;
@@ -517,7 +607,16 @@ export function ActionCreateDialog({
         return;
       }
 
-      onCreated?.(actionId);
+      if (problemSolvingLinkContext) {
+        onCreated?.(actionId, {
+          title,
+          expectedResult: showsExpectedResult
+            ? expectedResult.trim() || null
+            : null,
+        });
+      } else {
+        onCreated?.(actionId);
+      }
       idempotencyKeyRef.current = null;
       onOpenChange(false);
       if (createWarningRef.current) {
@@ -542,9 +641,13 @@ export function ActionCreateDialog({
         title="Create action"
         description={
           plannerMode
-            ? raisedFromAudit
-              ? "Assign an owner and due date before raising this corrective action."
-              : "Add title, assignee, due date, labels, and checklist items."
+            ? problemSolvingLinkContext
+              ? problemSolvingLinkContext.contextRole === "countermeasure"
+                ? "Assign an owner and due date for this countermeasure."
+                : "Assign an owner and due date for this containment."
+              : raisedFromAudit
+                ? "Assign an owner and due date before raising this corrective action."
+                : "Add title, assignee, due date, labels, and checklist items."
             : "Add a title and description. Save when you are ready."
         }
         testId="actions-create-dialog"
@@ -595,6 +698,7 @@ export function ActionCreateDialog({
                 fiveSLinkContext?.defaultTitle ??
                 gembaLinkContext?.defaultTitle ??
                 suggestionLinkContext?.defaultTitle ??
+                problemSolvingLinkContext?.defaultTitle ??
                 undefined
               }
               key={
@@ -604,7 +708,9 @@ export function ActionCreateDialog({
                     ? `gemba-title-${gembaLinkContext.observationId ?? "walk"}-${open ? "open" : "closed"}`
                     : suggestionLinkContext
                       ? `suggestion-title-${suggestionLinkContext.suggestionId}-${open ? "open" : "closed"}`
-                      : "planner-title"
+                      : problemSolvingLinkContext
+                        ? `problem-solving-title-${problemSolvingLinkContext.containmentId ?? problemSolvingLinkContext.countermeasureId ?? "case"}-${open ? "open" : "closed"}`
+                        : "planner-title"
               }
             />
           </div>
@@ -629,6 +735,24 @@ export function ActionCreateDialog({
               disabled={pending || Boolean(createdActionId)}
             />
           </div>
+          {showsExpectedResult ? (
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="action-create-expected-result">
+                Expected result
+              </Label>
+              <Textarea
+                id="action-create-expected-result"
+                name="expected_result"
+                rows={2}
+                maxLength={2000}
+                value={expectedResult}
+                disabled={pending || Boolean(createdActionId)}
+                onChange={(event) => setExpectedResult(event.target.value)}
+                data-testid="action-create-expected-result"
+                placeholder="What should change after this action is done?"
+              />
+            </div>
+          ) : null}
 
           {plannerMode ? (
             <>
@@ -652,13 +776,13 @@ export function ActionCreateDialog({
               ) : null}
               <div className="flex flex-col gap-2">
                 <Label htmlFor="action-create-assignee">
-                  Assignee{raisedFromAudit ? " *" : ""}
+                  Assignee{ownerAndDueRequired ? " *" : ""}
                 </Label>
                 <select
                   id="action-create-assignee"
                   className="min-h-9 rounded-md border border-border bg-background px-3 text-sm"
                   value={assigneeId}
-                  required={raisedFromAudit}
+                  required={ownerAndDueRequired}
                   disabled={
                     pending ||
                     assignablePeople.length === 0 ||
@@ -668,7 +792,7 @@ export function ActionCreateDialog({
                   onChange={(event) => setAssigneeId(event.target.value)}
                 >
                   <option value="">
-                    {raisedFromAudit ? "Select assignee…" : "Unassigned"}
+                    {ownerAndDueRequired ? "Select assignee…" : "Unassigned"}
                   </option>
                   {assignablePeople.map((person) => (
                     <option
@@ -682,13 +806,13 @@ export function ActionCreateDialog({
               </div>
               <div className="flex flex-col gap-2">
                 <Label htmlFor="action-create-due">
-                  Due date{raisedFromAudit ? " *" : ""}
+                  Due date{ownerAndDueRequired ? " *" : ""}
                 </Label>
                 <Input
                   id="action-create-due"
                   type="date"
                   value={dueAt}
-                  required={raisedFromAudit}
+                  required={ownerAndDueRequired}
                   disabled={pending}
                   data-testid="action-create-due"
                   onChange={(event) => setDueAt(event.target.value)}
