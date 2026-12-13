@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import {
@@ -8,7 +8,7 @@ import {
   linkCountermeasureCauses,
   selectCountermeasure,
 } from "@/app/(platform)/platform/problem-solving/actions";
-import { ProblemSolvingActionDialog } from "@/components/problem-solving/problem-solving-action-dialog";
+import { ActionCreateDialog } from "@/components/actions/action-create-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -59,6 +59,25 @@ export function CountermeasuresPanel({
     >
   >({});
   const [loading, setLoading] = useState(false);
+  // Stable identity so the dialog's prefill effect does not re-run on
+  // unrelated panel renders.
+  const actionLinkContext = useMemo(
+    () => ({
+      caseId,
+      siteUnitId,
+      contextRole: "countermeasure" as const,
+      countermeasureId: actionDialogFor,
+      defaultTitle: actionDefaultTitle,
+      defaultAssigneeMembershipId: defaultAssigneeMembershipId ?? null,
+    }),
+    [
+      caseId,
+      siteUnitId,
+      actionDialogFor,
+      actionDefaultTitle,
+      defaultAssigneeMembershipId,
+    ],
+  );
   const [message, setMessage] = useState<string | null>(null);
 
   const verifiedHypotheses = detail.hypotheses.filter(
@@ -328,23 +347,23 @@ export function CountermeasuresPanel({
       {message ? (
         <p className="text-sm text-muted-foreground">{message}</p>
       ) : null}
-      <ProblemSolvingActionDialog
+      <ActionCreateDialog
         key={actionDialogFor ?? "closed"}
         open={actionDialogFor != null}
         onOpenChange={(next) => {
           if (!next) setActionDialogFor(null);
         }}
-        caseId={caseId}
-        siteUnitId={siteUnitId}
-        contextRole="countermeasure"
-        countermeasureId={actionDialogFor}
-        defaultTitle={actionDefaultTitle}
-        defaultMembershipId={defaultAssigneeMembershipId ?? null}
-        onCreated={(action) => {
+        problemSolvingLinkContext={actionLinkContext}
+        onCreated={(actionId, details) => {
           if (actionDialogFor) {
             setCreatedActions((current) => ({
               ...current,
-              [actionDialogFor]: { ...action, status: "open" },
+              [actionDialogFor]: {
+                id: actionId,
+                title: details?.title ?? actionDefaultTitle,
+                expected_result: details?.expectedResult ?? null,
+                status: "open",
+              },
             }));
           }
           setMessage("Countermeasure action linked");

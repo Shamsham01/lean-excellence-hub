@@ -41,6 +41,23 @@ async function clickWizardNext(page: Page) {
     .click();
 }
 
+/** Completes the shared Create action dialog opened from Raise action. */
+async function createProblemSolvingActionInDialog(page: Page, title: string) {
+  const dialog = page.getByTestId("actions-create-dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Title", { exact: true }).fill(title);
+  const assignee = dialog.getByTestId("action-create-assignee");
+  if (!(await assignee.inputValue())) {
+    await assignee.selectOption({ index: 1 });
+  }
+  const due = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10);
+  await dialog.getByTestId("action-create-due").fill(due);
+  await dialog.getByTestId("actions-create-submit").click();
+  await expect(dialog).toBeHidden({ timeout: 15_000 });
+}
+
 async function openLiveCase(page: Page) {
   await page.goto("/platform/problem-solving");
   await page.getByRole("link", { name: liveCaseTitle }).click();
@@ -169,10 +186,11 @@ test.describe("Milestone 11 closure", () => {
     await expect(
       containmentItem.getByText("Increase in-process seal inspection"),
     ).toBeVisible();
-    await containmentItem
-      .getByTestId(/^containment-action-title-/)
-      .fill("Hold packs after splice until seal check passes");
     await containmentItem.getByTestId(/^link-containment-action-/).click();
+    await createProblemSolvingActionInDialog(
+      page,
+      "Hold packs after splice until seal check passes",
+    );
     await expect(
       page.getByTestId("problem-solving-containment-panel"),
     ).toContainText("Containment action linked", { timeout: 15_000 });
@@ -311,11 +329,12 @@ test.describe("Milestone 11 closure", () => {
     await countermeasureItem.getByTestId(/^select-countermeasure-/).click();
     await expect(countermeasureItem.getByText("Selected")).toBeVisible();
     await countermeasureItem
-      .getByTestId(/^countermeasure-action-title-/)
-      .fill("Replace Line 3 sealing jaw regulator");
-    await countermeasureItem
       .getByTestId(/^link-countermeasure-action-/)
       .click();
+    await createProblemSolvingActionInDialog(
+      page,
+      "Replace Line 3 sealing jaw regulator",
+    );
     await expect(
       page.getByTestId("problem-solving-countermeasures-panel"),
     ).toContainText("Countermeasure action linked", { timeout: 15_000 });
