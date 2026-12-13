@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 
-import { CapabilityActionDialog } from "@/components/people/capability-action-dialog";
+import { ActionCreateDialog } from "@/components/actions/action-create-form";
 import { SkillAssessmentDialog } from "@/components/people/skill-assessment-dialog";
 import { AppLink } from "@/components/ui/app-link";
 import { Button } from "@/components/ui/button";
@@ -96,6 +97,7 @@ export function CapabilityProfile({
   const [assessmentMode, setAssessmentMode] = useState<"validation" | "self">(
     "validation",
   );
+  const router = useRouter();
   const [actionOpen, setActionOpen] = useState(false);
   const [actionContext, setActionContext] = useState<{
     gapType: "training_gap" | "skill_gap";
@@ -103,6 +105,26 @@ export function CapabilityProfile({
     skillId?: string;
     title: string;
   } | null>(null);
+  // Stable per gap so the shared dialog does not re-run its title prefill
+  // (and refill a title the user cleared) on unrelated re-renders.
+  const capabilityLinkContext = useMemo(
+    () =>
+      actionContext
+        ? {
+            membershipId,
+            displayName,
+            gapType: actionContext.gapType,
+            ...(actionContext.courseId
+              ? { courseId: actionContext.courseId }
+              : {}),
+            ...(actionContext.skillId
+              ? { skillId: actionContext.skillId }
+              : {}),
+            defaultTitle: actionContext.title,
+          }
+        : null,
+    [actionContext, membershipId, displayName],
+  );
 
   const requirements =
     (trainingProfile?.requirements as RequirementRow[] | undefined) ?? [];
@@ -401,18 +423,12 @@ export function CapabilityProfile({
         />
       ) : null}
 
-      {canCreateActions && actionContext ? (
-        <CapabilityActionDialog
+      {canCreateActions && capabilityLinkContext ? (
+        <ActionCreateDialog
           open={actionOpen}
           onOpenChange={setActionOpen}
-          membershipId={membershipId}
-          displayName={displayName}
-          gapType={actionContext.gapType}
-          {...(actionContext.courseId
-            ? { courseId: actionContext.courseId }
-            : {})}
-          {...(actionContext.skillId ? { skillId: actionContext.skillId } : {})}
-          defaultTitle={actionContext.title}
+          onCreated={() => router.refresh()}
+          capabilityLinkContext={capabilityLinkContext}
         />
       ) : null}
     </div>
