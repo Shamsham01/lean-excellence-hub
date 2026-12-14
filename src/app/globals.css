@@ -26,6 +26,8 @@
   --success-text: #047857;
   --warning: #f59e0b;
   --warning-foreground: oklch(0.28 0.06 75);
+  /* Body-sized warning text on light washes (WCAG AA); --warning stays for fills and borders. */
+  --warning-text: #b45309;
   --destructive: #ef4444;
   --destructive-foreground: oklch(0.98 0.01 25);
   --leh-on-destructive-tint: oklch(0.38 0.14 25);
@@ -74,6 +76,7 @@
   --success-text: #34d399;
   --warning: #f59e0b;
   --warning-foreground: oklch(0.2 0.04 75);
+  --warning-text: #fbbf24;
   --destructive: #ef4444;
   --destructive-foreground: oklch(0.98 0.01 25);
   --leh-on-destructive-tint: oklch(0.78 0.1 25);
@@ -161,6 +164,7 @@
   --color-success-text: var(--success-text);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
+  --color-warning-text: var(--warning-text);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-destructive-emphasis: var(--leh-on-destructive-tint);
