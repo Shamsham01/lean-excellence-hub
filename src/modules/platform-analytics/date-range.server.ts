@@ -1,11 +1,11 @@
-import type { AnalyticsRangeDays } from "./date-range";
+import type { AnalyticsRangeKey } from "./date-range";
 import { buildAnalyticsDateRange } from "./date-range";
 import { loadCurrentOrganisationTimeZone } from "./org-time-zone";
 
 export async function buildAnalyticsDateRangeForOrganisation(
-  days: AnalyticsRangeDays,
+  key: AnalyticsRangeKey,
   now = new Date(),
 ) {
   const timeZone = await loadCurrentOrganisationTimeZone();
-  return buildAnalyticsDateRange(days, now, timeZone);
+  return buildAnalyticsDateRange(key, now, timeZone);
 }

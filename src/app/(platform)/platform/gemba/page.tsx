@@ -10,7 +10,7 @@ import { OperationalCatalogTable } from "@/components/operational/operational-ca
 import { ModulePageInsightsDeferred } from "@/components/platform/module-page-insights-deferred";
 import { loadGembaOverviewStartablePresentation } from "@/lib/operational/overview-catalog-rows";
 import { PageHeader } from "@/components/platform/page-header";
-import { parseAnalyticsRangeDays } from "@/modules/platform-analytics/date-range";
+import { parseAnalyticsRange } from "@/modules/platform-analytics/date-range";
 import { buildAnalyticsDateRangeForOrganisation } from "@/modules/platform-analytics/date-range.server";
 import { ModuleReadError } from "@/components/workplace/module-read-error";
 import { WorkplaceSharedRecords } from "@/components/workplace/workplace-shared-records";
@@ -52,9 +52,7 @@ export default async function GembaOverviewPage({
   )?.name;
   const showAll = context.mode === "site" && !context.locked;
   const [analyticsRange, canManage] = await Promise.all([
-    buildAnalyticsDateRangeForOrganisation(
-      parseAnalyticsRangeDays(params.range),
-    ),
+    buildAnalyticsDateRangeForOrganisation(parseAnalyticsRange(params.range)),
     currentMemberHasPermission(GEMBA_PERMISSIONS.definitionsManage),
   ]);
 
@@ -227,7 +225,7 @@ export default async function GembaOverviewPage({
       <ModulePageInsightsDeferred
         key={context.activeSiteId ?? context.mode}
         module="gemba"
-        rangeDays={analyticsRange.days}
+        rangeDays={analyticsRange.key}
         testId="gemba-analytics"
       />
       {context.mode !== "site" ? (

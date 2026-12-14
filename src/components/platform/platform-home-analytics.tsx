@@ -98,18 +98,23 @@ export function PlatformHomeAnalytics({
         >
           <div className="grid min-w-0 gap-4 lg:grid-cols-2">
             {data.combinedTrend.length > 0 &&
-            data.combinedTrendGranularity === "daily" ? (
+            (data.combinedTrendGranularity === "daily" ||
+              data.combinedTrendGranularity === "weekly") ? (
               <ChartCard
                 title="Activity trend"
                 description={homeTrendDescription(
                   data.combinedTrendSource,
-                  "daily",
+                  data.combinedTrendGranularity,
                 )}
                 testId="home-chart-area-line"
               >
                 <LehAreaLineChart
                   data={data.combinedTrend}
-                  ariaLabel="Home activity trend"
+                  ariaLabel={
+                    data.combinedTrendGranularity === "weekly"
+                      ? "Home activity trend by ISO week, year to date"
+                      : "Home activity trend"
+                  }
                   height={220}
                 />
               </ChartCard>

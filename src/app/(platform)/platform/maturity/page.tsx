@@ -11,7 +11,7 @@ import { Suspense } from "react";
 import { EmptyState } from "@/components/platform/empty-state";
 import { MaturityOverviewAnalytics } from "@/components/platform/maturity-overview-analytics";
 import { PageHeader } from "@/components/platform/page-header";
-import { parseAnalyticsRangeDays } from "@/modules/platform-analytics/date-range";
+import { parseAnalyticsRange } from "@/modules/platform-analytics/date-range";
 import { buildAnalyticsDateRangeForOrganisation } from "@/modules/platform-analytics/date-range.server";
 import { ModuleReadError } from "@/components/workplace/module-read-error";
 import { WorkplaceSharedRecords } from "@/components/workplace/workplace-shared-records";
@@ -70,7 +70,7 @@ export default async function MaturityOverviewPage({
   )?.name;
   const showAll = context.mode === "site" && !context.locked;
   const analyticsRange = await buildAnalyticsDateRangeForOrganisation(
-    parseAnalyticsRangeDays(params.range),
+    parseAnalyticsRange(params.range),
   );
   const [canManage, canAssessFormal, canAssessSelf] = await Promise.all([
     currentMemberHasPermission(MATURITY_PERMISSIONS.modelsManage),

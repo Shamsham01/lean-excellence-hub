@@ -4,7 +4,7 @@ import { EmptyState } from "@/components/platform/empty-state";
 import { ModulePageInsightsDeferred } from "@/components/platform/module-page-insights-deferred";
 import { WorkplaceSharedRecords } from "@/components/workplace/workplace-shared-records";
 import { PageHeader } from "@/components/platform/page-header";
-import { parseAnalyticsRangeDays } from "@/modules/platform-analytics/date-range";
+import { parseAnalyticsRange } from "@/modules/platform-analytics/date-range";
 import { buildAnalyticsDateRangeForOrganisation } from "@/modules/platform-analytics/date-range.server";
 import { ModulePortfolioNewLink } from "@/components/billing/module-portfolio-actions";
 import { AppLink } from "@/components/ui/app-link";
@@ -34,7 +34,7 @@ export default async function TrainingOverviewPage({
 
   const supabase = await createServerSupabaseClient();
   const analyticsRange = await buildAnalyticsDateRangeForOrganisation(
-    parseAnalyticsRangeDays(params.range),
+    parseAnalyticsRange(params.range),
   );
   const [canManageCatalog, { context }] = await Promise.all([
     currentMemberHasPermission(TRAINING_PERMISSIONS.catalogManage),
@@ -199,7 +199,7 @@ export default async function TrainingOverviewPage({
       </div>
       <ModulePageInsightsDeferred
         module="training"
-        rangeDays={analyticsRange.days}
+        rangeDays={analyticsRange.key}
         testId="training-analytics"
       />
       <WorkplaceSharedRecords module="training" />

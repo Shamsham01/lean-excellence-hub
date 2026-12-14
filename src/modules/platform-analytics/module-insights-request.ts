@@ -1,4 +1,4 @@
-import { parseAnalyticsRangeDays, type AnalyticsRangeDays } from "./date-range";
+import { parseAnalyticsRange, type AnalyticsRangeKey } from "./date-range";
 import type { ModuleAnalyticsSnapshot } from "./types";
 
 export const MODULE_INSIGHTS_KEYS = [
@@ -31,14 +31,17 @@ export function parseModuleInsightsKey(
 /**
  * Trusted days for deferred module analytics — never accepts client date bounds.
  */
-export function parseTrustedModuleInsightsDays(
+export function parseTrustedModuleInsightsRange(
   input: unknown,
-): AnalyticsRangeDays | null {
+): AnalyticsRangeKey | null {
   if (input !== null && typeof input === "object") {
     return null;
   }
   if (input === 7 || input === 30 || input === 90) {
     return input;
+  }
+  if (input === "ytd") {
+    return "ytd";
   }
   const asString =
     typeof input === "string"
@@ -49,11 +52,19 @@ export function parseTrustedModuleInsightsDays(
   if (asString === null || asString.length === 0) {
     return null;
   }
-  const parsed = parseAnalyticsRangeDays(asString);
-  if (asString !== String(parsed)) {
+  const parsed = parseAnalyticsRange(asString);
+  const normalized = asString.toLowerCase();
+  if (normalized !== String(parsed)) {
     return null;
   }
   return parsed;
+}
+
+/** @deprecated Use {@link parseTrustedModuleInsightsRange}. */
+export function parseTrustedModuleInsightsDays(
+  input: unknown,
+): AnalyticsRangeKey | null {
+  return parseTrustedModuleInsightsRange(input);
 }
 
 export function emptyModuleAnalyticsSnapshot(): ModuleAnalyticsSnapshot {

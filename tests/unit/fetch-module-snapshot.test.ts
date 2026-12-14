@@ -69,6 +69,7 @@ describe("fetchModulePageInsightsSnapshot", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     buildAnalyticsDateRangeForOrganisation.mockResolvedValue({
+      key: 30,
       days: 30,
       start: "2026-01-01T00:00:00.000Z",
       end: "2026-01-31T00:00:00.000Z",
@@ -121,6 +122,12 @@ describe("fetchModulePageInsightsSnapshot", () => {
     expect(buildAnalyticsDateRangeForOrganisation).toHaveBeenCalledWith(30);
     expect(loadTrainingAnalytics).toHaveBeenCalled();
     expect(result.hasData).toBe(true);
+  });
+
+  it("accepts ytd for deferred module insights", async () => {
+    canFetchModulePageInsights.mockResolvedValue(true);
+    await fetchModulePageInsightsSnapshot("training", "ytd");
+    expect(buildAnalyticsDateRangeForOrganisation).toHaveBeenCalledWith("ytd");
   });
   it.each([
     ["problem-solving", loadProblemSolvingAnalytics],

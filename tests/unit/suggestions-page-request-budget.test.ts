@@ -193,6 +193,7 @@ async function renderSuggestionsOverviewLikePage() {
   const { loadSuggestionsAnalytics } =
     await import("@/modules/platform-analytics/suggestions");
   await loadSuggestionsAnalytics(client, {
+    key: 30,
     days: 30,
     start: "2026-01-01T00:00:00.000Z",
     end: "2026-01-31T00:00:00.000Z",

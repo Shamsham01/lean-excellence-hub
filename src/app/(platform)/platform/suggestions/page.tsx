@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 
 import { ModulePageInsightsDeferred } from "@/components/platform/module-page-insights-deferred";
 import { PageHeader } from "@/components/platform/page-header";
-import { parseAnalyticsRangeDays } from "@/modules/platform-analytics/date-range";
+import { parseAnalyticsRange } from "@/modules/platform-analytics/date-range";
 import { buildAnalyticsDateRangeForOrganisation } from "@/modules/platform-analytics/date-range.server";
 import { SuggestionContributorAccess } from "@/components/suggestions/suggestion-contributor-access";
 import { SuggestionPipelineStatusChips } from "@/components/suggestions/suggestion-pipeline-status-chips";
@@ -71,7 +71,7 @@ export default async function SuggestionsOverviewPage({
   const filters = parseSuggestionPortfolioSearchParams(params);
   const supabase = await createServerSupabaseClient();
   const analyticsRange = await buildAnalyticsDateRangeForOrganisation(
-    parseAnalyticsRangeDays(params.range),
+    parseAnalyticsRange(params.range),
   );
   const canReview = await currentMemberHasPermission("suggestions.review");
   const canManageProgrammes = await currentMemberHasPermission(
@@ -163,7 +163,7 @@ export default async function SuggestionsOverviewPage({
       <ModulePageInsightsDeferred
         key={activeSite?.id ?? "all"}
         module="suggestions"
-        rangeDays={analyticsRange.days}
+        rangeDays={analyticsRange.key}
         testId="suggestions-analytics"
       />
       {canViewWorkplace && !activeSite ? (

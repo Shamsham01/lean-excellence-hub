@@ -4,7 +4,7 @@ import { WorkplaceSharedRecords } from "@/components/workplace/workplace-shared-
 import { ActionPlannerShell } from "@/components/actions/action-planner-shell";
 import { ModulePageInsightsDeferred } from "@/components/platform/module-page-insights-deferred";
 import { PageHeader } from "@/components/platform/page-header";
-import { parseAnalyticsRangeDays } from "@/modules/platform-analytics/date-range";
+import { parseAnalyticsRange } from "@/modules/platform-analytics/date-range";
 import { buildAnalyticsDateRangeForOrganisation } from "@/modules/platform-analytics/date-range.server";
 import {
   OPEN_ACTION_STATUSES,
@@ -43,7 +43,7 @@ export default async function ActionsPage({
   const selectorOptions = await loadSiteScopedSelectorOptions();
   const supabase = await createServerSupabaseClient();
   const analyticsRange = await buildAnalyticsDateRangeForOrganisation(
-    parseAnalyticsRangeDays(rawParams.range),
+    parseAnalyticsRange(rawParams.range),
   );
 
   const { context } = selectorOptions;
@@ -207,7 +207,7 @@ export default async function ActionsPage({
       <ModulePageInsightsDeferred
         key={context.activeSiteId ?? "all"}
         module="actions"
-        rangeDays={analyticsRange.days}
+        rangeDays={analyticsRange.key}
         testId="actions-analytics"
         showAgeingTable={false}
       />
