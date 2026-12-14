@@ -8,6 +8,7 @@ import {
 } from "@/modules/platform-analytics/projects";
 
 const range: AnalyticsDateRange = {
+  key: 90,
   days: 90,
   start: "2026-09-01T00:00:00.000Z",
   end: "2026-11-29T12:00:00.000Z",

@@ -2,7 +2,7 @@ import { ModulePageInsightsDeferred } from "@/components/platform/module-page-in
 import { CasePortfolio } from "@/components/problem-solving/case-portfolio";
 import { WorkplaceSharedRecords } from "@/components/workplace/workplace-shared-records";
 import { PageHeader } from "@/components/platform/page-header";
-import { parseAnalyticsRangeDays } from "@/modules/platform-analytics/date-range";
+import { parseAnalyticsRange } from "@/modules/platform-analytics/date-range";
 import { buildAnalyticsDateRangeForOrganisation } from "@/modules/platform-analytics/date-range.server";
 import { ModulePortfolioNewLink } from "@/components/billing/module-portfolio-actions";
 import {
@@ -44,7 +44,7 @@ export default async function ProblemSolvingPortfolioPage({
   const [supabase, analyticsRange, canCreate, { context }] = await Promise.all([
     createServerSupabaseClient(),
     buildAnalyticsDateRangeForOrganisation(
-      parseAnalyticsRangeDays(params.range),
+      parseAnalyticsRange(params.range),
     ),
     currentMemberHasPermission("problem_solving.create"),
     loadActiveSiteContext(),
@@ -118,7 +118,7 @@ export default async function ProblemSolvingPortfolioPage({
       <ModulePageInsightsDeferred
         key={activeSite?.id ?? "all"}
         module="problem-solving"
-        rangeDays={analyticsRange.days}
+        rangeDays={analyticsRange.key}
         testId="pps-analytics"
         trendVariant="monthly-bar"
       />

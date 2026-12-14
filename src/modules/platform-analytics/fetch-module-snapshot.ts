@@ -16,7 +16,7 @@ import { canFetchModulePageInsights } from "./module-insights-access";
 import {
   emptyModuleAnalyticsSnapshot,
   parseModuleInsightsKey,
-  parseTrustedModuleInsightsDays,
+  parseTrustedModuleInsightsRange,
 } from "./module-insights-request";
 import { loadProblemSolvingAnalytics } from "./problem-solving";
 import { loadProjectsAnalytics } from "./projects";
@@ -32,8 +32,8 @@ export async function fetchModulePageInsightsSnapshot(
   daysInput: unknown,
 ): Promise<ModuleAnalyticsSnapshot> {
   const insightsModule = parseModuleInsightsKey(moduleInput);
-  const days = parseTrustedModuleInsightsDays(daysInput);
-  if (!insightsModule || days === null) {
+  const rangeKey = parseTrustedModuleInsightsRange(daysInput);
+  if (!insightsModule || rangeKey === null) {
     return emptyModuleAnalyticsSnapshot();
   }
 
@@ -41,7 +41,7 @@ export async function fetchModulePageInsightsSnapshot(
     return emptyModuleAnalyticsSnapshot();
   }
 
-  const range = await buildAnalyticsDateRangeForOrganisation(days);
+  const range = await buildAnalyticsDateRangeForOrganisation(rangeKey);
   const supabase = await createServerSupabaseClient();
 
   switch (insightsModule) {

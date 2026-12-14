@@ -8,14 +8,14 @@ import {
   ModuleAnalyticsDashboard,
   type ModuleAnalyticsTrendVariant,
 } from "@/components/platform/module-analytics-dashboard";
-import type { AnalyticsRangeDays } from "@/modules/platform-analytics/date-range";
+import type { AnalyticsRangeKey } from "@/modules/platform-analytics/date-range";
 import { fetchModulePageInsightsSnapshot } from "@/modules/platform-analytics/fetch-module-snapshot";
 import type { ModuleInsightsKey } from "@/modules/platform-analytics/module-insights-request";
 import type { ModuleAnalyticsSnapshot } from "@/modules/platform-analytics/types";
 
 type ModulePageInsightsDeferredProps = {
   module: ModuleInsightsKey;
-  rangeDays: AnalyticsRangeDays;
+  rangeDays: AnalyticsRangeKey;
   testId: string;
   showDateRange?: boolean;
   showAgeingTable?: boolean;

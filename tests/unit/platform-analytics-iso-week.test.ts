@@ -160,6 +160,7 @@ describe("daily analytics buckets", () => {
 describe("weekly analytics buckets", () => {
   it("assigns events to ISO calendar weeks with Wk labels", () => {
     const range = {
+      key: 30 as const,
       days: 30 as const,
       start: "2026-10-05T00:00:00.000Z",
       end: "2026-11-09T18:00:00.000Z",

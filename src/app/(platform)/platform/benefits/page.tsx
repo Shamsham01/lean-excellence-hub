@@ -4,7 +4,7 @@ import { BenefitPortfolio } from "@/components/benefits/benefit-portfolio";
 import { BenefitsAwaitingValidationList } from "@/components/benefits/benefits-awaiting-validation-list";
 import { ModulePageInsightsDeferred } from "@/components/platform/module-page-insights-deferred";
 import { PageHeader } from "@/components/platform/page-header";
-import { parseAnalyticsRangeDays } from "@/modules/platform-analytics/date-range";
+import { parseAnalyticsRange } from "@/modules/platform-analytics/date-range";
 import { buildAnalyticsDateRangeForOrganisation } from "@/modules/platform-analytics/date-range.server";
 import { WorkplaceSharedRecords } from "@/components/workplace/workplace-shared-records";
 import { ModulePortfolioNewLink } from "@/components/billing/module-portfolio-actions";
@@ -56,7 +56,7 @@ export default async function BenefitsPortfolioPage({
 
   const supabase = await createServerSupabaseClient();
   const analyticsRange = await buildAnalyticsDateRangeForOrganisation(
-    parseAnalyticsRangeDays(params.range),
+    parseAnalyticsRange(params.range),
   );
   const canCreate = await currentMemberHasPermission("benefits.create");
   const { data: overviewData } = await callBenefitRpc<BenefitsOverview>(
@@ -175,7 +175,7 @@ export default async function BenefitsPortfolioPage({
           <ModulePageInsightsDeferred
             key={activeSite?.id ?? "all"}
             module="benefits"
-            rangeDays={analyticsRange.days}
+            rangeDays={analyticsRange.key}
             testId="benefits-analytics"
             donutCenterLabel="Benefits"
             showAgeingTable={false}

@@ -8,7 +8,10 @@ import { TimeGreeting } from "@/components/platform/time-greeting";
 import type { BenefitsOverview } from "@/lib/benefits/types";
 import { resolveActiveSiteScope } from "@/lib/organisation/portfolio-site-scope";
 import { AssessmentStatusBadge } from "@/modules/maturity/status-badges";
-import { parseAnalyticsRangeDays } from "@/modules/platform-analytics/date-range";
+import {
+  homeOperationalAnalyticsScopeLabel,
+  parseAnalyticsRange,
+} from "@/modules/platform-analytics/date-range";
 import { buildAnalyticsDateRangeForOrganisation } from "@/modules/platform-analytics/date-range.server";
 import { loadPlatformHomeAnalytics } from "@/modules/platform-analytics/home";
 import {
@@ -47,8 +50,9 @@ export default async function PlatformHomePage({
 }) {
   const params = await searchParams;
   const supabase = await createServerSupabaseClient();
+  const analyticsRangeKey = parseAnalyticsRange(params.range);
   const analyticsRange = await buildAnalyticsDateRangeForOrganisation(
-    parseAnalyticsRangeDays(params.range),
+    analyticsRangeKey,
   );
   const organisations = await listEligibleOrganisations();
   const currentOrg = organisations.find((o) => o.selected);
@@ -129,10 +133,13 @@ export default async function PlatformHomePage({
     context.mode === "site"
       ? context.sites.find((site) => site.id === context.activeSiteId)
       : undefined;
-  const homeSiteScopeLabel =
-    context.mode === "legacy"
-      ? null
-      : `Showing: ${activeSite?.name ?? "All sites"}`;
+  const homeSiteScopeLabel = homeOperationalAnalyticsScopeLabel(
+    {
+      legacy: context.mode === "legacy",
+      siteName: activeSite?.name ?? null,
+    },
+    analyticsRangeKey,
+  );
   const nowIso = new Date().toISOString();
 
   const [

@@ -1,3 +1,4 @@
+import type { AnalyticsDateRange, AnalyticsRangeKey } from "./date-range";
 import {
   DEFAULT_ANALYTICS_TIME_ZONE,
   formatCivilDayLabel,
@@ -77,13 +78,13 @@ function bucketDailyInTimeZone(
 }
 
 function buildWeeklyBuckets(
-  range: { start: string; end: string },
+  range: { start: string; end: string; key?: AnalyticsRangeKey },
   timeZone: string,
 ): Map<string, { meta: IsoWeek; value: number }> {
   const startLocal = zonedCivilDate(range.start, timeZone);
   const endLocal = zonedCivilDate(range.end, timeZone);
   let weeks = listIsoWeeksBetween(startLocal, endLocal);
-  const maxBuckets = 14;
+  const maxBuckets = range.key === "ytd" ? weeks.length : 14;
   if (weeks.length > maxBuckets) {
     weeks = weeks.slice(-maxBuckets);
   }
@@ -96,7 +97,13 @@ function buildWeeklyBuckets(
 
 function bucketWeeklyInTimeZone(
   timestamps: string[],
-  range: { start: string; end: string; days: number },
+  range: {
+    start: string;
+    end: string;
+    days: number;
+    timeZone?: string;
+    key?: AnalyticsRangeKey;
+  },
   timeZone: string,
 ): TrendSeriesPoint[] {
   const startMs = new Date(range.start).getTime();
@@ -129,19 +136,17 @@ function bucketWeeklyInTimeZone(
 
 export function bucketDailyCounts(
   timestamps: string[],
-  range: {
-    start: string;
-    end: string;
-    days: number;
-    timeZone?: string;
-  },
+  range: Pick<
+    AnalyticsDateRange,
+    "start" | "end" | "days" | "timeZone" | "key"
+  >,
   timeZone?: string,
 ): TrendSeriesPoint[] {
   const zone = timeZone ?? range.timeZone ?? DEFAULT_ANALYTICS_TIME_ZONE;
-  if (range.days <= 7) {
-    return bucketDailyInTimeZone(timestamps, range, zone);
+  if (range.key === "ytd" || range.days > 7) {
+    return bucketWeeklyInTimeZone(timestamps, range, zone);
   }
-  return bucketWeeklyInTimeZone(timestamps, range, zone);
+  return bucketDailyInTimeZone(timestamps, range, zone);
 }
 
 const MONTH_SHORT = [

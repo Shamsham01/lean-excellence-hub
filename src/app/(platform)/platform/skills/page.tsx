@@ -5,7 +5,7 @@ import { WorkplaceSharedRecords } from "@/components/workplace/workplace-shared-
 import { PageHeader } from "@/components/platform/page-header";
 import { AppLink } from "@/components/ui/app-link";
 import { Button } from "@/components/ui/button";
-import { parseAnalyticsRangeDays } from "@/modules/platform-analytics/date-range";
+import { parseAnalyticsRange } from "@/modules/platform-analytics/date-range";
 import { buildAnalyticsDateRangeForOrganisation } from "@/modules/platform-analytics/date-range.server";
 import { SKILLS_PERMISSIONS } from "@/modules/operational/permissions";
 import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
@@ -37,7 +37,7 @@ export default async function SkillsOverviewPage({
 }) {
   const params = await searchParams;
   const analyticsRange = await buildAnalyticsDateRangeForOrganisation(
-    parseAnalyticsRangeDays(params.range),
+    parseAnalyticsRange(params.range),
   );
   const workplaceView = await loadWorkplaceModuleView({
     readPermission: SKILLS_PERMISSIONS.read,
@@ -183,7 +183,7 @@ export default async function SkillsOverviewPage({
       />
       <ModulePageInsightsDeferred
         module="skills"
-        rangeDays={analyticsRange.days}
+        rangeDays={analyticsRange.key}
         testId="skills-analytics"
         showDateRange={false}
       />

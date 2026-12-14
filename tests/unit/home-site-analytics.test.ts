@@ -19,6 +19,7 @@ const siteId = "10000000-0000-4000-8000-000000000002";
 const descendantId = "10000000-0000-4000-8000-000000000003";
 const scope = { unitIds: [siteId, descendantId] };
 const range = {
+  key: 30 as const,
   days: 30 as const,
   start: "2026-11-01T00:00:00.000Z",
   end: "2026-11-30T23:59:59.000Z",

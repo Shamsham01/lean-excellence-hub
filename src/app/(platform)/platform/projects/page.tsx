@@ -10,7 +10,7 @@ import { AppLink } from "@/components/ui/app-link";
 import { Button } from "@/components/ui/button";
 import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { PROJECTS_PERMISSIONS } from "@/modules/operational/permissions";
-import { parseAnalyticsRangeDays } from "@/modules/platform-analytics/date-range";
+import { parseAnalyticsRange } from "@/modules/platform-analytics/date-range";
 import { PROJECTS_TREND_DESCRIPTION } from "@/modules/platform-analytics/projects";
 import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
 import { loadWorkplaceModuleView } from "@/modules/workplace/access";
@@ -76,7 +76,7 @@ export default async function ProjectsPortfolioPage({
       <ModulePageInsightsDeferred
         key={activeSite?.id ?? "all"}
         module="projects"
-        rangeDays={parseAnalyticsRangeDays(params.range)}
+        rangeDays={parseAnalyticsRange(params.range)}
         testId="projects-analytics"
         trendVariant="monthly-bar"
         trendDescription={PROJECTS_TREND_DESCRIPTION}
