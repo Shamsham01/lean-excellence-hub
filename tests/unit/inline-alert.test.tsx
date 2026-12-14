@@ -36,6 +36,35 @@ describe("InlineAlert", () => {
     );
   });
 
+  it("uses the accessible text tokens for semantic message text", () => {
+    render(
+      <div>
+        <InlineAlert tone="success" testId="token-alert-success">
+          Saved
+        </InlineAlert>
+        <InlineAlert tone="warning" testId="token-alert-warning">
+          Review
+        </InlineAlert>
+        <InlineAlert tone="error" testId="token-alert-error">
+          Failed
+        </InlineAlert>
+      </div>,
+    );
+
+    expect(screen.getByTestId("token-alert-success")).toHaveClass(
+      "text-success-text",
+    );
+    expect(screen.getByTestId("token-alert-warning")).toHaveClass(
+      "text-warning-text",
+    );
+    expect(screen.getByTestId("token-alert-error")).toHaveClass(
+      "text-destructive-emphasis",
+    );
+    expect(screen.getByTestId("token-alert-warning")).not.toHaveClass(
+      "text-warning",
+    );
+  });
+
   it("exposes alert role on Alert component", () => {
     const { unmount } = render(<Alert variant="destructive">Critical</Alert>);
     expect(screen.getByText("Critical")).toBeInTheDocument();
