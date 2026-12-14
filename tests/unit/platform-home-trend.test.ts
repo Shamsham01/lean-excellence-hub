@@ -93,9 +93,7 @@ describe("homeTrendDescription", () => {
   });
 
   it("uses weekly granularity for daily-series modules under YTD", () => {
-    expect(
-      selectHomeTrend({ actions: { trend: daily } }, rangeYtd),
-    ).toEqual({
+    expect(selectHomeTrend({ actions: { trend: daily } }, rangeYtd)).toEqual({
       points: daily,
       granularity: "weekly",
       source: "actions",

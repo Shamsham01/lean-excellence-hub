@@ -47,9 +47,7 @@ export default async function FiveSOverviewPage({
   )?.name;
   const showAll = context.mode === "site" && !context.locked;
   const [analyticsRange, canManage] = await Promise.all([
-    buildAnalyticsDateRangeForOrganisation(
-      parseAnalyticsRange(params.range),
-    ),
+    buildAnalyticsDateRangeForOrganisation(parseAnalyticsRange(params.range)),
     currentMemberHasPermission(FIVE_S_PERMISSIONS.standardsManage),
   ]);
 

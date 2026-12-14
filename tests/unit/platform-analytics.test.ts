@@ -95,12 +95,10 @@ describe("platform analytics date range", () => {
         "ytd",
       ),
     ).toBe("Showing: Mill A · Year to date");
-    expect(
-      homeOperationalAnalyticsScopeLabel({ legacy: true }, "ytd"),
-    ).toBe("Showing: Year to date");
-    expect(
-      homeOperationalAnalyticsScopeLabel({ legacy: true }, 30),
-    ).toBeNull();
+    expect(homeOperationalAnalyticsScopeLabel({ legacy: true }, "ytd")).toBe(
+      "Showing: Year to date",
+    );
+    expect(homeOperationalAnalyticsScopeLabel({ legacy: true }, 30)).toBeNull();
   });
 });
 
@@ -139,10 +137,7 @@ describe("platform analytics trend helpers", () => {
       new Date("2026-01-03T12:00:00.000Z"),
       LONDON,
     );
-    const series = bucketDailyCounts(
-      ["2026-01-02T10:00:00.000Z"],
-      range,
-    );
+    const series = bucketDailyCounts(["2026-01-02T10:00:00.000Z"], range);
     expect(series.length).toBeLessThanOrEqual(2);
     expect(series.some((p) => p.label.startsWith("Wk"))).toBe(true);
   });

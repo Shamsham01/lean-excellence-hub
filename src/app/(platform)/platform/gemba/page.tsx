@@ -52,9 +52,7 @@ export default async function GembaOverviewPage({
   )?.name;
   const showAll = context.mode === "site" && !context.locked;
   const [analyticsRange, canManage] = await Promise.all([
-    buildAnalyticsDateRangeForOrganisation(
-      parseAnalyticsRange(params.range),
-    ),
+    buildAnalyticsDateRangeForOrganisation(parseAnalyticsRange(params.range)),
     currentMemberHasPermission(GEMBA_PERMISSIONS.definitionsManage),
   ]);
 

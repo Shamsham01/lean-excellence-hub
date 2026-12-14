@@ -51,9 +51,8 @@ export default async function PlatformHomePage({
   const params = await searchParams;
   const supabase = await createServerSupabaseClient();
   const analyticsRangeKey = parseAnalyticsRange(params.range);
-  const analyticsRange = await buildAnalyticsDateRangeForOrganisation(
-    analyticsRangeKey,
-  );
+  const analyticsRange =
+    await buildAnalyticsDateRangeForOrganisation(analyticsRangeKey);
   const organisations = await listEligibleOrganisations();
   const currentOrg = organisations.find((o) => o.selected);
   const [

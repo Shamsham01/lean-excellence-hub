@@ -1,7 +1,4 @@
-import {
-  parseAnalyticsRange,
-  type AnalyticsRangeKey,
-} from "./date-range";
+import { parseAnalyticsRange, type AnalyticsRangeKey } from "./date-range";
 import type { ModuleAnalyticsSnapshot } from "./types";
 
 export const MODULE_INSIGHTS_KEYS = [

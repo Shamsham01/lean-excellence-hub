@@ -43,9 +43,7 @@ export default async function ProblemSolvingPortfolioPage({
 
   const [supabase, analyticsRange, canCreate, { context }] = await Promise.all([
     createServerSupabaseClient(),
-    buildAnalyticsDateRangeForOrganisation(
-      parseAnalyticsRange(params.range),
-    ),
+    buildAnalyticsDateRangeForOrganisation(parseAnalyticsRange(params.range)),
     currentMemberHasPermission("problem_solving.create"),
     loadActiveSiteContext(),
   ]);
