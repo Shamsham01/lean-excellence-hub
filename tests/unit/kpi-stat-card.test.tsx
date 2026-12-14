@@ -1,8 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { ClipboardList } from "lucide-react";
 import { describe, expect, it } from "vitest";
 
-import { KpiStatCard } from "@/components/platform/kpi-stat-card";
+import {
+  KpiStatCard,
+  trendToneClass,
+} from "@/components/platform/kpi-stat-card";
 import { KpiStatGrid } from "@/components/platform/kpi-stat-grid";
 
 describe("KpiStatCard", () => {
@@ -34,6 +37,52 @@ describe("KpiStatCard", () => {
     );
     const value = screen.getByTestId("kpi-completed-value");
     expect(value.className).toContain("text-success-text");
+  });
+
+  it("colours the trend arrow by KPI polarity", () => {
+    expect(trendToneClass("up", "higher-is-better")).toBe("text-success-text");
+    expect(trendToneClass("down", "higher-is-better")).toBe(
+      "text-destructive-emphasis",
+    );
+    expect(trendToneClass("up", "lower-is-better")).toBe(
+      "text-destructive-emphasis",
+    );
+    expect(trendToneClass("down", "lower-is-better")).toBe("text-success-text");
+    expect(trendToneClass("up", "neutral")).toBe("text-muted-foreground");
+    expect(trendToneClass("down", "neutral")).toBe("text-muted-foreground");
+    expect(trendToneClass("flat", "higher-is-better")).toBe(
+      "text-muted-foreground",
+    );
+  });
+
+  it("does not colour a rising neutral KPI as good", () => {
+    const { container } = render(
+      <KpiStatCard
+        label="Opened"
+        value={4}
+        icon={ClipboardList}
+        trend={{ current: 4, previous: 2, percent: 100, direction: "up" }}
+        testId="kpi-opened"
+      />,
+    );
+    const trend = within(container).getByText("vs prior period").parentElement;
+    expect(trend?.className).toContain("text-muted-foreground");
+    expect(trend?.className).not.toContain("text-success");
+  });
+
+  it("marks a rising lower-is-better KPI as needing attention", () => {
+    const { container } = render(
+      <KpiStatCard
+        label="Overdue"
+        value={5}
+        icon={ClipboardList}
+        polarity="lower-is-better"
+        trend={{ current: 5, previous: 2, percent: 150, direction: "up" }}
+        testId="kpi-overdue-trend"
+      />,
+    );
+    const trend = within(container).getByText("vs prior period").parentElement;
+    expect(trend?.className).toContain("text-destructive-emphasis");
   });
 
   it("uses responsive columns when tileCount is set", () => {

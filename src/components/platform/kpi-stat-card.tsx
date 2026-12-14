@@ -44,6 +44,23 @@ function valueAriaHint(
   return undefined;
 }
 
+/**
+ * Colours the period-over-period arrow by whether the change is good for this
+ * KPI. A rise in a lower-is-better count (e.g. overdue) is bad, and neutral
+ * counts (e.g. opened, submitted) get no good/bad colour at all.
+ */
+export function trendToneClass(
+  direction: TrendDelta["direction"],
+  polarity: KpiPolarity,
+): string {
+  if (direction === "flat" || polarity === "neutral") {
+    return "text-muted-foreground";
+  }
+  const improving =
+    polarity === "higher-is-better" ? direction === "up" : direction === "down";
+  return improving ? "text-success-text" : "text-destructive-emphasis";
+}
+
 export function KpiStatCard({
   label,
   value,
@@ -63,12 +80,9 @@ export function KpiStatCard({
   testId?: string;
   valueTestId?: string;
 }) {
-  const trendTone =
-    trend?.direction === "up"
-      ? "text-success-text"
-      : trend?.direction === "down"
-        ? "text-destructive-emphasis"
-        : "text-muted-foreground";
+  const trendTone = trend
+    ? trendToneClass(trend.direction, polarity)
+    : "text-muted-foreground";
 
   const valueClass = valueToneClass(value, polarity);
   const ariaHint = valueAriaHint(value, polarity);
