@@ -27,7 +27,7 @@
   --warning: #f59e0b;
   --warning-foreground: oklch(0.28 0.06 75);
   /* Body-sized warning text on light washes (WCAG AA); --warning stays for fills and borders. */
-  --warning-text: #b45309;
+  --warning-text: #92400e;
   --destructive: #ef4444;
   --destructive-foreground: oklch(0.98 0.01 25);
   --leh-on-destructive-tint: oklch(0.38 0.14 25);
