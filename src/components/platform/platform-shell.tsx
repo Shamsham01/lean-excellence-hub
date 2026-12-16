@@ -23,6 +23,7 @@ type PlatformShellProps = {
   children: ReactNode;
   organisationName: string;
   organisationId: string;
+  membershipId: string;
   organisations: EligibleOrganisation[];
   siteContext: ActiveSiteContext;
   member: PlatformShellMember;
@@ -34,6 +35,7 @@ export async function PlatformShell({
   children,
   organisationName,
   organisationId,
+  membershipId,
   organisations,
   siteContext,
   member,
@@ -48,6 +50,9 @@ export async function PlatformShell({
   const showSettings =
     settingsNavigationItem.universalAccess === true &&
     !navWithSetup.some((item) => item.href === settingsNavigationItem.href);
+
+  const activeSiteUnitId =
+    siteContext.mode === "site" ? siteContext.activeSiteId : null;
 
   const notificationSlot = notificationsPromise ? (
     <Suspense fallback={null}>
@@ -65,7 +70,11 @@ export async function PlatformShell({
         member={member}
         showSettings={showSettings}
       />
-      <LeanAiAssistantShell organisationId={organisationId}>
+      <LeanAiAssistantShell
+        organisationId={organisationId}
+        membershipId={membershipId}
+        siteUnitId={activeSiteUnitId}
+      >
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background transition-[margin-left] duration-200 ease-out lg:ml-[var(--platform-sidebar-width)]">
           <MobilePlatformNavigation
             items={navWithSetup}

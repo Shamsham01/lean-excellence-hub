@@ -19,6 +19,7 @@ export default async function PlatformLayout({
     <PlatformShell
       organisationName={current.organisation_name}
       organisationId={current.organisation_id}
+      membershipId={current.membership_id}
       organisations={organisations}
       siteContext={siteContext}
       member={member}
