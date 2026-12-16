@@ -191,4 +191,51 @@ describe("Coach session validation", () => {
     expect(result?.conversationHistory).toHaveLength(6);
     expect(result?.conversationHistory[0]?.content).toBe("in-scope 14");
   });
+
+  it("rejects a session bound to a different site", () => {
+    const siteMessages = [
+      { role: "user", content: "Skill Standards question" },
+      { role: "assistant", content: "Skill Standards answer" },
+    ];
+    const harbourfield = {
+      ...detail(siteMessages),
+      session: { ...detail().session, site_unit_id: "site-harbourfield" },
+    };
+
+    expect(
+      readTrustedCoachConversation(harbourfield, {
+        ...expected,
+        siteUnitId: "site-deserts-deluxe",
+      }),
+    ).toBeNull();
+    expect(
+      readTrustedCoachConversation(harbourfield, {
+        ...expected,
+        siteUnitId: null,
+      }),
+    ).toBeNull();
+    expect(
+      readTrustedCoachConversation(detail(siteMessages), {
+        ...expected,
+        siteUnitId: "site-deserts-deluxe",
+      }),
+    ).toBeNull();
+
+    const sameSite = readTrustedCoachConversation(harbourfield, {
+      ...expected,
+      siteUnitId: "site-harbourfield",
+    });
+    expect(sameSite?.conversationHistory).toEqual([
+      { role: "user", content: "Skill Standards question" },
+      { role: "assistant", content: "Skill Standards answer" },
+    ]);
+  });
+
+  it("keeps the full trusted transcript when siteUnitId is not asserted", () => {
+    const harbourfield = {
+      ...detail([{ role: "user", content: "Skill Standards question" }]),
+      session: { ...detail().session, site_unit_id: "site-harbourfield" },
+    };
+    expect(readTrustedCoachConversation(harbourfield, expected)).not.toBeNull();
+  });
 });

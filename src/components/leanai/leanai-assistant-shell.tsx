@@ -4,9 +4,13 @@ import { LeanAiAssistantChrome } from "@/components/leanai/leanai-assistant-chro
 import { LeanAiAssistantProvider } from "@/components/leanai/leanai-assistant-provider";
 export function LeanAiAssistantShell({
   organisationId,
+  membershipId,
+  siteUnitId,
   children,
 }: {
   organisationId: string;
+  membershipId: string;
+  siteUnitId: string | null;
   children: ReactNode;
 }) {
   return (
@@ -16,7 +20,11 @@ export function LeanAiAssistantShell({
     >
       {children}
       <Suspense fallback={null}>
-        <LeanAiAssistantProvider organisationId={organisationId}>
+        <LeanAiAssistantProvider
+          organisationId={organisationId}
+          membershipId={membershipId}
+          siteUnitId={siteUnitId}
+        >
           <LeanAiAssistantChrome />
         </LeanAiAssistantProvider>
       </Suspense>

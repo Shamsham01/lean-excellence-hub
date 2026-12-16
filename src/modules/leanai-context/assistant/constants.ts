@@ -9,6 +9,32 @@ export const LEANAI_ASSISTANT_SESSION_STORAGE_PREFIX =
 export const LEANAI_ASSISTANT_CLEARED_AT_STORAGE_PREFIX =
   "leanai-assistant-cleared-at:";
 
+/**
+ * LeanAI conversations are tenant-, site- and member-scoped. Every browser
+ * persisted key must include all three so a site switch or organisation
+ * switch cannot reopen a thread held elsewhere. "all sites" (no active site)
+ * uses a stable placeholder instead of an empty segment.
+ */
+export const LEANAI_ASSISTANT_NO_SITE_SCOPE = "all-sites";
+
+export function assistantStorageScope(
+  prefix: string,
+  organisationId: string,
+  membershipId: string,
+  siteUnitId: string | null,
+): string {
+  const siteSegment = siteUnitId ?? LEANAI_ASSISTANT_NO_SITE_SCOPE;
+  return `${prefix}${organisationId}:${membershipId}:${siteSegment}`;
+}
+
+export function assistantConversationScope(
+  organisationId: string,
+  membershipId: string,
+  siteUnitId: string | null,
+): string {
+  return assistantStorageScope("", organisationId, membershipId, siteUnitId);
+}
+
 export const LEANAI_ASSISTANT_MAX_TURNS = 24;
 export const LEANAI_ASSISTANT_MAX_MESSAGE_CHARS = 2000;
 export const LEANAI_ASSISTANT_HISTORY_WINDOW = 6;

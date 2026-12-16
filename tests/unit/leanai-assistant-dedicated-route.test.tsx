@@ -74,7 +74,11 @@ import { LeanAiAssistantProvider } from "@/components/leanai/leanai-assistant-pr
 
 function renderAssistant() {
   return render(
-    <LeanAiAssistantProvider organisationId="org-a">
+    <LeanAiAssistantProvider
+      organisationId="org-a"
+      membershipId="mem-a"
+      siteUnitId={null}
+    >
       <LeanAiAssistantChrome />
     </LeanAiAssistantProvider>,
   );
@@ -125,7 +129,11 @@ describe("LeanAI assistant on the maturity builder route", () => {
 
     navigation.pathname = "/platform/maturity/builder";
     rendered.rerender(
-      <LeanAiAssistantProvider organisationId="org-a">
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={null}
+      >
         <LeanAiAssistantChrome />
       </LeanAiAssistantProvider>,
     );
@@ -151,7 +159,11 @@ describe("LeanAI assistant on the maturity builder route", () => {
 
     navigation.pathname = "/platform/maturity/models";
     rendered.rerender(
-      <LeanAiAssistantProvider organisationId="org-a">
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={null}
+      >
         <LeanAiAssistantChrome />
       </LeanAiAssistantProvider>,
     );
@@ -165,7 +177,11 @@ describe("LeanAI assistant on the maturity builder route", () => {
 
     navigation.pathname = "/platform/maturity/builder";
     rendered.rerender(
-      <LeanAiAssistantProvider organisationId="org-a">
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={null}
+      >
         <LeanAiAssistantChrome />
       </LeanAiAssistantProvider>,
     );
@@ -178,7 +194,11 @@ describe("LeanAI assistant on the maturity builder route", () => {
 
     navigation.pathname = "/platform/maturity";
     rendered.rerender(
-      <LeanAiAssistantProvider organisationId="org-a">
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={null}
+      >
         <LeanAiAssistantChrome />
       </LeanAiAssistantProvider>,
     );
@@ -203,7 +223,11 @@ describe("LeanAI assistant on the maturity builder route", () => {
 
     navigation.pathname = "/platform/maturity/builder";
     rendered.rerender(
-      <LeanAiAssistantProvider organisationId="org-a">
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={null}
+      >
         <LeanAiAssistantChrome />
       </LeanAiAssistantProvider>,
     );
@@ -213,7 +237,11 @@ describe("LeanAI assistant on the maturity builder route", () => {
 
     navigation.pathname = "/platform/maturity/models";
     rendered.rerender(
-      <LeanAiAssistantProvider organisationId="org-a">
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={null}
+      >
         <LeanAiAssistantChrome />
       </LeanAiAssistantProvider>,
     );
@@ -244,7 +272,11 @@ describe("LeanAI assistant on the maturity builder route", () => {
 
     navigation.pathname = "/platform/maturity/builder";
     rendered.rerender(
-      <LeanAiAssistantProvider organisationId="org-a">
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={null}
+      >
         <LeanAiAssistantChrome />
       </LeanAiAssistantProvider>,
     );

@@ -33,9 +33,16 @@ import { readTrustedCoachConversation } from "@/modules/leanai-context/coach/ses
 import { loadLeanAiInterventionPermissions } from "@/modules/leanai-context/interventions/load";
 import type { LeanAiInterventionCandidate } from "@/modules/leanai-context/interventions/types";
 import { loadLeanAiContextualSnapshot } from "@/modules/leanai-context/queries";
+import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { runCoachAiTurn } from "@/platform/ai/coach-orchestrator";
 import type { CoachEnvelope } from "@/platform/ai/types";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
+
+/** The active site is server-owned (cookie), never supplied by the browser. */
+async function loadActiveAssistantSiteUnitId(): Promise<string | null> {
+  const site = await loadActiveSiteContext();
+  return site.context.mode === "site" ? site.context.activeSiteId : null;
+}
 
 export type AssistantViewResult =
   { ok: true; view: LeanAiAssistantView } | { ok: false; error: string };
@@ -84,6 +91,7 @@ function trustedAssistantConversation(
   detail: unknown,
   sessionId: string,
   conversationStartedAt: string | null,
+  siteUnitId: string | null,
 ) {
   return readTrustedCoachConversation(
     detail,
@@ -93,11 +101,13 @@ function trustedAssistantConversation(
           moduleKey: LEANAI_ASSISTANT_MODULE_KEY,
           interventionKey: LEANAI_ASSISTANT_INTERVENTION_KEY,
           conversationStartedAt,
+          siteUnitId,
         }
       : {
           sessionId,
           moduleKey: LEANAI_ASSISTANT_MODULE_KEY,
           interventionKey: LEANAI_ASSISTANT_INTERVENTION_KEY,
+          siteUnitId,
         },
   );
 }
@@ -105,6 +115,7 @@ function trustedAssistantConversation(
 async function resolveWorkspaceAssistantSession(
   supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
   sessionId: string | null | undefined,
+  siteUnitId: string | null,
 ): Promise<
   | { ok: true; sessionId: string; detail: unknown }
   | { ok: false; reason: CoachAiDenialReason; message: string }
@@ -114,6 +125,7 @@ async function resolveWorkspaceAssistantSession(
     {
       target_module_key: LEANAI_ASSISTANT_MODULE_KEY,
       target_intervention_key: LEANAI_ASSISTANT_INTERVENTION_KEY,
+      ...(siteUnitId ? { target_site_unit_id: siteUnitId } : {}),
       target_title: "LeanAI workspace assistant",
       target_context_contract_version: LEANAI_PAGE_CONTEXT_CONTRACT_VERSION,
     },
@@ -132,7 +144,7 @@ async function resolveWorkspaceAssistantSession(
       ok: false,
       reason: "permission_denied",
       message:
-        "This LeanAI conversation belongs to a different workspace. Start again from the current organisation.",
+        "This LeanAI conversation belongs to a different organisation or site. Start again from the current site.",
     };
   }
   const { data: detail, error: detailError } = await supabase.rpc(
@@ -146,7 +158,12 @@ async function resolveWorkspaceAssistantSession(
       message: detailError.message,
     };
   }
-  const trusted = trustedAssistantConversation(detail, canonicalId, null);
+  const trusted = trustedAssistantConversation(
+    detail,
+    canonicalId,
+    null,
+    siteUnitId,
+  );
   if (!trusted) {
     return {
       ok: false,
@@ -168,6 +185,7 @@ export async function loadLeanAiAssistantConversationAction(input: {
     const conversationStartedAt = failClosedConversationStartedAt(
       input.conversationStartedAt,
     );
+    const siteUnitId = await loadActiveAssistantSiteUnitId();
     const supabase = await createServerSupabaseClient();
     const { data: detail, error: detailError } = await supabase.rpc(
       "get_ai_session_detail",
@@ -180,6 +198,7 @@ export async function loadLeanAiAssistantConversationAction(input: {
       detail,
       input.sessionId,
       conversationStartedAt,
+      siteUnitId,
     );
     if (!trusted) {
       return {
@@ -320,6 +339,15 @@ export async function sendLeanAiAssistantMessageAction(input: {
       };
     }
 
+    const siteUnitId = await loadActiveAssistantSiteUnitId();
+    if (view.site.mode === "site" && !siteUnitId) {
+      return {
+        ok: false,
+        reason: "permission_denied",
+        message: "The active site changed. Reload LeanAI.",
+      };
+    }
+
     const identity = parseAssistantRoute(input.pathname, input.search);
     const recommendation = syntheticWorkspaceRecommendation(view);
     const { context, provenanceHash } = assembleCoachExplainContext({
@@ -338,6 +366,7 @@ export async function sendLeanAiAssistantMessageAction(input: {
     const resolved = await resolveWorkspaceAssistantSession(
       supabase,
       input.sessionId,
+      siteUnitId,
     );
     if (!resolved.ok) {
       return {
@@ -354,6 +383,7 @@ export async function sendLeanAiAssistantMessageAction(input: {
       resolved.detail,
       resolved.sessionId,
       conversationStartedAt,
+      siteUnitId,
     );
     if (!trustedHistory) {
       return {

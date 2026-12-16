@@ -90,7 +90,7 @@ describe("LeanAI assistant platform shell integration", () => {
     expect(load).toContain("webSearchEnabled: snapshot.webSearchEnabled");
   });
 
-  it("keeps organisation switching on a server-owned session key", () => {
+  it("keeps organisation and site switching on a server-owned session key", () => {
     const actions = read(
       "src/app/(platform)/platform/leanai/assistant/actions.ts",
     );
@@ -98,13 +98,14 @@ describe("LeanAI assistant platform shell integration", () => {
     expect(actions).toContain("LEANAI_ASSISTANT_INTERVENTION_KEY");
     expect(actions).toContain("create_ai_coach_session");
     expect(actions).toContain("setup_conversation");
-    expect(actions).toContain(
-      "This LeanAI conversation belongs to a different workspace",
-    );
+    expect(actions).toContain("different organisation or site");
+    expect(actions).toContain("loadActiveAssistantSiteUnitId");
+    expect(actions).toContain("target_site_unit_id: siteUnitId");
     expect(actions).not.toContain("previous_response_id");
     expect(actions).toContain("conversationStartedAt");
     expect(actions).toContain("failClosedConversationStartedAt");
     expect(actions).toContain("assessCoachAiEligibility");
+    expect(actions).toContain("siteUnitId");
     expect(actions).toContain(
       "webSearchEnabled: view.capabilities.webSearchEnabled",
     );
@@ -112,6 +113,9 @@ describe("LeanAI assistant platform shell integration", () => {
     expect(actions).not.toContain("ai_usage_events");
     expect(read("src/modules/leanai-context/assistant/constants.ts")).toContain(
       "workspace_assistant",
+    );
+    expect(read("src/modules/leanai-context/assistant/constants.ts")).toContain(
+      "assistantStorageScope",
     );
     expect(read("src/components/leanai/leanai-assistant-panel.tsx")).toContain(
       "disabled={sending}",
