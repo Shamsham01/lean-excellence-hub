@@ -1,3 +1,5 @@
+import { ClipboardCheck } from "lucide-react";
+
 import { ModuleReadError } from "@/components/workplace/module-read-error";
 import {
   narrowToActiveSite,
@@ -6,6 +8,7 @@ import {
 import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
 import { StartAssessmentDialog } from "@/components/maturity/start-assessment-dialog";
+import { EmptyState } from "@/components/platform/empty-state";
 import { PageHeader } from "@/components/platform/page-header";
 import { loadStartAssessmentDialogProps } from "@/lib/maturity/load-start-assessment-props";
 import { MATURITY_PERMISSIONS } from "@/modules/maturity/scoring";
@@ -145,19 +148,28 @@ export default async function AssessmentsListPage({
         ]}
       />
       {!assessments?.length ? (
-        <div
-          className="space-y-1"
-          role="status"
-          data-testid="maturity-assessments-site-empty"
-        >
-          <p className="text-sm text-muted-foreground">
-            {filtered
-              ? "No assessments match these filters."
-              : siteName
-                ? `No assessments for ${siteName} yet.`
-                : "No assessments yet."}
-          </p>
-          {showAll && !filtered ? <PortfolioShowAllSitesButton /> : null}
+        <div role="status">
+          <EmptyState
+            testId="maturity-assessments-site-empty"
+            icon={<ClipboardCheck className="size-5" />}
+            title={
+              filtered
+                ? "No assessments match these filters"
+                : siteName
+                  ? `No assessments for ${siteName} yet`
+                  : "No assessments yet"
+            }
+            description={
+              filtered
+                ? "Clear or change the filters to see more assessments."
+                : canStart
+                  ? "Start an assessment to score a unit against the maturity framework."
+                  : "Assessments you can open will appear here."
+            }
+            action={
+              showAll && !filtered ? <PortfolioShowAllSitesButton /> : undefined
+            }
+          />
         </div>
       ) : null}
       <div
