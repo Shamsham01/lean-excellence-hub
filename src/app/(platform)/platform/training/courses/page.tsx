@@ -1,3 +1,6 @@
+import { GraduationCap } from "lucide-react";
+
+import { EmptyState } from "@/components/platform/empty-state";
 import { CourseCreateDialog } from "@/components/training/course-create-dialog";
 import { TrainingCatalogueScopeNote } from "@/components/training/training-catalogue-scope-note";
 import { PageHeader } from "@/components/platform/page-header";
@@ -104,21 +107,16 @@ export default async function TrainingCoursesPage({ searchParams }: PageProps) {
       )}
 
       {isEmpty ? (
-        <Card
-          className="border-dashed bg-surface"
-          data-testid="training-courses-empty"
-        >
-          <CardContent className="flex flex-col items-center gap-4 py-12 text-center">
-            <div className="flex max-w-md flex-col gap-1.5">
-              <h2 className="text-sm font-semibold text-foreground">
-                No training courses yet
-              </h2>
-              <p className="text-sm text-muted-foreground">
-                The organisation has not published a training catalogue yet.
-              </p>
-            </div>
-          </CardContent>
-        </Card>
+        <EmptyState
+          testId="training-courses-empty"
+          icon={<GraduationCap className="size-5" />}
+          title="No training courses yet"
+          description={
+            canManageCatalog
+              ? "Create the first course to start the training catalogue. You can add versions and publish when it is ready."
+              : "Courses will appear here once the organisation adds them to the training catalogue."
+          }
+        />
       ) : (
         <Card>
           <CardContent className="divide-y divide-border p-0">
