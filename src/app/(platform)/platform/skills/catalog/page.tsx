@@ -1,3 +1,5 @@
+import { Award } from "lucide-react";
+import { EmptyState } from "@/components/platform/empty-state";
 import { SkillCreateDialog } from "@/components/skills/skill-create-dialog";
 import { PageHeader } from "@/components/platform/page-header";
 import { AppLink } from "@/components/ui/app-link";
@@ -78,24 +80,22 @@ export default async function SkillsCatalogPage({ searchParams }: PageProps) {
       />
 
       {isEmpty ? (
-        <section
-          className="flex max-w-xl flex-col gap-3"
-          data-testid="skills-catalog-empty"
-        >
-          <h2 className="text-lg font-semibold">No skills yet</h2>
-          <p className="text-sm text-muted-foreground">
-            Add the first operational skill. Publish a proficiency scale before
-            you connect it to a job function.
-          </p>
-          {canManageCatalog ? (
-            <SkillCreateDialog
-              existingCodes={[]}
-              hasPublishedScale={(publishedScales ?? []).length > 0}
-              scaleHref={scaleHref}
-              defaultOpen={openCreateDialog}
-            />
-          ) : null}
-        </section>
+        <EmptyState
+          testId="skills-catalog-empty"
+          title="No skills yet"
+          description="Add the first operational skill. Publish a proficiency scale before you connect it to a job function."
+          icon={<Award className="size-5 text-primary" aria-hidden />}
+          action={
+            canManageCatalog ? (
+              <SkillCreateDialog
+                existingCodes={[]}
+                hasPublishedScale={(publishedScales ?? []).length > 0}
+                scaleHref={scaleHref}
+                defaultOpen={openCreateDialog}
+              />
+            ) : undefined
+          }
+        />
       ) : null}
 
       {!isEmpty ? (

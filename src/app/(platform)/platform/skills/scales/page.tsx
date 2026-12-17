@@ -1,3 +1,5 @@
+import { Gauge } from "lucide-react";
+import { EmptyState } from "@/components/platform/empty-state";
 import { VersionStatusBadge } from "@/components/skills/version-status-badge";
 import { PageHeader } from "@/components/platform/page-header";
 import { ScaleCreateDialog } from "@/components/skills/scale-create-dialog";
@@ -59,19 +61,17 @@ export default async function ProficiencyScalesPage({
         }
       />
       {!scales?.length ? (
-        <section
-          className="flex max-w-xl flex-col gap-3"
-          data-testid="skills-scales-empty"
-        >
-          <h2 className="text-lg font-semibold">No proficiency scale yet</h2>
-          <p className="text-sm text-muted-foreground">
-            Start here. A published scale is what capability requirements and
-            assessments use to describe level.
-          </p>
-          {canManageCatalog ? (
-            <ScaleCreateDialog defaultOpen={openCreateDialog} />
-          ) : null}
-        </section>
+        <EmptyState
+          testId="skills-scales-empty"
+          title="No proficiency scale yet"
+          description="Start here. A published scale is what capability requirements and assessments use to describe level."
+          icon={<Gauge className="size-5 text-primary" aria-hidden />}
+          action={
+            canManageCatalog ? (
+              <ScaleCreateDialog defaultOpen={openCreateDialog} />
+            ) : undefined
+          }
+        />
       ) : (
         <ul className="divide-y divide-border border-y border-border">
           {scales.map((scale) => (

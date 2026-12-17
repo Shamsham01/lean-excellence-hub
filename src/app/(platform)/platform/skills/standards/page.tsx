@@ -1,3 +1,5 @@
+import { ClipboardList } from "lucide-react";
+import { EmptyState } from "@/components/platform/empty-state";
 import { VersionStatusBadge } from "@/components/skills/version-status-badge";
 import { PageHeader } from "@/components/platform/page-header";
 import { StandardCreateDialog } from "@/components/skills/standard-create-dialog";
@@ -61,23 +63,20 @@ export default async function SkillsStandardsPage({ searchParams }: PageProps) {
         }
       />
       {!standards?.length ? (
-        <section
-          className="flex max-w-xl flex-col gap-3"
-          data-testid="skills-standards-empty"
-        >
-          <h2 className="text-lg font-semibold">No skills standard yet</h2>
-          <p className="text-sm text-muted-foreground">
-            A skills standard is the set of requirements the matrix compares
-            with validated capability. Create job functions first if you have
-            not already.
-          </p>
-          {canManageRequirements ? (
-            <StandardCreateDialog
-              existingCodes={[]}
-              defaultOpen={openCreateDialog}
-            />
-          ) : null}
-        </section>
+        <EmptyState
+          testId="skills-standards-empty"
+          title="No skills standard yet"
+          description="A skills standard is the set of requirements the matrix compares with validated capability. Create job functions first if you have not already."
+          icon={<ClipboardList className="size-5 text-primary" aria-hidden />}
+          action={
+            canManageRequirements ? (
+              <StandardCreateDialog
+                existingCodes={[]}
+                defaultOpen={openCreateDialog}
+              />
+            ) : undefined
+          }
+        />
       ) : (
         <ul className="divide-y divide-border border-y border-border">
           {standards.map((standard) => (

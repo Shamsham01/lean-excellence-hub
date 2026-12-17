@@ -10,6 +10,7 @@ export function EmptyState({
   actionLabel,
   actionHref,
   onAction,
+  action,
   icon,
   className,
   testId,
@@ -19,6 +20,8 @@ export function EmptyState({
   actionLabel?: string;
   actionHref?: string;
   onAction?: () => void;
+  /** Custom call to action, such as a create-dialog trigger. Takes precedence over actionLabel. */
+  action?: ReactNode;
   icon?: ReactNode;
   className?: string;
   testId?: string;
@@ -46,7 +49,9 @@ export function EmptyState({
           {description}
         </p>
       </div>
-      {actionLabel && actionHref ? (
+      {action ? (
+        action
+      ) : actionLabel && actionHref ? (
         <Button asChild>
           <AppLink href={actionHref}>{actionLabel}</AppLink>
         </Button>
