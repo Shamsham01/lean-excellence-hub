@@ -1,7 +1,9 @@
+import { ClipboardList } from "lucide-react";
 import { redirect } from "next/navigation";
 
 import { createFiveSStandard } from "@/app/(platform)/platform/5s/actions";
 import { CompactApplicableUnitsField } from "@/components/organisation/compact-applicable-units-field";
+import { EmptyState } from "@/components/platform/empty-state";
 import { PageHeader } from "@/components/platform/page-header";
 import { ModuleReadError } from "@/components/workplace/module-read-error";
 import { AppLink } from "@/components/ui/app-link";
@@ -177,11 +179,22 @@ export default async function FiveSStandardsPage() {
         </CardHeader>
         <CardContent className="flex flex-col gap-2">
           {(standards ?? []).length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              {canManage
-                ? "No 5S standards yet. Create a draft and publish it before audits begin."
-                : "No 5S standards are available with your access."}
-            </p>
+            <EmptyState
+              testId="five-s-standards-empty"
+              title={
+                canManage
+                  ? "No 5S standards yet"
+                  : "No 5S standards are available with your access"
+              }
+              description={
+                canManage
+                  ? "Create a draft and publish it before audits begin."
+                  : "Standards you can open will appear here."
+              }
+              icon={
+                <ClipboardList className="size-5 text-primary" aria-hidden />
+              }
+            />
           ) : null}
           {standards?.map((s) => (
             <AppLink
