@@ -108,6 +108,7 @@ export default async function RecognitionPage() {
             typeCount === 0 ? (
               <EmptyState
                 title="Create a recognition type first"
+                testId="recognition-feed-empty"
                 description="Create a recognition type, then publish awards to the feed."
                 actionLabel="Set up recognition types"
                 actionHref="/platform/recognition/types"
@@ -116,6 +117,7 @@ export default async function RecognitionPage() {
             ) : (
               <EmptyState
                 title="No awards yet"
+                testId="recognition-feed-empty"
                 description="Published awards for your viewing scope appear here."
                 actionLabel={
                   canAward ? "Award recognition" : "View recognition types"
@@ -129,10 +131,12 @@ export default async function RecognitionPage() {
               />
             )
           ) : (
-            <div className="rounded-lg border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
-              No recognition awards are available with your access. Awards
-              shared with your site or organisation will appear here.
-            </div>
+            <EmptyState
+              title="No recognition awards yet"
+              description="Awards shared with your site or organisation will appear here."
+              icon={<Sparkles className="size-5 text-primary" aria-hidden />}
+              testId="recognition-feed-empty"
+            />
           )
         ) : (
           feedItems.map((item) => (
