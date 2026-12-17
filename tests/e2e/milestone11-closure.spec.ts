@@ -655,7 +655,7 @@ test.describe("Problem Solving and Projects portfolio site scope", () => {
     await expect(projects).toHaveCount(1);
     await selectPlatformActiveSite(page, emptySite);
     await expect(
-      main.getByText(`No projects for ${emptySite} match your filters`),
+      main.getByText(`No improvement projects for ${emptySite} yet`),
     ).toBeVisible();
     await expect(projects).toHaveCount(0);
     await clickPortfolioShowAllSites(page, "projects-show-all-sites");

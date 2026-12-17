@@ -86,4 +86,18 @@ describe("ProjectPortfolio empty states", () => {
     );
     expect(empty.textContent).not.toContain("No improvement projects");
   });
+
+  it("keeps the filter wording when only a status filter is applied", () => {
+    renderPortfolio({ statusFilter: "active" });
+    const empty = screen.getByTestId("project-portfolio-empty-state");
+    expect(empty.textContent).toContain("No projects match your filters");
+  });
+
+  it("hides Show All sites when switching is not allowed", () => {
+    renderPortfolio({ canManage: true, canSwitchToAllSites: false });
+    expect(screen.queryByTestId("projects-show-all-sites")).toBeNull();
+    expect(
+      screen.getByTestId("project-portfolio-empty-state").textContent,
+    ).toContain("No improvement projects yet");
+  });
 });
