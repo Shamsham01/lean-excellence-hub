@@ -1,8 +1,8 @@
 import { GraduationCap } from "lucide-react";
 
+import { EmptyState } from "@/components/platform/empty-state";
 import { CourseCreateDialog } from "@/components/training/course-create-dialog";
 import { TrainingCatalogueScopeNote } from "@/components/training/training-catalogue-scope-note";
-import { EmptyState } from "@/components/platform/empty-state";
 import { PageHeader } from "@/components/platform/page-header";
 import { AppLink } from "@/components/ui/app-link";
 import { Badge } from "@/components/ui/badge";
@@ -114,7 +114,7 @@ export default async function TrainingCoursesPage({ searchParams }: PageProps) {
           description={
             canManageCatalog
               ? "Create the first course to start the training catalogue. You can add versions and publish when it is ready."
-              : "Courses will appear here once the organisation publishes its training catalogue."
+              : "Courses will appear here once the organisation adds them to the training catalogue."
           }
         />
       ) : (

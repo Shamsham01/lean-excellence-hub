@@ -96,7 +96,7 @@ describe("training catalogue empty states", () => {
     const empty = screen.getByTestId("training-courses-empty");
     expect(empty).toHaveTextContent("No training courses yet");
     expect(empty).toHaveTextContent(
-      "Courses will appear here once the organisation publishes its training catalogue.",
+      "Courses will appear here once the organisation adds them to the training catalogue.",
     );
   });
 
@@ -129,6 +129,9 @@ describe("training catalogue empty states", () => {
     render(await TrainingCurriculaPage(noParams));
     const empty = screen.getByTestId("training-curricula-empty");
     expect(empty).toHaveTextContent("No training curricula yet");
+    expect(empty).toHaveTextContent(
+      "Curricula will appear here once the organisation adds one.",
+    );
     expect(screen.queryByTestId("training-curriculum-create-form")).toBeNull();
   });
 

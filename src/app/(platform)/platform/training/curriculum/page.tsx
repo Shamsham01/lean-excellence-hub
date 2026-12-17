@@ -1,8 +1,8 @@
 import { BookOpen } from "lucide-react";
 
+import { EmptyState } from "@/components/platform/empty-state";
 import { CurriculumCreateForm } from "@/components/training/curriculum-create-form";
 import { TrainingCurriculumScopeNote } from "@/components/training/curriculum-scope-note";
-import { EmptyState } from "@/components/platform/empty-state";
 import { PageHeader } from "@/components/platform/page-header";
 import { AppLink } from "@/components/ui/app-link";
 import { Badge } from "@/components/ui/badge";
@@ -116,7 +116,7 @@ export default async function TrainingCurriculaPage({
           testId="training-curricula-empty"
           icon={<BookOpen className="size-5" />}
           title="No training curricula yet"
-          description="Curricula will appear here once the organisation publishes one. A curriculum sets which courses each role needs."
+          description="Curricula will appear here once the organisation adds one. A curriculum sets which courses each role needs."
         />
       ) : isEmpty && showCreateForm ? (
         <p
