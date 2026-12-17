@@ -1,3 +1,5 @@
+import { Footprints } from "lucide-react";
+
 import { DefinitionForm } from "@/components/gemba/definition-form";
 import { revalidatePath } from "next/cache";
 
@@ -12,6 +14,8 @@ import { redirect } from "next/navigation";
 import { createGembaDefinition } from "@/app/(platform)/platform/gemba/actions";
 
 import { CompactApplicableUnitsField } from "@/components/organisation/compact-applicable-units-field";
+
+import { EmptyState } from "@/components/platform/empty-state";
 
 import { PageHeader } from "@/components/platform/page-header";
 
@@ -322,87 +326,98 @@ export default async function GembaDefinitionsPage({
 
         <CardContent className="flex flex-col gap-2">
           {(definitions ?? []).length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              {canManage
-                ? "No Gemba definitions yet. Create a draft and publish it before walks begin."
-                : "No Gemba definitions are available with your access."}
-            </p>
+            <EmptyState
+              testId="gemba-definitions-empty"
+              title={
+                canManage
+                  ? "No Gemba definitions yet"
+                  : "No Gemba definitions are available with your access"
+              }
+              description={
+                canManage
+                  ? "Create a draft and publish it before walks begin."
+                  : "Definitions you can open will appear here."
+              }
+              icon={<Footprints className="size-5 text-primary" aria-hidden />}
+            />
           ) : null}
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr>
-                  <th className="p-2">Name</th>
-                  <th>Locations/areas</th>
-                  <th>{canManage ? "Edit" : "View"}</th>
-                  {canManage && <th>Delete / Archive</th>}
-                </tr>
-              </thead>
+          {(definitions ?? []).length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr>
+                    <th className="p-2">Name</th>
+                    <th>Locations/areas</th>
+                    <th>{canManage ? "Edit" : "View"}</th>
+                    {canManage && <th>Delete / Archive</th>}
+                  </tr>
+                </thead>
 
-              <tbody>
-                {definitions.map((d) => {
-                  const versions = d.gemba_definition_versions;
+                <tbody>
+                  {definitions.map((d) => {
+                    const versions = d.gemba_definition_versions;
 
-                  const latest = [...versions].sort(
-                    (a, b) => b.version_number - a.version_number,
-                  )[0];
+                    const latest = [...versions].sort(
+                      (a, b) => b.version_number - a.version_number,
+                    )[0];
 
-                  const areas = d.gemba_definition_applicable_units
-                    .map((a) => units.find((u) => u.id === a.unit_id)?.name)
-                    .filter(Boolean);
+                    const areas = d.gemba_definition_applicable_units
+                      .map((a) => units.find((u) => u.id === a.unit_id)?.name)
+                      .filter(Boolean);
 
-                  const removal = definitionRemovalLabel(
-                    versions.some((v) =>
-                      v.gemba_walks.some((w) => w.count > 0),
-                    ),
-                    scheduled.has(d.id),
-                  );
+                    const removal = definitionRemovalLabel(
+                      versions.some((v) =>
+                        v.gemba_walks.some((w) => w.count > 0),
+                      ),
+                      scheduled.has(d.id),
+                    );
 
-                  return (
-                    <tr key={d.id} className="border-t">
-                      <td className="p-2">
-                        <AppLink
-                          href={"/platform/gemba/definitions/" + d.id}
-                          className="inline-flex min-h-11 items-center font-medium"
-                        >
-                          {d.display_name}
-                        </AppLink>{" "}
-                        <span className="text-muted-foreground">
-                          {latest?.status}
-                        </span>
-                      </td>
-
-                      <td>{areas.join(", ") || "—"}</td>
-                      <td>
-                        <Button variant="ghost" className="min-h-11" asChild>
+                    return (
+                      <tr key={d.id} className="border-t">
+                        <td className="p-2">
                           <AppLink
-                            href={`/platform/gemba/definitions/${d.id}`}
-                            data-testid={`gemba-definition-link-${d.id}`}
+                            href={"/platform/gemba/definitions/" + d.id}
+                            className="inline-flex min-h-11 items-center font-medium"
                           >
-                            {canManage ? "Edit" : "View"}
-                          </AppLink>
-                        </Button>
-                      </td>
-
-                      {canManage && (
-                        <td>
-                          <DefinitionForm
-                            action={remove.bind(null, d.id)}
-                            confirmation={`${removal} "${d.display_name}"?`}
-                          >
-                            <Button variant="outline" className="min-h-11">
-                              {removal}
-                            </Button>
-                          </DefinitionForm>
+                            {d.display_name}
+                          </AppLink>{" "}
+                          <span className="text-muted-foreground">
+                            {latest?.status}
+                          </span>
                         </td>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+
+                        <td>{areas.join(", ") || "—"}</td>
+                        <td>
+                          <Button variant="ghost" className="min-h-11" asChild>
+                            <AppLink
+                              href={`/platform/gemba/definitions/${d.id}`}
+                              data-testid={`gemba-definition-link-${d.id}`}
+                            >
+                              {canManage ? "Edit" : "View"}
+                            </AppLink>
+                          </Button>
+                        </td>
+
+                        {canManage && (
+                          <td>
+                            <DefinitionForm
+                              action={remove.bind(null, d.id)}
+                              confirmation={`${removal} "${d.display_name}"?`}
+                            >
+                              <Button variant="outline" className="min-h-11">
+                                {removal}
+                              </Button>
+                            </DefinitionForm>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
         </CardContent>
       </Card>
     </div>
