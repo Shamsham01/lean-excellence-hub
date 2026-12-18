@@ -17,6 +17,11 @@ import {
 } from "@/modules/platform-shell/permissions";
 import type { Database } from "@/platform/supabase/database.types";
 
+import {
+  loadWorkspaceFormOptions,
+  type WorkspaceFormOptions,
+} from "./form-options";
+
 export const WORKSPACE_KNOWLEDGE_CAP = 6000;
 const ITEM_LIMIT = 5;
 
@@ -156,6 +161,7 @@ export type WorkspaceKnowledgeSnapshot = {
   };
   modules: Partial<Record<ModuleKey, ModuleSummary>>;
   usage: Usage;
+  formOptions?: WorkspaceFormOptions;
   truncated?: true;
 };
 
@@ -342,10 +348,12 @@ export async function loadLeanAiWorkspaceKnowledge({
   supabase,
   site,
   organisationId,
+  membershipId,
 }: {
   supabase: SupabaseClient<Database>;
   site: ActiveSiteContext;
   organisationId: string;
+  membershipId?: string;
 }): Promise<WorkspaceKnowledgeSnapshot> {
   const generatedAt = new Date().toISOString();
   const active = site.sites.find((entry) => entry.id === site.activeSiteId);
@@ -355,7 +363,7 @@ export async function loadLeanAiWorkspaceKnowledge({
           () => null,
         )
       : null;
-  const [modules, usage] = await Promise.all([
+  const [modules, usage, formOptions] = await Promise.all([
     Promise.all(
       (Object.keys(MODULES) as ModuleKey[]).map(
         async (key) =>
@@ -373,6 +381,13 @@ export async function loadLeanAiWorkspaceKnowledge({
       ),
     ),
     loadUsage(supabase),
+    loadWorkspaceFormOptions({
+      supabase,
+      site,
+      organisationId,
+      membershipId,
+      scope,
+    }),
   ]);
   return bound({
     scope: {
@@ -385,5 +400,6 @@ export async function loadLeanAiWorkspaceKnowledge({
     },
     modules: Object.fromEntries(modules),
     usage,
+    formOptions,
   });
 }

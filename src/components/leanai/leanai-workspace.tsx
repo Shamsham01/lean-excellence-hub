@@ -14,6 +14,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
+  applyLeanAiProposalAction,
   getLeanAiWorkspaceScopeAction,
   sendLeanAiAssistantMessageAction,
 } from "@/app/(platform)/platform/leanai/assistant/actions";
@@ -21,6 +22,7 @@ import { LeanAiCardRenderer } from "@/components/leanai/cards";
 import type {
   LeanAiAdaptiveCard,
   LeanAiCardAction,
+  WorkspaceOptionAnswer,
 } from "@/components/leanai/cards/types";
 import {
   LeanAiComposer,
@@ -50,6 +52,7 @@ type Turn = {
   visibleText: string;
   startedAt: string;
   webSearchRequested: boolean;
+  workspaceAnswers?: WorkspaceOptionAnswer[];
 };
 const WORKSPACE_PATH = "/platform/leanai";
 const starters = [
@@ -205,6 +208,7 @@ export function LeanAiWorkspace({
     text: string,
     retry?: Turn,
     visibleText?: string,
+    workspaceAnswers?: WorkspaceOptionAnswer[],
   ): Promise<void> {
     if (
       !canSend ||
@@ -224,6 +228,7 @@ export function LeanAiWorkspace({
       visibleText: visibleText ?? trimmed,
       startedAt: boundary.current ?? new Date().toISOString(),
       webSearchRequested: webAllowed && webSearchRequested,
+      ...(workspaceAnswers ? { workspaceAnswers } : {}),
     };
     boundary.current = turn.startedAt;
     const current = generation.current;
@@ -250,6 +255,9 @@ export function LeanAiWorkspace({
         idempotencyKey: turn.id,
         conversationStartedAt: turn.startedAt,
         webSearchRequested: webAllowed && turn.webSearchRequested,
+        ...(turn.workspaceAnswers?.length
+          ? { workspaceAnswers: turn.workspaceAnswers }
+          : {}),
         expectedWorkspaceScope: {
           organisationId: view.organisationId,
           membershipId: view.membershipId,
@@ -283,7 +291,12 @@ export function LeanAiWorkspace({
           ...(result.externalSources?.length
             ? { externalSources: result.externalSources }
             : {}),
-          cards: workspaceReplyCards(replyId, result.envelope),
+          cards: workspaceReplyCards(
+            replyId,
+            result.envelope,
+            result.recordApproval,
+            result.sessionId,
+          ),
         },
       ]);
     } catch (cause) {
@@ -310,6 +323,143 @@ export function LeanAiWorkspace({
     card: LeanAiAdaptiveCard,
     action: LeanAiCardAction,
   ) {
+    if (card.kind === "questions" && action.type === "answer-questions") {
+      const parts: string[] = [];
+      const options: WorkspaceOptionAnswer[] = [];
+      const answerLimit = Math.min(
+        500,
+        Math.floor((LEANAI_COMPOSER_MAX_LENGTH - 15) / card.questions.length) -
+          170,
+      );
+      card.questions.forEach((question, index) => {
+        const chosen = action.answers[index];
+        if (!chosen) return;
+        const option =
+          chosen.optionIndex === undefined
+            ? null
+            : question.options[chosen.optionIndex];
+        parts.push(
+          `${index + 1}) ${question.prompt} → ${(option?.label ?? chosen.text).trim().slice(0, answerLimit)}`,
+        );
+        if (option?.value && question.field_key)
+          options.push({
+            fieldKey: question.field_key,
+            label: option.label,
+            value: option.value,
+          });
+      });
+      await send(
+        `My answers: ${parts.join("; ")}`,
+        undefined,
+        undefined,
+        options,
+      ).catch(() => {});
+      return;
+    }
+    if (
+      card.kind === "proposal" &&
+      card.approval &&
+      action.type === "approve"
+    ) {
+      const approval = card.approval;
+      if (
+        refreshing.current ||
+        pending.current ||
+        !canSend ||
+        error ||
+        scopeCheck.current
+      )
+        throw new Error("Wait for the current conversation to finish.");
+      const current = generation.current;
+      const updateProposal = (
+        transform: (
+          proposal: Extract<LeanAiAdaptiveCard, { kind: "proposal" }>,
+        ) => LeanAiAdaptiveCard[],
+      ) => {
+        setMessages((messages) =>
+          messages.map((entry) => ({
+            ...entry,
+            ...(entry.cards
+              ? {
+                  cards: entry.cards.flatMap((candidate) =>
+                    candidate.id === card.id && candidate.kind === "proposal"
+                      ? transform(candidate)
+                      : [candidate],
+                  ),
+                }
+              : {}),
+          })),
+        );
+      };
+      pending.current = true;
+      setSending(true);
+      updateProposal((proposal) => [{ ...proposal, error: "" }]);
+      try {
+        const result = await applyLeanAiProposalAction({
+          proposal: approval.proposal,
+          sessionId: approval.sessionId,
+          proposalKey: approval.proposalKey,
+          turnId: approval.turnId,
+          approvalToken: approval.token,
+          ...(approval.draftSuggestionId
+            ? { draftSuggestionId: approval.draftSuggestionId }
+            : {}),
+          ...(approval.draftRetryToken
+            ? { draftRetryToken: approval.draftRetryToken }
+            : {}),
+          expectedWorkspaceScope: {
+            organisationId: view.organisationId,
+            membershipId: view.membershipId,
+            siteUnitId,
+            siteMode: view.site.mode,
+          },
+        });
+        await scopeCheck.current;
+        if (generation.current !== current) return;
+        if (!result.ok) {
+          if ("scopeChanged" in result && result.scopeChanged) {
+            refreshScope(result.message);
+            return;
+          }
+          updateProposal((proposal) => [
+            {
+              ...proposal,
+              error: result.message,
+              approval: {
+                ...approval,
+                ...("draftSuggestionId" in result && result.draftSuggestionId
+                  ? { draftSuggestionId: result.draftSuggestionId }
+                  : {}),
+                ...("draftRetryToken" in result && result.draftRetryToken
+                  ? { draftRetryToken: result.draftRetryToken }
+                  : {}),
+              },
+            },
+          ]);
+          throw new Error(result.message);
+        }
+        const suggestion = result.recordType === "suggestion";
+        updateProposal((proposal) => [
+          { ...proposal, settled: "Created" },
+          {
+            id: `${card.id}-created`,
+            kind: "status",
+            title: suggestion ? "Suggestion submitted" : "Action created",
+            ...(result.warning ? { description: result.warning } : {}),
+            link: {
+              label: suggestion ? "Open suggestion" : "Open action",
+              href: result.href,
+            },
+          },
+        ]);
+      } finally {
+        if (generation.current === current) {
+          pending.current = false;
+          setSending(false);
+        }
+      }
+      return;
+    }
     if (card.kind === "choice") {
       if (action.type === "skip") return;
       const text =
@@ -329,7 +479,7 @@ export function LeanAiWorkspace({
       setTweak(card);
       focusComposer();
     }
-    // Approve and Decline are draft-review choices only, not record writes.
+    // Generic draft approval and every decline are review choices only.
   }
 
   return (

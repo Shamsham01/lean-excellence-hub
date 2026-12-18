@@ -1,4 +1,7 @@
-import type { LeanAiAdaptiveCard } from "@/components/leanai/cards/types";
+import type {
+  LeanAiAdaptiveCard,
+  RecordApproval,
+} from "@/components/leanai/cards/types";
 import type { LeanAiAssistantView } from "@/modules/leanai-context/assistant/types";
 import { setupReadinessPrerequisiteKeys } from "@/modules/leanai-context/prerequisite-graph";
 import {
@@ -64,9 +67,27 @@ export function setupStatusCard(
 export function workspaceReplyCards(
   id: string,
   envelope: CoachEnvelope,
+  approval?: RecordApproval,
+  sessionId?: string | null,
 ): LeanAiAdaptiveCard[] {
   const cards: LeanAiAdaptiveCard[] = [];
-  if (envelope.proposal) {
+  if (envelope.record_proposal && approval && sessionId) {
+    const { preview, ...credentials } = approval;
+    cards.push({
+      id: `${id}-record-proposal`,
+      kind: "proposal",
+      title: preview.title,
+      target: preview.target,
+      rows: preview.changes,
+      note: "Nothing is saved until you click Approve & Create.",
+      ...(preview.note ? { why: preview.note } : {}),
+      approval: {
+        ...credentials,
+        proposal: envelope.record_proposal,
+        sessionId,
+      },
+    });
+  } else if (envelope.proposal && !envelope.record_proposal) {
     const { title, target, rows, why } = envelope.proposal;
     cards.push({
       id: `${id}-proposal`,
@@ -93,7 +114,23 @@ export function workspaceReplyCards(
       },
     });
   }
-  const followUps = [...new Set(envelope.follow_up_prompts ?? [])].slice(0, 3);
+  if (envelope.question_card) {
+    cards.push({
+      id: `${id}-questions`,
+      kind: "questions",
+      questions: envelope.question_card.questions,
+    });
+    return cards;
+  }
+  const followUps = [...new Set(envelope.follow_up_prompts ?? [])]
+    .filter(
+      (label) =>
+        !/\?\s*$/u.test(label) &&
+        !/^(?:which|what|who|when|where|how|why|do|does|can|could|should|would|is|are)\b/iu.test(
+          label.trim(),
+        ),
+    )
+    .slice(0, 3);
   if (followUps.length) {
     cards.push({
       id: `${id}-follow-up`,

@@ -12,6 +12,8 @@ import type {
   LeanAiChoiceAction,
   LeanAiProposal,
   LeanAiProposalAction,
+  LeanAiQuestions,
+  LeanAiQuestionsAction,
   LeanAiStatus,
 } from "./types";
 
@@ -191,6 +193,148 @@ export function LeanAiChoiceCard({
   );
 }
 
+export function LeanAiQuestionCard({
+  card,
+  onAction,
+}: {
+  card: LeanAiQuestions;
+  onAction: LeanAiActionHandler<LeanAiQuestionsAction>;
+}) {
+  const [index, setIndex] = useState(0);
+  const [answers, setAnswers] = useState<LeanAiQuestionsAction["answers"]>([]);
+  const state = useAction(card, onAction);
+  const inputId = useId();
+  const heading = useRef<HTMLParagraphElement>(null);
+  const current = card.questions[index];
+  if (!current) return null;
+  const last = index === card.questions.length - 1;
+  const disabled = state.disabled;
+  const answer = answers[index];
+
+  function select(next: LeanAiQuestionsAction["answers"][number]) {
+    const selected = answers.slice();
+    selected[index] = next;
+    setAnswers(selected);
+    if (
+      card.questions.length === 1 &&
+      next.optionIndex !== undefined &&
+      !current?.allow_custom
+    ) {
+      state.submit({ type: "answer-questions", answers: selected });
+    }
+  }
+
+  function move(next: number) {
+    setIndex(next);
+    requestAnimationFrame(() => heading.current?.focus());
+  }
+
+  return (
+    <Frame title={current.prompt} busy={state.busy}>
+      {state.submitted || card.settled ? (
+        <p role="status" className={styles.settled}>
+          Answered
+        </p>
+      ) : (
+        <form
+          className="space-y-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (disabled || !answer?.text.trim()) return;
+            if (last) state.submit({ type: "answer-questions", answers });
+            else move(index + 1);
+          }}
+        >
+          <p
+            ref={heading}
+            tabIndex={-1}
+            className="text-xs text-muted-foreground"
+            aria-label={`Step ${index + 1} of ${card.questions.length}. ${current.prompt}`}
+          >
+            Step {index + 1} of {card.questions.length}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {current.options.map((option, optionIndex) => (
+              <button
+                key={optionIndex}
+                type="button"
+                aria-pressed={answer?.optionIndex === optionIndex}
+                disabled={disabled}
+                className={
+                  answer?.optionIndex === optionIndex ? primary : control
+                }
+                onClick={() => select({ text: option.label, optionIndex })}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          {current.allow_custom && (
+            <div className="grid gap-1">
+              <label htmlFor={inputId} className="text-sm">
+                Your answer
+              </label>
+              {[
+                "problem_or_opportunity",
+                "proposed_idea",
+                "expected_benefit_summary",
+                "action_description",
+              ].includes(current.field_key ?? "") ? (
+                <textarea
+                  id={inputId}
+                  rows={3}
+                  maxLength={500}
+                  className="rounded-lg border border-border bg-background p-2 text-sm"
+                  disabled={disabled}
+                  value={
+                    answer?.optionIndex === undefined
+                      ? (answer?.text ?? "")
+                      : ""
+                  }
+                  onChange={(event) => select({ text: event.target.value })}
+                />
+              ) : (
+                <input
+                  id={inputId}
+                  maxLength={500}
+                  className="rounded-lg border border-border bg-background p-2 text-sm"
+                  disabled={disabled}
+                  value={
+                    answer?.optionIndex === undefined
+                      ? (answer?.text ?? "")
+                      : ""
+                  }
+                  onChange={(event) => select({ text: event.target.value })}
+                />
+              )}
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {index > 0 && (
+              <button
+                type="button"
+                className={control}
+                disabled={disabled}
+                onClick={() => move(index - 1)}
+              >
+                Back
+              </button>
+            )}
+            <button
+              type="submit"
+              className={primary}
+              disabled={disabled || !answer?.text.trim()}
+            >
+              {last ? "Send answers" : "Next"}
+            </button>
+          </div>
+        </form>
+      )}
+      <ActionFeedback busy={state.busy} failed={state.failed} />
+    </Frame>
+  );
+}
+
 export function LeanAiProposalCard({
   card,
   onAction,
@@ -248,7 +392,7 @@ export function LeanAiProposalCard({
             disabled={state.disabled}
             onClick={() => state.submit({ type: "approve" })}
           >
-            Approve
+            {card.approval ? "Approve & Create" : "Approve"}
           </button>
           <button
             className={control}
@@ -268,7 +412,12 @@ export function LeanAiProposalCard({
           </button>
         </div>
       )}
-      <ActionFeedback busy={state.busy} failed={state.failed} />
+      {card.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {card.error}
+        </p>
+      )}
+      <ActionFeedback busy={state.busy} failed={state.failed && !card.error} />
     </Frame>
   );
 }
@@ -323,6 +472,10 @@ export function LeanAiCardRenderer({
   switch (card.kind) {
     case "choice":
       return <LeanAiChoiceCard key={card.id} card={card} onAction={onAction} />;
+    case "questions":
+      return (
+        <LeanAiQuestionCard key={card.id} card={card} onAction={onAction} />
+      );
     case "proposal":
       return (
         <LeanAiProposalCard key={card.id} card={card} onAction={onAction} />

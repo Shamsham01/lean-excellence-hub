@@ -11,8 +11,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LeanAiAssistantView } from "@/modules/leanai-context/assistant/types";
 
-const { send, getScope, reload } = vi.hoisted(() => ({
+const { send, apply, getScope, reload } = vi.hoisted(() => ({
   send: vi.fn(),
+  apply: vi.fn(),
   getScope: vi.fn(),
   reload: vi.fn(),
 }));
@@ -21,6 +22,7 @@ vi.mock("@/lib/navigation/reload-current-location", () => ({
 }));
 vi.mock("@/app/(platform)/platform/leanai/assistant/actions", () => ({
   sendLeanAiAssistantMessageAction: send,
+  applyLeanAiProposalAction: apply,
   getLeanAiWorkspaceScopeAction: getScope,
 }));
 
@@ -97,11 +99,122 @@ async function ask(text: string) {
 describe("LeanAI Workspace", () => {
   beforeEach(() => {
     send.mockReset();
+    apply.mockReset();
     getScope.mockReset();
     reload.mockReset();
     send.mockResolvedValue(reply);
   });
   afterEach(cleanup);
+
+  it("sends a readable answer while keeping selected identifiers in structured data", async () => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        follow_up_prompts: ["Explore the next step", "Which category fits?"],
+        question_card: {
+          questions: [
+            {
+              id: "q1",
+              prompt: "Which category?",
+              field_key: "category_id",
+              options: [{ label: "Safety", value: "hidden-category-id" }],
+              allow_custom: false,
+            },
+          ],
+        },
+      },
+    });
+    mount();
+    await ask("Help me submit a suggestion");
+    expect(screen.queryByText("What would you like to do next?")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Safety" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]?.[0]).toMatchObject({
+      message: "My answers: 1) Which category? → Safety",
+      workspaceAnswers: [
+        {
+          fieldKey: "category_id",
+          label: "Safety",
+          value: "hidden-category-id",
+        },
+      ],
+    });
+    expect(screen.queryByText(/hidden-category-id/)).toBeNull();
+  });
+
+  it("only offers user-perspective follow-ups and opens a created record after explicit approval", async () => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      recordApproval: {
+        token: "approval-signature",
+        proposalKey: "proposal-key",
+        turnId: "turn-1",
+        preview: {
+          title: "Record a safety action",
+          target: "Actions",
+          changes: [{ label: "Title", value: "Inspect guards" }],
+        },
+      },
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        follow_up_prompts: [
+          "Which site?",
+          "Can you provide the site",
+          "Explore safety actions",
+        ],
+        record_proposal: {
+          type: "action.create",
+          suggestion: null,
+          action: {
+            title: "Inspect guards",
+            description: null,
+            priority: "normal",
+            due_date: null,
+            assignee_membership_id: null,
+          },
+          why: "Safety",
+        },
+      },
+    });
+    apply.mockResolvedValue({
+      ok: true,
+      recordType: "action",
+      id: "action-1",
+      label: "Inspect guards",
+      href: "/platform/actions/action-1",
+    });
+    mount();
+    fireEvent.change(screen.getByRole("textbox", { name: "Ask LeanAI" }), {
+      target: { value: "Create a safety action" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const approve = await screen.findByRole("button", {
+      name: "Approve & Create",
+    });
+    expect(screen.queryByRole("button", { name: "Which site?" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Can you provide the site" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Explore safety actions" }),
+    ).toBeVisible();
+    expect(apply).not.toHaveBeenCalled();
+    fireEvent.click(approve);
+    fireEvent.click(approve);
+    expect(
+      await screen.findByRole("link", { name: "Open action" }),
+    ).toHaveAttribute("href", "/platform/actions/action-1");
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply.mock.calls[0]?.[0]).toMatchObject({
+      sessionId: "session-1",
+      turnId: "turn-1",
+      proposalKey: "proposal-key",
+      approvalToken: "approval-signature",
+    });
+    expect(screen.getByText("Created", { exact: true })).toBeVisible();
+  });
 
   it("shows the active site and server-visible readiness in prerequisite order", () => {
     mount();

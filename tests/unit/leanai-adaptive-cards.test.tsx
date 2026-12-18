@@ -71,6 +71,56 @@ describe("LeanAI adaptive cards", () => {
     await screen.findByText("Answered");
   });
 
+  it("walks through answer options and a custom answer without sending the prompts", async () => {
+    const action = vi.fn();
+    render(
+      <LeanAiCardRenderer
+        onAction={action}
+        card={{
+          id: "questions",
+          kind: "questions",
+          questions: [
+            {
+              id: "q1",
+              prompt: "Which category?",
+              field_key: "category_id",
+              options: [{ label: "Safety", value: "unrendered-id" }],
+              allow_custom: false,
+            },
+            {
+              id: "q2",
+              prompt: "What have you noticed?",
+              field_key: "problem_or_opportunity",
+              options: [],
+              allow_custom: true,
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByText("Step 1 of 2")).toBeVisible();
+    expect(screen.queryByText("unrendered-id")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Safety" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.change(screen.getByLabelText("Your answer"), {
+      target: { value: "Trip hazard" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("button", { name: "Safety" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByLabelText("Your answer")).toHaveValue("Trip hazard");
+    expect(action).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
+    expect(action).toHaveBeenCalledExactlyOnceWith({
+      type: "answer-questions",
+      answers: [{ text: "Safety", optionIndex: 0 }, { text: "Trip hazard" }],
+    });
+    await screen.findByText("Answered");
+  });
+
   it("renders proposal diffs and restores actions after failure", async () => {
     const action = vi
       .fn()

@@ -1,0 +1,273 @@
+export const WORKSPACE_QUESTION_FIELDS = [
+  "programme_version_id",
+  "category_id",
+  "problem_or_opportunity",
+  "proposed_idea",
+  "title",
+  "expected_benefit_summary",
+  "action_title",
+  "action_description",
+  "priority",
+  "due_date",
+  "assignee_membership_id",
+  "intent",
+  "other",
+] as const;
+
+export const WORKSPACE_ACTION_PRIORITIES = [
+  "low",
+  "normal",
+  "high",
+  "urgent",
+] as const;
+export type WorkspaceActionPriority =
+  (typeof WORKSPACE_ACTION_PRIORITIES)[number];
+
+export type WorkspaceQuestion = {
+  id: string;
+  prompt: string;
+  field_key: (typeof WORKSPACE_QUESTION_FIELDS)[number] | null;
+  options: Array<{ label: string; value: string | null }>;
+  allow_custom: boolean;
+};
+
+export type WorkspaceQuestionCard = { questions: WorkspaceQuestion[] };
+
+export type WorkspaceSuggestionDraft = {
+  programme_version_id: string;
+  category_id: string;
+  title: string | null;
+  problem_or_opportunity: string;
+  proposed_idea: string;
+  expected_benefit_summary: string | null;
+};
+
+export type WorkspaceActionDraft = {
+  title: string;
+  description: string | null;
+  priority: WorkspaceActionPriority;
+  due_date: string | null;
+  assignee_membership_id: string | null;
+};
+
+export type WorkspaceRecordProposal =
+  | {
+      type: "suggestion.create";
+      suggestion: WorkspaceSuggestionDraft;
+      action: null;
+      why: string;
+    }
+  | {
+      type: "action.create";
+      suggestion: null;
+      action: WorkspaceActionDraft;
+      why: string;
+    };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SUGGESTION_KEYS = [
+  "programme_version_id",
+  "category_id",
+  "title",
+  "problem_or_opportunity",
+  "proposed_idea",
+  "expected_benefit_summary",
+];
+const ACTION_KEYS = [
+  "title",
+  "description",
+  "priority",
+  "due_date",
+  "assignee_membership_id",
+];
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function exactKeys(value: Record<string, unknown>, keys: string[]) {
+  return (
+    Object.keys(value).length === keys.length &&
+    keys.every((key) => Object.hasOwn(value, key))
+  );
+}
+
+function plainText(value: unknown, limit: number, truncate = false) {
+  if (typeof value !== "string" || (!truncate && value.length > limit))
+    return undefined;
+  const text = value
+    .replace(/\s+/gu, " ")
+    .replace(/[\p{Cc}\p{Cf}]/gu, "")
+    .trim();
+  return text.slice(0, limit).trimEnd() || undefined;
+}
+
+function uuid(value: unknown) {
+  return typeof value === "string" && UUID.test(value)
+    ? value.toLowerCase()
+    : undefined;
+}
+
+function isoDate(value: unknown) {
+  if (
+    typeof value !== "string" ||
+    !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value) ||
+    value.startsWith("0000")
+  )
+    return undefined;
+  const date = new Date(value + "T00:00:00Z");
+  return Number.isFinite(date.getTime()) &&
+    date.toISOString().slice(0, 10) === value
+    ? value
+    : undefined;
+}
+
+export function parseWorkspaceQuestionCard(
+  value: unknown,
+): WorkspaceQuestionCard | undefined {
+  const card = record(value);
+  if (!card || !Array.isArray(card.questions)) return undefined;
+  const questions: WorkspaceQuestion[] = [];
+  const seen = new Set<string>();
+  for (const entry of card.questions.slice(0, 20)) {
+    const question = record(entry);
+    if (!question) continue;
+    const id = plainText(question.id, 24);
+    const prompt = plainText(question.prompt, 160, true);
+    const field = question.field_key;
+    if (
+      !id ||
+      !/^[a-z0-9_-]+$/i.test(id) ||
+      !prompt ||
+      seen.has(id) ||
+      (field !== null &&
+        !WORKSPACE_QUESTION_FIELDS.some((key) => key === field)) ||
+      !Array.isArray(question.options) ||
+      typeof question.allow_custom !== "boolean"
+    )
+      continue;
+    const options: WorkspaceQuestion["options"] = [];
+    for (const entry of question.options.slice(0, 30)) {
+      const option = record(entry);
+      if (!option) continue;
+      const label = plainText(option.label, 80, true);
+      const value = option.value === null ? null : plainText(option.value, 80);
+      if (
+        !label ||
+        value === undefined ||
+        options.some((item) => item.label === label)
+      )
+        continue;
+      options.push({ label, value });
+      if (options.length === 6) break;
+    }
+    // Preserve catalog questions with zero options for server-side explanation.
+    if (
+      !options.length &&
+      !question.allow_custom &&
+      ![
+        "programme_version_id",
+        "category_id",
+        "priority",
+        "assignee_membership_id",
+      ].some((key) => key === field)
+    )
+      continue;
+    questions.push({
+      id,
+      prompt,
+      field_key: field as WorkspaceQuestion["field_key"],
+      options,
+      allow_custom: question.allow_custom,
+    });
+    seen.add(id);
+    if (questions.length === 3) break;
+  }
+  return questions.length ? { questions } : undefined;
+}
+
+export function parseWorkspaceRecordProposal(
+  value: unknown,
+): WorkspaceRecordProposal | undefined {
+  const proposal = record(value);
+  if (
+    !proposal ||
+    !exactKeys(proposal, ["type", "suggestion", "action", "why"])
+  )
+    return undefined;
+  const why = plainText(proposal.why, 600);
+  if (!why) return undefined;
+  if (proposal.type === "suggestion.create" && proposal.action === null) {
+    const draft = record(proposal.suggestion);
+    if (!draft || !exactKeys(draft, SUGGESTION_KEYS)) return undefined;
+    const programme_version_id = uuid(draft.programme_version_id);
+    const category_id = uuid(draft.category_id);
+    const title = draft.title === null ? null : plainText(draft.title, 120);
+    const problem_or_opportunity = plainText(draft.problem_or_opportunity, 500);
+    const proposed_idea = plainText(draft.proposed_idea, 500);
+    const expected_benefit_summary =
+      draft.expected_benefit_summary === null
+        ? null
+        : plainText(draft.expected_benefit_summary, 500);
+    if (
+      !programme_version_id ||
+      !category_id ||
+      title === undefined ||
+      !problem_or_opportunity ||
+      !proposed_idea ||
+      expected_benefit_summary === undefined
+    )
+      return undefined;
+    return {
+      type: proposal.type,
+      action: null,
+      why,
+      suggestion: {
+        programme_version_id,
+        category_id,
+        title,
+        problem_or_opportunity,
+        proposed_idea,
+        expected_benefit_summary,
+      },
+    };
+  }
+  if (proposal.type === "action.create" && proposal.suggestion === null) {
+    const draft = record(proposal.action);
+    if (!draft || !exactKeys(draft, ACTION_KEYS)) return undefined;
+    const title = plainText(draft.title, 120);
+    const description =
+      draft.description === null ? null : plainText(draft.description, 500);
+    const priority = WORKSPACE_ACTION_PRIORITIES.find(
+      (priority) => priority === draft.priority,
+    );
+    const due_date = draft.due_date === null ? null : isoDate(draft.due_date);
+    const assignee_membership_id =
+      draft.assignee_membership_id === null
+        ? null
+        : uuid(draft.assignee_membership_id);
+    if (
+      !title ||
+      description === undefined ||
+      !priority ||
+      due_date === undefined ||
+      assignee_membership_id === undefined
+    )
+      return undefined;
+    return {
+      type: proposal.type,
+      suggestion: null,
+      why,
+      action: {
+        title,
+        description,
+        priority,
+        due_date,
+        assignee_membership_id,
+      },
+    };
+  }
+  return undefined;
+}

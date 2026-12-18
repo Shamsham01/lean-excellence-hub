@@ -1,6 +1,6 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import {
   LEANAI_ASSISTANT_HISTORY_WINDOW,
@@ -23,6 +23,7 @@ import {
   assembleCoachExplainContext,
   COACH_ASSISTANT_CONTEXT_CONTRACT_VERSION,
   WORKSPACE_ASSISTANT_CONTEXT_CONTRACT_VERSION,
+  type WorkspaceOptionAnswer,
 } from "@/modules/leanai-context/coach/context-assembly";
 import { loadCurrentOrganisationTrial } from "@/modules/trial/load";
 import {
@@ -34,12 +35,22 @@ import { readTrustedCoachConversation } from "@/modules/leanai-context/coach/ses
 import { loadLeanAiInterventionPermissions } from "@/modules/leanai-context/interventions/load";
 import type { LeanAiInterventionCandidate } from "@/modules/leanai-context/interventions/types";
 import { selectWorkspaceProductKnowledge } from "@/modules/leanai-context/product-knowledge/workspace-selector";
+import {
+  groundWorkspaceQuestionCard,
+  validateWorkspaceRecordProposal,
+} from "@/modules/leanai-context/workspace/form-grounding";
+import type { WorkspaceFormOptions } from "@/modules/leanai-context/workspace/form-options";
 import { loadLeanAiWorkspaceKnowledge } from "@/modules/leanai-context/workspace/knowledge-snapshot";
 import { loadLeanAiContextualSnapshot } from "@/modules/leanai-context/queries";
 import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { runCoachAiTurn } from "@/platform/ai/coach-orchestrator";
 import type { CoachEnvelope } from "@/platform/ai/types";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
+
+import {
+  applyValidatedWorkspaceProposal,
+  signWorkspaceApproval,
+} from "./apply-proposal";
 
 /** The active site is server-owned (cookie), never supplied by the browser. */
 async function loadActiveAssistantSiteUnitId(): Promise<string | null> {
@@ -294,6 +305,86 @@ export async function getLeanAiWorkspaceScopeAction() {
   }
 }
 
+export type WorkspaceExpectedScope = {
+  organisationId: string;
+  membershipId: string;
+  siteUnitId: string | null;
+  siteMode?: string;
+};
+
+export type WorkspaceRecordApproval = {
+  token: string;
+  turnId: string;
+  proposalKey: string;
+  preview: {
+    title: string;
+    target: string;
+    changes: Array<{ label: string; value: string }>;
+    note?: string;
+  };
+};
+
+function workspaceOptionAnswers(
+  input: unknown,
+  formOptions: WorkspaceFormOptions | undefined,
+): WorkspaceOptionAnswer[] {
+  if (!Array.isArray(input) || !formOptions) return [];
+  const suggestions = formOptions.suggestions;
+  const actions = formOptions.actions;
+  const optionMap: Record<string, Array<{ id: string; name: string }>> = {
+    programme_version_id:
+      suggestions && !("unavailable" in suggestions) && suggestions.canSubmit
+        ? suggestions.programmes
+        : [],
+    category_id:
+      suggestions && !("unavailable" in suggestions) && suggestions.canSubmit
+        ? suggestions.categories
+        : [],
+    assignee_membership_id:
+      actions && !("unavailable" in actions)
+        ? actions.assignees.map((entry) => ({
+            id: entry.membershipId,
+            name: entry.displayName,
+          }))
+        : [],
+    priority:
+      actions && !("unavailable" in actions)
+        ? actions.priorities.map((priority) => ({
+            id: priority,
+            name: priority,
+          }))
+        : [],
+  };
+  const result: WorkspaceOptionAnswer[] = [];
+  for (const item of input.slice(0, 3)) {
+    if (
+      !item ||
+      typeof item !== "object" ||
+      typeof item.fieldKey !== "string" ||
+      typeof item.value !== "string" ||
+      !Object.hasOwn(optionMap, item.fieldKey) ||
+      result.some((answer) => answer.fieldKey === item.fieldKey)
+    )
+      continue;
+    const option = optionMap[item.fieldKey].find(({ id }) => id === item.value);
+    if (option)
+      result.push({
+        fieldKey: item.fieldKey,
+        value: option.id,
+        label: option.name,
+      });
+  }
+  return result;
+}
+
+// Stable for repeated delivery of the same server turn, not client-chosen.
+function workspaceProposalKey(turnId: string) {
+  const hash = createHash("sha256")
+    .update("leanai-workspace-approval:" + turnId)
+    .digest("hex");
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+}
+
 export type AssistantChatResult =
   | {
       ok: true;
@@ -301,6 +392,7 @@ export type AssistantChatResult =
       envelope: CoachEnvelope;
       modelClass: "economy" | "standard";
       usedWebSearch?: boolean;
+      recordApproval?: WorkspaceRecordApproval;
       externalSources: Array<{ title: string; url: string }>;
     }
   | {
@@ -339,12 +431,8 @@ export async function sendLeanAiAssistantMessageAction(input: {
   idempotencyKey?: string;
   conversationStartedAt?: string;
   webSearchRequested?: boolean;
-  expectedWorkspaceScope?: {
-    organisationId: string;
-    membershipId: string;
-    siteUnitId: string | null;
-    siteMode?: string;
-  };
+  expectedWorkspaceScope?: WorkspaceExpectedScope;
+  workspaceAnswers?: unknown;
 }): Promise<AssistantChatResult> {
   const message = input.message.trim();
   if (!message) {
@@ -510,6 +598,7 @@ export async function sendLeanAiAssistantMessageAction(input: {
             supabase,
             site: site.context,
             organisationId: view.organisationId,
+            membershipId: view.membershipId,
           })
         : undefined,
     ]);
@@ -532,6 +621,10 @@ export async function sendLeanAiAssistantMessageAction(input: {
       ...(dedicatedWorkspace
         ? {
             workspaceProductKnowledge: selectWorkspaceProductKnowledge(message),
+            workspaceAnswers: workspaceOptionAnswers(
+              input.workspaceAnswers,
+              workspaceKnowledge?.formOptions,
+            ),
           }
         : {}),
     });
@@ -556,10 +649,75 @@ export async function sendLeanAiAssistantMessageAction(input: {
       ...(dedicatedWorkspace ? { workspaceDrafts: true } : {}),
     });
 
+    let envelope = result.envelope;
+    let recordApproval: WorkspaceRecordApproval | undefined;
+    if (dedicatedWorkspace) {
+      const { question_card, record_proposal, ...rest } = envelope;
+      envelope = { ...rest };
+      const notes: string[] = [];
+      const formOptions = workspaceKnowledge?.formOptions;
+      if (question_card) {
+        const grounded = groundWorkspaceQuestionCard(
+          question_card,
+          formOptions,
+        );
+        if (grounded.card) envelope.question_card = grounded.card;
+        else envelope.follow_up_prompts = [];
+        notes.push(...grounded.messages);
+      }
+      if (record_proposal) {
+        const validation = validateWorkspaceRecordProposal(
+          record_proposal,
+          formOptions,
+        );
+        if (!validation.ok) {
+          notes.push(validation.message);
+        } else if (trial.active && trial.readOnly) {
+          notes.push(
+            "This trial workspace is read-only. The record cannot be created here.",
+          );
+        } else {
+          const turnId = result.assistantMessageId;
+          const proposalKey = workspaceProposalKey(turnId);
+          const token = signWorkspaceApproval({
+            proposal: record_proposal,
+            turnId,
+            sessionId: resolved.sessionId,
+            proposalKey,
+            organisationId: view.organisationId,
+            membershipId: view.membershipId,
+            siteUnitId,
+            siteMode: site.context.mode,
+          });
+          if (token) {
+            envelope.record_proposal = record_proposal;
+            const suggestion = record_proposal.type === "suggestion.create";
+            recordApproval = {
+              token,
+              turnId,
+              proposalKey,
+              preview: {
+                title: "Review new " + (suggestion ? "suggestion" : "action"),
+                target: suggestion ? "Suggestions" : "Actions",
+                changes: validation.rows,
+              },
+            };
+          } else {
+            notes.push(
+              "Approval is unavailable here. You can still create the record from its form.",
+            );
+          }
+        }
+      }
+      if (notes.length)
+        envelope.message = [envelope.message, ...notes].join("\n\n");
+    }
+
     return {
       ok: true,
       sessionId: resolved.sessionId,
-      envelope: result.envelope,
+      envelope,
+      ...(recordApproval ? { recordApproval } : {}),
       modelClass: dedicatedWorkspace ? "economy" : "standard",
       externalSources: result.externalSources,
       ...(dedicatedWorkspace ? { usedWebSearch: result.usedWebSearch } : {}),
@@ -574,5 +732,100 @@ export async function sendLeanAiAssistantMessageAction(input: {
       reason: mapCoachRpcError(messageText),
       message: messageText,
     };
+  }
+}
+
+/** Explicit click only. Never called by the assistant or by a provider tool. */
+export async function applyLeanAiProposalAction(input: {
+  proposal: unknown;
+  sessionId: string;
+  turnId: string;
+  proposalKey: string;
+  approvalToken: string;
+  draftSuggestionId?: string;
+  draftRetryToken?: string;
+  expectedWorkspaceScope: WorkspaceExpectedScope;
+}) {
+  try {
+    const supabase = await createServerSupabaseClient();
+    const eligibility = await assessCoachAiEligibility(supabase);
+    if (!eligibility.ok)
+      return { ok: false, message: eligibility.message } as const;
+    const [view, snapshot, site, trial] = await Promise.all([
+      loadLeanAiAssistantView({ pathname: "/platform/leanai" }),
+      loadLeanAiContextualSnapshot(),
+      loadActiveSiteContext(),
+      loadCurrentOrganisationTrial(),
+    ]);
+    if (!view?.conversationAvailable)
+      return {
+        ok: false,
+        message: "LeanAI is not available in this workspace.",
+      } as const;
+    const scope = input.expectedWorkspaceScope;
+    const siteUnitId =
+      site.context.mode === "site" ? site.context.activeSiteId : null;
+    if (
+      !scope ||
+      view.site.mode !== site.context.mode ||
+      (site.context.mode === "site" && !siteUnitId) ||
+      scope.siteMode !== site.context.mode ||
+      scope.siteUnitId !== siteUnitId ||
+      scope.organisationId !== view.organisationId ||
+      scope.membershipId !== view.membershipId ||
+      snapshot.journey.organisationId !== view.organisationId ||
+      snapshot.journey.membershipId !== view.membershipId
+    )
+      return workspaceScopeChanged();
+    if (trial.active && trial.readOnly)
+      return {
+        ok: false,
+        message: "This trial workspace is read-only.",
+      } as const;
+
+    // For approval only read the already-created session. Do not create a
+    // canonical session to validate a client-supplied ID.
+    if (
+      typeof input.sessionId !== "string" ||
+      !/^[0-9a-f-]{36}$/i.test(input.sessionId)
+    )
+      return {
+        ok: false,
+        message: "This LeanAI conversation is no longer available.",
+      } as const;
+    const { data: detail, error } = await supabase.rpc(
+      "get_ai_session_detail",
+      { target_ai_session_id: input.sessionId },
+    );
+    if (!error && sessionSiteDiffers(detail, siteUnitId))
+      return workspaceScopeChanged();
+    if (
+      error ||
+      !trustedAssistantConversation(
+        detail,
+        input.sessionId,
+        null,
+        siteUnitId,
+      ) ||
+      !sessionBelongsToMember(detail, view.membershipId)
+    )
+      return {
+        ok: false,
+        message: "This LeanAI conversation is no longer available.",
+      } as const;
+
+    return await applyValidatedWorkspaceProposal({
+      input,
+      supabase,
+      site: site.context,
+      organisationId: view.organisationId,
+      membershipId: view.membershipId,
+    });
+  } catch {
+    return {
+      ok: false,
+      message:
+        "LeanAI could not complete the approval. Check the workspace before trying again.",
+    } as const;
   }
 }

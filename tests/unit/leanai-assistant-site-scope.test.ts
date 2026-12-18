@@ -354,9 +354,13 @@ describe("dedicated workspace action", () => {
           : coachSessionDetail(sessionSite, membershipId),
       error: null,
     }));
-    const { sendLeanAiAssistantMessageAction, getLeanAiWorkspaceScopeAction } =
-      await import("@/app/(platform)/platform/leanai/assistant/actions");
+    const {
+      applyLeanAiProposalAction,
+      sendLeanAiAssistantMessageAction,
+      getLeanAiWorkspaceScopeAction,
+    } = await import("@/app/(platform)/platform/leanai/assistant/actions");
     return {
+      applyLeanAiProposalAction,
       sendLeanAiAssistantMessageAction,
       getLeanAiWorkspaceScopeAction,
       runCoachAiTurn,
@@ -399,7 +403,7 @@ describe("dedicated workspace action", () => {
           webSearchEnabled: expected,
           provenanceHash: expect.stringMatching(/^[a-f0-9]{64}$/),
           context: expect.objectContaining({
-            contractVersion: "leanai-workspace-context-v1",
+            contractVersion: "leanai-workspace-context-v2",
             workspaceKnowledge: expect.objectContaining({
               scope: expect.anything(),
             }),
@@ -411,6 +415,80 @@ describe("dedicated workspace action", () => {
       );
     },
   );
+
+  it("revalidates option IDs against this site and sends only canonical metadata to the model", async () => {
+    const mocks = await setup(false);
+    vi.mocked(mocks.loadLeanAiWorkspaceKnowledge).mockResolvedValueOnce({
+      scope: {
+        mode: "site",
+        activeSiteName: "Deserts Deluxe LTD",
+        accessibleSiteNames: [],
+        generatedAt: "",
+      },
+      modules: {},
+      formOptions: {
+        suggestions: {
+          canSubmit: true,
+          programmes: [{ id: "programme-here", name: "Local ideas" }],
+          categories: [],
+        },
+      },
+    });
+    const result = await mocks.sendLeanAiAssistantMessageAction({
+      pathname: "/platform/leanai",
+      message: "My answers: Local ideas",
+      workspaceAnswers: [
+        {
+          fieldKey: "programme_version_id",
+          label: "spoofed label",
+          value: "programme-here",
+        },
+        {
+          fieldKey: "category_id",
+          label: "Foreign category",
+          value: "category-elsewhere",
+        },
+      ],
+    });
+    expect(result.ok).toBe(true);
+    expect(mocks.runCoachAiTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userMessage: "My answers: Local ideas",
+        context: expect.objectContaining({
+          workspaceAnswers: [
+            {
+              fieldKey: "programme_version_id",
+              label: "Local ideas",
+              value: "programme-here",
+            },
+          ],
+        }),
+      }),
+    );
+    expect(rpc.mock.calls.map(([name]) => name)).toEqual([
+      "create_ai_coach_session",
+      "get_ai_session_detail",
+    ]);
+  });
+
+  it("rejects stale approval scope before even reading the old session", async () => {
+    const mocks = await setup(false);
+    const result = await mocks.applyLeanAiProposalAction({
+      proposal: {},
+      sessionId: "c74eb5fe-39ed-447d-9645-68dd0964f568",
+      turnId: "5e51b962-50ad-44ed-98cb-a6bebf51539a",
+      proposalKey: "43feaced-839e-4ca7-982e-b8f6f36e275a",
+      approvalToken: "untrusted",
+      expectedWorkspaceScope: {
+        organisationId: "org-a",
+        membershipId: "mem-a",
+        siteMode: "site",
+        siteUnitId: "site-previous",
+      },
+    });
+    expect(result).toMatchObject({ ok: false, scopeChanged: true });
+    expect(rpc).not.toHaveBeenCalled();
+  });
 
   it("refreshes when a previously selected canonical session no longer matches", async () => {
     const mocks = await setup(true);

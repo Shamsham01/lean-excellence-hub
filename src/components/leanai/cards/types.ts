@@ -1,3 +1,8 @@
+import type {
+  WorkspaceQuestionCard,
+  WorkspaceRecordProposal,
+} from "@/platform/ai/workspace-interactive";
+
 type CardIdentity = { id: string };
 type ActionState = { loading?: boolean; settled?: string };
 
@@ -15,6 +20,30 @@ export type LeanAiChoice = CardIdentity &
     allowSkip?: boolean;
   };
 
+export type LeanAiQuestions = CardIdentity &
+  ActionState & {
+    kind: "questions";
+    questions: WorkspaceQuestionCard["questions"];
+  };
+
+export type WorkspaceOptionAnswer = {
+  fieldKey: string;
+  label: string;
+  value: string;
+};
+
+export type RecordApproval = {
+  token: string;
+  turnId: string;
+  proposalKey: string;
+  preview: {
+    title: string;
+    target: string;
+    changes: { label: string; value: string }[];
+    note?: string;
+  };
+};
+
 export type LeanAiProposal = CardIdentity &
   ActionState & {
     kind: "proposal";
@@ -28,6 +57,13 @@ export type LeanAiProposal = CardIdentity &
     }[];
     why?: string;
     note?: string;
+    error?: string;
+    approval?: Omit<RecordApproval, "preview"> & {
+      proposal: WorkspaceRecordProposal;
+      sessionId: string;
+      draftSuggestionId?: string;
+      draftRetryToken?: string;
+    };
   };
 
 export type LeanAiStatus = CardIdentity & {
@@ -38,7 +74,8 @@ export type LeanAiStatus = CardIdentity & {
   link?: { label: string; href: string };
 };
 
-export type LeanAiAdaptiveCard = LeanAiChoice | LeanAiProposal | LeanAiStatus;
+export type LeanAiAdaptiveCard =
+  LeanAiChoice | LeanAiQuestions | LeanAiProposal | LeanAiStatus;
 
 export type LeanAiChoiceAction =
   | { type: "choose"; optionId: string }
@@ -46,7 +83,12 @@ export type LeanAiChoiceAction =
   | { type: "skip" };
 export type LeanAiProposalAction =
   { type: "approve" } | { type: "request-tweak" } | { type: "decline" };
-export type LeanAiCardAction = LeanAiChoiceAction | LeanAiProposalAction;
+export type LeanAiQuestionsAction = {
+  type: "answer-questions";
+  answers: { text: string; optionIndex?: number }[];
+};
+export type LeanAiCardAction =
+  LeanAiChoiceAction | LeanAiProposalAction | LeanAiQuestionsAction;
 export type LeanAiActionHandler<Action = LeanAiCardAction> = (
   action: Action,
 ) => void | Promise<void>;

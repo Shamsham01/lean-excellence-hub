@@ -1,5 +1,10 @@
 import type { CoachDraftProposal, CoachEnvelope } from "@/platform/ai/types";
 
+import {
+  parseWorkspaceQuestionCard,
+  parseWorkspaceRecordProposal,
+} from "@/platform/ai/workspace-interactive";
+
 const MAX_MESSAGE_LENGTH = 4000;
 const MAX_FOLLOW_UPS = 3;
 const MAX_LABEL = 80;
@@ -23,7 +28,15 @@ export function parseCoachEnvelope(
   const proposal = options?.workspaceDrafts
     ? parseDraftProposal(record.proposal)
     : undefined;
+  const question_card = options?.workspaceDrafts
+    ? parseWorkspaceQuestionCard(record.question_card)
+    : undefined;
+  const record_proposal = options?.workspaceDrafts
+    ? parseWorkspaceRecordProposal(record.record_proposal)
+    : undefined;
   return {
+    ...(question_card ? { question_card } : {}),
+    ...(record_proposal ? { record_proposal } : {}),
     ...(proposal ? { proposal } : {}),
     message,
     suggested_next_step:
