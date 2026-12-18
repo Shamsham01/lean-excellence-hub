@@ -426,6 +426,7 @@ describe("dedicated workspace action", () => {
         generatedAt: "",
       },
       modules: {},
+      usage: { restricted: "restricted to LeanAI administrators" },
       formOptions: {
         suggestions: {
           canSubmit: true,

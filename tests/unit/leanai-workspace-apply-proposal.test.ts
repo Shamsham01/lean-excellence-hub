@@ -188,7 +188,8 @@ describe("applying a workspace proposal", () => {
       draftSuggestionId: draftId,
       draftRetryToken: expect.any(String),
     });
-    if (failed.ok) throw new Error("expected failure");
+    if (failed.ok || !failed.draftRetryToken)
+      throw new Error("expected signed retry");
     const retry = {
       draftSuggestionId: draftId,
       draftRetryToken: failed.draftRetryToken,

@@ -366,7 +366,9 @@ function workspaceOptionAnswers(
       result.some((answer) => answer.fieldKey === item.fieldKey)
     )
       continue;
-    const option = optionMap[item.fieldKey].find(({ id }) => id === item.value);
+    const option = optionMap[item.fieldKey]?.find(
+      ({ id }) => id === item.value,
+    );
     if (option)
       result.push({
         fieldKey: item.fieldKey,
