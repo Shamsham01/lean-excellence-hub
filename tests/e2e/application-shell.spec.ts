@@ -5,7 +5,7 @@ test("renders the commercial landing page", async ({ page }) => {
 
   await expect(
     page.getByRole("heading", {
-      name: "Make continuous improvement visible, accountable and measurable.",
+      name: "All your CI work, one hub.",
     }),
   ).toBeVisible();
   await expect(
@@ -18,8 +18,10 @@ test("renders the commercial landing page", async ({ page }) => {
     page.getByRole("link", { name: "Book a demo" }).first(),
   ).toHaveAttribute("href", "/demo");
   await expect(
-    page.getByRole("link", { name: "Explore the platform" }).first(),
-  ).toHaveAttribute("href", "#platform");
+    page
+      .getByRole("navigation", { name: "Primary" })
+      .getByRole("link", { name: "Platform" }),
+  ).toHaveAttribute("href", "/#platform");
   await expect(page).toHaveTitle(
     "Lean Excellence Hub — Operational Excellence & Continuous Improvement Platform",
   );

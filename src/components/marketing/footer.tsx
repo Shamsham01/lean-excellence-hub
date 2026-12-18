@@ -16,7 +16,9 @@ const PLATFORM_LINKS = [
   { href: "/#faq", label: "FAQ" },
 ] as const;
 
-export function MarketingFooter() {
+export function MarketingFooter({
+  demoHref = "/demo",
+}: { demoHref?: string } = {}) {
   return (
     <footer className="marketing-footer v6-footer">
       <div className="v6-container">
@@ -41,7 +43,7 @@ export function MarketingFooter() {
             <h2>Access</h2>
             <ul role="list">
               <li>
-                <Link href="/demo">{DEMO_BOOKING_CTA}</Link>
+                <Link href={demoHref}>{DEMO_BOOKING_CTA}</Link>
               </li>
               <li>
                 <Link href={GET_FREE_ACCESS_HREF}>{GET_FREE_ACCESS_CTA}</Link>

@@ -95,7 +95,7 @@ test.describe("organisation onboarding", () => {
     await page.goto("/");
     await expect(
       page.getByRole("heading", {
-        name: "Make continuous improvement visible, accountable and measurable.",
+        name: "All your CI work, one hub.",
       }),
     ).toBeVisible();
     await expect(

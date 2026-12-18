@@ -24,7 +24,9 @@ const NAV_LINKS = [
   { href: "/#faq", label: "FAQ" },
 ] as const;
 
-export function MarketingHeader() {
+export function MarketingHeader({
+  demoHref = "/demo",
+}: { demoHref?: string } = {}) {
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const panelId = useId();
@@ -88,7 +90,7 @@ export function MarketingHeader() {
               </Button>
               <RequestFreeAccessControl size="sm" />
             </div>
-            <RequestDemoControl size="sm" />
+            <RequestDemoControl size="sm" href={demoHref} />
             <Button
               type="button"
               variant="outline"
