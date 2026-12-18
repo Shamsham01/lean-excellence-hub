@@ -209,6 +209,7 @@ export function ProposalHero({ actions }: { actions?: ReactNode }) {
   useEffect(() => {
     const section = hero.current;
     if (!section || hasStarted.current) return;
+    if (typeof window.matchMedia !== "function") return;
 
     const motion = window.matchMedia(
       "(min-width: 768px) and (prefers-reduced-motion: no-preference)",

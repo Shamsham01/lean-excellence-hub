@@ -16,6 +16,7 @@ export function ProposalFindingMotion() {
       ".proposal-finding__stage",
     );
     if (!section || !track || !stage) return;
+    if (typeof window.matchMedia !== "function") return;
 
     const cards = [
       ...section.querySelectorAll<HTMLElement>("[data-finding-card]"),

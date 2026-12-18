@@ -48,10 +48,15 @@ test("hero actions reach demo booking, early access, sign-in and platform sectio
   await page.goto("/");
 
   const hero = page.locator("#connect");
-  await expect(hero.getByRole("link", { name: "Book a demo" })).toHaveAttribute(
-    "href",
-    "https://cal.com/lean-excellence-hub/demo",
-  );
+  const demo = hero.getByRole("link", { name: "Book a demo" });
+  await expect(demo).toHaveAttribute("href", "/demo");
+  await demo.click();
+  await expect(page).toHaveURL(/\/demo$/);
+  await expect(
+    page.getByRole("heading", {
+      name: "See operational excellence connected.",
+    }),
+  ).toBeVisible();
 
   await page.goto("/");
   await hero.getByRole("link", { name: "Get free access" }).click();

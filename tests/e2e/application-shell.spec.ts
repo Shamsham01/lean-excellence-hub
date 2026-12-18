@@ -16,7 +16,7 @@ test("renders the commercial landing page", async ({ page }) => {
   ).toHaveAttribute("href", "/login");
   await expect(
     page.getByRole("link", { name: "Book a demo" }).first(),
-  ).toHaveAttribute("href", "https://cal.com/lean-excellence-hub/demo");
+  ).toHaveAttribute("href", "/demo");
   await expect(
     page
       .getByRole("navigation", { name: "Primary" })
