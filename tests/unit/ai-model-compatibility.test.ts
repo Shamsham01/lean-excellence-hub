@@ -18,6 +18,7 @@ describe("workflow reasoning", () => {
       explain: "none",
       explain_follow_up: "none",
       setup_conversation: "low",
+      workspace_assistant: "low",
       setup_builder: "low",
       framework_builder: "medium",
       complex_reasoning: "medium",
@@ -99,6 +100,9 @@ describe("workflow reasoning", () => {
     );
     expect(
       resolveWorkflowOutputTokens("setup_conversation", "low", undefined),
+    ).toBe(3000);
+    expect(
+      resolveWorkflowOutputTokens("workspace_assistant", "low", undefined),
     ).toBe(3000);
     expect(resolveWorkflowOutputTokens("setup_builder", "low", undefined)).toBe(
       5500,
