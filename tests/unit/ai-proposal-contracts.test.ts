@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  hypothesisWithFirstTestSchema,
   proposalPayloadSchemas,
   safeValidateProposalPayload,
   sanitizeEnvelopeProposals,
@@ -17,6 +18,12 @@ import type { AiProposalType } from "@/platform/ai/types";
 
 const SESSION_ID = "00000000-0000-4000-8000-000000000099";
 const HYPOTHESIS_ID = "00000000-0000-4000-8000-000000000001";
+
+const firstTest = {
+  test_question: "Does the seal move as the housing heats up?",
+  expected_result: "Seal alignment changes by at least 2 mm.",
+  method: "Measurement / data",
+};
 
 function transportWith(
   overrides: Partial<ReturnType<typeof createEmptyProposalsTransport>>,
@@ -81,13 +88,16 @@ describe("proposal contracts for all 11 types", () => {
         statement: "Thermal expansion shifts seal alignment.",
         category: "technical",
         rationale: "Defect rate rises after sustained hot runs.",
+        first_test: firstTest,
         parent_hypothesis_id: null,
+        analysis_node_id: null,
         explanation: "Testable technical hypothesis.",
       },
       validPayload: {
         statement: "Thermal expansion shifts seal alignment.",
         category: "technical",
         rationale: "Defect rate rises after sustained hot runs.",
+        first_test: firstTest,
       },
     },
     {
@@ -97,13 +107,14 @@ describe("proposal contracts for all 11 types", () => {
         hypothesis_id: HYPOTHESIS_ID,
         test_question: "Does ppm increase under hot runs?",
         expected_result: "Higher ppm during hot runs.",
-        method: null,
+        method: "Measurement / data",
         explanation: "Controlled hot-running comparison.",
       },
       validPayload: {
         hypothesis_id: HYPOTHESIS_ID,
         test_question: "Does ppm increase under hot runs?",
         expected_result: "Higher ppm during hot runs.",
+        method: "Measurement / data",
       },
     },
     {
@@ -394,6 +405,22 @@ describe("proposal transport regression cases", () => {
   });
 });
 
+describe("tool-only proposal types", () => {
+  it("validates problem_statement and target_condition payloads", () => {
+    const problem = validateProposalPayload("problem_statement", {
+      statement: "Film wanders after splices on line 1.",
+    });
+    const target = validateProposalPayload("target_condition", {
+      statement: "Film stays within ±2 mm for five shifts.",
+    });
+    expect(problem.statement).toContain("Film wanders");
+    expect(target.statement).toContain("±2 mm");
+    expect(safeValidateProposalPayload("target_condition", {}).success).toBe(
+      false,
+    );
+  });
+});
+
 describe("sanitizeEnvelopeProposals", () => {
   it("drops invalid proposals from fake/internal envelopes", () => {
     const sanitized = sanitizeEnvelopeProposals([
@@ -402,6 +429,7 @@ describe("sanitizeEnvelopeProposals", () => {
         payload: {
           statement: "Valid hypothesis.",
           category: "technical",
+          first_test: firstTest,
         },
         explanation: "Valid.",
       },
@@ -419,6 +447,7 @@ describe("sanitizeEnvelopeProposals", () => {
     expect(sanitized[0]?.payload).toEqual({
       statement: "Valid hypothesis.",
       category: "technical",
+      first_test: firstTest,
     });
   });
 });
@@ -428,6 +457,7 @@ describe("shared schema authority", () => {
     const payload = {
       statement: "Thermal expansion shifts seal alignment.",
       category: "technical",
+      first_test: firstTest,
     };
 
     const transportResult = normalizeProposalsTransport(
@@ -445,5 +475,25 @@ describe("shared schema authority", () => {
 
     expect(transportResult[0]?.payload).toEqual(payload);
     expect(proposalPayloadSchemas.hypothesis.parse(payload)).toEqual(payload);
+  });
+});
+
+describe("combined hypothesis and first test", () => {
+  it("requires a falsifiable expected result and one grouped model card", () => {
+    expect(
+      hypothesisWithFirstTestSchema.safeParse({
+        statement: "Test it",
+        first_test: { test_question: "Does it move?", method: "Observation" },
+      }).success,
+    ).toBe(false);
+    expect(
+      sanitizeEnvelopeProposals([
+        {
+          proposal_type: "hypothesis",
+          payload: { statement: "Test it" },
+          explanation: "A new idea",
+        },
+      ]),
+    ).toEqual([]);
   });
 });

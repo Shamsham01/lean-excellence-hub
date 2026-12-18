@@ -24,6 +24,8 @@ import {
   LEANAI_ASSISTANT_DESKTOP_OPEN_STORAGE_KEY,
   LEANAI_ASSISTANT_MAX_MESSAGE_CHARS,
   LEANAI_ASSISTANT_SESSION_STORAGE_PREFIX,
+  assistantConversationScope,
+  assistantStorageScope,
 } from "@/modules/leanai-context/assistant/constants";
 import { parseConversationBoundary } from "@/modules/leanai-context/assistant/conversation-boundary";
 import { LEANAI_ASSISTANT_OPEN_EVENT } from "@/modules/leanai-context/assistant/open-request";
@@ -34,6 +36,7 @@ import type {
 
 type LeanAiAssistantContextValue = {
   organisationId: string;
+  siteUnitId: string | null;
   view: LeanAiAssistantView | null;
   viewLoading: boolean;
   viewError: string | null;
@@ -82,10 +85,10 @@ function subscribeDesktopOpen(onStoreChange: () => void) {
 }
 
 function getDesktopOpenSnapshot() {
-  return readStoredBoolean(LEANAI_ASSISTANT_DESKTOP_OPEN_STORAGE_KEY, true);
+  return readStoredBoolean(LEANAI_ASSISTANT_DESKTOP_OPEN_STORAGE_KEY, false);
 }
 
-function setDesktopOpenPreference(open: boolean) {
+export function setDesktopOpenPreference(open: boolean) {
   try {
     window.localStorage.setItem(
       LEANAI_ASSISTANT_DESKTOP_OPEN_STORAGE_KEY,
@@ -107,50 +110,57 @@ function getIsDesktopSnapshot() {
   return window.matchMedia(DESKTOP_MEDIA_QUERY).matches;
 }
 
-function readSessionValue(
-  prefix: string,
-  organisationId: string,
-): string | null {
+function readSessionValue(scopeKey: string): string | null {
   try {
-    return window.sessionStorage.getItem(`${prefix}${organisationId}`);
+    return window.sessionStorage.getItem(scopeKey);
   } catch {
     return null;
   }
 }
 
-function writeSessionValue(
-  prefix: string,
-  organisationId: string,
-  value: string | null,
-) {
+function writeSessionValue(scopeKey: string, value: string | null) {
   try {
-    const key = `${prefix}${organisationId}`;
     if (value) {
-      window.sessionStorage.setItem(key, value);
+      window.sessionStorage.setItem(scopeKey, value);
     } else {
-      window.sessionStorage.removeItem(key);
+      window.sessionStorage.removeItem(scopeKey);
     }
   } catch {
     // sessionStorage may be unavailable.
   }
 }
 
-function readConversationStartedAt(organisationId: string): string | null {
-  const stored = readSessionValue(
+function conversationStartedAtScope(
+  organisationId: string,
+  membershipId: string,
+  siteUnitId: string | null,
+): string {
+  return assistantStorageScope(
     LEANAI_ASSISTANT_CLEARED_AT_STORAGE_PREFIX,
     organisationId,
+    membershipId,
+    siteUnitId,
   );
+}
+
+function readConversationStartedAt(
+  organisationId: string,
+  membershipId: string,
+  siteUnitId: string | null,
+): string | null {
+  const scopeKey = conversationStartedAtScope(
+    organisationId,
+    membershipId,
+    siteUnitId,
+  );
+  const stored = readSessionValue(scopeKey);
   const parsed = parseConversationBoundary(stored);
   if (parsed.kind === "valid") {
     return parsed.startedAt;
   }
   if (parsed.kind === "invalid") {
     const startedAt = new Date().toISOString();
-    writeSessionValue(
-      LEANAI_ASSISTANT_CLEARED_AT_STORAGE_PREFIX,
-      organisationId,
-      startedAt,
-    );
+    writeSessionValue(scopeKey, startedAt);
     return startedAt;
   }
   return null;
@@ -158,9 +168,13 @@ function readConversationStartedAt(organisationId: string): string | null {
 
 export function LeanAiAssistantProvider({
   organisationId,
+  membershipId,
+  siteUnitId,
   children,
 }: {
   organisationId: string;
+  membershipId: string;
+  siteUnitId: string | null;
   children: ReactNode;
 }) {
   const pathname = usePathname() ?? "/platform";
@@ -176,7 +190,18 @@ export function LeanAiAssistantProvider({
     authoringLocation?.pathname === pathname
       ? authoringLocation.search
       : routerSearch;
-  const routeKey = `${organisationId}|${pathname}|${search}`;
+  const routeKey = `${organisationId}|${siteUnitId ?? "all-sites"}|${pathname}|${search}`;
+  const conversationScope = assistantConversationScope(
+    organisationId,
+    membershipId,
+    siteUnitId,
+  );
+  const sessionStorageKey = assistantStorageScope(
+    LEANAI_ASSISTANT_SESSION_STORAGE_PREFIX,
+    organisationId,
+    membershipId,
+    siteUnitId,
+  );
 
   const [loadedView, setLoadedView] = useState<{
     key: string;
@@ -184,25 +209,25 @@ export function LeanAiAssistantProvider({
     error: string | null;
   }>({ key: "", view: null, error: null });
   const [conversation, setConversation] = useState<{
-    organisationId: string;
+    scope: string;
     sessionId: string | null;
     messages: LeanAiAssistantChatMessage[];
     error: string | null;
     startedAt: string | null;
   }>({
-    organisationId: "",
+    scope: "",
     sessionId: null,
     messages: [],
     error: null,
     startedAt: null,
   });
-  const [sending, setSending] = useState(false);
+  const [sendingScope, setSendingScope] = useState<string | null>(null);
   const conversationGenerationRef = useRef(0);
   const [mobileOpen, setMobileOpen] = useState(false);
   const desktopOpen = useSyncExternalStore(
     subscribeDesktopOpen,
     getDesktopOpenSnapshot,
-    () => true,
+    () => false,
   );
   const isDesktop = useSyncExternalStore(
     subscribeDesktopMedia,
@@ -213,16 +238,18 @@ export function LeanAiAssistantProvider({
   const viewLoading = loadedView.key !== routeKey;
   const view = loadedView.view;
   const viewError = loadedView.key === routeKey ? loadedView.error : null;
+  // Everything is derived from the active conversation scope: after a site or
+  // organisation switch the stored thread belongs to the previous scope, so it
+  // is not rendered, no session id is used and no turn is treated as in flight.
   const messages =
-    conversation.organisationId === organisationId
+    conversation.scope === conversationScope
       ? conversation.messages
       : EMPTY_MESSAGES;
   const sessionId =
-    conversation.organisationId === organisationId
-      ? conversation.sessionId
-      : null;
+    conversation.scope === conversationScope ? conversation.sessionId : null;
   const chatError =
-    conversation.organisationId === organisationId ? conversation.error : null;
+    conversation.scope === conversationScope ? conversation.error : null;
+  const sending = sendingScope === conversationScope;
 
   useEffect(() => {
     const syncFromWindow = () => {
@@ -269,15 +296,25 @@ export function LeanAiAssistantProvider({
   }, [organisationId, pathname, routeKey, search]);
 
   useEffect(() => {
-    const storedSession = readSessionValue(
-      LEANAI_ASSISTANT_SESSION_STORAGE_PREFIX,
-      organisationId,
-    );
-    const startedAt = readConversationStartedAt(organisationId);
-    if (!storedSession) {
-      return;
-    }
+    // Invalidate any in-flight turn from the previous scope. `sending` is
+    // derived from the active scope, so a late reply can neither land in the
+    // new site's thread nor leave it looking busy.
+    conversationGenerationRef.current += 1;
+  }, [conversationScope]);
+
+  useEffect(() => {
     let cancelled = false;
+    const storedSession = readSessionValue(sessionStorageKey);
+    const startedAt = readConversationStartedAt(
+      organisationId,
+      membershipId,
+      siteUnitId,
+    );
+    if (!storedSession) {
+      return () => {
+        cancelled = true;
+      };
+    }
     void loadLeanAiAssistantConversationAction(
       startedAt
         ? { sessionId: storedSession, conversationStartedAt: startedAt }
@@ -287,13 +324,9 @@ export function LeanAiAssistantProvider({
         return;
       }
       if (!result.ok) {
-        writeSessionValue(
-          LEANAI_ASSISTANT_SESSION_STORAGE_PREFIX,
-          organisationId,
-          null,
-        );
+        writeSessionValue(sessionStorageKey, null);
         setConversation({
-          organisationId,
+          scope: conversationScope,
           sessionId: null,
           messages: [],
           error: null,
@@ -302,7 +335,7 @@ export function LeanAiAssistantProvider({
         return;
       }
       setConversation({
-        organisationId,
+        scope: conversationScope,
         sessionId: result.sessionId,
         messages: result.messages,
         error: null,
@@ -312,7 +345,13 @@ export function LeanAiAssistantProvider({
     return () => {
       cancelled = true;
     };
-  }, [organisationId]);
+  }, [
+    conversationScope,
+    membershipId,
+    organisationId,
+    sessionStorageKey,
+    siteUnitId,
+  ]);
 
   const sendMessage = useCallback(
     (text: string) => {
@@ -323,13 +362,17 @@ export function LeanAiAssistantProvider({
       if (trimmed.length > LEANAI_ASSISTANT_MAX_MESSAGE_CHARS) {
         setConversation((current) => ({
           ...current,
-          organisationId,
+          scope: conversationScope,
           error: "Please ask a shorter question.",
         }));
         return;
       }
       const generation = conversationGenerationRef.current;
-      const startedAtForSend = readConversationStartedAt(organisationId);
+      const startedAtForSend = readConversationStartedAt(
+        organisationId,
+        membershipId,
+        siteUnitId,
+      );
       const userMessage: LeanAiAssistantChatMessage = {
         id: `local-user-${Date.now()}`,
         role: "user",
@@ -338,24 +381,20 @@ export function LeanAiAssistantProvider({
         source: "deterministic",
       };
       setConversation((current) => ({
-        organisationId,
+        scope: conversationScope,
         sessionId:
-          current.organisationId === organisationId
-            ? current.sessionId
-            : sessionId,
+          current.scope === conversationScope ? current.sessionId : sessionId,
         startedAt:
-          current.organisationId === organisationId
+          current.scope === conversationScope
             ? current.startedAt
             : startedAtForSend,
         messages: [
-          ...(current.organisationId === organisationId
-            ? current.messages
-            : []),
+          ...(current.scope === conversationScope ? current.messages : []),
           userMessage,
         ],
         error: null,
       }));
-      setSending(true);
+      setSendingScope(conversationScope);
       void sendLeanAiAssistantMessageAction({
         pathname,
         search,
@@ -367,34 +406,29 @@ export function LeanAiAssistantProvider({
           : {}),
       }).then((result) => {
         if (conversationGenerationRef.current !== generation) {
-          setSending(false);
+          // The scope changed (or the thread was cleared); the reply belongs to
+          // the previous conversation and must not touch the active one.
           return;
         }
-        setSending(false);
+        setSendingScope(null);
         if (!result.ok) {
           setConversation((current) => ({
             ...current,
-            organisationId,
+            scope: conversationScope,
             error: result.message,
           }));
           return;
         }
-        writeSessionValue(
-          LEANAI_ASSISTANT_SESSION_STORAGE_PREFIX,
-          organisationId,
-          result.sessionId,
-        );
+        writeSessionValue(sessionStorageKey, result.sessionId);
         setConversation((current) => ({
-          organisationId,
+          scope: conversationScope,
           sessionId: result.sessionId,
           startedAt:
-            current.organisationId === organisationId
+            current.scope === conversationScope
               ? current.startedAt
               : startedAtForSend,
           messages: [
-            ...(current.organisationId === organisationId
-              ? current.messages
-              : []),
+            ...(current.scope === conversationScope ? current.messages : []),
             {
               id: `local-assistant-${Date.now()}`,
               role: "assistant",
@@ -410,26 +444,35 @@ export function LeanAiAssistantProvider({
         }));
       });
     },
-    [organisationId, pathname, search, sending, sessionId],
+    [
+      conversationScope,
+      membershipId,
+      organisationId,
+      pathname,
+      search,
+      sending,
+      sessionId,
+      sessionStorageKey,
+      siteUnitId,
+    ],
   );
 
   const clearConversation = useCallback(() => {
     conversationGenerationRef.current += 1;
     const startedAt = new Date().toISOString();
     writeSessionValue(
-      LEANAI_ASSISTANT_CLEARED_AT_STORAGE_PREFIX,
-      organisationId,
+      conversationStartedAtScope(organisationId, membershipId, siteUnitId),
       startedAt,
     );
-    setSending(false);
+    setSendingScope(null);
     setConversation({
-      organisationId,
+      scope: conversationScope,
       sessionId,
       messages: [],
       error: null,
       startedAt,
     });
-  }, [organisationId, sessionId]);
+  }, [conversationScope, membershipId, organisationId, sessionId, siteUnitId]);
 
   useEffect(() => {
     const onOpenRequest = (event: Event) => {
@@ -455,6 +498,7 @@ export function LeanAiAssistantProvider({
   const value = useMemo<LeanAiAssistantContextValue>(
     () => ({
       organisationId,
+      siteUnitId,
       view,
       viewLoading,
       viewError,
@@ -472,6 +516,7 @@ export function LeanAiAssistantProvider({
     }),
     [
       organisationId,
+      siteUnitId,
       view,
       viewLoading,
       viewError,

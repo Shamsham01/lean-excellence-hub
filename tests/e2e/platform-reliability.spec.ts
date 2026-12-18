@@ -2,9 +2,20 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { signInAsDemoUser } from "./helpers/demo-auth";
 import {
+  clickExecutionStartSubmit,
   expectExecutionHeaderLayout,
   selectFirstExecutionUnit,
 } from "./helpers/execution-unit-select";
+import {
+  openGembaAddPrompt,
+  openGembaAddSection,
+} from "./helpers/form-dialogs";
+import { navigateGembaPrompt } from "./helpers/gemba-walk-navigation";
+import { chooseFirstApplicableUnit } from "./helpers/applicable-units";
+import {
+  expandDesktopSidebarIfCollapsed,
+  selectPlatformActiveSite,
+} from "./helpers/platform-sidebar";
 
 const hasSupabaseE2e = process.env.E2E_WITH_SUPABASE === "1";
 
@@ -31,11 +42,8 @@ async function moveGembaPromptWithRecovery(
   direction: "Next" | "Previous",
   expectedPrompt: string,
 ) {
-  const expectedHeading = page.getByRole("heading", { name: expectedPrompt });
-  await page.getByRole("button", { name: direction, exact: true }).click();
-
   try {
-    await expect(expectedHeading).toBeVisible({ timeout: 5_000 });
+    await navigateGembaPrompt(page, direction, expectedPrompt);
     return;
   } catch {
     // A compiled-server Server Action can persist the mutation while its RSC
@@ -46,14 +54,8 @@ async function moveGembaPromptWithRecovery(
       timeout: 15_000,
     });
     await expectWorkspaceHealthy(page);
+    await navigateGembaPrompt(page, direction, expectedPrompt);
   }
-
-  if (await expectedHeading.isVisible().catch(() => false)) {
-    return;
-  }
-
-  await page.getByRole("button", { name: direction, exact: true }).click();
-  await expect(expectedHeading).toBeVisible({ timeout: 15_000 });
 }
 
 test.describe("platform reliability after shared RSC refresh", () => {
@@ -88,28 +90,41 @@ test.describe("platform reliability after shared RSC refresh", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await signInAsDemoUser(page, "admin");
     await page.goto("/platform/gemba/definitions");
+    await page.getByRole("link", { name: "Manual", exact: true }).click();
 
     const name = `Reliability Gemba ${Date.now()}`;
     const firstPrompt = `Reliability prompt A ${Date.now()}`;
     const secondPrompt = `Reliability prompt B ${Date.now()}`;
 
     await page.getByLabel("Name").fill(name);
-    await page.getByTestId("applicable-unit-checkbox").first().check();
+    await chooseFirstApplicableUnit(page);
     await page.getByRole("button", { name: "Create draft" }).click();
     await expect(page.getByRole("heading", { name })).toBeVisible();
 
+    await openGembaAddSection(page);
     await page.getByLabel("Section title").fill("Reliability");
     await page.getByRole("button", { name: "Add section" }).click();
+    await expect(page.getByTestId("gemba-add-section-dialog")).toBeHidden({
+      timeout: 15_000,
+    });
     await expect(page.getByTestId("authoring-section")).toContainText(
       "Reliability",
     );
 
+    await openGembaAddPrompt(page);
     await page.getByTestId("gemba-question-prompt").fill(firstPrompt);
     await page.getByRole("button", { name: "Add prompt" }).click();
+    await expect(page.getByTestId("gemba-add-prompt-dialog")).toBeHidden({
+      timeout: 15_000,
+    });
     await expect(page.getByTestId("authoring-question")).toHaveCount(1);
 
+    await openGembaAddPrompt(page);
     await page.getByTestId("gemba-question-prompt").fill(secondPrompt);
     await page.getByRole("button", { name: "Add prompt" }).click();
+    await expect(page.getByTestId("gemba-add-prompt-dialog")).toBeHidden({
+      timeout: 15_000,
+    });
     await expect(page.getByTestId("authoring-question")).toHaveCount(2);
 
     await page.getByTestId("publish-gemba-definition").click();
@@ -122,7 +137,7 @@ test.describe("platform reliability after shared RSC refresh", () => {
       unitSelectTestId: "gemba-unit-select",
       submitTestId: "gemba-start-walk",
     });
-    await page.getByRole("button", { name: "Start walk" }).click();
+    await clickExecutionStartSubmit(page, "gemba-start-walk");
     await expect(page).toHaveURL(/\/platform\/gemba\/walks\//);
     await expect(page.getByTestId("gemba-walk-workspace")).toBeVisible();
     await expectWorkspaceHealthy(page);
@@ -142,19 +157,18 @@ test.describe("platform reliability after shared RSC refresh", () => {
       await expectWorkspaceHealthy(page);
     }
 
+    await expandDesktopSidebarIfCollapsed(page);
     const switcher = page.getByTestId("site-context-switcher");
     if (await switcher.isVisible()) {
       const options = switcher.locator("option");
       const count = await options.count();
       if (count > 1) {
-        const firstValue = await options.nth(0).getAttribute("value");
-        const secondValue = await options.nth(1).getAttribute("value");
-        if (firstValue && secondValue && firstValue !== secondValue) {
-          await switcher.selectOption(secondValue);
-          await expect(switcher).toHaveValue(secondValue, { timeout: 15_000 });
+        const firstLabel = (await options.nth(0).textContent())?.trim();
+        const secondLabel = (await options.nth(1).textContent())?.trim();
+        if (firstLabel && secondLabel && firstLabel !== secondLabel) {
+          await selectPlatformActiveSite(page, secondLabel);
           await expectWorkspaceHealthy(page);
-          await switcher.selectOption(firstValue);
-          await expect(switcher).toHaveValue(firstValue, { timeout: 15_000 });
+          await selectPlatformActiveSite(page, firstLabel);
           await expectWorkspaceHealthy(page);
         }
       }

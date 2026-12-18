@@ -1,6 +1,6 @@
 begin;
 
-select plan(41);
+select plan(58);
 
 -- Privilege inventory after SEC-RPC-001. Signatures match hosted/local catalogs.
 create temporary table sec_rpc_restricted_sigs (
@@ -26,9 +26,9 @@ values
   ('public.create_benefit_from_ci_project(uuid,text,text,text,text,text,uuid,uuid,uuid)'),
   ('public.create_benefit_from_suggestion(uuid,text,text,text,text,text,uuid,uuid,uuid)'),
   ('public.create_benefit_overlap_group(text,text)'),
-  ('public.create_five_s_action(text,uuid,uuid,uuid,uuid,text,text,timestamp with time zone)'),
+  ('public.create_five_s_action(text,uuid,uuid,timestamp with time zone,text,uuid,uuid,uuid,text,text)'),
   ('public.create_five_s_finding(uuid,text,uuid,uuid,text,text,boolean)'),
-  ('public.create_gemba_action(text,uuid,uuid,uuid,uuid,text,text,timestamp with time zone)'),
+  ('public.create_gemba_action(text,uuid,uuid,timestamp with time zone,text,uuid,uuid,uuid,text,text)'),
   ('public.create_improvement_project(text,uuid,text,text,text,uuid)'),
   ('public.create_improvement_project_from_suggestion(uuid)'),
   ('public.create_recognition_type(text,text,text)'),
@@ -40,9 +40,9 @@ values
   ('public.get_membership_improvement_contribution(uuid)'),
   ('public.get_membership_recognition(uuid)'),
   ('public.get_recognition_feed(integer,integer)'),
-  ('public.get_suggestion_review_queue()'),
+  ('public.get_suggestion_review_queue(uuid)'),
   ('public.get_suggestions_list(text,text,integer,integer)'),
-  ('public.get_suggestions_overview()'),
+  ('public.get_suggestions_overview(uuid)'),
   ('public.link_five_s_evidence(uuid,uuid,uuid,uuid,uuid)'),
   ('public.member_has_permission(text)'),
   ('public.publish_five_s_standard_version(uuid)'),
@@ -60,12 +60,16 @@ values
   ('public.update_suggestion_draft(uuid,text,text,text,text,uuid,uuid,uuid)'),
   ('public.upsert_five_s_audit_answer(uuid,uuid,boolean,text,numeric,date,jsonb)'),
   ('public.upsert_gemba_walk_answer(uuid,uuid,boolean,text,numeric,date,jsonb)'),
-  ('public.withdraw_suggestion(uuid,text)');
+  ('public.withdraw_suggestion(uuid,text)'),
+  ('public.upsert_problem_solving_sustain_plan(uuid,text,uuid,text,date)'),
+  ('public.cancel_hypothesis_test(uuid,text)'),
+  ('public.void_hypothesis_test(uuid,text)'),
+  ('public.discard_hypothesis(uuid,text)');
 
 select is(
   (select count(*) from sec_rpc_restricted_sigs),
-  52::bigint,
-  'SEC-RPC-001 operational revoke inventory has 52 signatures'
+  56::bigint,
+  'SEC-RPC-001 operational revoke inventory has 56 signatures'
 );
 
 select is(
@@ -123,6 +127,159 @@ select ok(
     'EXECUTE'
   ),
   'anon cannot execute private workforce provision worker helper'
+);
+
+select ok(
+  not pg_catalog.has_function_privilege(
+    'authenticated',
+    'private.namespaced_planner_action_idempotency_key(text,uuid,text)',
+    'EXECUTE'
+  ),
+  'authenticated cannot execute private namespaced_planner_action_idempotency_key'
+);
+
+select ok(
+  pg_catalog.has_function_privilege(
+    'lean_hub_private_owner',
+    'private.namespaced_planner_action_idempotency_key(text,uuid,text)',
+    'EXECUTE'
+  ),
+  'private owner retains EXECUTE on namespaced_planner_action_idempotency_key'
+);
+
+select ok(
+  not pg_catalog.has_function_privilege(
+    'authenticated',
+    'private.assert_gemba_planner_action_idempotency_replay(uuid,uuid,uuid,uuid,uuid,uuid,uuid)',
+    'EXECUTE'
+  ),
+  'authenticated cannot execute private assert_gemba_planner_action_idempotency_replay'
+);
+
+select ok(
+  pg_catalog.has_function_privilege(
+    'lean_hub_private_owner',
+    'private.assert_gemba_planner_action_idempotency_replay(uuid,uuid,uuid,uuid,uuid,uuid,uuid)',
+    'EXECUTE'
+  ),
+  'private owner retains EXECUTE on assert_gemba_planner_action_idempotency_replay'
+);
+
+select ok(
+  not pg_catalog.has_function_privilege(
+    'authenticated',
+    'private.assert_five_s_planner_action_idempotency_replay(uuid,uuid,uuid,uuid,uuid,uuid,uuid)',
+    'EXECUTE'
+  ),
+  'authenticated cannot execute private assert_five_s_planner_action_idempotency_replay'
+);
+
+select ok(
+  pg_catalog.has_function_privilege(
+    'lean_hub_private_owner',
+    'private.assert_five_s_planner_action_idempotency_replay(uuid,uuid,uuid,uuid,uuid,uuid,uuid)',
+    'EXECUTE'
+  ),
+  'private owner retains EXECUTE on assert_five_s_planner_action_idempotency_replay'
+);
+
+select ok(
+  not pg_catalog.has_function_privilege(
+    'authenticated',
+    'private.assign_planner_action_to_creator(uuid,uuid)',
+    'EXECUTE'
+  ),
+  'authenticated cannot execute private assign_planner_action_to_creator'
+);
+
+select ok(
+  not pg_catalog.has_function_privilege(
+    'anon',
+    'private.assign_planner_action_to_creator(uuid,uuid)',
+    'EXECUTE'
+  ),
+  'anon cannot execute private assign_planner_action_to_creator'
+);
+
+select ok(
+  not pg_catalog.has_function_privilege(
+    'public',
+    'private.assign_planner_action_to_creator(uuid,uuid)',
+    'EXECUTE'
+  ),
+  'PUBLIC cannot execute private assign_planner_action_to_creator'
+);
+
+select ok(
+  not pg_catalog.has_function_privilege(
+    'authenticated',
+    'private.set_action_assignee(uuid,uuid)',
+    'EXECUTE'
+  ),
+  'authenticated cannot execute private set_action_assignee'
+);
+
+select ok(
+  not pg_catalog.has_function_privilege(
+    'anon',
+    'private.set_action_assignee(uuid,uuid)',
+    'EXECUTE'
+  ),
+  'anon cannot execute private set_action_assignee'
+);
+
+select ok(
+  not pg_catalog.has_function_privilege(
+    'public',
+    'private.set_action_assignee(uuid,uuid)',
+    'EXECUTE'
+  ),
+  'PUBLIC cannot execute private set_action_assignee'
+);
+
+select ok(
+  not pg_catalog.has_function_privilege(
+    'service_role',
+    'private.set_action_assignee(uuid,uuid)',
+    'EXECUTE'
+  ),
+  'service_role cannot execute private set_action_assignee'
+);
+
+select ok(
+  pg_catalog.has_function_privilege(
+    'lean_hub_private_owner',
+    'private.set_action_assignee(uuid,uuid)',
+    'EXECUTE'
+  ),
+  'private owner retains EXECUTE on set_action_assignee'
+);
+
+select ok(
+  pg_catalog.has_function_privilege(
+    'authenticated',
+    'public.get_ci_projects_portfolio(text,text,uuid,text,integer,integer,uuid,boolean)',
+    'EXECUTE'
+  ),
+  'authenticated can execute get_ci_projects_portfolio'
+);
+
+select ok(
+  not pg_catalog.has_function_privilege(
+    'anon',
+    'public.get_ci_projects_portfolio(text,text,uuid,text,integer,integer,uuid,boolean)',
+    'EXECUTE'
+  ),
+  'anon cannot execute get_ci_projects_portfolio'
+);
+
+select ok(
+  not pg_catalog.has_function_privilege(
+    'public',
+    'public.get_ci_projects_portfolio(text,text,uuid,text,integer,integer,uuid,boolean)',
+    'EXECUTE'
+  ),
+  'PUBLIC cannot execute get_ci_projects_portfolio'
 );
 
 select ok(
@@ -451,7 +608,7 @@ select
     'email',
     'sec-rpc-invitee@example.test',
     decode(repeat('ab', 32), 'hex'),
-    statement_timestamp() + private.invitation_default_ttl(),
+    statement_timestamp() + interval '7 days',
     (select id from sec_rpc_ids where key = 'member_role_version'),
     'organisation',
     null,

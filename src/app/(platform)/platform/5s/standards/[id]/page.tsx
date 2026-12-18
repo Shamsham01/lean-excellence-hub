@@ -6,12 +6,23 @@ import {
   createFiveSStandardSuccessorFromForm,
   publishFiveSStandardFromForm,
   setFiveSStandardApplicableUnitsFromForm,
+  setFiveSStandardScoringScaleFromForm,
   startFiveSAuditFromForm,
 } from "@/app/(platform)/platform/5s/actions";
-import { AuthoringSaveFeedback } from "@/components/authoring/authoring-save-feedback";
+import {
+  FiveSScoringScaleFields,
+  FiveSScoringScaleSummary,
+} from "@/components/five-s/scoring-scale-fields";
+import { LiveAuthoringSaveFeedback } from "@/components/authoring/authoring-save-feedback";
 import { ApplicableUnitsField } from "@/components/organisation/applicable-units-field";
 import { parseAuthoringSavedKey } from "@/lib/authoring/authoring-query";
-import { ExecutionUnitStartForm } from "@/components/organisation/execution-unit-start-form";
+import {
+  FiveSApplicabilityEditor,
+  FiveSDiscardDraftControl,
+  FiveSDraftAuthoringPanels,
+  FiveSScoringScaleEditor,
+} from "@/components/five-s/five-s-standard-authoring-client";
+import { ExecutionUnitStartDialog } from "@/components/organisation/execution-unit-start-dialog";
 import { PublishedExecutionHeader } from "@/components/organisation/published-execution-header";
 import { AppLink } from "@/components/ui/app-link";
 import { Button } from "@/components/ui/button";
@@ -38,9 +49,15 @@ import {
 import {
   buildApplicableSiteScopedUnitOptions,
   buildSiteScopedUnitOptions,
+  filterUnitsForActiveSite,
 } from "@/modules/organisation/site-context";
 import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
+import {
+  loadWorkplaceRecordFallback,
+  loadWorkplaceRecordView,
+} from "@/modules/workplace/access";
+import { parseFiveSScoringScale } from "@/modules/5s/scoring-scale";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
 function fiveSQuestionTypeLabel(questionType: string): string {
@@ -58,32 +75,60 @@ export default async function FiveSStandardDetailPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { id } = await params;
+  const workplaceView = await loadWorkplaceRecordView({
+    readPermission: FIVE_S_PERMISSIONS.read,
+    module: "five_s",
+    recordId: id,
+    title: "5S standard",
+    denyWithoutAccess: false,
+  });
+  if (workplaceView) return workplaceView;
+
   const query = await searchParams;
   const savedKey = parseAuthoringSavedKey(
     Array.isArray(query.saved) ? query.saved[0] : query.saved,
   );
   const supabase = await createServerSupabaseClient();
-  const canManage = await currentMemberHasPermission(
-    FIVE_S_PERMISSIONS.standardsManage,
-  );
-  const canSchedule = await currentMemberHasPermission(
-    SCHEDULE_PERMISSIONS.manage,
-  );
-
-  const { data: standard, error: standardError } = await supabase
-    .from("five_s_standards")
-    .select("id, display_name, description")
-    .eq("id", id)
-    .maybeSingle();
+  const [canManage, canSchedule, { data: standard, error: standardError }] =
+    await Promise.all([
+      currentMemberHasPermission(FIVE_S_PERMISSIONS.standardsManage),
+      currentMemberHasPermission(SCHEDULE_PERMISSIONS.manage),
+      supabase
+        .from("five_s_standards")
+        .select("id, display_name, description")
+        .eq("id", id)
+        .maybeSingle(),
+    ]);
 
   requireQuerySuccess(standardError, standard, "Failed to load 5S standard");
-  if (!standard) notFound();
+  if (!standard) {
+    const workplaceRecord = await loadWorkplaceRecordFallback({
+      module: "five_s",
+      recordId: id,
+      title: "5S standard",
+    });
+    if (workplaceRecord) return workplaceRecord;
+    notFound();
+  }
 
-  const { data: versions, error: versionsError } = await supabase
-    .from("five_s_standard_versions")
-    .select("id, version_number, status, template_version_id")
-    .eq("standard_id", id)
-    .order("version_number", { ascending: false });
+  const [
+    { data: versions, error: versionsError },
+    { data: applicabilityRows, error: applicabilityError },
+    { units, context },
+  ] = await Promise.all([
+    supabase
+      .from("five_s_standard_versions")
+      .select(
+        "id, version_number, status, template_version_id, scoring_scale, target_threshold_percent",
+      )
+      .eq("standard_id", id)
+      .order("version_number", { ascending: false }),
+    supabase
+      .from("five_s_standard_applicable_units")
+      .select("unit_id")
+      .eq("standard_id", id),
+    loadActiveSiteContext(),
+  ]);
 
   const loadedVersions = requireQuerySuccess(
     versionsError,
@@ -95,23 +140,24 @@ export default async function FiveSStandardDetailPage({
   const publishedVersion = loadedVersions.find((v) => v.status === "published");
   const editorVersion = draftVersion ?? publishedVersion;
 
-  const { data: applicabilityRows, error: applicabilityError } = await supabase
-    .from("five_s_standard_applicable_units")
-    .select("unit_id")
-    .eq("standard_id", id);
-
   const applicableIds = requireApplicableUnitIds(
     applicabilityError,
     applicabilityRows,
   );
   const mappedUnitIds = [...applicableIds];
-  const { data: mappedUnits, error: mappedUnitsError } =
-    mappedUnitIds.length > 0
-      ? await supabase
-          .from("organisation_units")
-          .select("id, status")
-          .in("id", mappedUnitIds)
-      : { data: [], error: null };
+  const [{ data: mappedUnits, error: mappedUnitsError }, authoring] =
+    await Promise.all([
+      mappedUnitIds.length > 0
+        ? supabase
+            .from("organisation_units")
+            .select("id, status")
+            .in("id", mappedUnitIds)
+        : { data: [], error: null },
+      loadTemplateAuthoringChildren(
+        supabase,
+        editorVersion?.template_version_id,
+      ),
+    ]);
 
   const unitStatusById = collectUnitStatuses(
     requireQuerySuccess(
@@ -120,10 +166,14 @@ export default async function FiveSStandardDetailPage({
       "Failed to load applicable organisational units",
     ),
   );
-  const { units, context } = await loadActiveSiteContext();
-  const configurationUnits = buildSiteScopedUnitOptions(units, context, {
-    requireConcreteSite: true,
-  });
+  const configurationUnits = {
+    ...buildSiteScopedUnitOptions(units, context, {
+      requireConcreteSite: true,
+    }),
+    hierarchyUnits: filterUnitsForActiveSite(units, context, {
+      requireConcreteSite: true,
+    }),
+  };
   const applicabilitySelection = splitApplicabilitySelection(
     applicableIds,
     configurationUnits.units,
@@ -143,13 +193,22 @@ export default async function FiveSStandardDetailPage({
     applicabilitySelection.staleInactiveIds.length,
   );
 
-  const authoring = await loadTemplateAuthoringChildren(
-    supabase,
-    editorVersion?.template_version_id,
-  );
   const canPublishQuestions = isTemplateAuthoringPublishReady(authoring);
   const hasApplicableUnits = applicabilitySelection.confirmedActiveIds.size > 0;
-  const canPublish = canPublishQuestions && hasApplicableUnits;
+  const draftScale = parseFiveSScoringScale(draftVersion?.scoring_scale);
+  const publishedScale = parseFiveSScoringScale(
+    publishedVersion?.scoring_scale,
+  );
+  const hasScoredQuestion = authoring.sections.some((section) =>
+    section.questions.some(
+      (question) =>
+        question.questionType === "score" ||
+        question.questionType === "number" ||
+        question.questionType === "percentage",
+    ),
+  );
+  const scaleReady = !draftVersion || !hasScoredQuestion || draftScale != null;
+  const canPublish = canPublishQuestions && hasApplicableUnits && scaleReady;
 
   const managementActions =
     (publishedVersion && !draftVersion && canManage) ||
@@ -183,7 +242,7 @@ export default async function FiveSStandardDetailPage({
 
   return (
     <div className="flex flex-col gap-8">
-      <AuthoringSaveFeedback savedKey={savedKey} />
+      <LiveAuthoringSaveFeedback savedKey={savedKey} />
       <PublishedExecutionHeader
         title={standard.display_name}
         description={standard.description ?? "5S standard configuration"}
@@ -193,7 +252,10 @@ export default async function FiveSStandardDetailPage({
         {...(publishedVersion
           ? {
               executionActions: (
-                <ExecutionUnitStartForm
+                <ExecutionUnitStartDialog
+                  dialogTitle="Start audit"
+                  triggerLabel="Start audit"
+                  openTestId="five-s-start-audit-open"
                   action={startFiveSAuditFromForm}
                   hiddenFields={
                     <input type="hidden" name="standardId" value={id} />
@@ -255,127 +317,101 @@ export default async function FiveSStandardDetailPage({
             )}
           </p>
           {canManage ? (
-            <form
-              action={setFiveSStandardApplicableUnitsFromForm}
-              className="flex max-w-lg flex-col gap-4"
-            >
-              <input type="hidden" name="standardId" value={id} />
-              <ApplicableUnitsField
-                options={configurationUnits.units}
-                selectedIds={applicabilitySelection.selectedIds}
-                preservedIds={applicabilitySelection.preservedIds}
-                staleWarning={staleWarning}
-                requiresSiteSelection={configurationUnits.requiresSiteSelection}
-              />
-              <Button
-                type="submit"
-                variant="outline"
-                className="min-h-11"
-                disabled={
-                  configurationUnits.units.length === 0 &&
-                  applicabilitySelection.preservedIds.length === 0
-                }
-                data-testid="save-five-s-applicability"
-              >
-                Save applicable areas
-              </Button>
-            </form>
+            <FiveSApplicabilityEditor
+              standardId={id}
+              configurationUnits={configurationUnits}
+              applicabilitySelection={applicabilitySelection}
+              staleWarning={staleWarning}
+            />
           ) : null}
         </CardContent>
       </Card>
 
-      {draftVersion ? (
+      {publishedVersion ? (
         <Card>
           <CardHeader>
+            <CardTitle>
+              Published scoring scale v{publishedVersion.version_number}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <FiveSScoringScaleSummary
+              scale={publishedScale}
+              thresholdPercent={publishedVersion.target_threshold_percent}
+            />
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {draftVersion ? (
+        <Card>
+          <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <CardTitle>Draft v{draftVersion.version_number}</CardTitle>
+            {publishedVersion && canManage ? (
+              <FiveSDiscardDraftControl
+                standardId={id}
+                versionId={draftVersion.id}
+              />
+            ) : null}
           </CardHeader>
           <CardContent className="flex flex-col gap-6">
-            <form
-              action={addFiveSSectionFromForm}
-              className="flex flex-wrap items-end gap-3"
-            >
-              <input type="hidden" name="versionId" value={draftVersion.id} />
-              <input type="hidden" name="standardId" value={id} />
-              <div>
-                <Label htmlFor="sectionTitle">Category name</Label>
-                <Input
-                  id="sectionTitle"
-                  name="sectionTitle"
-                  required
-                  className="mt-2 min-h-11"
-                />
-              </div>
-              <Button type="submit" className="min-h-11">
-                Add category
-              </Button>
-            </form>
-
-            {authoring.sections.map((section) => (
-              <div
-                key={section.id}
-                className="rounded-lg border border-border p-4"
-                data-testid="authoring-section"
-              >
-                <p className="font-medium">{section.title}</p>
-                {section.questions.length > 0 ? (
-                  <ul className="mt-3 flex flex-col gap-2">
-                    {section.questions.map((question) => (
-                      <li
-                        key={question.id}
-                        className="rounded-md border border-border bg-surface px-3 py-2"
-                        data-testid="authoring-question"
-                      >
-                        <p className="font-medium">{question.prompt}</p>
-                        <p className="text-sm text-muted-foreground">
-                          {fiveSQuestionTypeLabel(question.questionType)}
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="mt-3 text-sm text-muted-foreground">
-                    No questions in this category yet.
-                  </p>
-                )}
-                <form
-                  action={addFiveSQuestionFromForm}
-                  className="mt-3 flex flex-wrap items-end gap-3"
+            <FiveSScoringScaleSummary
+              scale={draftScale}
+              thresholdPercent={draftVersion.target_threshold_percent}
+            />
+            {canManage ? (
+              <FiveSScoringScaleEditor
+                standardId={id}
+                versionId={draftVersion.id}
+                initial={draftScale}
+                saved={draftScale != null}
+              />
+            ) : null}
+            {canManage ? (
+              <FiveSDraftAuthoringPanels
+                standardId={id}
+                versionId={draftVersion.id}
+                sections={authoring.sections.map((section) => ({
+                  id: section.id,
+                  title: section.title,
+                  questions: section.questions.map((question) => ({
+                    id: question.id,
+                    prompt: question.prompt,
+                    questionType: question.questionType,
+                  })),
+                }))}
+              />
+            ) : (
+              authoring.sections.map((section) => (
+                <div
+                  key={section.id}
+                  className="rounded-lg border border-border p-4"
+                  data-testid="authoring-section"
                 >
-                  <input
-                    type="hidden"
-                    name="versionId"
-                    value={draftVersion.id}
-                  />
-                  <input type="hidden" name="sectionId" value={section.id} />
-                  <input type="hidden" name="standardId" value={id} />
-                  <div>
-                    <Label htmlFor={`prompt-${section.id}`}>Question</Label>
-                    <Input
-                      id={`prompt-${section.id}`}
-                      name="prompt"
-                      required
-                      className="mt-2 min-h-11"
-                      data-testid="five-s-question-prompt"
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor={`questionType-${section.id}`}>Type</Label>
-                    <select
-                      id={`questionType-${section.id}`}
-                      name="questionType"
-                      className="mt-2 min-h-11 rounded-md border border-border px-3"
-                    >
-                      <option value="yes_no">Yes / No</option>
-                      <option value="score">Score</option>
-                      <option value="short_text">Text</option>
-                    </select>
-                  </div>
-                  <Button type="submit" className="min-h-11">
-                    Add question
-                  </Button>
-                </form>
-              </div>
-            ))}
+                  <p className="font-medium">{section.title}</p>
+                  {section.questions.length > 0 ? (
+                    <ul className="mt-3 flex flex-col gap-2">
+                      {section.questions.map((question) => (
+                        <li
+                          key={question.id}
+                          className="rounded-md border border-border bg-surface px-3 py-2"
+                          data-testid="authoring-question"
+                        >
+                          <p className="font-medium">{question.prompt}</p>
+                          <p className="text-sm text-muted-foreground">
+                            {fiveSQuestionTypeLabel(question.questionType)}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-3 text-sm text-muted-foreground">
+                      No questions in this category yet.
+                    </p>
+                  )}
+                </div>
+              ))
+            )}
 
             <form action={publishFiveSStandardFromForm}>
               <input type="hidden" name="versionId" value={draftVersion.id} />
@@ -396,6 +432,14 @@ export default async function FiveSStandardDetailPage({
                 >
                   Assign at least one applicable area before publishing this
                   standard.
+                </p>
+              ) : null}
+              {canPublishQuestions && hasApplicableUnits && !scaleReady ? (
+                <p
+                  className="mb-3 text-sm text-muted-foreground"
+                  data-testid="publish-blocked-reason"
+                >
+                  Save a scoring scale before publishing scored questions.
                 </p>
               ) : null}
               <Button

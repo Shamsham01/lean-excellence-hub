@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  resolvePortfolioOpenActionIds,
-  withPortfolioSiteScope,
-} from "@/lib/projects/site-scope";
+import { projectIdsCountingTowardsActionProgress } from "@/lib/projects/portfolio-metrics";
+
+import { resolvePortfolioOpenActionIds } from "@/lib/projects/site-scope";
+import { withActiveSiteRpcArgs } from "@/lib/organisation/portfolio-site-scope";
 import {
   listAccessibleSites,
   resolveActiveSiteContext,
@@ -27,7 +27,7 @@ const cookieWorksUnits: FlatOrganisationUnit[] = [
   },
 ];
 
-describe("withPortfolioSiteScope", () => {
+describe("withActiveSiteRpcArgs", () => {
   const baseArgs = {
     target_search: null,
     target_status: null,
@@ -41,7 +41,7 @@ describe("withPortfolioSiteScope", () => {
       "bodmin",
     );
 
-    expect(withPortfolioSiteScope(baseArgs, context)).toEqual({
+    expect(withActiveSiteRpcArgs(baseArgs, context)).toEqual({
       ...baseArgs,
       target_site_unit_id: "bodmin",
     });
@@ -53,8 +53,8 @@ describe("withPortfolioSiteScope", () => {
       null,
     );
 
-    expect(withPortfolioSiteScope(baseArgs, context)).toEqual(baseArgs);
-    expect(withPortfolioSiteScope(baseArgs, context)).not.toHaveProperty(
+    expect(withActiveSiteRpcArgs(baseArgs, context)).toEqual(baseArgs);
+    expect(withActiveSiteRpcArgs(baseArgs, context)).not.toHaveProperty(
       "target_site_unit_id",
     );
   });
@@ -62,8 +62,8 @@ describe("withPortfolioSiteScope", () => {
   it("omits target_site_unit_id for legacy single-site-less mode", () => {
     const context = resolveActiveSiteContext([], null);
 
-    expect(withPortfolioSiteScope(baseArgs, context)).toEqual(baseArgs);
-    expect(withPortfolioSiteScope(baseArgs, context)).not.toHaveProperty(
+    expect(withActiveSiteRpcArgs(baseArgs, context)).toEqual(baseArgs);
+    expect(withActiveSiteRpcArgs(baseArgs, context)).not.toHaveProperty(
       "target_site_unit_id",
     );
   });
@@ -75,7 +75,7 @@ describe("withPortfolioSiteScope", () => {
     );
     const metricsArgs = { target_page: 1, target_page_size: 500 };
 
-    expect(withPortfolioSiteScope(metricsArgs, context)).toEqual({
+    expect(withActiveSiteRpcArgs(metricsArgs, context)).toEqual({
       ...metricsArgs,
       target_site_unit_id: "exeter",
     });
@@ -120,4 +120,29 @@ describe("resolvePortfolioOpenActionIds", () => {
       ),
     ).toEqual([bodminActionId]);
   });
+});
+
+it("counts linked actions in project progress once their project starts", () => {
+  const project = { id: "project", status: "draft", actual_start_at: null };
+  const context = [{ action_id: "action", project_id: project.id }];
+
+  for (const status of ["draft", "submitted", "approved", "cancelled"]) {
+    expect(
+      resolvePortfolioOpenActionIds(
+        projectIdsCountingTowardsActionProgress([{ ...project, status }]),
+        context,
+      ),
+    ).toEqual([]);
+  }
+
+  for (const status of ["active", "on_hold", "completed", "cancelled"]) {
+    expect(
+      resolvePortfolioOpenActionIds(
+        projectIdsCountingTowardsActionProgress([
+          { ...project, status, actual_start_at: "2026-11-21T12:00:00Z" },
+        ]),
+        context,
+      ),
+    ).toEqual(["action"]);
+  }
 });

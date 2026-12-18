@@ -1,4 +1,9 @@
-import { FIVE_S_TEMPLATE_QUESTION_TYPES } from "./types";
+import { fiveSScoringScaleIsValid } from "@/modules/5s/scoring-scale";
+
+import {
+  FIVE_S_TEMPLATE_QUESTION_TYPES,
+  LEH_WORKPLACE_5S_STANDARD_KEY,
+} from "./types";
 import type {
   FiveSQuickStartTemplate,
   FiveSTemplateCounts,
@@ -31,6 +36,9 @@ export function fiveSQuestionTypeLabel(
       return "Short text";
     case "long_text":
       return "Long text";
+    case "number":
+    case "percentage":
+      return "Score";
     default:
       return questionType;
   }
@@ -54,6 +62,7 @@ export function validateFiveSQuickStartTemplate(
   }
   const names = new Set<string>();
   let questions = 0;
+  let scoredQuestions = 0;
   for (const category of template.categories) {
     const name = category.name.trim().toLocaleLowerCase("en-GB");
     if (!category.name.trim() || category.name.trim().length > 160) {
@@ -63,8 +72,8 @@ export function validateFiveSQuickStartTemplate(
       issues.push(`Duplicate category “${category.name}”.`);
     }
     names.add(name);
-    if (category.questions.length < 1 || category.questions.length > 6) {
-      issues.push(`${category.name} needs between 1 and 6 questions.`);
+    if (category.questions.length < 4 || category.questions.length > 6) {
+      issues.push(`${category.name} needs between 4 and 6 questions.`);
     }
     for (const question of category.questions) {
       questions += 1;
@@ -74,13 +83,34 @@ export function validateFiveSQuickStartTemplate(
       if (!QUESTION_TYPES.has(question.questionType)) {
         issues.push(`Unsupported question type on “${category.name}”.`);
       }
+      if (question.questionType === "score") {
+        scoredQuestions += 1;
+      }
       if (question.guidance && question.guidance.trim().length > 400) {
         issues.push("Question guidance must be 400 characters or fewer.");
       }
     }
   }
+  if (questions < 20) {
+    issues.push("A Quick Start standard needs at least 20 questions.");
+  }
   if (questions > 30) {
     issues.push("A Quick Start standard can contain at most 30 questions.");
+  }
+  if (
+    template.key === LEH_WORKPLACE_5S_STANDARD_KEY &&
+    template.categories.some((category) =>
+      category.questions.some((question) => question.questionType !== "score"),
+    )
+  ) {
+    issues.push("Workplace Quick Start questions must all use Score type.");
+  }
+  if (!fiveSScoringScaleIsValid(template.scoringScale)) {
+    issues.push(
+      scoredQuestions > 0
+        ? "Scored questions need an explicit scoring scale."
+        : "The scoring scale must include a minimum, maximum and step.",
+    );
   }
   return issues;
 }

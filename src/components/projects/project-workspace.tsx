@@ -7,7 +7,6 @@ import {
   approveProject,
   assignProjectTeamMember,
   completeProjectPhase,
-  createProjectAction,
   createProjectMetric,
   recordMetricMeasurement,
   returnProjectToDraft,
@@ -15,6 +14,7 @@ import {
   submitProject,
   updateProjectDraft,
 } from "@/app/(platform)/platform/projects/actions";
+import { ActionCreateDialog } from "@/components/actions/action-create-form";
 import type { EvidenceItem } from "@/components/attachments/evidence-uploader";
 import {
   ResourceComments,
@@ -24,10 +24,17 @@ import { PersonSelect } from "@/components/people/person-select";
 import { ProjectBenefitCreateForm } from "@/components/projects/project-benefit-create-form";
 import { ProjectEvidenceBlock } from "@/components/projects/project-evidence-block";
 import { ProjectHeader } from "@/components/projects/project-header";
+import { ProjectMeasureRemoveButton } from "@/components/projects/project-measure-remove-button";
 import { AppLink } from "@/components/ui/app-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -58,12 +65,18 @@ import {
 } from "@/lib/projects/charter";
 import {
   formatProjectReference,
+  isActionProjectStatus,
+  isPreActiveProjectStatus,
   phaseStatusLabel,
   projectStatusBadgeVariant,
   projectStatusLabel,
   teamRoleLabel,
 } from "@/lib/projects/status";
-import type { ProjectDetail, ProjectTeamMember } from "@/lib/projects/types";
+import type {
+  ProjectDetail,
+  ProjectLinkedWorkItem,
+  ProjectTeamMember,
+} from "@/lib/projects/types";
 import type { PersonSelectOption } from "@/modules/organisation/site-context";
 
 type ProjectActionRow = {
@@ -103,6 +116,7 @@ type ProjectWorkspaceProps = {
   people: PersonSelectOption[];
   methodologies: MethodologyOption[];
   requiresSiteSelection?: boolean;
+  linkedWorkItems?: ProjectLinkedWorkItem[];
 };
 
 const TEAM_ROLES = ["owner", "sponsor", "facilitator", "member"] as const;
@@ -124,11 +138,12 @@ export function ProjectWorkspace({
   people,
   methodologies,
   requiresSiteSelection = false,
+  linkedWorkItems = [],
 }: ProjectWorkspaceProps) {
   const router = useRouter();
   const [message, setMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [actionTitle, setActionTitle] = useState("");
+  const [actionDialogOpen, setActionDialogOpen] = useState(false);
   const [metricValues, setMetricValues] = useState<Record<string, string>>({});
   const [title, setTitle] = useState(detail.title);
   const [problem, setProblem] = useState(detail.problem_statement ?? "");
@@ -159,14 +174,10 @@ export function ProjectWorkspace({
   const [metricTarget, setMetricTarget] = useState("");
 
   const canEditDraft = canManage && detail.status === "draft";
-  const canEditTeam =
-    canManage && ["draft", "submitted", "approved"].includes(detail.status);
+  const preActive = isPreActiveProjectStatus(detail.status);
+  const canEditTeam = canManage && preActive;
   const canAddMetrics = canEditTeam;
-  const canCreateActions =
-    canManage &&
-    ["draft", "submitted", "approved", "active", "on_hold"].includes(
-      detail.status,
-    );
+  const canCreateActions = canManage && isActionProjectStatus(detail.status);
   const canEditEvidence =
     canUploadEvidence &&
     canManage &&
@@ -278,17 +289,7 @@ export function ProjectWorkspace({
     router.refresh();
   }
 
-  async function handleCreateAction() {
-    if (!actionTitle.trim()) return;
-    const result = await createProjectAction({
-      projectId: detail.id,
-      title: actionTitle.trim(),
-    });
-    if (result.error) {
-      setMessage(result.error);
-      return;
-    }
-    setActionTitle("");
+  function handleActionCreated() {
     setMessage("Action created");
     router.refresh();
   }
@@ -310,10 +311,23 @@ export function ProjectWorkspace({
 
   async function handleAddMetric() {
     if (!metricName.trim()) return;
+    const normalizedName = metricName.trim();
+    const duplicateName = detail.metrics.some(
+      (metric) =>
+        metric.display_name.localeCompare(normalizedName, undefined, {
+          sensitivity: "accent",
+        }) === 0,
+    );
+    if (duplicateName) {
+      setMessage(
+        "A success measure with this name already exists on this project.",
+      );
+      return;
+    }
     const result = await createProjectMetric({
       projectId: detail.id,
       key: `metric-${Date.now()}`,
-      name: metricName.trim(),
+      name: normalizedName,
       ...(metricUnit.trim() ? { unitLabel: metricUnit.trim() } : {}),
       ...(metricBaseline.trim() ? { baseline: Number(metricBaseline) } : {}),
       ...(metricTarget.trim() ? { target: Number(metricTarget) } : {}),
@@ -538,6 +552,18 @@ export function ProjectWorkspace({
                           </option>
                         ))}
                       </select>
+                      {methodologies.length === 0 ? (
+                        <p className="text-sm text-muted-foreground">
+                          No published methodology is available.{" "}
+                          <AppLink
+                            href="/platform/projects/methodologies"
+                            className="underline underline-offset-2"
+                            data-testid="workspace-methodologies-link"
+                          >
+                            Open Methodologies
+                          </AppLink>
+                        </p>
+                      ) : null}
                     </div>
                     <div className="flex flex-col gap-2">
                       <Label htmlFor="project-priority">Priority</Label>
@@ -650,6 +676,33 @@ export function ProjectWorkspace({
               )}
             </CardContent>
           </Card>
+          <Card className="mt-4" data-testid="project-linked-work-panel">
+            <CardHeader>
+              <CardTitle>Linked operational work</CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-2">
+              {linkedWorkItems.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No gemba observations, 5S findings, or problem-solving cases
+                  link to this project yet.
+                </p>
+              ) : (
+                linkedWorkItems.map((item) => (
+                  <AppLink
+                    key={`${item.kind}-${item.id}`}
+                    href={item.href}
+                    className="flex flex-col gap-0.5 rounded-md border border-border px-3 py-2 text-sm hover:bg-muted/40"
+                    data-testid={`project-linked-work-${item.kind}-${item.id}`}
+                  >
+                    <span className="text-xs text-muted-foreground">
+                      {item.kindLabel}
+                    </span>
+                    <span className="font-medium">{item.title}</span>
+                  </AppLink>
+                ))
+              )}
+            </CardContent>
+          </Card>
         </TabsContent>
 
         <TabsContent value="phases">
@@ -705,23 +758,36 @@ export function ProjectWorkspace({
           <Card>
             <CardHeader>
               <CardTitle>Project actions</CardTitle>
+              {preActive ? (
+                <CardDescription>
+                  Linked actions count towards project progress once the project
+                  is Active.
+                </CardDescription>
+              ) : null}
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
               {canCreateActions ? (
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <Input
-                    value={actionTitle}
-                    onChange={(event) => setActionTitle(event.target.value)}
-                    placeholder="New action title"
-                    data-testid="project-action-title"
-                  />
+                <div>
                   <Button
                     size="sm"
-                    onClick={() => void handleCreateAction()}
+                    onClick={() => setActionDialogOpen(true)}
                     data-testid="project-add-action"
                   >
                     Add action
                   </Button>
+                  <ActionCreateDialog
+                    open={actionDialogOpen}
+                    onOpenChange={setActionDialogOpen}
+                    onCreated={handleActionCreated}
+                    onActionPersisted={() => router.refresh()}
+                    projectLinkContext={{
+                      projectId: detail.id,
+                      projectLabel: formatProjectReference(
+                        detail.project_number,
+                        detail.title,
+                      ),
+                    }}
+                  />
                 </div>
               ) : null}
               {actions.length === 0 ? (
@@ -818,9 +884,26 @@ export function ProjectWorkspace({
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="font-medium">{metric.display_name}</p>
-                      {metric.is_locked ? (
-                        <Badge variant="secondary">Locked</Badge>
-                      ) : null}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {metric.is_locked ? (
+                          <Badge variant="secondary">Locked</Badge>
+                        ) : null}
+                        {canAddMetrics ? (
+                          <ProjectMeasureRemoveButton
+                            projectId={detail.id}
+                            metric={metric}
+                            onRemoved={() => {
+                              setMessage(
+                                metric.has_measurements
+                                  ? "Measure archived"
+                                  : "Measure removed",
+                              );
+                              router.refresh();
+                            }}
+                            onError={(error) => setMessage(error)}
+                          />
+                        ) : null}
+                      </div>
                     </div>
                     <p className="text-sm text-muted-foreground">
                       Baseline {metric.baseline_value ?? "—"} → Target{" "}

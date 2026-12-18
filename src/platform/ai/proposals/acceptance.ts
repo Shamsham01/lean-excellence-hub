@@ -4,8 +4,76 @@ import { PROBLEM_SOLVING_PERMISSIONS } from "@/modules/operational/permissions";
 import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { normalizeFishboneCategory } from "@/lib/problem-solving/hypothesis";
+import {
+  acceptsAdditionalAiTest,
+  existingItemsFromCauseAnalysis,
+  hypothesisProposalCoverage,
+  isNearDuplicateHypothesisText,
+  NEAR_DUPLICATE_ACCEPT_MESSAGE,
+  orderWhyChainNodes,
+  proposalConflictsWithExisting,
+} from "@/lib/problem-solving/proposal-near-duplicate";
 import type { AiProposalType } from "@/platform/ai/types";
-import { proposalPayloadSchemas } from "@/platform/ai/proposals/contracts";
+import {
+  hypothesisWithFirstTestSchema,
+  proposalPayloadSchemas,
+} from "@/platform/ai/proposals/contracts";
+import { loadHypothesisProposalContext } from "@/platform/ai/load-hypothesis-proposal-context";
+import { loadCaseCauseAnalysis } from "@/platform/ai/tools/problem-solving-cause-analysis";
+
+async function assertCauseProposalIsNotNearDuplicate(
+  supabase: SupabaseClient,
+  caseId: string,
+  proposalType: string,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const loaded = await loadCaseCauseAnalysis(supabase, caseId);
+  const existing = existingItemsFromCauseAnalysis(
+    loaded.analyses,
+    loaded.analysis_nodes,
+  );
+  if (
+    proposalConflictsWithExisting(
+      { proposal_type: proposalType, payload },
+      existing,
+    )
+  ) {
+    throw new Error(NEAR_DUPLICATE_ACCEPT_MESSAGE);
+  }
+}
+
+export const EXTEND_CHAIN_MISSING_MESSAGE =
+  "The 5 Why chain this draft continues is no longer on the case. Reject it or ask Lean AI for a fresh draft.";
+
+/** Resolves the tail of an existing 5 Why chain on this case for an extension draft. */
+async function loadExtendableWhyChain(
+  supabase: SupabaseClient,
+  caseId: string,
+  analysisId: string,
+): Promise<{
+  analysisId: string;
+  tailNodeId: string | null;
+  nextSortOrder: number;
+}> {
+  const loaded = await loadCaseCauseAnalysis(supabase, caseId);
+  const analysis = loaded.analyses.find(
+    (row) => row.id === analysisId && row.analysis_type === "five_whys",
+  );
+  if (!analysis) {
+    throw new Error(EXTEND_CHAIN_MISSING_MESSAGE);
+  }
+  const ordered = orderWhyChainNodes(analysis.id, loaded.analysis_nodes);
+  const tail = ordered[ordered.length - 1] ?? null;
+  const maxSort = loaded.analysis_nodes
+    .filter((node) => node.analysis_id === analysis.id)
+    .reduce((max, node) => Math.max(max, node.sort_order), -1);
+  return {
+    analysisId: analysis.id,
+    tailNodeId: tail?.id ?? null,
+    nextSortOrder: maxSort + 1,
+  };
+}
 
 async function requirePermission(permission: string): Promise<void> {
   const allowed = await currentMemberHasPermission(permission);
@@ -36,6 +104,7 @@ export async function acceptAiProposal(
     problem_solving_case_id: string;
     ai_session_id: string;
     ai_run_id: string;
+    payload_json?: Record<string, unknown> | null;
   };
 
   if (proposal.status !== "pending") {
@@ -66,17 +135,56 @@ export async function acceptAiProposal(
 
     case "hypothesis": {
       await requirePermission(PROBLEM_SOLVING_PERMISSIONS.manage);
-      const hyp = proposalPayloadSchemas.hypothesis.parse(editedPayload);
-      const { data: hypId, error: hypError } = await supabase.rpc(
-        "create_hypothesis",
-        {
-          target_problem_solving_case_id: caseId,
-          target_statement: hyp.statement,
-          target_category: hyp.category ?? null,
-          target_rationale: hyp.rationale ?? null,
-          target_parent_hypothesis_id: hyp.parent_hypothesis_id ?? null,
-        },
-      );
+      const hyp = (
+        proposal.payload_json?.first_test
+          ? hypothesisWithFirstTestSchema
+          : proposalPayloadSchemas.hypothesis
+      ).parse(editedPayload);
+      if (hyp.first_test) {
+        const context = await loadHypothesisProposalContext(supabase, caseId);
+        const coveredBy = hypothesisProposalCoverage(
+          { proposal_type: "hypothesis", payload: hyp },
+          context,
+        );
+        if (coveredBy) throw new Error("Already covered by: " + coveredBy.text);
+        const { data: id, error } = await supabase.rpc(
+          "accept_ai_hypothesis_with_first_test",
+          {
+            target_ai_proposal_id: proposal.id,
+            target_statement: hyp.statement,
+            target_test_question: hyp.first_test.test_question,
+            target_expected_result: hyp.first_test.expected_result,
+            target_method: hyp.first_test.method,
+            ...(hyp.analysis_node_id
+              ? { target_analysis_node_id: hyp.analysis_node_id }
+              : {}),
+            ...(hyp.parent_hypothesis_id
+              ? { target_parent_hypothesis_id: hyp.parent_hypothesis_id }
+              : {}),
+            ...(hyp.category ? { target_category: hyp.category } : {}),
+            ...(hyp.rationale ? { target_rationale: hyp.rationale } : {}),
+          },
+        );
+        if (error) throw error;
+        return { resultId: id as string, resultType: proposal.proposal_type };
+      }
+      if (hyp.analysis_node_id) {
+        await assertAnalysisNodeInCase(supabase, caseId, hyp.analysis_node_id);
+      }
+      const { data: hypId, error: hypError } = hyp.analysis_node_id
+        ? await supabase.rpc("promote_analysis_node_to_hypothesis", {
+            target_node_id: hyp.analysis_node_id,
+            target_statement: hyp.statement,
+            target_category: hyp.category ?? null,
+            target_problem_solving_case_id: caseId,
+          })
+        : await supabase.rpc("create_hypothesis", {
+            target_problem_solving_case_id: caseId,
+            target_statement: hyp.statement,
+            target_category: hyp.category ?? null,
+            target_rationale: hyp.rationale ?? null,
+            target_parent_hypothesis_id: hyp.parent_hypothesis_id ?? null,
+          });
       if (hypError) throw hypError;
       await recordAcceptance(supabase, proposal, {
         hypothesis_id: hypId as string,
@@ -87,14 +195,37 @@ export async function acceptAiProposal(
     case "hypothesis_test": {
       await requirePermission(PROBLEM_SOLVING_PERMISSIONS.manage);
       const test = proposalPayloadSchemas.hypothesis_test.parse(editedPayload);
-      await assertHypothesisInCase(supabase, caseId, test.hypothesis_id);
+      const context = await loadHypothesisProposalContext(supabase, caseId);
+      const hypothesis = context.hypotheses.find(
+        (row) => row.id === test.hypothesis_id,
+      );
+      if (!hypothesis)
+        throw new Error("Referenced hypothesis is not valid for this case.");
+      const priorTests = context.tests.filter(
+        (row) => row.hypothesis_id === hypothesis.id,
+      );
+      if (!acceptsAdditionalAiTest(hypothesis, priorTests)) {
+        throw new Error("Already covered by: " + hypothesis.statement);
+      }
+      const similarResult = priorTests.find(
+        (row) =>
+          row.completed_date != null &&
+          row.cancelled_at == null &&
+          row.voided_at == null &&
+          row.test_question.trim().toLowerCase() !==
+            test.test_question.toLowerCase() &&
+          isNearDuplicateHypothesisText(test.test_question, row.test_question),
+      );
+      if (similarResult)
+        throw new Error("Already covered by: " + similarResult.test_question);
       const { data: testId, error: testError } = await supabase.rpc(
         "create_hypothesis_test",
         {
           target_hypothesis_id: test.hypothesis_id,
           target_test_question: test.test_question,
           target_expected_result: test.expected_result,
-          target_method: test.method ?? null,
+          target_method: test.method,
+          target_mutation_key: "ai-hypothesis-test:" + proposal.id,
         },
       );
       if (testError) throw testError;
@@ -266,6 +397,172 @@ export async function acceptAiProposal(
       return { resultId: llId as string, resultType: proposal.proposal_type };
     }
 
+    case "problem_statement": {
+      await requirePermission(PROBLEM_SOLVING_PERMISSIONS.manage);
+      const ps = proposalPayloadSchemas.problem_statement.parse(editedPayload);
+      const { error: psError } = await supabase.rpc(
+        "update_problem_solving_problem_statement",
+        {
+          target_case_id: caseId,
+          target_problem_statement: ps.statement,
+        },
+      );
+      if (psError) throw psError;
+      await recordAcceptance(supabase, proposal, {
+        problem_solving_case_id: caseId,
+      });
+      return { resultId: caseId, resultType: proposal.proposal_type };
+    }
+
+    case "target_condition": {
+      await requirePermission(PROBLEM_SOLVING_PERMISSIONS.manage);
+      const tc = proposalPayloadSchemas.target_condition.parse(editedPayload);
+      const { error: tcError } = await supabase.rpc(
+        "update_problem_solving_target_condition",
+        {
+          target_case_id: caseId,
+          target_target_condition: tc.statement,
+        },
+      );
+      if (tcError) throw tcError;
+      await recordAcceptance(supabase, proposal, {
+        problem_solving_case_id: caseId,
+      });
+      return { resultId: caseId, resultType: proposal.proposal_type };
+    }
+
+    case "five_why_chain": {
+      await requirePermission(PROBLEM_SOLVING_PERMISSIONS.manage);
+      const chain = proposalPayloadSchemas.five_why_chain.parse(editedPayload);
+      await assertCauseProposalIsNotNearDuplicate(
+        supabase,
+        caseId,
+        "five_why_chain",
+        chain as unknown as Record<string, unknown>,
+      );
+      let analysisId: string;
+      let parentNodeId: string | null = null;
+      let sortOffset = 0;
+      if (chain.extends_analysis_id) {
+        // Continue an existing chain: append the new whys after its last step.
+        const target = await loadExtendableWhyChain(
+          supabase,
+          caseId,
+          chain.extends_analysis_id,
+        );
+        analysisId = target.analysisId;
+        parentNodeId = target.tailNodeId;
+        sortOffset = target.nextSortOrder;
+      } else {
+        const title = chain.title ?? "5 Why analysis";
+        const { data: createdId, error: analysisError } = await supabase.rpc(
+          "create_analysis",
+          {
+            target_problem_solving_case_id: caseId,
+            target_analysis_type: "five_whys",
+            target_title: title,
+          },
+        );
+        if (analysisError) throw analysisError;
+        analysisId = createdId as string;
+      }
+      for (const [stepIndex, step] of chain.steps.entries()) {
+        const index = sortOffset + stepIndex;
+        const metadata =
+          step.evidence && step.evidence.length > 0
+            ? { evidence: step.evidence }
+            : {};
+        const { data: nodeId, error: nodeError } = await supabase.rpc(
+          "add_analysis_node",
+          {
+            target_analysis_id: analysisId,
+            target_label: step.label,
+            target_parent_node_id: parentNodeId,
+            target_sort_order: index,
+            target_display_metadata: metadata,
+          },
+        );
+        if (nodeError) throw nodeError;
+        parentNodeId = nodeId as string;
+      }
+      if (chain.root_cause_summary?.trim()) {
+        const { data: hypId, error: hypError } = await supabase.rpc(
+          "create_hypothesis",
+          {
+            target_problem_solving_case_id: caseId,
+            target_statement: chain.root_cause_summary.trim(),
+            target_rationale: "Drafted from accepted 5 Why chain.",
+          },
+        );
+        if (hypError) throw hypError;
+        await recordAcceptance(supabase, proposal, {
+          hypothesis_id: hypId as string,
+        });
+        return {
+          resultId: hypId as string,
+          resultType: proposal.proposal_type,
+        };
+      }
+      await recordAcceptance(supabase, proposal, {
+        problem_solving_case_id: caseId,
+      });
+      return {
+        resultId: analysisId,
+        resultType: proposal.proposal_type,
+      };
+    }
+
+    case "fishbone_cause": {
+      await requirePermission(PROBLEM_SOLVING_PERMISSIONS.manage);
+      const fb = proposalPayloadSchemas.fishbone_cause.parse(editedPayload);
+      await assertCauseProposalIsNotNearDuplicate(
+        supabase,
+        caseId,
+        "fishbone_cause",
+        fb as unknown as Record<string, unknown>,
+      );
+      const category = normalizeFishboneCategory(fb.category);
+      let analysisId = fb.analysis_id ?? null;
+      if (!analysisId) {
+        const { data: existingRows, error: existingError } = await supabase
+          .from("problem_solving_analyses")
+          .select("id")
+          .eq("problem_solving_case_id", caseId)
+          .eq("analysis_type", "fishbone")
+          .order("created_at", { ascending: true })
+          .limit(1);
+        if (existingError) throw existingError;
+        const existingId =
+          (existingRows as Array<{ id: string }> | null)?.[0]?.id ?? null;
+        if (existingId) {
+          analysisId = existingId;
+        } else {
+          const { data: createdAnalysisId, error: analysisError } =
+            await supabase.rpc("create_analysis", {
+              target_problem_solving_case_id: caseId,
+              target_analysis_type: "fishbone",
+              target_title: fb.analysis_title ?? "Fishbone analysis",
+            });
+          if (analysisError) throw analysisError;
+          analysisId = createdAnalysisId as string;
+        }
+      }
+      const { data: nodeId, error: nodeError } = await supabase.rpc(
+        "add_analysis_node",
+        {
+          target_analysis_id: analysisId,
+          target_label: fb.label,
+          target_parent_node_id: fb.parent_node_id ?? null,
+          target_category: category,
+        },
+      );
+      if (nodeError) throw nodeError;
+      await recordAcceptance(supabase, proposal, {
+        problem_solving_case_id: caseId,
+      });
+      return { resultId: nodeId as string, resultType: proposal.proposal_type };
+    }
+
     default:
       throw new Error("Unsupported proposal type.");
   }
@@ -274,7 +571,7 @@ export async function acceptAiProposal(
 async function recordAcceptance(
   supabase: SupabaseClient,
   proposal: { id: string },
-  resultRef: Record<string, string>,
+  resultRef: Record<string, string | undefined>,
 ): Promise<void> {
   const { error } = await supabase.rpc("record_ai_proposal_accepted", {
     target_ai_proposal_id: proposal.id,
@@ -292,6 +589,8 @@ async function recordAcceptance(
     target_session_entry_id: resultRef.session_entry_id ?? undefined,
     target_action_id: resultRef.action_id ?? undefined,
     target_lesson_learned_id: resultRef.lesson_learned_id ?? undefined,
+    target_problem_solving_case_id:
+      resultRef.problem_solving_case_id ?? undefined,
   });
   if (error) throw error;
 }
@@ -309,6 +608,22 @@ async function assertHypothesisInCase(
     .maybeSingle();
   if (error || !data) {
     throw new Error("Referenced hypothesis is not valid for this case.");
+  }
+}
+
+async function assertAnalysisNodeInCase(
+  supabase: SupabaseClient,
+  caseId: string,
+  nodeId: string,
+) {
+  const { data, error } = await supabase
+    .from("problem_solving_analysis_nodes")
+    .select("id, problem_solving_analyses!inner(problem_solving_case_id)")
+    .eq("id", nodeId)
+    .eq("problem_solving_analyses.problem_solving_case_id", caseId)
+    .maybeSingle();
+  if (error || !data) {
+    throw new Error("Referenced cause is not valid for this case.");
   }
 }
 

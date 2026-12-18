@@ -1,6 +1,110 @@
 begin;
 
-select plan(23);
+select plan(67);
+
+select is(
+  relacl::text,
+  '{postgres=arwdDxtm/postgres,lean_hub_private_owner=arwd/postgres,authenticated=r/postgres}',
+  'ci_projects has the exact table ACL'
+)
+from pg_class
+where oid = 'public.ci_projects'::regclass;
+
+select ok(
+  relrowsecurity and relforcerowsecurity,
+  'ci_projects has RLS enabled and forced'
+)
+from pg_class
+where oid = 'public.ci_projects'::regclass;
+
+select ok(
+  not has_table_privilege(role_name, 'public.ci_projects', 'UPDATE'),
+  role_name || ' has no table-wide UPDATE privilege'
+)
+from (values ('anon'), ('authenticated'), ('service_role')) roles(role_name)
+order by role_name;
+
+select ok(
+  not has_any_column_privilege(role_name, 'public.ci_projects', 'UPDATE'),
+  role_name || ' has no column UPDATE privileges'
+)
+from (values ('anon'), ('authenticated'), ('service_role')) roles(role_name)
+order by role_name;
+
+with writer_signatures(signature) as (
+  values
+    ('approve_project(uuid)'),
+    ('cancel_project(uuid, text)'),
+    ('complete_project(uuid, text, text, text)'),
+    ('hold_project(uuid, text)'),
+    ('resume_project(uuid)'),
+    ('return_project_to_draft(uuid, text)'),
+    ('start_project(uuid)'),
+    ('submit_project(uuid)'),
+    ('update_ci_project_draft(uuid, text, text, text, text, text, text, text, text, text, text, uuid, date, date, text)')
+), writer_checks as (
+  select
+    wrapper.proacl = '{postgres=X/postgres,authenticated=X/postgres}'::aclitem[]
+      and not has_function_privilege('anon', wrapper.oid, 'EXECUTE') as passes,
+    'public.' || signature || ' has EXECUTE for postgres and authenticated only' as description
+  from writer_signatures
+  join pg_proc wrapper on wrapper.oid = ('public.' || signature)::regprocedure
+  union all
+  select
+    writer.proacl = '{lean_hub_private_owner=X/lean_hub_private_owner}'::aclitem[]
+      and writer.prosecdef
+      and writer.proowner = 'lean_hub_private_owner'::regrole
+      and 'search_path=""' = any(writer.proconfig),
+    'private.' || signature || ' is an owner-only SECURITY DEFINER with an empty search_path'
+  from writer_signatures
+  join pg_proc writer on writer.oid = ('private.' || signature)::regprocedure
+)
+select ok(passes, description)
+from writer_checks
+order by description;
+
+with helpers(signature, expected_acl) as (
+  values
+    ('private.can_edit_ci_project(uuid, uuid)', '{lean_hub_private_owner=X/lean_hub_private_owner}'::aclitem[]),
+    ('private.can_read_ci_project(uuid, uuid)', '{lean_hub_private_owner=X/lean_hub_private_owner,authenticated=X/lean_hub_private_owner}'::aclitem[]),
+    ('private.guard_ci_project_child_completed_immutable()', '{lean_hub_private_owner=X/lean_hub_private_owner}'::aclitem[]),
+    ('private.instantiate_ci_project_phases(uuid, uuid)', '{lean_hub_private_owner=X/lean_hub_private_owner}'::aclitem[])
+)
+select ok(
+  helper.proacl = expected_acl
+    and not has_function_privilege('anon', helper.oid, 'EXECUTE'),
+  signature || ' has the expected EXECUTE ACL and excludes PUBLIC and anon'
+)
+from helpers
+join pg_proc helper on helper.oid = signature::regprocedure
+order by signature;
+
+select ok(
+  not exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'ci_projects'
+      and policyname = 'ci_projects_update_manage'
+  ),
+  'the direct UPDATE policy is gone'
+);
+
+select ok(
+  proc.proowner = 'lean_hub_private_owner'::regrole
+    and has_function_privilege(proc.proowner, proc.oid, 'EXECUTE')
+    and not exists (
+      select 1
+      from aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+      where acl.privilege_type = 'EXECUTE' and acl.grantee <> proc.proowner
+    ),
+  proc.proname || ' is owned by lean_hub_private_owner with owner-only EXECUTE'
+)
+from pg_proc proc
+where proc.oid in (
+  'private.guard_ci_project_lifecycle_columns()'::regprocedure,
+  'private.guard_action_project_link_status()'::regprocedure
+)
+order by proc.proname;
+
 insert into auth.users (
   id, email, email_confirmed_at, created_at, updated_at,
   raw_app_meta_data, raw_user_meta_data, is_sso_user, is_anonymous
@@ -30,6 +134,7 @@ create temporary table project_ids (
   id uuid not null
 ) on commit drop;
 
+grant select on project_ids to lean_hub_private_owner;
 grant select, insert on project_ids to authenticated;
 
 insert into project_ids (key, id)
@@ -229,11 +334,15 @@ select 'project', public.create_improvement_project(
   'Lower downtime and scrap'
 );
 
-reset role;
+select ok(
+  public.update_ci_project_draft(
+    (select id from project_ids where key = 'project'),
+    target_methodology_version_id := (select id from project_ids where key = 'methodology_version')
+  ),
+  'draft edit RPC can set the published methodology version'
+);
 
-update public.ci_projects project_table
-set methodology_version_id = (select id from project_ids where key = 'methodology_version')
-where project_table.id = (select id from project_ids where key = 'project');
+reset role;
 
 insert into public.ci_project_team_assignments (
   organisation_id,
@@ -345,6 +454,41 @@ select ok(
 );
 
 select ok(
+  public.grant_role_version(
+    (select id from project_ids where key = 'organisation'),
+    (select id from project_ids where key = 'team_member_membership'),
+    (
+      select version_row.id
+      from public.role_versions version_row
+      join public.roles role_row on role_row.id = version_row.role_id
+      where version_row.organisation_id = (select id from project_ids where key = 'organisation')
+        and role_row.module_responsibility_key = 'projects'
+        and version_row.status = 'published'
+    ),
+    'unit_subtree',
+    (select id from project_ids where key = 'unit_root')
+  ) is not null,
+  'team member receives the projects responsibility at the project site'
+);
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"c1000000-0000-0000-0000-000000000002","role":"authenticated","session_id":"c2000000-0000-0000-0000-000000000002","email":"ci-projects-member@example.test"}',
+  true
+);
+
+select ok(
+  exists (select 1 from public.ci_projects where id = (select id from project_ids where key = 'project')),
+  'a team member with scoped projects.read can select the project through RLS'
+);
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"c1000000-0000-0000-0000-000000000001","role":"authenticated","session_id":"c2000000-0000-0000-0000-000000000001","email":"ci-projects-owner@example.test"}',
+  true
+);
+
+select ok(
   public.submit_project((select id from project_ids where key = 'project')),
   'draft project submits'
 );
@@ -356,6 +500,26 @@ select is(
 );
 
 select ok(
+  public.return_project_to_draft((select id from project_ids where key = 'project')),
+  'submitted project returns to draft'
+);
+
+select ok(
+  exists (
+    select 1 from public.ci_projects project
+    where project.id = (select id from project_ids where key = 'project')
+      and project.status = 'draft'
+      and project.updated_at > project.charter_submitted_at
+  ),
+  'return to draft bumps updated_at'
+);
+
+select ok(
+  public.submit_project((select id from project_ids where key = 'project')),
+  'returned draft can be submitted again'
+);
+
+select ok(
   public.approve_project((select id from project_ids where key = 'project')),
   'submitted project approves'
 );
@@ -363,6 +527,30 @@ select ok(
 select ok(
   public.start_project((select id from project_ids where key = 'project')),
   'approved project starts'
+);
+
+select ok(
+  public.hold_project((select id from project_ids where key = 'project')),
+  'active project can be placed on hold'
+);
+
+create temporary table project_timestamp on commit drop as
+select updated_at from public.ci_projects
+where id = (select id from project_ids where key = 'project');
+
+select ok(
+  public.resume_project((select id from project_ids where key = 'project')),
+  'on-hold project resumes'
+);
+
+select ok(
+  exists (
+    select 1 from public.ci_projects project
+    where project.id = (select id from project_ids where key = 'project')
+      and project.status = 'active'
+      and project.updated_at > (select updated_at from project_timestamp)
+  ),
+  'resume bumps updated_at'
 );
 
 select ok(
@@ -435,6 +623,8 @@ select ok(
   'completion snapshot is persisted'
 );
 
+set local role lean_hub_private_owner;
+
 select throws_ok(
   format(
     'update public.ci_projects set title = %L where id = %L',
@@ -444,6 +634,47 @@ select throws_ok(
   '55000',
   null,
   'completed project record is immutable'
+);
+
+reset role;
+
+-- SENTINEL F1: a project that loops through submit, return to draft, submit,
+-- approve, start, hold, resume and complete must enqueue every transition. The
+-- bare project id (used by CiProjectCreated) used to swallow all of them.
+select is(
+  (
+    select string_agg(counted.event_type || '=' || counted.event_count, ',' order by counted.event_type)
+    from (
+      select event_row.event_type, count(*) as event_count
+      from private.domain_event_outbox event_row
+      where event_row.organisation_id = (select id from project_ids where key = 'organisation')
+        and event_row.resource_record_id = (select id from project_ids where key = 'project')
+        and event_row.event_type in (
+          'CiProjectSubmitted',
+          'CiProjectReturnedToDraft',
+          'CiProjectApproved',
+          'CiProjectStarted',
+          'CiProjectHeld',
+          'CiProjectResumed',
+          'CiProjectCompleted'
+        )
+      group by event_row.event_type
+    ) counted
+  ),
+  'CiProjectApproved=1,CiProjectCompleted=1,CiProjectHeld=1,CiProjectResumed=1,CiProjectReturnedToDraft=1,CiProjectStarted=1,CiProjectSubmitted=2',
+  'every CI project transition is enqueued, including the second submit'
+);
+
+select is(
+  (
+    select count(distinct event_row.idempotency_key)
+    from private.domain_event_outbox event_row
+    where event_row.organisation_id = (select id from project_ids where key = 'organisation')
+      and event_row.resource_record_id = (select id from project_ids where key = 'project')
+      and event_row.event_type = 'CiProjectSubmitted'
+  )::int,
+  2,
+  'the two CiProjectSubmitted events carry distinct idempotency keys'
 );
 
 select * from finish();

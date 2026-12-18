@@ -23,8 +23,14 @@ import {
   resolveLogicalModelId,
   selectCoachTaskModelClass,
 } from "@/platform/ai/model-routing";
+import { invokeProviderWithBoundedRetry } from "@/platform/ai/provider-turn-retry";
 import { aiRunFailureCategory } from "@/platform/ai/providers/errors";
 import { resolveAIProvider } from "@/platform/ai/registry";
+import {
+  AI_TURN_FINALIZE_BUFFER_MS,
+  AI_TURN_MIN_PROVIDER_TIMEOUT_MS,
+  createAiRunDeadline,
+} from "@/platform/ai/run-deadline";
 import type { Json } from "@/platform/supabase/database.types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -43,7 +49,7 @@ type ParsedEnvelope = {
 };
 
 export type ModuleSetupBuilderAdapter = {
-  moduleKey: "five_s" | "gemba";
+  moduleKey: "five_s" | "gemba" | "skills" | "training";
   interventionKey: "setup_builder";
   payloadKind: string;
   contextContract: string;
@@ -118,22 +124,36 @@ export async function runModuleSetupBuilderTurn(
 
   const startedAt = Date.now();
   try {
-    const response = await provider.createResponse({
+    const deadline = createAiRunDeadline(
+      timeoutMs + AI_TURN_FINALIZE_BUFFER_MS + AI_TURN_MIN_PROVIDER_TIMEOUT_MS,
+    );
+    const response = await invokeProviderWithBoundedRetry({
+      deadline,
+      provider: provider.name,
       model,
-      systemPrompt: input.adapter.systemPrompt,
-      messages: [
-        ...input.conversationHistory,
-        { role: "user", content: providerUserMessage },
-      ],
-      tools: [],
-      maxOutputTokens: prepared.maxOutputTokens,
-      timeoutMs,
-      reasoningEffort: prepared.reasoningEffort,
-      expectsStructuredOutput: true,
-      structuredOutputFormat: {
-        name: input.adapter.formatName,
-        schema: input.adapter.jsonSchema,
-      },
+      call: () =>
+        provider.createResponse({
+          model,
+          systemPrompt: input.adapter.systemPrompt,
+          messages: [
+            ...input.conversationHistory,
+            { role: "user", content: providerUserMessage },
+          ],
+          tools: [],
+          maxOutputTokens: prepared.maxOutputTokens,
+          timeoutMs: deadline.providerTimeoutMs(
+            timeoutMs,
+            provider.name,
+            model,
+          ),
+          maxRetries: 0,
+          reasoningEffort: prepared.reasoningEffort,
+          expectsStructuredOutput: true,
+          structuredOutputFormat: {
+            name: input.adapter.formatName,
+            schema: input.adapter.jsonSchema,
+          },
+        }),
     });
 
     const toolCallRecords = response.toolCalls.map((toolCall, index) => ({
@@ -151,7 +171,7 @@ export async function runModuleSetupBuilderTurn(
       toolCallRecords.length > 0
         ? {
             ok: false as const,
-            issues: ["LeanAI requested a tool, which setup does not allow."],
+            issues: ["tool_call_denied:tools"],
           }
         : input.adapter.parseEnvelope(response.parsedJson ?? null);
 
@@ -201,6 +221,13 @@ export async function runModuleSetupBuilderTurn(
       response_status: payload.response_status,
       proposal_status: payload.proposal_status,
       denied_tool_count: toolCallRecords.length,
+      structured_format_name: input.adapter.formatName,
+      json_schema_hash: hashJson(input.adapter.jsonSchema),
+      envelope_parse_issue_codes:
+        payload.response_status === "invalid_response"
+          ? payload.proposal_issues.slice(0, 8)
+          : [],
+      provider_response_id: response.responseId ?? null,
     };
 
     const { error: finishError } = await input.supabase.rpc("finish_ai_run", {

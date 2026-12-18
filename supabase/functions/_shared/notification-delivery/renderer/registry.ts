@@ -8,13 +8,16 @@ import {
   SUGGESTION_IMPLEMENTED_KIND,
   SUGGESTION_MORE_INFORMATION_REQUIRED_KIND,
   SUGGESTION_PARKED_KIND,
+  SUGGESTION_AWAITING_REVIEW_KIND,
   SUGGESTION_REVIEWER_ASSIGNED_KIND,
   SUGGESTION_REVIEWER_REASSIGNED_KIND,
   TRAINING_COMPLETED_KIND,
   renderJobFunctionAssignedEmail,
+  renderScheduleConfirmation,
   renderRecognitionAwardedEmail,
   renderScheduleOccurrenceReminderEmail,
   renderSkillProficiencyValidatedEmail,
+  renderSuggestionAwaitingReviewEmail,
   renderSuggestionApprovedEmail,
   renderSuggestionDeclinedEmail,
   renderSuggestionImplementedEmail,
@@ -35,10 +38,12 @@ type NotificationRenderer = (
 ) => RenderedOperationalEmail;
 
 const RENDERERS: Record<string, NotificationRenderer> = {
+  "schedule.calendar_confirmation": renderScheduleConfirmation,
   [JOB_FUNCTION_ASSIGNED_KIND]: renderJobFunctionAssignedEmail,
   [TRAINING_COMPLETED_KIND]: renderTrainingCompletedEmail,
   [SKILL_PROFICIENCY_VALIDATED_KIND]: renderSkillProficiencyValidatedEmail,
   [RECOGNITION_AWARDED_KIND]: renderRecognitionAwardedEmail,
+  [SUGGESTION_AWAITING_REVIEW_KIND]: renderSuggestionAwaitingReviewEmail,
   [SUGGESTION_REVIEWER_ASSIGNED_KIND]: renderSuggestionReviewerAssignedEmail,
   [SUGGESTION_REVIEWER_REASSIGNED_KIND]:
     renderSuggestionReviewerReassignedEmail,

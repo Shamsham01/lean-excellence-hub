@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getBillingProvider } from "@/modules/billing/get-provider";
+import { isSelfServiceCheckoutEnabled } from "@/modules/billing/checkout-control";
 import { isSelfServicePlan } from "@/modules/billing/catalogue";
 import { loadCurrentOrganisationBillingManagement } from "@/modules/billing/current-billing";
 import {
@@ -11,6 +12,7 @@ import type {
   BillingInterval,
   SelfServicePlanCode,
 } from "@/modules/billing/types";
+import { billingProviderIdForUse } from "@/modules/billing/provider-ids";
 import { BillingProviderError } from "@/modules/billing/provider";
 import { getServerEnvironment } from "@/platform/env";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
@@ -22,6 +24,12 @@ export async function startOrganisationCheckout(input: {
   planCode: SelfServicePlanCode;
   interval: BillingInterval;
 }) {
+  if (!isSelfServiceCheckoutEnabled()) {
+    throw new BillingProviderError(
+      "New subscriptions are temporarily unavailable.",
+      "unsupported",
+    );
+  }
   if (!isSelfServicePlan(input.planCode)) {
     throw new Error("That plan is not available for self-service checkout.");
   }
@@ -42,7 +50,7 @@ export async function startOrganisationCheckout(input: {
     organisationId: input.organisationId,
     organisationName: input.organisationName,
     email: input.email,
-    existingCustomerId: snapshot.provider_customer_id,
+    existingCustomerId: billingProviderIdForUse(snapshot.provider_customer_id),
   });
 
   await ensureOrganisationBillingAccount({

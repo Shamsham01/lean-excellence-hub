@@ -44,6 +44,43 @@ describe("fetchSuggestionPortfolio", () => {
     expect(result.total_count).toBe(75);
     expect(result.items).toHaveLength(1);
   });
+
+  it("sends awaiting_review as the portfolio status filter", async () => {
+    const rpc = vi.fn(async () => ({
+      data: { items: [], total_count: 4, page: 1, page_size: 25 },
+      error: null,
+    }));
+
+    await fetchSuggestionPortfolio(
+      { rpc } as never,
+      {
+        q: null,
+        status: "awaiting_review",
+        programme: null,
+        category: null,
+        originUnit: null,
+        reviewer: "all",
+        sort: "newest",
+        page: 1,
+        pageSize: 25,
+      },
+      {
+        mode: "site",
+        activeSiteId: "11111111-1111-4111-8111-111111111111",
+        locked: false,
+        sites: [],
+      },
+    );
+
+    expect(rpc).toHaveBeenCalledWith("get_suggestion_portfolio", {
+      target_sort: "newest",
+      target_page: 1,
+      target_page_size: 25,
+      target_reviewer: "all",
+      target_status: "awaiting_review",
+      target_site_unit_id: "11111111-1111-4111-8111-111111111111",
+    });
+  });
 });
 
 describe("fetchSuggestionsOverview", () => {
@@ -56,7 +93,7 @@ describe("fetchSuggestionsOverview", () => {
     await expect(fetchSuggestionsOverview({ rpc } as never)).rejects.toThrow(
       "Unable to load suggestions overview.",
     );
-    expect(rpc).toHaveBeenCalledWith("get_suggestions_overview");
+    expect(rpc).toHaveBeenCalledWith("get_suggestions_overview", undefined);
   });
 
   it("returns successful overview metrics without inventing a zero payload on error", async () => {

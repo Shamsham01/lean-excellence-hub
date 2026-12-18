@@ -8,6 +8,7 @@ import {
   loginAsCookieWorksPersona,
   COOKIEWORKS_ORGANISATION,
 } from "./helpers/cookieworks-auth";
+import { expandDesktopSidebarIfCollapsed } from "./helpers/platform-sidebar";
 
 const hasSupabaseE2e = process.env.E2E_WITH_SUPABASE === "1";
 const BODMIN_FACTORY_LABEL = "Bodmin Cookie Factory";
@@ -53,6 +54,7 @@ test.describe("CookieWorks two-site hostile E2E", () => {
     await expect(unitTreeNode(page, "Packing")).toBeVisible();
     await expect(unitTreeNode(page, "Decorating")).toBeVisible();
     await expect(page.getByText(EXETER_FACTORY_LABEL)).toHaveCount(0);
+    await expandDesktopSidebarIfCollapsed(page);
     await expect(page.getByTestId("platform-sidebar-org-name")).toHaveText(
       COOKIEWORKS_ORGANISATION.name,
     );

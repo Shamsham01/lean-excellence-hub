@@ -1,13 +1,16 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-
 import { MetricCard } from "@/components/platform/metric-card";
+import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
 import { AppLink } from "@/components/ui/app-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { PortfolioFilterBar } from "@/components/ui/portfolio-filter-bar";
+import {
+  PROBLEM_SOLVING_PORTFOLIO_PATH,
+  problemSolvingPortfolioHref,
+} from "@/lib/problem-solving/portfolio-scope";
 import {
   portfolioFilterStatuses,
   problemSolvingStatusBadgeVariant,
@@ -28,6 +31,12 @@ type CasePortfolioProps = {
   searchFilter: string | null;
   severityFilter: string | null;
   canCreate: boolean;
+  page: number;
+  pageSize: number;
+  range: string | null;
+  siteName: string | null;
+  showScope: boolean;
+  canSwitchToAllSites: boolean;
 };
 
 export function CasePortfolio({
@@ -38,41 +47,50 @@ export function CasePortfolio({
   searchFilter,
   severityFilter,
   canCreate,
+  page,
+  pageSize,
+  range,
+  siteName,
+  showScope,
+  canSwitchToAllSites,
 }: CasePortfolioProps) {
-  const router = useRouter();
-
   const pipeline = overview?.status_pipeline ?? {};
   const severity = overview?.severity_breakdown ?? {};
-
-  function applyFilters(formData: FormData) {
-    const params = new URLSearchParams();
-    const status = formData.get("status")?.toString();
-    const search = formData.get("search")?.toString();
-    const severityValue = formData.get("severity")?.toString();
-    if (status) params.set("status", status);
-    if (search) params.set("search", search);
-    if (severityValue) params.set("severity", severityValue);
-    const query = params.toString();
-    router.push(
-      query
-        ? `/platform/problem-solving?${query}`
-        : "/platform/problem-solving",
-    );
-  }
+  const pageCount = Math.ceil(totalCount / pageSize);
+  const filters = {
+    status: statusFilter ?? "",
+    search: searchFilter ?? "",
+    severity: severityFilter ?? "",
+    range: range ?? "",
+  };
+  const filtered = Boolean(statusFilter || searchFilter || severityFilter);
 
   return (
     <div
       className="flex flex-col gap-6"
       data-testid="problem-solving-portfolio"
     >
+      {showScope ? (
+        <p
+          className="text-sm text-muted-foreground"
+          data-testid="problem-solving-site-scope"
+          aria-live="polite"
+        >
+          Showing: {siteName ?? "All sites"}
+        </p>
+      ) : null}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <MetricCard label="Active" value={pipeline.active ?? 0} />
         <MetricCard label="Draft" value={pipeline.draft ?? 0} />
         <MetricCard label="Closed" value={pipeline.closed ?? 0} />
         <MetricCard
           label="Verified causes"
-          value={overview?.cases_with_verified_causes ?? 0}
-          hint={`${overview?.active_cases ?? 0} open cases`}
+          value={
+            overview?.verified_cause_count ??
+            overview?.cases_with_verified_causes ??
+            0
+          }
+          hint={`${overview?.cases_with_verified_causes ?? 0} cases · ${overview?.active_cases ?? 0} open`}
         />
         <MetricCard
           label="Effective countermeasures"
@@ -89,70 +107,72 @@ export function CasePortfolio({
         <CardHeader className="flex flex-col gap-4 border-b border-border pb-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <CardTitle>Case portfolio</CardTitle>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {totalCount} cases
+            <p
+              className="mt-1 text-sm text-muted-foreground"
+              data-testid="problem-solving-total-count"
+            >
+              {totalCount} {totalCount === 1 ? "case" : "cases"}
             </p>
           </div>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              applyFilters(new FormData(event.currentTarget));
+          <PortfolioFilterBar
+            action={PROBLEM_SOLVING_PORTFOLIO_PATH}
+            values={{
+              status: statusFilter,
+              search: searchFilter,
+              severity: severityFilter,
             }}
-            className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-end"
-          >
-            <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm sm:min-w-[200px]">
-              <span className="text-muted-foreground">Search</span>
-              <Input
-                name="search"
-                defaultValue={searchFilter ?? ""}
-                placeholder="Number or title"
-                className="min-h-11"
-                data-testid="problem-solving-portfolio-search"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm sm:w-40">
-              <span className="text-muted-foreground">Status</span>
-              <select
-                name="status"
-                defaultValue={statusFilter ?? ""}
-                className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
-                data-testid="problem-solving-portfolio-status"
-              >
-                <option value="">All statuses</option>
-                {portfolioFilterStatuses().map((status) => (
-                  <option key={status} value={status}>
-                    {problemSolvingStatusLabel(status)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-sm sm:w-40">
-              <span className="text-muted-foreground">Severity</span>
-              <select
-                name="severity"
-                defaultValue={severityFilter ?? ""}
-                className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
-              >
-                <option value="">All severities</option>
-                {SEVERITIES.map((value) => (
-                  <option key={value} value={value}>
-                    {severityLabel(value)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Button type="submit" variant="outline" className="min-h-11">
-              Apply
-            </Button>
-          </form>
+            preserve={{ range: filters.range }}
+            queryOrder={["status", "search", "severity"]}
+            fields={[
+              {
+                type: "search",
+                name: "search",
+                placeholder: "Number or title",
+                testId: "problem-solving-portfolio-search",
+              },
+              {
+                type: "select",
+                name: "status",
+                label: "Status",
+                emptyLabel: "All statuses",
+                testId: "problem-solving-portfolio-status",
+                options: portfolioFilterStatuses().map((status) => ({
+                  value: status,
+                  label: problemSolvingStatusLabel(status),
+                })),
+              },
+              {
+                type: "select",
+                name: "severity",
+                label: "Severity",
+                emptyLabel: "All severities",
+                testId: "problem-solving-portfolio-severity",
+                options: SEVERITIES.map((value) => ({
+                  value,
+                  label: severityLabel(value),
+                })),
+              },
+            ]}
+          />
         </CardHeader>
         <CardContent className="flex flex-col gap-2 pt-4">
           {items.length === 0 ? (
             <div
               className="rounded-lg border border-dashed border-border px-4 py-10 text-center"
+              role="status"
               data-testid="problem-solving-empty-state"
             >
-              {statusFilter || searchFilter || severityFilter ? (
+              {totalCount > 0 ? (
+                <>
+                  <p className="text-sm font-medium">No cases on this page</p>
+                  <AppLink
+                    className="text-sm underline"
+                    href={problemSolvingPortfolioHref(filters)}
+                  >
+                    Back to the first page
+                  </AppLink>
+                </>
+              ) : filtered ? (
                 <>
                   <p className="text-sm font-medium">
                     No cases match your filters
@@ -167,9 +187,11 @@ export function CasePortfolio({
               ) : (
                 <>
                   <p className="text-sm font-medium">
-                    {canCreate
-                      ? "No problem-solving cases yet"
-                      : "No problem-solving cases are currently available in your scope"}
+                    {siteName
+                      ? `No cases for ${siteName} yet`
+                      : canCreate
+                        ? "No problem-solving cases yet"
+                        : "No problem-solving cases are currently available in your scope"}
                   </p>
                   <p className="mt-1 text-sm text-muted-foreground">
                     {canCreate
@@ -178,6 +200,9 @@ export function CasePortfolio({
                   </p>
                 </>
               )}
+              {canSwitchToAllSites && totalCount === 0 ? (
+                <PortfolioShowAllSitesButton testId="problem-solving-show-all-sites" />
+              ) : null}
               {canCreate ? (
                 <Button size="sm" className="mt-4" asChild>
                   <AppLink
@@ -226,6 +251,34 @@ export function CasePortfolio({
               </AppLink>
             ))
           )}
+          {items.length > 0 && pageCount > 1 ? (
+            <nav
+              className="flex items-center justify-between gap-2 pt-3 text-sm"
+              aria-label="Case portfolio pagination"
+            >
+              <span>
+                Page {page} of {pageCount}
+              </span>
+              <div className="flex gap-4">
+                {page > 1 ? (
+                  <AppLink
+                    className="underline"
+                    href={problemSolvingPortfolioHref(filters, page - 1)}
+                  >
+                    Previous
+                  </AppLink>
+                ) : null}
+                {page < pageCount ? (
+                  <AppLink
+                    className="underline"
+                    href={problemSolvingPortfolioHref(filters, page + 1)}
+                  >
+                    Next
+                  </AppLink>
+                ) : null}
+              </div>
+            </nav>
+          ) : null}
         </CardContent>
       </Card>
     </div>

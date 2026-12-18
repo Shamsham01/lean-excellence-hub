@@ -11,7 +11,7 @@ import {
   validateEvidenceFile,
 } from "@/lib/attachments/evidence-file-rules";
 import { isEvidenceImageMimeType } from "@/lib/attachments/evidence-preview";
-import { createBrowserSupabaseClient } from "@/platform/supabase/browser";
+import { uploadEvidenceFileClient } from "@/lib/attachments/upload-evidence-client";
 
 export type EvidenceItem = {
   id: string;
@@ -37,6 +37,7 @@ type EvidenceAssociation = Pick<
 >;
 
 type EvidenceUploaderProps = {
+  photoOnly?: boolean;
   existingEvidence: EvidenceItem[];
   canEdit: boolean;
   filter?: (item: EvidenceItem) => boolean;
@@ -48,6 +49,7 @@ type EvidenceUploaderProps = {
   ) => Promise<{ error?: string; attachmentId?: string; storagePath?: string }>;
   onConfirm: (attachmentId: string) => Promise<{ error?: string }>;
   onLink: (attachmentId: string) => Promise<{ error?: string }>;
+  onUploadSuccess?: (item: EvidenceItem) => void;
 };
 
 export function evidenceMatchesQuestion(
@@ -67,6 +69,7 @@ export function evidenceMatchesQuestion(
 type UploadState = "idle" | "uploading" | "success" | "error";
 
 export function EvidenceUploader({
+  photoOnly = false,
   existingEvidence,
   canEdit,
   filter,
@@ -74,6 +77,7 @@ export function EvidenceUploader({
   onInitiate,
   onConfirm,
   onLink,
+  onUploadSuccess,
 }: EvidenceUploaderProps) {
   const [state, setState] = useState<UploadState>("idle");
   const [error, setError] = useState<string | null>(null);
@@ -104,50 +108,24 @@ export function EvidenceUploader({
         return;
       }
 
-      const init = await onInitiate(
-        validation.filename,
-        validation.mimeType,
-        validation.byteSize,
-      );
-      if (init.error || !init.attachmentId || !init.storagePath) {
+      const uploaded = await uploadEvidenceFileClient(file, {
+        onInitiate,
+        onConfirm,
+        onLink,
+      });
+      if (!uploaded.ok) {
         setState("error");
-        setError(init.error ?? "Could not start upload");
+        setError(uploaded.error);
         return;
       }
 
-      const supabase = createBrowserSupabaseClient();
-      const { error: storageError } = await supabase.storage
-        .from("organisation-evidence")
-        .upload(init.storagePath, file, { upsert: false });
-
-      if (storageError) {
-        setState("error");
-        setError(storageError.message);
-        return;
-      }
-
-      const confirm = await onConfirm(init.attachmentId);
-      if (confirm.error) {
-        setState("error");
-        setError(confirm.error);
-        return;
-      }
-
-      const link = await onLink(init.attachmentId);
-      if (link.error) {
-        setState("error");
-        setError(link.error);
-        return;
-      }
-
-      const attachmentId = init.attachmentId;
-      const storagePath = init.storagePath;
+      const attachmentId = uploaded.attachmentId;
       const pendingItem: EvidenceItem = {
         id: attachmentId,
         filename: validation.filename,
         mime_type: validation.mimeType,
         byte_size: validation.byteSize,
-        storage_object_path: storagePath,
+        storage_object_path: uploaded.storageObjectPath,
       };
       if (isEvidenceImageMimeType(validation.mimeType)) {
         pendingItem.preview_url = URL.createObjectURL(file);
@@ -172,13 +150,21 @@ export function EvidenceUploader({
         ...current.filter((item) => item.id !== attachmentId),
         pendingItem,
       ]);
+      onUploadSuccess?.(pendingItem);
       setState("success");
       // Do not router.refresh() here. Delayed refreshes collide with answer
       // saves (5S evidence race), and maturity evidence linking no longer
       // revalidates the assessment RSC tree after photo upload.
       setTimeout(() => setState("idle"), 2000);
     },
-    [canEdit, createdItemExtras, onInitiate, onConfirm, onLink],
+    [
+      canEdit,
+      createdItemExtras,
+      onInitiate,
+      onConfirm,
+      onLink,
+      onUploadSuccess,
+    ],
   );
 
   function onFileChange(files: FileList | null) {
@@ -192,7 +178,7 @@ export function EvidenceUploader({
 
   return (
     <div className="mt-4 flex flex-col gap-3" data-testid="evidence-uploader">
-      <p className="text-sm font-medium">Evidence</p>
+      {!photoOnly && <p className="text-sm font-medium">Evidence</p>}
 
       <EvidenceGallery
         items={visibleEvidence}
@@ -204,72 +190,92 @@ export function EvidenceUploader({
 
       {canEdit ? (
         <>
-          <input
-            id={fileInputId}
-            type="file"
-            className="sr-only"
-            accept={EVIDENCE_ACCEPT}
-            onChange={(e) => onFileChange(e.target.files)}
-            data-testid="evidence-file-input"
-          />
-          <div className="flex flex-col gap-2 sm:hidden">
-            <label className="cursor-pointer">
+          {photoOnly ? (
+            <label className="relative inline-flex min-h-11 w-fit cursor-pointer items-center rounded-md border px-3 text-sm focus-within:ring-2">
+              Add photo
               <input
                 type="file"
-                className="sr-only"
                 accept="image/jpeg,image/png,image/webp"
                 capture="environment"
-                onChange={(e) => onFileChange(e.target.files)}
-                data-testid="evidence-camera-input"
+                disabled={state === "uploading"}
+                className="absolute inset-0 w-full cursor-pointer opacity-0"
+                data-testid="evidence-file-input"
+                onChange={(event) => {
+                  onFileChange(event.target.files);
+                  event.target.value = "";
+                }}
               />
-              <Button type="button" className="min-h-11 w-full" asChild>
-                <span>Take / add photo</span>
-              </Button>
             </label>
-            <Button
-              type="button"
-              variant="outline"
-              className="min-h-11 w-full"
-              asChild
-            >
-              <label htmlFor={fileInputId}>Choose file</label>
-            </Button>
-            <p className="text-xs text-muted-foreground">
-              {EVIDENCE_FILE_HELP}
-            </p>
-          </div>
-          <div
-            className={`hidden rounded-lg border border-dashed p-4 transition-colors sm:block ${
-              dragOver ? "border-primary bg-accent/50" : "border-border"
-            }`}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragOver(true);
-            }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragOver(false);
-              onFileChange(e.dataTransfer.files);
-            }}
-          >
-            <div className="flex flex-col items-center gap-2 text-center text-sm">
-              <Upload className="size-5 text-muted-foreground" />
-              <p>Drag and drop a photo or file, or select one to upload.</p>
-              <p className="text-xs text-muted-foreground">
-                {EVIDENCE_FILE_HELP}
-              </p>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="min-h-11"
-                asChild
+          ) : (
+            <>
+              <input
+                id={fileInputId}
+                type="file"
+                className="sr-only"
+                accept={EVIDENCE_ACCEPT}
+                onChange={(e) => onFileChange(e.target.files)}
+                data-testid="evidence-file-input"
+              />
+              <div className="flex flex-col gap-2 sm:hidden">
+                <label className="cursor-pointer">
+                  <input
+                    type="file"
+                    className="sr-only"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={(e) => onFileChange(e.target.files)}
+                    data-testid="evidence-camera-input"
+                  />
+                  <Button type="button" className="min-h-11 w-full" asChild>
+                    <span>Take / add photo</span>
+                  </Button>
+                </label>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="min-h-11 w-full"
+                  asChild
+                >
+                  <label htmlFor={fileInputId}>Choose file</label>
+                </Button>
+                <p className="text-xs text-muted-foreground">
+                  {EVIDENCE_FILE_HELP}
+                </p>
+              </div>
+              <div
+                className={`hidden rounded-lg border border-dashed p-4 transition-colors sm:block ${
+                  dragOver ? "border-primary bg-accent/50" : "border-border"
+                }`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOver(true);
+                }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOver(false);
+                  onFileChange(e.dataTransfer.files);
+                }}
               >
-                <label htmlFor={fileInputId}>Select file</label>
-              </Button>
-            </div>
-          </div>
+                <div className="flex flex-col items-center gap-2 text-center text-sm">
+                  <Upload className="size-5 text-muted-foreground" />
+                  <p>Drag and drop a photo or file, or select one to upload.</p>
+                  <p className="text-xs text-muted-foreground">
+                    {EVIDENCE_FILE_HELP}
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="min-h-11"
+                    asChild
+                  >
+                    <label htmlFor={fileInputId}>Select file</label>
+                  </Button>
+                </div>
+              </div>
+            </>
+          )}
           {state === "uploading" ? (
             <p className="mt-2 text-center text-sm text-muted-foreground">
               Uploading…

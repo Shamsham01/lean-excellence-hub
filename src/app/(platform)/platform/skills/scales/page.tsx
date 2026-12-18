@@ -1,12 +1,24 @@
+import { Gauge } from "lucide-react";
+import { EmptyState } from "@/components/platform/empty-state";
 import { VersionStatusBadge } from "@/components/skills/version-status-badge";
 import { PageHeader } from "@/components/platform/page-header";
+import { ScaleCreateDialog } from "@/components/skills/scale-create-dialog";
 import { AppLink } from "@/components/ui/app-link";
 import { Button } from "@/components/ui/button";
 import { SKILLS_PERMISSIONS } from "@/modules/operational/permissions";
 import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
-export default async function ProficiencyScalesPage() {
+type PageProps = {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+};
+
+export default async function ProficiencyScalesPage({
+  searchParams,
+}: PageProps) {
+  const query = await searchParams;
+  const newRequested = Array.isArray(query.new) ? query.new[0] : query.new;
+  const openCreateDialog = newRequested === "1";
   const supabase = await createServerSupabaseClient();
   const canManageCatalog = await currentMemberHasPermission(
     SKILLS_PERMISSIONS.catalogManage,
@@ -37,18 +49,10 @@ export default async function ProficiencyScalesPage() {
     >
       <PageHeader
         title="Proficiency scales"
-        description="How this organisation measures capability. You define the labels."
         actions={
           <div className="flex flex-wrap gap-2">
-            {canManageCatalog ? (
-              <Button size="sm" asChild>
-                <AppLink
-                  href="/platform/skills/scales/new"
-                  data-testid="skills-scale-new-link"
-                >
-                  New proficiency scale
-                </AppLink>
-              </Button>
+            {canManageCatalog && (scales?.length ?? 0) > 0 ? (
+              <ScaleCreateDialog defaultOpen={openCreateDialog} />
             ) : null}
             <Button variant="outline" size="sm" asChild>
               <AppLink href="/platform/skills">Back to skills</AppLink>
@@ -57,23 +61,17 @@ export default async function ProficiencyScalesPage() {
         }
       />
       {!scales?.length ? (
-        <section
-          className="flex max-w-xl flex-col gap-3"
-          data-testid="skills-scales-empty"
-        >
-          <h2 className="text-lg font-semibold">No proficiency scale yet</h2>
-          <p className="text-sm text-muted-foreground">
-            Start here. A published scale is what capability requirements and
-            assessments use to describe level.
-          </p>
-          {canManageCatalog ? (
-            <Button className="self-start" asChild>
-              <AppLink href="/platform/skills/scales/new">
-                New proficiency scale
-              </AppLink>
-            </Button>
-          ) : null}
-        </section>
+        <EmptyState
+          testId="skills-scales-empty"
+          title="No proficiency scale yet"
+          description="Start here. A published scale is what capability requirements and assessments use to describe level."
+          icon={<Gauge className="size-5 text-primary" aria-hidden />}
+          action={
+            canManageCatalog ? (
+              <ScaleCreateDialog defaultOpen={openCreateDialog} />
+            ) : undefined
+          }
+        />
       ) : (
         <ul className="divide-y divide-border border-y border-border">
           {scales.map((scale) => (

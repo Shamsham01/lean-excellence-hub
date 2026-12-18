@@ -48,6 +48,12 @@ export function readTrustedCoachConversation(
     moduleKey: string;
     interventionKey: string;
     conversationStartedAt?: string;
+    /**
+     * When set (null included), the session's site binding must match exactly.
+     * Callers that hold a site-scoped conversation must pass it so a thread
+     * started on another site cannot be read into the current page context.
+     */
+    siteUnitId?: string | null;
   },
 ): {
   conversationHistory: CoachConversationMessage[];
@@ -71,6 +77,16 @@ export function readTrustedCoachConversation(
 
   if (!Array.isArray(payload.messages)) {
     return null;
+  }
+
+  if (expected.siteUnitId !== undefined) {
+    const sessionSiteUnitId =
+      typeof session.site_unit_id === "string" ? session.site_unit_id : null;
+    const expectedSiteUnitId =
+      typeof expected.siteUnitId === "string" ? expected.siteUnitId : null;
+    if (sessionSiteUnitId !== expectedSiteUnitId) {
+      return null;
+    }
   }
 
   const inScope = payload.messages.filter(

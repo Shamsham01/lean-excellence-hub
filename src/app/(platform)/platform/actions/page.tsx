@@ -1,14 +1,25 @@
-import { notFound } from "next/navigation";
+import { Suspense } from "react";
 
-import { ActionCreateForm } from "@/components/actions/action-create-form";
-import { ActionFilters } from "@/components/actions/action-filters";
-import { ActionList } from "@/components/actions/action-list";
+import { WorkplaceSharedRecords } from "@/components/workplace/workplace-shared-records";
+import { ActionPlannerShell } from "@/components/actions/action-planner-shell";
+import { ModulePageInsightsDeferred } from "@/components/platform/module-page-insights-deferred";
 import { PageHeader } from "@/components/platform/page-header";
-import { Card, CardContent } from "@/components/ui/card";
-import { parseActionListFilters } from "@/lib/actions/action-filters";
+import { parseAnalyticsRange } from "@/modules/platform-analytics/date-range";
+import { buildAnalyticsDateRangeForOrganisation } from "@/modules/platform-analytics/date-range.server";
+import {
+  OPEN_ACTION_STATUSES,
+  parseActionListFilters,
+} from "@/lib/actions/action-filters";
+import { loadActionPlannerSummaries } from "@/lib/actions/load-planner-summaries";
+import {
+  narrowToActiveSite,
+  resolveActiveSiteScope,
+} from "@/lib/organisation/portfolio-site-scope";
 import { loadSiteScopedSelectorOptions } from "@/lib/organisation/selector-options";
 import { ACTIONS_PERMISSIONS } from "@/modules/operational/permissions";
 import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
+import { formatFiveSAuditStatus } from "@/modules/5s/audit-status";
+import { loadWorkplaceModuleView } from "@/modules/workplace/access";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
 export default async function ActionsPage({
@@ -16,8 +27,13 @@ export default async function ActionsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const canRead = await currentMemberHasPermission(ACTIONS_PERMISSIONS.read);
-  if (!canRead) notFound();
+  const workplaceView = await loadWorkplaceModuleView({
+    readPermission: ACTIONS_PERMISSIONS.read,
+    module: "actions",
+    title: "Actions",
+    baselineOpensModule: true,
+  });
+  if (workplaceView) return workplaceView;
 
   const canCreate = await currentMemberHasPermission(
     ACTIONS_PERMISSIONS.create,
@@ -26,21 +42,37 @@ export default async function ActionsPage({
   const filters = parseActionListFilters(rawParams);
   const selectorOptions = await loadSiteScopedSelectorOptions();
   const supabase = await createServerSupabaseClient();
+  const analyticsRange = await buildAnalyticsDateRangeForOrganisation(
+    parseAnalyticsRange(rawParams.range),
+  );
 
-  const sourceActionIds = await loadSourceActionIds(supabase, filters);
+  const { context } = selectorOptions;
+  const scope = await resolveActiveSiteScope(supabase, context);
+  const activeSite = context.sites.find(
+    ({ id }) => id === context.activeSiteId,
+  );
+  const sourceActionIds = await loadSourceActionIds(supabase, filters, scope);
 
-  let actionQuery = supabase
-    .from("actions")
-    .select(
-      "id, action_number, title, status, priority, created_at, due_at, unit_id, source_resource_id",
-    )
-    .order("created_at", { ascending: false });
+  let actionQuery = narrowToActiveSite(
+    supabase
+      .from("actions")
+      .select(
+        "id, action_number, title, status, priority, created_at, due_at, unit_id, source_resource_id, version",
+      )
+      .order("created_at", { ascending: false }),
+    scope,
+  );
 
   if (filters.status) {
     actionQuery = actionQuery.eq("status", filters.status);
   }
   if (filters.unit) {
     actionQuery = actionQuery.eq("unit_id", filters.unit);
+  }
+  if (filters.due === "overdue") {
+    actionQuery = actionQuery
+      .in("status", [...OPEN_ACTION_STATUSES])
+      .lt("due_at", new Date().toISOString());
   }
 
   let actions: Array<{
@@ -51,6 +83,8 @@ export default async function ActionsPage({
     priority: string;
     created_at: string;
     due_at: string | null;
+    unit_id: string | null;
+    version: number;
   }> = [];
 
   if (sourceActionIds && sourceActionIds.length === 0) {
@@ -63,69 +97,123 @@ export default async function ActionsPage({
     actions = data ?? [];
   }
 
-  const { data: assessmentRows } = await supabase
-    .from("maturity_assessments")
-    .select("id, assessment_type, status")
-    .order("updated_at", { ascending: false });
-  const { data: pillarRows } = await supabase
-    .from("maturity_pillars")
-    .select("id, name")
-    .order("name");
-  const { data: criterionRows } = await supabase
-    .from("maturity_criteria")
-    .select("id, name")
-    .order("name");
+  const [
+    { data: assessmentRows },
+    { data: pillarRows },
+    { data: criterionRows },
+    { data: auditRows },
+    plannerActions,
+  ] = await Promise.all([
+    narrowToActiveSite(
+      supabase
+        .from("maturity_assessments")
+        .select("id, assessment_type, status")
+        .order("updated_at", { ascending: false }),
+      scope,
+    ),
+    supabase.from("maturity_pillars").select("id, name").order("name"),
+    supabase.from("maturity_criteria").select("id, name").order("name"),
+    narrowToActiveSite(
+      supabase
+        .from("five_s_audits")
+        .select(
+          "id, status, standard_name_snapshot, unit_name_snapshot, completed_at, created_at",
+        )
+        .order("created_at", { ascending: false })
+        .limit(200),
+      scope,
+    ),
+    loadActionPlannerSummaries(actions),
+  ]);
 
-  const openCount = actions.filter(
-    (a) => a.status === "open" || a.status === "in_progress",
-  ).length;
+  const openActionParam =
+    typeof rawParams.action === "string"
+      ? rawParams.action
+      : Array.isArray(rawParams.action)
+        ? rawParams.action[0]
+        : undefined;
+  // A deep link may bypass the list's manual filters, but never its site scope.
+  let openActionId = openActionParam ?? null;
+  if (
+    openActionId &&
+    context.mode === "site" &&
+    !actions.some(({ id }) => id === openActionId)
+  ) {
+    const { data } = await narrowToActiveSite(
+      supabase.from("actions").select("id").eq("id", openActionId),
+      scope,
+    ).maybeSingle();
+    openActionId = data?.id ?? null;
+  }
 
   return (
     <div className="flex flex-col gap-8" data-testid="actions-page">
-      <PageHeader
-        title="Actions"
-        description="Improvement actions linked to assessments and operational work."
+      <PageHeader title="Actions" leanAiHelpLabel="Actions" />
+
+      {context.mode !== "legacy" ? (
+        <p
+          className="text-sm text-muted-foreground"
+          data-testid="actions-site-scope"
+          aria-live="polite"
+        >
+          Showing: {activeSite?.name ?? "All sites"}
+        </p>
+      ) : null}
+      <Suspense fallback={null}>
+        <ActionPlannerShell
+          key={
+            scope.unitIds === null
+              ? "unscoped"
+              : (context.activeSiteId ?? "no-site")
+          }
+          actions={plannerActions}
+          siteName={activeSite?.name ?? null}
+          canSwitchToAllSites={Boolean(activeSite && !context.locked)}
+          initialOpenActionId={openActionId}
+          canCreate={canCreate}
+          listFilters={{
+            filters,
+            people: selectorOptions.people,
+            units: selectorOptions.units.map((unit) => ({
+              id: unit.id,
+              label: unit.name,
+            })),
+            assessments: (assessmentRows ?? []).map((assessment) => ({
+              id: assessment.id,
+              label: `${assessment.assessment_type} · ${assessment.status}`,
+            })),
+            pillars: (pillarRows ?? []).map((pillar) => ({
+              id: pillar.id,
+              label: pillar.name,
+            })),
+            criteria: (criterionRows ?? []).map((criterion) => ({
+              id: criterion.id,
+              label: criterion.name,
+            })),
+            audits: (auditRows ?? []).map((audit) => {
+              const labelParts = [
+                audit.standard_name_snapshot ?? "5S audit",
+                audit.unit_name_snapshot,
+                formatFiveSAuditStatus(audit.status),
+              ].filter(Boolean);
+              return {
+                id: audit.id,
+                label: labelParts.join(" · "),
+              };
+            }),
+          }}
+        />
+      </Suspense>
+      <ModulePageInsightsDeferred
+        key={context.activeSiteId ?? "all"}
+        module="actions"
+        rangeDays={analyticsRange.key}
+        testId="actions-analytics"
+        showAgeingTable={false}
       />
-
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Card className="bg-surface">
-          <CardContent className="p-4">
-            <p className="typography-metric-label">Open</p>
-            <p className="typography-metric-value">{openCount}</p>
-          </CardContent>
-        </Card>
-        <Card className="bg-surface">
-          <CardContent className="p-4">
-            <p className="typography-metric-label">Total</p>
-            <p className="typography-metric-value">{actions.length}</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      <ActionFilters
-        filters={filters}
-        people={selectorOptions.people}
-        units={selectorOptions.units.map((unit) => ({
-          id: unit.id,
-          label: unit.name,
-        }))}
-        assessments={(assessmentRows ?? []).map((assessment) => ({
-          id: assessment.id,
-          label: `${assessment.assessment_type} · ${assessment.status}`,
-        }))}
-        pillars={(pillarRows ?? []).map((pillar) => ({
-          id: pillar.id,
-          label: pillar.name,
-        }))}
-        criteria={(criterionRows ?? []).map((criterion) => ({
-          id: criterion.id,
-          label: criterion.name,
-        }))}
-      />
-
-      {canCreate ? <ActionCreateForm /> : null}
-
-      <ActionList actions={actions} />
+      {context.mode !== "site" ? (
+        <WorkplaceSharedRecords module="actions" />
+      ) : null}
     </div>
   );
 }
@@ -133,6 +221,7 @@ export default async function ActionsPage({
 async function loadSourceActionIds(
   supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
   filters: ReturnType<typeof parseActionListFilters>,
+  scope: Awaited<ReturnType<typeof resolveActiveSiteScope>>,
 ): Promise<string[] | null> {
   const sets: string[][] = [];
 
@@ -152,14 +241,11 @@ async function loadSourceActionIds(
     const { data } = await contextQuery;
     sets.push((data ?? []).map((row) => row.action_id));
   } else if (filters.source === "standalone") {
-    const { data } = await supabase
-      .from("actions")
-      .select("id, source_resource_id");
-    sets.push(
-      (data ?? [])
-        .filter((row) => row.source_resource_id == null)
-        .map((row) => row.id),
+    const { data } = await narrowToActiveSite(
+      supabase.from("actions").select("id").is("source_resource_id", null),
+      scope,
     );
+    sets.push((data ?? []).map((row) => row.id));
   } else if (filters.source === "problem_solving_case") {
     const { data } = await supabase
       .from("problem_solving_action_context")
@@ -175,10 +261,14 @@ async function loadSourceActionIds(
       .from("suggestion_action_context")
       .select("action_id");
     sets.push((data ?? []).map((row) => row.action_id));
-  } else if (filters.source === "five_s_audit") {
-    const { data } = await supabase
+  } else if (filters.source === "five_s_audit" || filters.audit) {
+    let contextQuery = supabase
       .from("five_s_action_context")
-      .select("action_id");
+      .select("action_id, audit_id");
+    if (filters.audit) {
+      contextQuery = contextQuery.eq("audit_id", filters.audit);
+    }
+    const { data } = await contextQuery;
     sets.push((data ?? []).map((row) => row.action_id));
   } else if (filters.source === "gemba_walk") {
     const { data } = await supabase

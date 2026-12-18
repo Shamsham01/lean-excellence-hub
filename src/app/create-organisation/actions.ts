@@ -8,6 +8,7 @@ import { requireClaims } from "@/modules/identity/session";
 import { parseMultiSiteIntent } from "@/modules/organisation-rollout/multi-site-intent";
 import { pathForOrganisationStatus } from "@/modules/organisations/access-path";
 import { listEligibleOrganisations } from "@/modules/organisations/context";
+import { loadFounderTrialPending } from "@/modules/trial/load";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
 const foundingSchema = z.object({
@@ -18,7 +19,7 @@ const foundingSchema = z.object({
     .toUpperCase()
     .regex(/^[A-Z]{2}$/),
   locale: z.string().trim().min(2).max(35).default("en-GB"),
-  timeZone: z.string().trim().min(1).max(100).default("UTC"),
+  timeZone: z.string().trim().min(1).max(100).default("Europe/London"),
   reportingCurrency: z
     .string()
     .trim()
@@ -49,7 +50,7 @@ export async function createFoundingOrganisation(formData: FormData) {
     organisationName: formData.get("organisationName"),
     countryCode: formData.get("countryCode") ?? "GB",
     locale: formData.get("locale") ?? "en-GB",
-    timeZone: formData.get("timeZone") ?? "UTC",
+    timeZone: formData.get("timeZone") ?? "Europe/London",
     reportingCurrency: formData.get("reportingCurrency") ?? "GBP",
     firstSiteName: formData.get("firstSiteName"),
     siteQuantity: formData.get("siteQuantity") ?? "1",
@@ -60,6 +61,7 @@ export async function createFoundingOrganisation(formData: FormData) {
     redirect("/create-organisation?error=invalid");
   }
 
+  const trialPending = await loadFounderTrialPending();
   const supabase = await createServerSupabaseClient();
   const { data, error } = await supabase.rpc("create_founding_organisation", {
     organisation_name: parsed.data.organisationName,
@@ -68,7 +70,7 @@ export async function createFoundingOrganisation(formData: FormData) {
     organisation_time_zone: parsed.data.timeZone,
     organisation_reporting_currency: parsed.data.reportingCurrency,
     first_site_name: parsed.data.firstSiteName,
-    site_quantity: parsed.data.siteQuantity,
+    site_quantity: trialPending ? 1 : parsed.data.siteQuantity,
     billing_provider: getBillingEnvironment().BILLING_PROVIDER,
     multi_site_intent: parsed.data.multiSiteIntent,
   });
@@ -77,5 +79,17 @@ export async function createFoundingOrganisation(formData: FormData) {
     redirect("/create-organisation?error=create");
   }
 
-  redirect("/onboarding");
+  const organisationsAfter = await listEligibleOrganisations();
+  const current =
+    organisationsAfter.find((organisation) => organisation.selected) ??
+    organisationsAfter[0];
+  if (!current) {
+    redirect("/onboarding");
+  }
+  redirect(
+    pathForOrganisationStatus(
+      current.organisation_status,
+      current.onboarding_required,
+    ),
+  );
 }

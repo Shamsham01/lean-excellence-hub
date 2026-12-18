@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { LEANAI_ASSISTANT_DESKTOP_OPEN_STORAGE_KEY } from "@/modules/leanai-context/assistant/constants";
 import type { LeanAiAssistantView } from "@/modules/leanai-context/assistant/types";
 
 const view: LeanAiAssistantView = {
@@ -18,6 +19,7 @@ const view: LeanAiAssistantView = {
   conversationAvailable: false,
   conversationUnavailableReason:
     "LeanAI conversation is turned off in this environment. Setup guidance below still works.",
+  conversationUnavailableCta: null,
   contextLabel: "Suggestions · Configuration",
   page: {
     module: "suggestions",
@@ -45,6 +47,8 @@ const view: LeanAiAssistantView = {
   ],
   relevantState: { programmeCount: 0 },
   allowedActions: ["Create or edit programmes"],
+  fieldGuidance: [],
+  guidanceFacts: [],
   recommendation: {
     key: "suggestions_programme_setup",
     moduleKey: "suggestions",
@@ -101,6 +105,7 @@ describe("LeanAI assistant panel", () => {
       messages: [],
     });
     window.localStorage.clear();
+    window.localStorage.setItem(LEANAI_ASSISTANT_DESKTOP_OPEN_STORAGE_KEY, "1");
     window.sessionStorage.clear();
     window.history.replaceState({}, "", "/platform/suggestions/programmes");
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
@@ -121,7 +126,11 @@ describe("LeanAI assistant panel", () => {
 
   it("renders context, deterministic guidance, and collapse/reopen without sending a chat", async () => {
     render(
-      <LeanAiAssistantProvider organisationId="org-a">
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={null}
+      >
         <LeanAiAssistantChrome />
       </LeanAiAssistantProvider>,
     );
@@ -170,7 +179,11 @@ describe("LeanAI assistant panel", () => {
     }));
 
     render(
-      <LeanAiAssistantProvider organisationId="org-a">
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={null}
+      >
         <LeanAiAssistantChrome />
       </LeanAiAssistantProvider>,
     );
@@ -200,6 +213,7 @@ describe("LeanAI assistant panel", () => {
         applicationAiAvailable: true,
         conversationAvailable: true,
         conversationUnavailableReason: null,
+        conversationUnavailableCta: null,
       },
     });
     sendMessage.mockResolvedValue({
@@ -210,7 +224,11 @@ describe("LeanAI assistant panel", () => {
     });
 
     render(
-      <LeanAiAssistantProvider organisationId="org-a">
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={null}
+      >
         <LeanAiAssistantChrome />
       </LeanAiAssistantProvider>,
     );
@@ -239,7 +257,10 @@ describe("LeanAI assistant panel", () => {
     ).toHaveTextContent("campaign");
   });
 
-  it("renders safe source links from a researched answer and restores them on reload", async () => {
+  it("keeps multiline user text literal and restores formatted answers and verified sources on reload", async () => {
+    const draft =
+      "**Research HODL Token Club.**\n\nCompare the public sources.";
+    const reply = "## Public findings\n\n[Background](https://example.com/)";
     loadView.mockResolvedValue({
       ok: true,
       view: {
@@ -247,13 +268,14 @@ describe("LeanAI assistant panel", () => {
         applicationAiAvailable: true,
         conversationAvailable: true,
         conversationUnavailableReason: null,
+        conversationUnavailableCta: null,
         capabilities: { webSearchEnabled: true },
       },
     });
     sendMessage.mockResolvedValue({
       ok: true,
       sessionId: "session-sources",
-      envelope: { message: "Public findings about HODL Token Club." },
+      envelope: { message: reply },
       modelClass: "standard",
       externalSources: [
         {
@@ -264,7 +286,11 @@ describe("LeanAI assistant panel", () => {
     });
 
     render(
-      <LeanAiAssistantProvider organisationId="org-a">
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={null}
+      >
         <LeanAiAssistantChrome />
       </LeanAiAssistantProvider>,
     );
@@ -273,9 +299,23 @@ describe("LeanAI assistant panel", () => {
       expect(screen.getByLabelText("Ask LeanAI")).toBeEnabled();
     });
     fireEvent.change(screen.getByLabelText("Ask LeanAI"), {
-      target: { value: "Research HODL Token Club on the web." },
+      target: { value: draft },
     });
     fireEvent.click(screen.getByTestId("leanai-assistant-send"));
+
+    const userMessage = screen.getByTestId("leanai-assistant-user-message");
+    expect(userMessage.querySelector(".whitespace-pre-wrap")?.textContent).toBe(
+      draft,
+    );
+    expect(userMessage.querySelector("strong")).toBeNull();
+    expect(
+      await screen.findByRole("heading", { name: "Public findings" }),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: "Background" })).toHaveAttribute(
+      "href",
+      "https://example.com/",
+    );
+    expect(sendMessage.mock.calls[0]?.[0]).toHaveProperty("message", draft);
 
     const sourceLink = await screen.findByTestId(
       "leanai-assistant-source-link",
@@ -299,9 +339,16 @@ describe("LeanAI assistant panel", () => {
       sessionId: "session-sources",
       messages: [
         {
+          id: "user-1",
+          role: "user",
+          content: draft,
+          createdAt: "2026-10-03T09:00:00.000Z",
+          source: "user",
+        },
+        {
           id: "assistant-1",
           role: "assistant",
-          content: "Public findings about HODL Token Club.",
+          content: reply,
           createdAt: "2026-10-03T09:00:01.000Z",
           source: "ai",
           externalSources: [
@@ -314,12 +361,16 @@ describe("LeanAI assistant panel", () => {
       ],
     });
     window.sessionStorage.setItem(
-      "leanai-assistant-session:org-a",
+      "leanai-assistant-session:org-a:mem-a:all-sites",
       "session-sources",
     );
 
     render(
-      <LeanAiAssistantProvider organisationId="org-a">
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={null}
+      >
         <LeanAiAssistantChrome />
       </LeanAiAssistantProvider>,
     );
@@ -327,6 +378,16 @@ describe("LeanAI assistant panel", () => {
     expect(
       await screen.findByTestId("leanai-assistant-source-link"),
     ).toHaveAttribute("href", "https://www.hodltokenclub.com/");
+    expect(
+      screen.getByRole("heading", { name: "Public findings" }),
+    ).toBeVisible();
+    const restoredUserMessage = screen.getByTestId(
+      "leanai-assistant-user-message",
+    );
+    expect(
+      restoredUserMessage.querySelector(".whitespace-pre-wrap")?.textContent,
+    ).toBe(draft);
+    expect(restoredUserMessage.querySelector("strong")).toBeNull();
   });
 
   it("disables New while a message is sending", async () => {
@@ -337,12 +398,17 @@ describe("LeanAI assistant panel", () => {
         applicationAiAvailable: true,
         conversationAvailable: true,
         conversationUnavailableReason: null,
+        conversationUnavailableCta: null,
       },
     });
     sendMessage.mockImplementation(() => new Promise(() => undefined));
 
     render(
-      <LeanAiAssistantProvider organisationId="org-a">
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={null}
+      >
         <LeanAiAssistantChrome />
       </LeanAiAssistantProvider>,
     );
@@ -370,6 +436,7 @@ describe("LeanAI assistant panel", () => {
         applicationAiAvailable: true,
         conversationAvailable: true,
         conversationUnavailableReason: null,
+        conversationUnavailableCta: null,
       },
     });
     sendMessage
@@ -387,7 +454,11 @@ describe("LeanAI assistant panel", () => {
       });
 
     render(
-      <LeanAiAssistantProvider organisationId="org-a">
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={null}
+      >
         <LeanAiAssistantChrome />
       </LeanAiAssistantProvider>,
     );
@@ -446,7 +517,7 @@ describe("LeanAI assistant panel", () => {
       expect.objectContaining({
         message: "Conversation B question",
         conversationStartedAt: window.sessionStorage.getItem(
-          "leanai-assistant-cleared-at:org-a",
+          "leanai-assistant-cleared-at:org-a:mem-a:all-sites",
         ),
       }),
     );
@@ -454,11 +525,11 @@ describe("LeanAI assistant panel", () => {
 
   it("fail-closes an invalid stored boundary instead of loading cross-boundary history", async () => {
     window.sessionStorage.setItem(
-      "leanai-assistant-session:org-a",
+      "leanai-assistant-session:org-a:mem-a:all-sites",
       "session-1",
     );
     window.sessionStorage.setItem(
-      "leanai-assistant-cleared-at:org-a",
+      "leanai-assistant-cleared-at:org-a:mem-a:all-sites",
       "not-an-iso-timestamp",
     );
     loadConversation.mockResolvedValue({
@@ -473,11 +544,16 @@ describe("LeanAI assistant panel", () => {
         applicationAiAvailable: true,
         conversationAvailable: true,
         conversationUnavailableReason: null,
+        conversationUnavailableCta: null,
       },
     });
 
     render(
-      <LeanAiAssistantProvider organisationId="org-a">
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={null}
+      >
         <LeanAiAssistantChrome />
       </LeanAiAssistantProvider>,
     );
@@ -492,17 +568,19 @@ describe("LeanAI assistant panel", () => {
       "not-an-iso-timestamp",
     );
     expect(
-      window.sessionStorage.getItem("leanai-assistant-cleared-at:org-a"),
+      window.sessionStorage.getItem(
+        "leanai-assistant-cleared-at:org-a:mem-a:all-sites",
+      ),
     ).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
   it("reloads conversation B only when a stored boundary exists", async () => {
     window.sessionStorage.setItem(
-      "leanai-assistant-session:org-a",
+      "leanai-assistant-session:org-a:mem-a:all-sites",
       "session-1",
     );
     window.sessionStorage.setItem(
-      "leanai-assistant-cleared-at:org-a",
+      "leanai-assistant-cleared-at:org-a:mem-a:all-sites",
       "2026-10-02T12:00:00.000Z",
     );
     loadConversation.mockResolvedValue({
@@ -525,11 +603,16 @@ describe("LeanAI assistant panel", () => {
         applicationAiAvailable: true,
         conversationAvailable: true,
         conversationUnavailableReason: null,
+        conversationUnavailableCta: null,
       },
     });
 
     render(
-      <LeanAiAssistantProvider organisationId="org-a">
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={null}
+      >
         <LeanAiAssistantChrome />
       </LeanAiAssistantProvider>,
     );
@@ -553,6 +636,7 @@ describe("LeanAI assistant panel", () => {
         applicationAiAvailable: true,
         conversationAvailable: true,
         conversationUnavailableReason: null,
+        conversationUnavailableCta: null,
       },
     });
     sendMessage.mockResolvedValue({
@@ -563,7 +647,11 @@ describe("LeanAI assistant panel", () => {
     });
 
     const { rerender } = render(
-      <LeanAiAssistantProvider organisationId="org-a">
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={null}
+      >
         <LeanAiAssistantChrome />
       </LeanAiAssistantProvider>,
     );
@@ -586,15 +674,176 @@ describe("LeanAI assistant panel", () => {
         applicationAiAvailable: true,
         conversationAvailable: true,
         conversationUnavailableReason: null,
+        conversationUnavailableCta: null,
       },
     });
     rerender(
-      <LeanAiAssistantProvider organisationId="org-b">
+      <LeanAiAssistantProvider
+        organisationId="org-b"
+        membershipId="mem-b"
+        siteUnitId={null}
+      >
         <LeanAiAssistantChrome />
       </LeanAiAssistantProvider>,
     );
     await waitFor(() => {
       expect(screen.queryByText("Org A question")).not.toBeInTheDocument();
     });
+  });
+
+  it("shows an empty thread after switching site and never loads the other site's session", async () => {
+    const siteA = "site-harbourfield";
+    const siteB = "site-deserts-deluxe";
+    loadView.mockResolvedValue({
+      ok: true,
+      view: {
+        ...view,
+        applicationAiAvailable: true,
+        conversationAvailable: true,
+        conversationUnavailableReason: null,
+        conversationUnavailableCta: null,
+      },
+    });
+    loadConversation.mockResolvedValue({
+      ok: true,
+      sessionId: "session-site-a",
+      messages: [
+        {
+          id: "site-a-user",
+          role: "user",
+          content: "Skill Standards question",
+          createdAt: "2026-10-02T12:00:00.000Z",
+          source: "deterministic",
+        },
+      ],
+    });
+    window.sessionStorage.setItem(
+      `leanai-assistant-session:org-a:mem-a:${siteA}`,
+      "session-site-a",
+    );
+
+    const { rerender } = render(
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={siteA}
+      >
+        <LeanAiAssistantChrome />
+      </LeanAiAssistantProvider>,
+    );
+    expect(
+      await screen.findByTestId("leanai-assistant-user-message"),
+    ).toHaveTextContent("Skill Standards question");
+    expect(loadConversation).toHaveBeenCalledWith({
+      sessionId: "session-site-a",
+    });
+
+    loadConversation.mockClear();
+    rerender(
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={siteB}
+      >
+        <LeanAiAssistantChrome />
+      </LeanAiAssistantProvider>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.queryByText("Skill Standards question"),
+      ).not.toBeInTheDocument();
+    });
+    expect(
+      screen.queryByTestId("leanai-assistant-user-message"),
+    ).not.toBeInTheDocument();
+    // Site B has no stored session, so nothing is fetched for it.
+    expect(loadConversation).not.toHaveBeenCalled();
+    expect(
+      window.sessionStorage.getItem(
+        `leanai-assistant-session:org-a:mem-a:${siteB}`,
+      ),
+    ).toBeNull();
+  });
+
+  it("loads the site's own stored session and keys storage per site", async () => {
+    const siteA = "site-harbourfield";
+    const siteB = "site-deserts-deluxe";
+    loadView.mockResolvedValue({
+      ok: true,
+      view: {
+        ...view,
+        site: { mode: "site", activeSiteName: "Deserts Deluxe LTD" },
+        applicationAiAvailable: true,
+        conversationAvailable: true,
+        conversationUnavailableReason: null,
+        conversationUnavailableCta: null,
+      },
+    });
+    loadConversation.mockResolvedValue({
+      ok: true,
+      sessionId: "session-site-b",
+      messages: [
+        {
+          id: "site-b-user",
+          role: "user",
+          content: "Deserts Deluxe question",
+          createdAt: "2026-10-02T12:00:00.000Z",
+          source: "deterministic",
+        },
+      ],
+    });
+    window.sessionStorage.setItem(
+      `leanai-assistant-session:org-a:mem-a:${siteA}`,
+      "session-site-a",
+    );
+    window.sessionStorage.setItem(
+      `leanai-assistant-session:org-a:mem-a:${siteB}`,
+      "session-site-b",
+    );
+    sendMessage.mockResolvedValue({
+      ok: true,
+      sessionId: "session-site-b",
+      envelope: { message: "Site B answer." },
+      modelClass: "standard",
+    });
+
+    render(
+      <LeanAiAssistantProvider
+        organisationId="org-a"
+        membershipId="mem-a"
+        siteUnitId={siteB}
+      >
+        <LeanAiAssistantChrome />
+      </LeanAiAssistantProvider>,
+    );
+
+    expect(
+      await screen.findByTestId("leanai-assistant-user-message"),
+    ).toHaveTextContent("Deserts Deluxe question");
+    expect(loadConversation).toHaveBeenCalledWith({
+      sessionId: "session-site-b",
+    });
+
+    fireEvent.change(screen.getByLabelText("Ask LeanAI"), {
+      target: { value: "Another question" },
+    });
+    fireEvent.click(screen.getByTestId("leanai-assistant-send"));
+    await waitFor(() => {
+      expect(sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ message: "Another question" }),
+      );
+    });
+    expect(
+      window.sessionStorage.getItem(
+        `leanai-assistant-session:org-a:mem-a:${siteB}`,
+      ),
+    ).toBe("session-site-b");
+    // The other site's stored pointer is untouched.
+    expect(
+      window.sessionStorage.getItem(
+        `leanai-assistant-session:org-a:mem-a:${siteA}`,
+      ),
+    ).toBe("session-site-a");
   });
 });

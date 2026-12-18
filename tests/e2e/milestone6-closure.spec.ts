@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 
 import { signInAsDemoUser } from "./helpers/demo-auth";
 import {
+  clickExecutionStartSubmit,
   expectExecutionHeaderLayout,
   selectFirstExecutionUnit,
 } from "./helpers/execution-unit-select";
@@ -35,7 +36,12 @@ test.describe("Milestone 6 closure journeys", () => {
     const scheduleTitle = `E2E Weekly 5S Schedule ${Date.now()}`;
     await page.getByTestId("schedule-title").fill(scheduleTitle);
     await page.getByTestId("schedule-unit-select").selectOption({ index: 1 });
-    await page.getByTestId("schedule-owner-select").selectOption({ index: 1 });
+    await page.getByLabel("Owner", { exact: true }).focus();
+    await page
+      .getByRole("group", { name: "Owner options" })
+      .getByRole("button")
+      .first()
+      .click();
     await page.getByTestId("schedule-frequency").selectOption("weekly");
     await page.getByTestId("schedule-submit").click();
 
@@ -56,7 +62,7 @@ test.describe("Milestone 6 closure journeys", () => {
     await page.goto("/platform/5s/standards");
     await page.getByRole("link", { name: DEMO_FIVE_S_STANDARD.name }).click();
     await selectFirstExecutionUnit(page, "five-s-unit-select");
-    await page.getByRole("button", { name: "Start audit" }).click();
+    await clickExecutionStartSubmit(page, "five-s-start-audit");
     await expect(page.getByLabel("Audit progress")).toBeVisible();
 
     const fixturePath = join(tmpdir(), "five-s-evidence.txt");
@@ -71,7 +77,7 @@ test.describe("Milestone 6 closure journeys", () => {
     await page.goto("/platform/gemba/definitions");
     await page.getByRole("link", { name: DEMO_GEMBA_DEFINITION.name }).click();
     await selectFirstExecutionUnit(page, "gemba-unit-select");
-    await page.getByRole("button", { name: "Start walk" }).click();
+    await clickExecutionStartSubmit(page, "gemba-start-walk");
     await expect(page.getByLabel("Walk progress")).toBeVisible();
 
     const fixturePath = join(tmpdir(), "gemba-evidence.txt");
@@ -111,7 +117,7 @@ test.describe("Milestone 6 closure journeys", () => {
       submitTestId: "five-s-start-audit",
     });
     await selectFirstExecutionUnit(page, "five-s-unit-select");
-    await page.getByRole("button", { name: "Start audit" }).click();
+    await clickExecutionStartSubmit(page, "five-s-start-audit");
 
     await expect(page.getByRole("button", { name: "Yes" })).toBeVisible();
     await expect(page.getByTestId("evidence-uploader")).toBeVisible();

@@ -1,12 +1,17 @@
 "use server";
 
+import { callActionRpc } from "@/lib/actions/supabase-untyped";
 import { revalidatePath } from "next/cache";
 import { redirect, RedirectType } from "next/navigation";
 
 import { buildAuthoringSavedRedirectPath } from "@/lib/authoring/authoring-query";
 import { findResumableGembaWalkId } from "@/modules/operational/gemba-active-walks";
 import { readApplicableUnitIds } from "@/modules/operational/gemba-applicability";
-import { gembaWalkPath } from "@/modules/operational/gemba-walk-prompt";
+import {
+  buildGembaWalkPromptSearch,
+  gembaWalkPath,
+} from "@/modules/operational/gemba-walk-prompt";
+import { resolveFirstGembaWalkPromptId } from "@/modules/operational/resolve-first-gemba-walk-prompt";
 import {
   loadTemplateAuthoringChildren,
   nextQuestionPosition,
@@ -52,7 +57,6 @@ export async function setGembaDefinitionApplicableUnits(
     },
   );
   if (error) return { error: error.message };
-  revalidatePath("/platform/gemba");
   revalidatePath(`/platform/gemba/definitions/${definitionId}`);
   return { ok: true };
 }
@@ -93,12 +97,6 @@ export async function setGembaDefinitionApplicableUnitsFromForm(
   if (result.error) {
     throw new Error(result.error);
   }
-  redirect(
-    buildAuthoringSavedRedirectPath(
-      `/platform/gemba/definitions/${definitionId}`,
-      "applicability",
-    ),
-  );
 }
 
 export async function addGembaSection(
@@ -185,7 +183,17 @@ export async function startGembaWalkFromForm(formData: FormData) {
   const definitionId = String(formData.get("definitionId"));
   const unitId = String(formData.get("unitId"));
   const result = await startGembaWalk(definitionId, unitId);
-  if (result.walkId) redirect(`/platform/gemba/walks/${result.walkId}`);
+  if (result.walkId) {
+    const supabase = await createServerSupabaseClient();
+    const firstPromptId = await resolveFirstGembaWalkPromptId(
+      supabase,
+      result.walkId,
+    );
+    const query = firstPromptId
+      ? buildGembaWalkPromptSearch(firstPromptId)
+      : "";
+    redirect(`/platform/gemba/walks/${result.walkId}${query}`);
+  }
 }
 
 export async function saveGembaWalkAnswer(
@@ -215,11 +223,36 @@ export async function saveGembaWalkAnswer(
   return { ok: true };
 }
 
+export async function savePromptCapture(
+  walkId: string,
+  questionId: string,
+  notes: string,
+  na: boolean,
+  type: string | null,
+  createObservation = false,
+) {
+  const db = await createServerSupabaseClient();
+  const { data, error } = await callActionRpc<string>(
+    db,
+    "save_gemba_prompt_capture",
+    {
+      target_walk_id: walkId,
+      target_question_id: questionId,
+      target_text_value: notes,
+      target_is_not_applicable: na,
+      target_observation_type: type,
+      target_create_observation: createObservation,
+    },
+  );
+  return error ? { error: error.message } : { ok: true, observationId: data };
+}
+
 export async function createGembaObservation(
   walkId: string,
   text: string,
-  observationType: string,
+  observationType: string | null,
   clientRequestId?: string,
+  questionId?: string,
 ) {
   const trimmed = text.trim();
   if (!trimmed) {
@@ -230,10 +263,12 @@ export async function createGembaObservation(
   const rpcArgs: {
     target_walk_id: string;
     target_observation_text: string;
-    target_observation_type: string;
+    target_observation_type: string | null;
+    target_question_id?: string;
     target_client_request_id?: string;
   } = {
     target_walk_id: walkId,
+    ...(questionId ? { target_question_id: questionId } : {}),
     target_observation_text: trimmed,
     target_observation_type: observationType,
   };
@@ -241,7 +276,8 @@ export async function createGembaObservation(
     rpcArgs.target_client_request_id = clientRequestId;
   }
 
-  const { data, error } = await supabase.rpc(
+  const { data, error } = await callActionRpc(
+    supabase,
     "create_gemba_observation",
     rpcArgs,
   );
@@ -254,7 +290,7 @@ export async function updateGembaObservation(
   walkId: string,
   observationId: string,
   text: string,
-  observationType: string,
+  observationType: string | null,
 ) {
   const trimmed = text.trim();
   if (!trimmed) {
@@ -262,7 +298,7 @@ export async function updateGembaObservation(
   }
 
   const supabase = await createServerSupabaseClient();
-  const { error } = await supabase.rpc("update_gemba_observation", {
+  const { error } = await callActionRpc(supabase, "update_gemba_observation", {
     target_walk_id: walkId,
     target_observation_id: observationId,
     target_observation_text: trimmed,
@@ -347,12 +383,8 @@ export async function addGembaSectionFromForm(formData: FormData) {
     authoring.nextSectionPosition,
   );
   throwIfActionError(result);
-  redirect(
-    buildAuthoringSavedRedirectPath(
-      `/platform/gemba/definitions/${definitionId}`,
-      "section",
-    ),
-  );
+  revalidatePath("/platform/gemba");
+  revalidatePath(`/platform/gemba/definitions/${definitionId}`);
 }
 
 export async function addGembaQuestionFromForm(formData: FormData) {
@@ -385,12 +417,8 @@ export async function addGembaQuestionFromForm(formData: FormData) {
     nextQuestionPosition(section),
   );
   throwIfActionError(result);
-  redirect(
-    buildAuthoringSavedRedirectPath(
-      `/platform/gemba/definitions/${definitionId}`,
-      "question",
-    ),
-  );
+  revalidatePath("/platform/gemba");
+  revalidatePath(`/platform/gemba/definitions/${definitionId}`);
 }
 
 export async function completeGembaWalkFromForm(formData: FormData) {

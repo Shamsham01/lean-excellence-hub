@@ -13,6 +13,7 @@ import {
   getFakeBillingProvider,
 } from "@/modules/billing/get-provider";
 import { BillingProviderError } from "@/modules/billing/provider";
+import { billingProviderIdForUse } from "@/modules/billing/provider-ids";
 import {
   claimSiteQuantityIncrease,
   loadCurrentOrganisationSubscriptionBinding,
@@ -167,11 +168,11 @@ export async function increaseCurrentOrganisationSiteQuantity(
     const { organisationId, snapshot, binding, supabase } =
       await requireBillingManagedOrganisation();
 
-    if (
-      !binding?.provider_subscription_id ||
-      !snapshot.provider_customer_id ||
-      !binding.plan_code
-    ) {
+    const customerId = billingProviderIdForUse(snapshot.provider_customer_id);
+    const subscriptionId = billingProviderIdForUse(
+      binding?.provider_subscription_id,
+    );
+    if (!subscriptionId || !customerId || !binding?.plan_code) {
       return {
         ok: false,
         code: "not_found",
@@ -228,8 +229,8 @@ export async function increaseCurrentOrganisationSiteQuantity(
     if (provider.name === "fake") {
       hydrateFakeSubscriptionIfNeeded({
         organisationId,
-        customerId: snapshot.provider_customer_id,
-        subscriptionId: binding.provider_subscription_id,
+        customerId,
+        subscriptionId,
         planCode: binding.plan_code,
         billingInterval: binding.billing_interval,
         siteQuantity: binding.site_quantity,
@@ -241,14 +242,13 @@ export async function increaseCurrentOrganisationSiteQuantity(
 
     const providerInput = {
       organisationId,
-      subscriptionId: binding.provider_subscription_id,
-      customerId: snapshot.provider_customer_id,
+      subscriptionId,
+      customerId,
       expectedPriceId: binding.provider_price_id,
     };
 
-    let providerSubscription = await provider.retrieveSubscription(
-      binding.provider_subscription_id,
-    );
+    let providerSubscription =
+      await provider.retrieveSubscription(subscriptionId);
 
     if (claim.reason === "superseded") {
       const latest = await loadCurrentOrganisationBillingManagement(supabase);
@@ -304,15 +304,12 @@ export async function increaseCurrentOrganisationSiteQuantity(
         ) {
           throw cause;
         }
-        providerSubscription = await provider.retrieveSubscription(
-          binding.provider_subscription_id,
-        );
+        providerSubscription =
+          await provider.retrieveSubscription(subscriptionId);
       }
     }
 
-    providerSubscription = await provider.retrieveSubscription(
-      binding.provider_subscription_id,
-    );
+    providerSubscription = await provider.retrieveSubscription(subscriptionId);
     const latestBinding =
       await loadCurrentOrganisationSubscriptionBinding(supabase);
     const repairTo = Math.max(
@@ -372,7 +369,11 @@ export async function loadProviderPendingSiteQuantity() {
   try {
     const { organisationId, snapshot, binding } =
       await requireBillingManagedOrganisation();
-    if (!binding?.provider_subscription_id || !snapshot.provider_customer_id) {
+    const customerId = billingProviderIdForUse(snapshot.provider_customer_id);
+    const subscriptionId = billingProviderIdForUse(
+      binding?.provider_subscription_id,
+    );
+    if (!binding || !subscriptionId || !customerId) {
       return null;
     }
 
@@ -380,8 +381,8 @@ export async function loadProviderPendingSiteQuantity() {
     if (provider.name === "fake") {
       hydrateFakeSubscriptionIfNeeded({
         organisationId,
-        customerId: snapshot.provider_customer_id,
-        subscriptionId: binding.provider_subscription_id,
+        customerId,
+        subscriptionId,
         planCode: binding.plan_code,
         billingInterval: binding.billing_interval,
         siteQuantity: binding.site_quantity,
@@ -391,9 +392,8 @@ export async function loadProviderPendingSiteQuantity() {
       });
     }
 
-    const providerSubscription = await provider.retrieveSubscription(
-      binding.provider_subscription_id,
-    );
+    const providerSubscription =
+      await provider.retrieveSubscription(subscriptionId);
     if (providerSubscription.siteQuantity > snapshot.site_quantity) {
       return providerSubscription.siteQuantity;
     }

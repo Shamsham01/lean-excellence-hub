@@ -1,3 +1,4 @@
+import { buildDeliveryKey } from "./delivery-key.ts";
 import {
   JOB_FUNCTION_ASSIGNED_EVENT,
   projectJobFunctionAssigned,
@@ -32,6 +33,10 @@ import {
   SUGGESTION_REVIEWER_REASSIGNED_EVENT,
   projectSuggestionReviewerReassigned,
 } from "./projectors/suggestion-reviewer-reassigned.ts";
+import {
+  SUGGESTION_SUBMITTED_EVENT,
+  projectSuggestionSubmitted,
+} from "./projectors/suggestion-submitted.ts";
 import {
   SKILL_PROFICIENCY_VALIDATED_EVENT,
   projectSkillProficiencyValidated,
@@ -76,6 +81,10 @@ export const NOTIFICATION_EVENT_PROJECTORS: DomainEventProjector[] = [
     project: projectRecognitionAwarded,
   },
   {
+    eventType: SUGGESTION_SUBMITTED_EVENT,
+    project: projectSuggestionSubmitted,
+  },
+  {
     eventType: SUGGESTION_REVIEWER_ASSIGNED_EVENT,
     project: projectSuggestionReviewerAssigned,
   },
@@ -106,6 +115,34 @@ export const NOTIFICATION_EVENT_PROJECTORS: DomainEventProjector[] = [
   {
     eventType: SUGGESTION_IMPLEMENTED_EVENT,
     project: projectSuggestionImplemented,
+  },
+  {
+    eventType: "ScheduleCalendarConfirmed",
+    project: (event) => {
+      const { owner, participants } = event.payload;
+      if (
+        typeof owner !== "string" ||
+        !Array.isArray(participants) ||
+        !participants.every((id) => typeof id === "string")
+      ) {
+        throw new Error("Invalid calendar recipients");
+      }
+      const kind = "schedule.calendar_confirmation";
+      return {
+        kind: "project",
+        intents: [...new Set([owner, ...participants])].map(
+          (recipientMembershipId) => ({
+            recipientMembershipId,
+            notificationKind: kind,
+            deliveryKey: buildDeliveryKey(
+              kind,
+              event.eventId,
+              recipientMembershipId,
+            ),
+          }),
+        ),
+      };
+    },
   },
   {
     eventType: SCHEDULE_OCCURRENCE_REMINDER_EVENT,

@@ -25,10 +25,12 @@ import {
   hypothesisStatusLabel,
   hypothesisTestConclusionLabel,
 } from "@/lib/problem-solving/hypothesis";
+import { isPendingHypothesisTest } from "@/lib/problem-solving/hypothesis-verification-rules";
 import type {
   ProblemSolvingAnalysis,
   ProblemSolvingAnalysisNode,
   ProblemSolvingCaseDetail,
+  ProblemSolvingHypothesis,
   ProblemSolvingHypothesisTest,
 } from "@/lib/problem-solving/types";
 
@@ -142,19 +144,6 @@ export function CauseAnalysisPanel({
     router.refresh();
   }
 
-  async function handleStartTesting(hypothesisId: string) {
-    setLoading(true);
-    const result = await updateHypothesisStatus(
-      hypothesisId,
-      caseId,
-      "testing",
-      "Investigation started",
-    );
-    setMessage(result.error ?? "Hypothesis moved to testing");
-    setLoading(false);
-    router.refresh();
-  }
-
   async function handleCreateTest(hypothesisId: string) {
     const form = testFormFor(hypothesisId);
     if (!form.question.trim() || !form.expected.trim()) return;
@@ -171,8 +160,11 @@ export function CauseAnalysisPanel({
     router.refresh();
   }
 
-  async function handleCompleteTest(testId: string, hypothesisId: string) {
-    const form = testFormFor(hypothesisId);
+  async function handleCompleteTest(
+    testId: string,
+    hypothesis: ProblemSolvingHypothesis,
+  ) {
+    const form = testFormFor(hypothesis.id);
     if (!form.actual.trim()) return;
     setLoading(true);
     const result = await completeHypothesisTest({
@@ -181,17 +173,23 @@ export function CauseAnalysisPanel({
       actualResult: form.actual.trim(),
       conclusion: form.conclusion,
     });
-    if (!result.error && form.conclusion === "supports") {
-      await updateHypothesisStatus(
-        hypothesisId,
+    let error = result.error;
+    if (
+      !error &&
+      form.conclusion === "supports" &&
+      hypothesis.status !== "supported"
+    ) {
+      const statusResult = await updateHypothesisStatus(
+        hypothesis.id,
         caseId,
         "supported",
         "Test supports hypothesis",
       );
+      error = statusResult.error;
     }
-    setMessage(result.error ?? "Hypothesis test completed");
+    setMessage(error ?? "Hypothesis test completed");
     setLoading(false);
-    router.refresh();
+    if (!error) router.refresh();
   }
 
   async function handleVerify(hypothesisId: string) {
@@ -312,7 +310,15 @@ export function CauseAnalysisPanel({
 
       <Card>
         <CardHeader>
-          <CardTitle>Hypotheses ({detail.hypotheses.length})</CardTitle>
+          <CardTitle>
+            Hypotheses (
+            {
+              detail.hypotheses.filter(
+                (hypothesis) => hypothesis.status !== "discarded",
+              ).length
+            }
+            )
+          </CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-2 text-sm">
           {detail.hypotheses.length === 0 ? (
@@ -322,7 +328,7 @@ export function CauseAnalysisPanel({
               const tests = hypothesisTests.filter(
                 (test) => test.hypothesis_id === hypothesis.id,
               );
-              const pendingTest = tests.find((test) => !test.completed_date);
+              const pendingTest = tests.find(isPendingHypothesisTest);
               const form = testFormFor(hypothesis.id);
               return (
                 <div
@@ -351,25 +357,18 @@ export function CauseAnalysisPanel({
                           data-testid={`hypothesis-test-${test.id}`}
                         >
                           Test: {test.test_question} —{" "}
-                          {test.completed_date
-                            ? hypothesisTestConclusionLabel(test.conclusion)
-                            : "Pending"}
+                          {test.cancelled_at || test.voided_at ? (
+                            <span>
+                              {test.cancelled_at ? "Cancelled" : "Voided"}
+                            </span>
+                          ) : test.completed_date ? (
+                            hypothesisTestConclusionLabel(test.conclusion)
+                          ) : (
+                            "Pending"
+                          )}
                         </li>
                       ))}
                     </ul>
-                  ) : null}
-
-                  {canContribute && hypothesis.status === "proposed" ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="mt-2"
-                      disabled={loading}
-                      onClick={() => handleStartTesting(hypothesis.id)}
-                      data-testid={`start-testing-${hypothesis.id}`}
-                    >
-                      Start testing
-                    </Button>
                   ) : null}
 
                   {canContribute &&
@@ -439,7 +438,7 @@ export function CauseAnalysisPanel({
                             size="sm"
                             disabled={loading}
                             onClick={() =>
-                              handleCompleteTest(pendingTest.id, hypothesis.id)
+                              handleCompleteTest(pendingTest.id, hypothesis)
                             }
                             data-testid={`complete-hypothesis-test-${hypothesis.id}`}
                           >

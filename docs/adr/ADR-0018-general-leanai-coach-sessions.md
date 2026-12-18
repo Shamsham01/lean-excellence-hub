@@ -77,6 +77,11 @@ back to `AI_MODEL_DEFAULT`, because that variable is now the deep model.
 Ordinary Coach Explain uses `economy` only. There is no automatic cost
 escalation or unbounded retry.
 
+**Update 8 December 2026 (ATL-50):** as a cost-saving measure while we build,
+every Problem Solving mode uses the `standard` tier (`gpt-6.1-terra`) and every
+non-Problem-Solving Coach, assistant and builder task uses `economy`
+(`gpt-6-luna`). `AI_MODEL_DEFAULT` no longer selects the Problem Solving model.
+
 ### 16-question summary
 
 1. Users need context-aware Explain without a Problem Solving case.

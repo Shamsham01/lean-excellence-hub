@@ -2,20 +2,52 @@
 
 import { revalidatePath } from "next/cache";
 
+import { assertCanEditCaseDefinition } from "@/lib/problem-solving/assert-can-edit-case-definition";
+import { evaluateVerifyEligibility } from "@/lib/problem-solving/hypothesis-verification-rules";
+import { loadHypothesisForVerification } from "@/lib/problem-solving/load-hypothesis-for-verification";
+import { normalizeFishboneCategory } from "@/lib/problem-solving/hypothesis";
+import { WHY_STEP_LABEL_MAX_LENGTH } from "@/lib/problem-solving/five-why-chain";
+import { existingWhyChainIdForFishboneCause } from "@/lib/problem-solving/why-chain-from-cause";
+import {
+  CLOSED_CASE_FISHBONE_MUTATION_MESSAGE,
+  FISHBONE_CAUSE_LABEL_MAX_LENGTH,
+  PROMOTED_FISHBONE_CAUSE_LOCKED_MESSAGE,
+  validatePromotedFishboneCauseMutable,
+} from "@/lib/problem-solving/fishbone-cause-mutation-rules";
+import { validateFishboneCausePromotion } from "@/lib/problem-solving/promote-fishbone-cause";
+import {
+  callProblemSolvingRpc,
+  untypedFrom,
+} from "@/lib/problem-solving/supabase-untyped";
+import type { ProblemSolvingCaseDetail } from "@/lib/problem-solving/types";
+import { assertPlanModuleWrite } from "@/modules/billing/assert-module-write";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
 type RpcArgs = Record<string, unknown>;
-type ActionResult = { error?: string; ok?: true; id?: string };
+type ActionResult = {
+  error?: string;
+  ok?: true;
+  id?: string;
+  alreadyExisted?: boolean;
+};
 
 async function callRpc<T = unknown>(fn: string, args?: RpcArgs): Promise<T> {
+  const moduleGate = await assertPlanModuleWrite("problem_solving");
+  if (!moduleGate.ok) {
+    throw new Error(moduleGate.error);
+  }
   const supabase = await createServerSupabaseClient();
-  const client = supabase as typeof supabase & {
-    rpc: (
-      name: string,
-      params?: Record<string, unknown>,
-    ) => ReturnType<typeof supabase.rpc>;
-  };
-  const { data, error } = await client.rpc(fn, args ?? {});
+  const { data, error } = await (
+    supabase as unknown as {
+      rpc: (
+        name: string,
+        params?: Record<string, unknown>,
+      ) => Promise<{
+        data: unknown;
+        error: { message: string } | null;
+      }>;
+    }
+  ).rpc(fn, args ?? {});
   if (error) throw error;
   return data as T;
 }
@@ -24,7 +56,7 @@ function revalidateCasePaths(caseId?: string) {
   revalidatePath("/platform/problem-solving");
   revalidatePath("/platform");
   if (caseId) {
-    revalidatePath(`/platform/problem-solving/${caseId}`);
+    revalidatePath(`/platform/problem-solving/${caseId}`, "page");
   }
 }
 
@@ -81,6 +113,48 @@ export async function createProblemSolvingCaseDraft(input: {
     return { ok: true, id };
   } catch (error) {
     return { error: error instanceof Error ? error.message : "Create failed" };
+  }
+}
+
+export async function updateProblemSolvingProblemStatement(
+  caseId: string,
+  problemStatement: string,
+): Promise<ActionResult> {
+  try {
+    await callRpc("update_problem_solving_problem_statement", {
+      target_case_id: caseId,
+      target_problem_statement: problemStatement.trim(),
+    });
+    revalidateCasePaths(caseId);
+    return { ok: true };
+  } catch (error) {
+    return {
+      error:
+        error instanceof Error
+          ? error.message
+          : "Problem statement update failed",
+    };
+  }
+}
+
+export async function updateProblemSolvingTargetCondition(
+  caseId: string,
+  targetCondition: string,
+): Promise<ActionResult> {
+  try {
+    await callRpc("update_problem_solving_target_condition", {
+      target_case_id: caseId,
+      target_target_condition: targetCondition.trim(),
+    });
+    revalidateCasePaths(caseId);
+    return { ok: true };
+  } catch (error) {
+    return {
+      error:
+        error instanceof Error
+          ? error.message
+          : "Target condition update failed",
+    };
   }
 }
 
@@ -342,6 +416,9 @@ export async function createHypothesis(input: {
   rationale?: string;
 }): Promise<ActionResult> {
   try {
+    if (!input.statement.trim()) {
+      return { error: "Hypothesis statement is required." };
+    }
     const id = await callRpc<string>("create_hypothesis", {
       target_problem_solving_case_id: input.caseId,
       target_statement: input.statement,
@@ -367,6 +444,18 @@ export async function verifyCauseHypothesis(
   verificationRationale: string,
 ): Promise<ActionResult> {
   try {
+    const context = await loadHypothesisForVerification(caseId, hypothesisId);
+    if (!context) {
+      return { error: "Hypothesis not found on this case." };
+    }
+    const eligibility = evaluateVerifyEligibility({
+      tests: context.tests,
+      evidenceLinkCount: context.hypothesis.evidence_links?.length ?? 0,
+      status: context.hypothesis.status,
+    });
+    if (!eligibility.allowed) {
+      return { error: eligibility.reason };
+    }
     await callRpc("verify_cause_hypothesis", {
       target_hypothesis_id: hypothesisId,
       target_verification_rationale: verificationRationale,
@@ -386,11 +475,12 @@ export async function rejectCauseHypothesis(
   rejectionRationale?: string,
 ): Promise<ActionResult> {
   try {
+    if (!rejectionRationale?.trim()) {
+      return { error: "What disproved it? is required." };
+    }
     await callRpc("reject_cause_hypothesis", {
       target_hypothesis_id: hypothesisId,
-      ...(rejectionRationale
-        ? { target_rejection_rationale: rejectionRationale }
-        : {}),
+      target_rejection_rationale: rejectionRationale.trim(),
     });
     revalidateCasePaths(caseId);
     return { ok: true };
@@ -405,21 +495,27 @@ export async function createCountermeasure(input: {
   caseId: string;
   title: string;
   description?: string;
+  linkedHypothesisId?: string;
   rationale?: string;
 }): Promise<ActionResult> {
   try {
-    const id = await callRpc<string>("create_countermeasure", {
+    const args = {
       target_case_id: input.caseId,
       target_title: input.title,
       ...(input.description ? { target_description: input.description } : {}),
       ...(input.rationale ? { target_rationale: input.rationale } : {}),
-    });
+    };
+    const id = input.linkedHypothesisId
+      ? await callRpc<string>("create_countermeasure_for_verified_cause", {
+          ...args,
+          target_hypothesis_id: input.linkedHypothesisId,
+        })
+      : await callRpc<string>("create_countermeasure", args);
     revalidateCasePaths(input.caseId);
     return { ok: true, id };
   } catch (error) {
     return {
-      error:
-        error instanceof Error ? error.message : "Countermeasure create failed",
+      error: rpcThrownMessage(error, "Countermeasure create failed"),
     };
   }
 }
@@ -585,6 +681,501 @@ export async function createAnalysis(input: {
   }
 }
 
+async function resolvePrimaryFishboneAnalysisId(
+  caseId: string,
+): Promise<string> {
+  const supabase = await createServerSupabaseClient();
+  const { data, error } = await untypedFrom(
+    supabase,
+    "problem_solving_analyses",
+  )
+    .select("id, created_at")
+    .eq("problem_solving_case_id", caseId)
+    .eq("analysis_type", "fishbone")
+    .order("created_at", { ascending: true });
+  if (error) {
+    throw error;
+  }
+  const rows = (data ?? []) as Array<{ id: string }>;
+  if (rows[0]?.id) {
+    return rows[0].id;
+  }
+  return callRpc<string>("create_analysis", {
+    target_problem_solving_case_id: caseId,
+    target_analysis_type: "fishbone",
+    target_title: "Fishbone analysis",
+  });
+}
+
+async function loadAnalysisNode(nodeId: string) {
+  const supabase = await createServerSupabaseClient();
+  const { data, error } = await untypedFrom(
+    supabase,
+    "problem_solving_analysis_nodes",
+  )
+    .select(
+      "id, label, category, linked_hypothesis_id, analysis_id, parent_node_id, sort_order",
+    )
+    .eq("id", nodeId)
+    .maybeSingle();
+  if (error) {
+    throw error;
+  }
+  return data as {
+    id: string;
+    label: string;
+    category: string | null;
+    linked_hypothesis_id: string | null;
+    analysis_id: string;
+    parent_node_id: string | null;
+    sort_order: number;
+  } | null;
+}
+
+async function assertAnalysisInCase(
+  caseId: string,
+  analysisId: string,
+  analysisType: string,
+  notFoundMessage: string,
+): Promise<{ id: string; analysis_type: string }> {
+  const supabase = await createServerSupabaseClient();
+  const { data, error } = await untypedFrom(
+    supabase,
+    "problem_solving_analyses",
+  )
+    .select("id, analysis_type")
+    .eq("id", analysisId)
+    .eq("problem_solving_case_id", caseId)
+    .eq("analysis_type", analysisType)
+    .maybeSingle();
+  if (error) {
+    throw error;
+  }
+  if (!data) {
+    throw new Error(notFoundMessage);
+  }
+  return data as { id: string; analysis_type: string };
+}
+
+function rpcThrownMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof (error as { message: unknown }).message === "string"
+  ) {
+    return (error as { message: string }).message;
+  }
+  return fallback;
+}
+
+function mapWhyWorkRpcError(message: string): string {
+  const lower = message.toLowerCase();
+  if (lower.includes("case is closed")) {
+    return CLOSED_CASE_FISHBONE_MUTATION_MESSAGE;
+  }
+  if (lower.includes("remove child")) {
+    return "Remove later Why steps before deleting this one.";
+  }
+  if (lower.includes("not authorised") || lower.includes("not authorized")) {
+    return "You do not have permission to change this case.";
+  }
+  if (
+    lower.includes("analysis not found") ||
+    lower.includes("analysis node not found")
+  ) {
+    return "5 Why step not found on this case.";
+  }
+  if (lower.includes("only fishbone causes and 5 why steps")) {
+    return "Only fishbone causes and 5 Why steps can be changed here.";
+  }
+  if (lower.includes("only fishbone analyses and 5 why chains")) {
+    return "Only a fishbone or a 5 Why chain can be removed here.";
+  }
+  return message;
+}
+
+async function loadFishboneAnalysisNode(nodeId: string) {
+  const supabase = await createServerSupabaseClient();
+  const { data, error } = await untypedFrom(
+    supabase,
+    "problem_solving_analysis_nodes",
+  )
+    .select("id, label, category, linked_hypothesis_id, analysis_id")
+    .eq("id", nodeId)
+    .maybeSingle();
+  if (error) {
+    throw error;
+  }
+  return data as {
+    id: string;
+    label: string;
+    category: string | null;
+    linked_hypothesis_id: string | null;
+    analysis_id: string;
+  } | null;
+}
+
+async function findExistingWhyChainIdForFishboneCause(
+  caseId: string,
+  fishboneNodeId: string,
+): Promise<string | null> {
+  const supabase = await createServerSupabaseClient();
+  const { data: analysisRows, error: analysisError } = await untypedFrom(
+    supabase,
+    "problem_solving_analyses",
+  )
+    .select("id, analysis_type")
+    .eq("problem_solving_case_id", caseId)
+    .eq("analysis_type", "five_whys")
+    .order("created_at", { ascending: true })
+    .limit(50);
+  if (analysisError) {
+    throw analysisError;
+  }
+  const analyses = (analysisRows ?? []) as Array<{
+    id: string;
+    analysis_type: string;
+  }>;
+  if (analyses.length === 0) {
+    return null;
+  }
+  const analysisIds = analyses.map((row) => row.id);
+  const { data: nodeRows, error: nodeError } = await untypedFrom(
+    supabase,
+    "problem_solving_analysis_nodes",
+  )
+    .select("id, analysis_id, display_metadata")
+    .in("analysis_id", analysisIds)
+    .limit(200);
+  if (nodeError) {
+    throw nodeError;
+  }
+  return existingWhyChainIdForFishboneCause(
+    fishboneNodeId,
+    analyses,
+    (nodeRows ?? []) as Array<{
+      analysis_id: string;
+      display_metadata?: unknown;
+    }>,
+  );
+}
+
+async function assertFishboneNodeInCase(
+  caseId: string,
+  analysisId: string,
+): Promise<void> {
+  const supabase = await createServerSupabaseClient();
+  const { data, error } = await untypedFrom(
+    supabase,
+    "problem_solving_analyses",
+  )
+    .select("id")
+    .eq("id", analysisId)
+    .eq("problem_solving_case_id", caseId)
+    .eq("analysis_type", "fishbone")
+    .maybeSingle();
+  if (error) {
+    throw error;
+  }
+  if (!data) {
+    throw new Error("Fishbone cause not found on this case.");
+  }
+}
+
+function mapCauseWorkRpcError(message: string): string {
+  const lower = message.toLowerCase();
+  if (
+    lower.includes("promoted fishbone") ||
+    lower.includes("already promoted") ||
+    lower.includes("different linked hypothesis")
+  ) {
+    return PROMOTED_FISHBONE_CAUSE_LOCKED_MESSAGE;
+  }
+  if (lower.includes("case is closed")) {
+    return CLOSED_CASE_FISHBONE_MUTATION_MESSAGE;
+  }
+  if (lower.includes("500 characters")) {
+    return `Keep the cause within ${FISHBONE_CAUSE_LABEL_MAX_LENGTH} characters.`;
+  }
+  if (lower.includes("analysis node not found")) {
+    return "Fishbone cause not found.";
+  }
+  if (lower.includes("not authorised") || lower.includes("not authorized")) {
+    return "You do not have permission to change this case.";
+  }
+  if (lower.includes("only fishbone analyses and 5 why chains")) {
+    return "Only a fishbone or a 5 Why chain can be removed here.";
+  }
+  if (lower.includes("only fishbone causes and 5 why steps")) {
+    return "Only fishbone causes and 5 Why steps can be changed here.";
+  }
+  if (lower.includes("only fishbone")) {
+    return "Only fishbone causes can be changed here.";
+  }
+  if (lower.includes("hypothesis statement is required")) {
+    return "Hypothesis statement is required.";
+  }
+  return message;
+}
+
+async function assertCaseOpenForCauseWork(
+  caseId: string,
+): Promise<{ ok: true } | { error: string }> {
+  const supabase = await createServerSupabaseClient();
+  const detailResult = await callProblemSolvingRpc<ProblemSolvingCaseDetail>(
+    supabase,
+    "get_problem_solving_detail",
+    { target_case_id: caseId },
+  );
+  if (detailResult.error || !detailResult.data) {
+    return { error: "Problem solving case not found." };
+  }
+  if (["closed", "cancelled"].includes(detailResult.data.status)) {
+    return { error: CLOSED_CASE_FISHBONE_MUTATION_MESSAGE };
+  }
+  return { ok: true };
+}
+
+export async function addFishboneCause(input: {
+  caseId: string;
+  category: string;
+  label: string;
+  mutationKey?: string;
+}): Promise<ActionResult> {
+  try {
+    const access = await assertCanEditCaseDefinition(input.caseId);
+    if ("error" in access) {
+      return { error: access.error };
+    }
+    const caseOpen = await assertCaseOpenForCauseWork(input.caseId);
+    if ("error" in caseOpen) {
+      return { error: caseOpen.error };
+    }
+    const label = input.label.trim();
+    if (!label) {
+      return { error: "Cause description is required." };
+    }
+    if (label.length > FISHBONE_CAUSE_LABEL_MAX_LENGTH) {
+      return {
+        error: `Keep the cause within ${FISHBONE_CAUSE_LABEL_MAX_LENGTH} characters.`,
+      };
+    }
+    const category = normalizeFishboneCategory(input.category);
+    const analysisId = await resolvePrimaryFishboneAnalysisId(input.caseId);
+    const id = await callRpc<string>("add_analysis_node", {
+      target_analysis_id: analysisId,
+      target_label: label,
+      target_category: category,
+      ...(input.mutationKey?.trim()
+        ? { target_mutation_key: input.mutationKey.trim() }
+        : {}),
+    });
+    revalidateCasePaths(input.caseId);
+    return { ok: true, id };
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Fishbone cause create failed";
+    return { error: mapCauseWorkRpcError(message) };
+  }
+}
+
+export async function updateFishboneCause(input: {
+  caseId: string;
+  nodeId: string;
+  label: string;
+}): Promise<ActionResult> {
+  try {
+    const access = await assertCanEditCaseDefinition(input.caseId);
+    if ("error" in access) {
+      return { error: access.error };
+    }
+    const caseOpen = await assertCaseOpenForCauseWork(input.caseId);
+    if ("error" in caseOpen) {
+      return { error: caseOpen.error };
+    }
+    const label = input.label.trim();
+    if (!label) {
+      return { error: "Cause description is required." };
+    }
+    if (label.length > FISHBONE_CAUSE_LABEL_MAX_LENGTH) {
+      return {
+        error: `Keep the cause within ${FISHBONE_CAUSE_LABEL_MAX_LENGTH} characters.`,
+      };
+    }
+    const node = await loadFishboneAnalysisNode(input.nodeId);
+    if (!node) {
+      return { error: "Fishbone cause not found." };
+    }
+    await assertFishboneNodeInCase(input.caseId, node.analysis_id);
+    const mutable = validatePromotedFishboneCauseMutable(
+      node.linked_hypothesis_id,
+    );
+    if ("error" in mutable) {
+      return { error: mutable.error };
+    }
+    await callRpc("update_analysis_node", {
+      target_node_id: input.nodeId,
+      target_label: label,
+    });
+    revalidateCasePaths(input.caseId);
+    return { ok: true };
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Fishbone cause update failed";
+    return { error: mapCauseWorkRpcError(message) };
+  }
+}
+
+export async function removeFishboneCause(input: {
+  caseId: string;
+  nodeId: string;
+}): Promise<ActionResult> {
+  try {
+    const access = await assertCanEditCaseDefinition(input.caseId);
+    if ("error" in access) {
+      return { error: access.error };
+    }
+    const caseOpen = await assertCaseOpenForCauseWork(input.caseId);
+    if ("error" in caseOpen) {
+      return { error: caseOpen.error };
+    }
+    const node = await loadFishboneAnalysisNode(input.nodeId);
+    if (!node) {
+      return { error: "Fishbone cause not found." };
+    }
+    await assertFishboneNodeInCase(input.caseId, node.analysis_id);
+    const mutable = validatePromotedFishboneCauseMutable(
+      node.linked_hypothesis_id,
+    );
+    if ("error" in mutable) {
+      return { error: mutable.error };
+    }
+    await callRpc("delete_analysis_node", {
+      target_node_id: input.nodeId,
+    });
+    revalidateCasePaths(input.caseId);
+    return { ok: true };
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Fishbone cause remove failed";
+    return { error: mapCauseWorkRpcError(message) };
+  }
+}
+
+export async function promoteFishboneCauseToHypothesis(input: {
+  caseId: string;
+  nodeId: string;
+}): Promise<ActionResult> {
+  try {
+    const access = await assertCanEditCaseDefinition(input.caseId);
+    if ("error" in access) {
+      return { error: access.error };
+    }
+    const caseOpen = await assertCaseOpenForCauseWork(input.caseId);
+    if ("error" in caseOpen) {
+      return { error: caseOpen.error };
+    }
+    const node = await loadFishboneAnalysisNode(input.nodeId);
+    if (!node) {
+      return { error: "Fishbone cause not found." };
+    }
+    await assertFishboneNodeInCase(input.caseId, node.analysis_id);
+    const category = normalizeFishboneCategory(node.category ?? "other");
+    const promotionCheck = validateFishboneCausePromotion({
+      linkedHypothesisId: node.linked_hypothesis_id,
+      label: node.label,
+      category,
+    });
+    if ("error" in promotionCheck) {
+      return {
+        error: promotionCheck.error,
+        ...(node.linked_hypothesis_id ? { id: node.linked_hypothesis_id } : {}),
+      };
+    }
+    const hypothesisId = await callRpc<string>(
+      "promote_analysis_node_to_hypothesis",
+      {
+        target_node_id: input.nodeId,
+        target_category: category,
+        target_problem_solving_case_id: input.caseId,
+      },
+    );
+    revalidateCasePaths(input.caseId);
+    return { ok: true, id: hypothesisId };
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Promote to hypothesis failed";
+    return { error: mapCauseWorkRpcError(message) };
+  }
+}
+
+export async function createManualCauseHypothesis(input: {
+  caseId: string;
+  statement: string;
+  category?: string;
+  fishboneNodeId?: string;
+}): Promise<ActionResult> {
+  try {
+    const access = await assertCanEditCaseDefinition(input.caseId);
+    if ("error" in access) {
+      return { error: access.error };
+    }
+    const caseOpen = await assertCaseOpenForCauseWork(input.caseId);
+    if ("error" in caseOpen) {
+      return { error: caseOpen.error };
+    }
+    const statement = input.statement.trim();
+    if (!statement) {
+      return { error: "Hypothesis statement is required." };
+    }
+    const category = input.category
+      ? normalizeFishboneCategory(input.category)
+      : undefined;
+
+    if (input.fishboneNodeId) {
+      const node = await loadFishboneAnalysisNode(input.fishboneNodeId);
+      if (!node) {
+        return { error: "Linked fishbone cause not found." };
+      }
+      await assertFishboneNodeInCase(input.caseId, node.analysis_id);
+      const mutable = validatePromotedFishboneCauseMutable(
+        node.linked_hypothesis_id,
+      );
+      if ("error" in mutable) {
+        return { error: mutable.error };
+      }
+      const hypothesisId = await callRpc<string>(
+        "promote_analysis_node_to_hypothesis",
+        {
+          target_node_id: input.fishboneNodeId,
+          target_statement: statement,
+          target_problem_solving_case_id: input.caseId,
+          ...(category ? { target_category: category } : {}),
+        },
+      );
+      revalidateCasePaths(input.caseId);
+      return { ok: true, id: hypothesisId };
+    }
+
+    const hypothesisId = await callRpc<string>("create_hypothesis", {
+      target_problem_solving_case_id: input.caseId,
+      target_statement: statement,
+      ...(category ? { target_category: category } : {}),
+    });
+
+    revalidateCasePaths(input.caseId);
+    return { ok: true, id: hypothesisId };
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Hypothesis create failed";
+    return { error: mapCauseWorkRpcError(message) };
+  }
+}
+
 export async function addAnalysisNode(input: {
   analysisId: string;
   caseId: string;
@@ -593,9 +1184,12 @@ export async function addAnalysisNode(input: {
   sortOrder?: number;
 }): Promise<ActionResult> {
   try {
+    if (!input.label.trim()) {
+      return { error: "Cause description is required." };
+    }
     const id = await callRpc<string>("add_analysis_node", {
       target_analysis_id: input.analysisId,
-      target_label: input.label,
+      target_label: input.label.trim(),
       ...(input.category ? { target_category: input.category } : {}),
       ...(input.sortOrder != null
         ? { target_sort_order: input.sortOrder }
@@ -607,6 +1201,337 @@ export async function addAnalysisNode(input: {
     return {
       error:
         error instanceof Error ? error.message : "Analysis node create failed",
+    };
+  }
+}
+
+export async function startWhyChain(input: {
+  caseId: string;
+  title: string;
+  firstWhy?: string;
+  mutationKey?: string;
+}): Promise<ActionResult> {
+  try {
+    const access = await assertCanEditCaseDefinition(input.caseId);
+    if ("error" in access) {
+      return { error: access.error };
+    }
+    const caseOpen = await assertCaseOpenForCauseWork(input.caseId);
+    if ("error" in caseOpen) {
+      return { error: caseOpen.error };
+    }
+    const title = input.title.trim() || "5 Why chain";
+    const analysisId = await callRpc<string>("create_analysis", {
+      target_problem_solving_case_id: input.caseId,
+      target_analysis_type: "five_whys",
+      target_title: title,
+    });
+    const firstWhy = input.firstWhy?.trim();
+    if (firstWhy) {
+      if (firstWhy.length > WHY_STEP_LABEL_MAX_LENGTH) {
+        return {
+          error: `Keep the Why step within ${WHY_STEP_LABEL_MAX_LENGTH} characters.`,
+        };
+      }
+      await callRpc<string>("add_analysis_node", {
+        target_analysis_id: analysisId,
+        target_label: firstWhy,
+        target_sort_order: 0,
+        ...(input.mutationKey?.trim()
+          ? { target_mutation_key: input.mutationKey.trim() }
+          : {}),
+      });
+    }
+    revalidateCasePaths(input.caseId);
+    return { ok: true, id: analysisId };
+  } catch (error) {
+    return {
+      error: mapWhyWorkRpcError(
+        rpcThrownMessage(error, "Could not start a 5 Why chain"),
+      ),
+    };
+  }
+}
+
+export async function startWhyChainFromFishboneCause(input: {
+  caseId: string;
+  nodeId: string;
+}): Promise<ActionResult> {
+  try {
+    const access = await assertCanEditCaseDefinition(input.caseId);
+    if ("error" in access) {
+      return { error: access.error };
+    }
+    const caseOpen = await assertCaseOpenForCauseWork(input.caseId);
+    if ("error" in caseOpen) {
+      return { error: caseOpen.error };
+    }
+    const node = await loadFishboneAnalysisNode(input.nodeId);
+    if (!node) {
+      return { error: "Fishbone cause not found." };
+    }
+    await assertFishboneNodeInCase(input.caseId, node.analysis_id);
+    const existingId = await findExistingWhyChainIdForFishboneCause(
+      input.caseId,
+      input.nodeId,
+    );
+    if (existingId) {
+      return { ok: true, id: existingId, alreadyExisted: true };
+    }
+    const title = `Ask why: ${node.label.trim()}`.slice(0, 120);
+    const analysisId = await callRpc<string>("create_analysis", {
+      target_problem_solving_case_id: input.caseId,
+      target_analysis_type: "five_whys",
+      target_title: title,
+    });
+    await callRpc<string>("add_analysis_node", {
+      target_analysis_id: analysisId,
+      target_label: node.label.trim(),
+      target_sort_order: 0,
+      target_display_metadata: { fishbone_node_id: input.nodeId },
+    });
+    revalidateCasePaths(input.caseId);
+    return { ok: true, id: analysisId };
+  } catch (error) {
+    return {
+      error: mapWhyWorkRpcError(
+        rpcThrownMessage(
+          error,
+          "Could not start a 5 Why chain from this cause",
+        ),
+      ),
+    };
+  }
+}
+
+export async function addWhyStep(input: {
+  caseId: string;
+  analysisId: string;
+  label: string;
+  parentNodeId?: string;
+  sortOrder?: number;
+  mutationKey?: string;
+}): Promise<ActionResult> {
+  try {
+    const access = await assertCanEditCaseDefinition(input.caseId);
+    if ("error" in access) {
+      return { error: access.error };
+    }
+    const caseOpen = await assertCaseOpenForCauseWork(input.caseId);
+    if ("error" in caseOpen) {
+      return { error: caseOpen.error };
+    }
+    const label = input.label.trim();
+    if (!label) {
+      return { error: "A Why step is required." };
+    }
+    if (label.length > WHY_STEP_LABEL_MAX_LENGTH) {
+      return {
+        error: `Keep the Why step within ${WHY_STEP_LABEL_MAX_LENGTH} characters.`,
+      };
+    }
+    await assertAnalysisInCase(
+      input.caseId,
+      input.analysisId,
+      "five_whys",
+      "5 Why chain not found on this case.",
+    );
+    const id = await callRpc<string>("add_analysis_node", {
+      target_analysis_id: input.analysisId,
+      target_label: label,
+      ...(input.parentNodeId
+        ? { target_parent_node_id: input.parentNodeId }
+        : {}),
+      ...(input.sortOrder != null
+        ? { target_sort_order: input.sortOrder }
+        : {}),
+      ...(input.mutationKey?.trim()
+        ? { target_mutation_key: input.mutationKey.trim() }
+        : {}),
+    });
+    revalidateCasePaths(input.caseId);
+    return { ok: true, id };
+  } catch (error) {
+    return {
+      error: mapWhyWorkRpcError(
+        rpcThrownMessage(error, "Could not add a Why step"),
+      ),
+    };
+  }
+}
+
+export async function updateWhyStep(input: {
+  caseId: string;
+  nodeId: string;
+  label: string;
+}): Promise<ActionResult> {
+  try {
+    const access = await assertCanEditCaseDefinition(input.caseId);
+    if ("error" in access) {
+      return { error: access.error };
+    }
+    const caseOpen = await assertCaseOpenForCauseWork(input.caseId);
+    if ("error" in caseOpen) {
+      return { error: caseOpen.error };
+    }
+    const label = input.label.trim();
+    if (!label) {
+      return { error: "A Why step is required." };
+    }
+    if (label.length > WHY_STEP_LABEL_MAX_LENGTH) {
+      return {
+        error: `Keep the Why step within ${WHY_STEP_LABEL_MAX_LENGTH} characters.`,
+      };
+    }
+    const node = await loadAnalysisNode(input.nodeId);
+    if (!node) {
+      return { error: "5 Why step not found on this case." };
+    }
+    await assertAnalysisInCase(
+      input.caseId,
+      node.analysis_id,
+      "five_whys",
+      "5 Why step not found on this case.",
+    );
+    await callRpc("update_analysis_node", {
+      target_node_id: input.nodeId,
+      target_label: label,
+    });
+    revalidateCasePaths(input.caseId);
+    return { ok: true };
+  } catch (error) {
+    return {
+      error: mapWhyWorkRpcError(
+        rpcThrownMessage(error, "Could not update this Why step"),
+      ),
+    };
+  }
+}
+
+export async function removeWhyStep(input: {
+  caseId: string;
+  nodeId: string;
+}): Promise<ActionResult> {
+  try {
+    const access = await assertCanEditCaseDefinition(input.caseId);
+    if ("error" in access) {
+      return { error: access.error };
+    }
+    const caseOpen = await assertCaseOpenForCauseWork(input.caseId);
+    if ("error" in caseOpen) {
+      return { error: caseOpen.error };
+    }
+    const node = await loadAnalysisNode(input.nodeId);
+    if (!node) {
+      return { error: "5 Why step not found on this case." };
+    }
+    await assertAnalysisInCase(
+      input.caseId,
+      node.analysis_id,
+      "five_whys",
+      "5 Why step not found on this case.",
+    );
+    await callRpc("delete_analysis_node", {
+      target_node_id: input.nodeId,
+    });
+    revalidateCasePaths(input.caseId);
+    return { ok: true };
+  } catch (error) {
+    return {
+      error: mapWhyWorkRpcError(
+        rpcThrownMessage(error, "Could not remove this Why step"),
+      ),
+    };
+  }
+}
+
+export async function deleteAnalysis(input: {
+  caseId: string;
+  analysisId: string;
+  analysisType?: "five_whys" | "fishbone";
+}): Promise<ActionResult> {
+  const analysisType = input.analysisType ?? "five_whys";
+  const notFoundMessage =
+    analysisType === "fishbone"
+      ? "Fishbone analysis not found on this case."
+      : "5 Why chain not found on this case.";
+  try {
+    const access = await assertCanEditCaseDefinition(input.caseId);
+    if ("error" in access) {
+      return { error: access.error };
+    }
+    const caseOpen = await assertCaseOpenForCauseWork(input.caseId);
+    if ("error" in caseOpen) {
+      return { error: caseOpen.error };
+    }
+    await assertAnalysisInCase(
+      input.caseId,
+      input.analysisId,
+      analysisType,
+      notFoundMessage,
+    );
+    await callRpc("delete_analysis", {
+      target_analysis_id: input.analysisId,
+    });
+    revalidateCasePaths(input.caseId);
+    return { ok: true };
+  } catch (error) {
+    const map =
+      analysisType === "fishbone" ? mapCauseWorkRpcError : mapWhyWorkRpcError;
+    return {
+      error: map(
+        rpcThrownMessage(
+          error,
+          analysisType === "fishbone"
+            ? "Could not remove this fishbone"
+            : "Could not remove this 5 Why chain",
+        ),
+      ),
+    };
+  }
+}
+
+export async function markWhyAsRootCauseCandidate(input: {
+  caseId: string;
+  nodeId: string;
+}): Promise<ActionResult> {
+  try {
+    const access = await assertCanEditCaseDefinition(input.caseId);
+    if ("error" in access) {
+      return { error: access.error };
+    }
+    const caseOpen = await assertCaseOpenForCauseWork(input.caseId);
+    if ("error" in caseOpen) {
+      return { error: caseOpen.error };
+    }
+    const node = await loadAnalysisNode(input.nodeId);
+    if (!node) {
+      return { error: "5 Why step not found on this case." };
+    }
+    await assertAnalysisInCase(
+      input.caseId,
+      node.analysis_id,
+      "five_whys",
+      "5 Why step not found on this case.",
+    );
+    const statement = node.label.trim();
+    if (!statement) {
+      return { error: "A Why step is required." };
+    }
+    const hypothesisId = await callRpc<string>("create_hypothesis", {
+      target_problem_solving_case_id: input.caseId,
+      target_statement: statement,
+    });
+    revalidateCasePaths(input.caseId);
+    return { ok: true, id: hypothesisId };
+  } catch (error) {
+    return {
+      error: mapWhyWorkRpcError(
+        rpcThrownMessage(
+          error,
+          "Could not mark this Why as a root-cause candidate",
+        ),
+      ),
     };
   }
 }
@@ -627,10 +1552,7 @@ export async function updateHypothesisStatus(
     return { ok: true };
   } catch (error) {
     return {
-      error:
-        error instanceof Error
-          ? error.message
-          : "Hypothesis status update failed",
+      error: rpcThrownMessage(error, "Hypothesis status update failed"),
     };
   }
 }
@@ -639,26 +1561,92 @@ export async function createHypothesisTest(input: {
   hypothesisId: string;
   caseId: string;
   testQuestion: string;
-  expectedResult: string;
+  expectedResult?: string;
   method?: string;
+  mutationKey?: string;
 }): Promise<ActionResult> {
   try {
+    if (!input.testQuestion.trim()) {
+      return { error: "Test question is required." };
+    }
+    if (!input.method?.trim()) {
+      return { error: "Verification method is required." };
+    }
+    const expectedResult = input.expectedResult?.trim();
+    if (!expectedResult) {
+      return { error: "Expected result is required." };
+    }
     const id = await callRpc<string>("create_hypothesis_test", {
       target_hypothesis_id: input.hypothesisId,
-      target_test_question: input.testQuestion,
-      target_expected_result: input.expectedResult,
-      ...(input.method ? { target_method: input.method } : {}),
+      target_test_question: input.testQuestion.trim(),
+      target_expected_result: expectedResult,
+      target_method: input.method.trim(),
+      ...(input.mutationKey?.trim()
+        ? { target_mutation_key: input.mutationKey.trim() }
+        : {}),
     });
     revalidateCasePaths(input.caseId);
     return { ok: true, id };
   } catch (error) {
     return {
-      error:
-        error instanceof Error
-          ? error.message
-          : "Hypothesis test create failed",
+      error: rpcThrownMessage(error, "Hypothesis test create failed"),
     };
   }
+}
+
+type HypothesisDispositionInput = {
+  caseId: string;
+  reason: string;
+};
+
+async function recordHypothesisDisposition(
+  rpc: "cancel_hypothesis_test" | "void_hypothesis_test" | "discard_hypothesis",
+  target: { target_test_id: string } | { target_hypothesis_id: string },
+  input: HypothesisDispositionInput,
+  fallback: string,
+): Promise<ActionResult> {
+  const reason = input.reason.trim();
+  if (!reason) return { error: "A reason is required." };
+  try {
+    await callRpc(rpc, { ...target, target_reason: reason });
+    revalidateCasePaths(input.caseId);
+    return { ok: true };
+  } catch (error) {
+    return { error: rpcThrownMessage(error, fallback) };
+  }
+}
+
+export async function cancelHypothesisTest(
+  input: HypothesisDispositionInput & { testId: string },
+): Promise<ActionResult> {
+  return recordHypothesisDisposition(
+    "cancel_hypothesis_test",
+    { target_test_id: input.testId },
+    input,
+    "Could not cancel the test.",
+  );
+}
+
+export async function voidHypothesisTest(
+  input: HypothesisDispositionInput & { testId: string },
+): Promise<ActionResult> {
+  return recordHypothesisDisposition(
+    "void_hypothesis_test",
+    { target_test_id: input.testId },
+    input,
+    "Could not void the result.",
+  );
+}
+
+export async function discardHypothesis(
+  input: HypothesisDispositionInput & { hypothesisId: string },
+): Promise<ActionResult> {
+  return recordHypothesisDisposition(
+    "discard_hypothesis",
+    { target_hypothesis_id: input.hypothesisId },
+    input,
+    "Could not discard the hypothesis.",
+  );
 }
 
 export async function completeHypothesisTest(input: {
@@ -677,10 +1665,7 @@ export async function completeHypothesisTest(input: {
     return { ok: true };
   } catch (error) {
     return {
-      error:
-        error instanceof Error
-          ? error.message
-          : "Hypothesis test completion failed",
+      error: rpcThrownMessage(error, "Hypothesis test completion failed"),
     };
   }
 }
@@ -692,10 +1677,16 @@ export async function createProblemSolvingAction(input: {
   containmentId?: string;
   countermeasureId?: string;
   description?: string;
+  expectedResult?: string;
+  dueAt?: string;
+  assigneeMembershipId?: string;
 }): Promise<ActionResult> {
   try {
+    if (!input.title.trim()) {
+      return { error: "Action title is required." };
+    }
     const id = await callRpc<string>("create_problem_solving_action", {
-      target_title: input.title,
+      target_title: input.title.trim(),
       target_problem_solving_case_id: input.caseId,
       target_context_role: input.contextRole,
       ...(input.containmentId
@@ -705,12 +1696,64 @@ export async function createProblemSolvingAction(input: {
         ? { target_countermeasure_id: input.countermeasureId }
         : {}),
       ...(input.description ? { target_description: input.description } : {}),
+      ...(input.expectedResult?.trim()
+        ? { target_expected_result: input.expectedResult.trim() }
+        : {}),
+      ...(input.dueAt ? { target_due_at: input.dueAt } : {}),
+      ...(input.assigneeMembershipId
+        ? { target_assignee_membership_id: input.assigneeMembershipId }
+        : {}),
     });
     revalidateCasePaths(input.caseId);
     return { ok: true, id };
   } catch (error) {
     return {
       error: error instanceof Error ? error.message : "Action create failed",
+    };
+  }
+}
+
+export async function upsertProblemSolvingSustainPlan(input: {
+  caseId: string;
+  standardised: string;
+  monitoring: string;
+  ownerMembershipId?: string;
+  reviewDate?: string;
+}): Promise<ActionResult> {
+  try {
+    const standardised = input.standardised.trim();
+    const monitoring = input.monitoring.trim();
+    const ownerMembershipId = input.ownerMembershipId?.trim() ?? "";
+    const reviewDate = input.reviewDate?.trim() ?? "";
+    if (!standardised) {
+      return { error: "What will be standardised is required." };
+    }
+    if (!monitoring) {
+      return { error: "How it will be monitored is required." };
+    }
+    if (!ownerMembershipId) {
+      return { error: "Sustain plan owner is required." };
+    }
+    if (!reviewDate) {
+      return { error: "Review date is required." };
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    if (reviewDate < today) {
+      return { error: "Review date cannot be in the past." };
+    }
+    await callRpc("upsert_problem_solving_sustain_plan", {
+      target_case_id: input.caseId,
+      target_sustain_plan_standardised: standardised,
+      target_sustain_plan_monitoring: monitoring,
+      target_sustain_plan_owner_membership_id: ownerMembershipId,
+      target_sustain_plan_review_date: reviewDate,
+    });
+    revalidateCasePaths(input.caseId);
+    return { ok: true };
+  } catch (error) {
+    return {
+      error:
+        error instanceof Error ? error.message : "Sustain plan save failed",
     };
   }
 }
@@ -781,6 +1824,14 @@ export async function recordEffectivenessResult(input: {
   verificationRationale?: string;
 }): Promise<ActionResult> {
   try {
+    if (
+      (input.result === "fail" || input.result === "inconclusive") &&
+      !input.verificationRationale?.trim()
+    ) {
+      return {
+        error: "A note is required for Fail and Inconclusive outcomes.",
+      };
+    }
     await callRpc("record_effectiveness_result", {
       target_effectiveness_check_id: input.effectivenessCheckId,
       target_result: input.result,

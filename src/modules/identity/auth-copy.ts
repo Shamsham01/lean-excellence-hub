@@ -17,6 +17,12 @@ export const AUTH_COPY = {
     "The password could not be updated. Try again, or request a new recovery email if you were resetting access.",
   updatePasswordSession:
     "Your recovery session is missing or has expired. Request a new password reset email, or sign in if you already know your password.",
+  updatePasswordMfaRequired:
+    "Confirm the 6-digit code from your authenticator app before setting a new password.",
+  updatePasswordMfaRejected:
+    "That code was not accepted. Enter the current 6-digit code and try again.",
+  updatePasswordMfaChallenge:
+    "The verification challenge could not be created. Try again.",
 } as const;
 
 export function loginErrorCopy(

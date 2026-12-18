@@ -1,13 +1,12 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-
+import { PortfolioShowAllSitesButton } from "@/components/platform/portfolio-show-all-sites-button";
 import { MetricCard } from "@/components/platform/metric-card";
 import { AppLink } from "@/components/ui/app-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { PortfolioFilterBar } from "@/components/ui/portfolio-filter-bar";
 import {
   benefitClassLabel,
   classificationSummary,
@@ -35,6 +34,11 @@ type BenefitPortfolioProps = {
   searchFilter: string | null;
   benefitClassFilter: string | null;
   canCreate: boolean;
+  siteName?: string | undefined;
+  canSwitchToAllSites?: boolean;
+  page?: number;
+  pageSize?: number;
+  range?: string | undefined;
 };
 
 export function BenefitPortfolio({
@@ -45,9 +49,12 @@ export function BenefitPortfolio({
   searchFilter,
   benefitClassFilter,
   canCreate,
+  siteName,
+  canSwitchToAllSites,
+  page = 1,
+  pageSize = 25,
+  range,
 }: BenefitPortfolioProps) {
-  const router = useRouter();
-
   const pipeline = overview?.status_pipeline ?? {};
   const awaitingValidation = overview?.awaiting_validation ?? {
     benefits: 0,
@@ -64,16 +71,13 @@ export function BenefitPortfolio({
       0,
     ) ?? 0;
 
-  function applyFilters(formData: FormData) {
-    const params = new URLSearchParams();
-    const status = formData.get("status")?.toString();
-    const search = formData.get("search")?.toString();
-    const benefitClass = formData.get("benefit_class")?.toString();
-    if (status) params.set("status", status);
-    if (search) params.set("search", search);
-    if (benefitClass) params.set("benefit_class", benefitClass);
-    const query = params.toString();
-    router.push(query ? `/platform/benefits?${query}` : "/platform/benefits");
+  function pageHref(targetPage: number) {
+    const params = new URLSearchParams({ page: String(targetPage) });
+    if (statusFilter) params.set("status", statusFilter);
+    if (searchFilter) params.set("search", searchFilter);
+    if (benefitClassFilter) params.set("benefit_class", benefitClassFilter);
+    if (range) params.set("range", range);
+    return `/platform/benefits?${params}`;
   }
 
   return (
@@ -105,73 +109,70 @@ export function BenefitPortfolio({
         <CardHeader className="flex flex-col gap-4 border-b border-border pb-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <CardTitle>Benefit portfolio</CardTitle>
-            <p className="mt-1 text-sm text-muted-foreground">
+            <p
+              className="mt-1 text-sm text-muted-foreground"
+              data-testid="benefit-portfolio-total-count"
+            >
               {totalCount} benefits
             </p>
           </div>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              applyFilters(new FormData(event.currentTarget));
+          <PortfolioFilterBar
+            action="/platform/benefits"
+            values={{
+              status: statusFilter,
+              search: searchFilter,
+              benefit_class: benefitClassFilter,
             }}
-            className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-end"
-          >
-            <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm sm:min-w-[200px]">
-              <span className="text-muted-foreground">Search</span>
-              <Input
-                name="search"
-                defaultValue={searchFilter ?? ""}
-                placeholder="Number or title"
-                className="min-h-11"
-                data-testid="benefit-portfolio-search"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm sm:w-40">
-              <span className="text-muted-foreground">Status</span>
-              <select
-                name="status"
-                defaultValue={statusFilter ?? ""}
-                className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
-                data-testid="benefit-portfolio-status"
-              >
-                <option value="">All statuses</option>
-                {portfolioFilterStatuses().map((status) => (
-                  <option key={status} value={status}>
-                    {benefitStatusLabel(status)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-sm sm:w-40">
-              <span className="text-muted-foreground">Class</span>
-              <select
-                name="benefit_class"
-                defaultValue={benefitClassFilter ?? ""}
-                className="border-input min-h-11 rounded-md border bg-background px-3 py-2"
-              >
-                <option value="">All classes</option>
-                <option value="financial">
-                  {benefitClassLabel("financial")}
-                </option>
-                <option value="non_financial">
-                  {benefitClassLabel("non_financial")}
-                </option>
-              </select>
-            </label>
-            <Button type="submit" variant="outline" className="min-h-11">
-              Apply
-            </Button>
-          </form>
+            preserve={{ range }}
+            queryOrder={["status", "search", "benefit_class"]}
+            fields={[
+              {
+                type: "search",
+                name: "search",
+                placeholder: "Number or title",
+                testId: "benefit-portfolio-search",
+              },
+              {
+                type: "select",
+                name: "status",
+                label: "Status",
+                emptyLabel: "All statuses",
+                testId: "benefit-portfolio-status",
+                options: portfolioFilterStatuses().map((status) => ({
+                  value: status,
+                  label: benefitStatusLabel(status),
+                })),
+              },
+              {
+                type: "select",
+                name: "benefit_class",
+                label: "Class",
+                emptyLabel: "All classes",
+                options: (["financial", "non_financial"] as const).map(
+                  (value) => ({ value, label: benefitClassLabel(value) }),
+                ),
+              },
+            ]}
+          />
         </CardHeader>
         <CardContent className="flex flex-col gap-2 pt-4">
           {items.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-border px-4 py-10 text-center">
+            <div
+              className="rounded-lg border border-dashed border-border px-4 py-10 text-center"
+              role="status"
+              data-testid="benefit-portfolio-empty-state"
+            >
               <p className="text-sm font-medium">
-                No benefits match your filters
+                {siteName && totalCount === 0
+                  ? `No benefits for ${siteName} match your filters`
+                  : "No benefits match your filters"}
               </p>
               <p className="mt-1 text-sm text-muted-foreground">
                 Adjust search or filters, or register a new improvement benefit.
               </p>
+              {canSwitchToAllSites ? (
+                <PortfolioShowAllSitesButton testId="benefits-show-all-sites" />
+              ) : null}
               {canCreate ? (
                 <Button size="sm" className="mt-4" asChild>
                   <AppLink href="/platform/benefits/new">New benefit</AppLink>
@@ -231,6 +232,19 @@ export function BenefitPortfolio({
               </AppLink>
             ))
           )}
+          {page > 1 || page * pageSize < totalCount ? (
+            <nav
+              aria-label="Benefit portfolio pages"
+              className="flex gap-2 text-sm"
+            >
+              {page > 1 ? (
+                <AppLink href={pageHref(page - 1)}>Previous page</AppLink>
+              ) : null}
+              {page * pageSize < totalCount ? (
+                <AppLink href={pageHref(page + 1)}>Next page</AppLink>
+              ) : null}
+            </nav>
+          ) : null}
         </CardContent>
       </Card>
     </div>

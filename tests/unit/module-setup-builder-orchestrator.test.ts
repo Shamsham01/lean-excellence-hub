@@ -52,7 +52,7 @@ beforeEach(() => {
 });
 
 describe("runModuleSetupBuilderTurn", () => {
-  it("asks Terra for a low-effort 5S proposal and does not publish", async () => {
+  it("asks Luna for a low-effort 5S proposal and does not publish", async () => {
     const context = buildModuleSetupBuilderContext({
       contract: fiveSSetupBuilderModule.contextContract,
       facts: {
@@ -86,8 +86,8 @@ describe("runModuleSetupBuilderTurn", () => {
     const start = rpc.mock.calls.find(([fn]) => fn === "start_ai_run")?.[1] as {
       target_model: string;
     };
-    expect(start.target_model).toBe("gpt-6.1-terra");
-    expect(providerCalls[0]?.model).toBe("gpt-6.1-terra");
+    expect(start.target_model).toBe("gpt-6-luna");
+    expect(providerCalls[0]?.model).toBe("gpt-6-luna");
     expect(providerCalls[0]?.reasoningEffort).toBe("low");
     expect(providerCalls[0]?.maxOutputTokens).toBe(5500);
     expect(providerCalls[0]?.tools).toEqual([]);

@@ -1,13 +1,13 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import {
   createProjectFromSuggestion,
-  createSuggestionAction,
   markSuggestionImplemented,
 } from "@/app/(platform)/platform/suggestions/actions";
+import { ActionCreateDialog } from "@/components/actions/action-create-form";
 import type { EvidenceItem } from "@/components/attachments/evidence-uploader";
 import {
   ResourceComments,
@@ -42,6 +42,8 @@ import {
 } from "@/lib/projects/status";
 import type { LinkedSuggestionProject } from "@/lib/projects/types";
 import { navigateTo } from "@/lib/navigation/navigate";
+import { SuggestionDelegationNotice } from "@/components/suggestions/suggestion-delegation-notice";
+import type { SuggestionDetailApprovalDelegation } from "@/lib/suggestions/types";
 import { suggestionStatusLabel } from "@/lib/suggestions/status";
 
 type StatusHistoryRow = {
@@ -73,6 +75,9 @@ export function SuggestionDetail({
   canUploadEvidence,
 }: SuggestionDetailProps) {
   const router = useRouter();
+  const approvalDelegations = Array.isArray(detail.approval_delegations)
+    ? (detail.approval_delegations as SuggestionDetailApprovalDelegation[])
+    : [];
   const [message, setMessage] = useState<string | null>(null);
   const [createdAction, setCreatedAction] = useState<{
     id: string;
@@ -95,18 +100,38 @@ export function SuggestionDetail({
     ? (detail.linked_projects as LinkedSuggestionProject[])
     : [];
 
-  async function handleAction() {
-    const title = `Action: ${detail.title as string}`;
-    const result = await createSuggestionAction(id, title);
-    if (result.error) {
-      setMessage(result.error);
-      setCreatedAction(null);
+  const [actionDialogOpen, setActionDialogOpen] = useState(false);
+  const suggestionTitle = (detail.title as string | undefined) ?? "";
+  const proposedIdea = (detail.proposed_idea as string | undefined)?.trim();
+  const suggestionLinkContext = useMemo(
+    () => ({
+      suggestionId: id,
+      defaultTitle: `Action: ${suggestionTitle}`,
+      ...(proposedIdea ? { defaultDescription: proposedIdea } : {}),
+    }),
+    [id, suggestionTitle, proposedIdea],
+  );
+
+  function handleAction() {
+    // A suggestion keeps a single linked action; the create RPC hands back the
+    // existing one, so show it instead of opening an empty create dialog.
+    const existing = linkedActions[0];
+    if (existing) {
+      setCreatedAction({ id: existing.id, title: existing.title });
+      setMessage("This suggestion already has a linked action.");
       return;
     }
-    setCreatedAction(result.id ? { id: result.id, title } : null);
-    const alreadyLinked = linkedActions.some(
-      (action) => action.id === result.id,
-    );
+    setActionDialogOpen(true);
+  }
+
+  function handleActionPersisted(actionId: string, submittedTitle?: string) {
+    const linked = linkedActions.find((action) => action.id === actionId);
+    // No submitted title means the server returned an existing action.
+    const alreadyLinked = Boolean(linked) || !submittedTitle;
+    setCreatedAction({
+      id: actionId,
+      title: submittedTitle || linked?.title || "Linked action",
+    });
     setMessage(
       alreadyLinked
         ? "This suggestion already has a linked action."
@@ -394,6 +419,12 @@ export function SuggestionDetail({
                     >
                       Create action
                     </Button>
+                    <ActionCreateDialog
+                      open={actionDialogOpen}
+                      onOpenChange={setActionDialogOpen}
+                      suggestionLinkContext={suggestionLinkContext}
+                      onActionPersisted={handleActionPersisted}
+                    />
                     {canCreateProject ? (
                       <Button
                         size="sm"
@@ -479,6 +510,42 @@ export function SuggestionDetail({
                       key={action.id}
                       action={action}
                     />
+                  ))
+                )}
+              </div>
+              <div
+                className="flex flex-col gap-2"
+                data-testid="suggestion-approval-delegations"
+              >
+                <p className="font-medium">Approval delegations</p>
+                {approvalDelegations.length === 0 ? (
+                  <p className="text-muted-foreground">
+                    No approval delegations recorded.
+                  </p>
+                ) : (
+                  approvalDelegations.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="rounded-lg border border-border px-3 py-3"
+                    >
+                      <p className="text-sm">
+                        <span className="font-medium">
+                          {entry.delegated_by_display_name ?? "Reviewer"}
+                        </span>
+                        {" → "}
+                        <span className="font-medium">
+                          {entry.to_display_name ?? "Delegate"}
+                        </span>
+                      </p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {new Date(entry.delegated_at).toLocaleString("en-GB")}
+                      </p>
+                      {entry.reason?.trim() ? (
+                        <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap">
+                          {entry.reason.trim()}
+                        </p>
+                      ) : null}
+                    </div>
                   ))
                 )}
               </div>

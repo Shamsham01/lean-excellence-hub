@@ -11,7 +11,9 @@ import type {
   SetupReadinessItem,
 } from "@/modules/leanai-context/types";
 import { coachProductKnowledgeFor } from "@/modules/leanai-context/coach/product-knowledge";
+import type { OrganisationTrial } from "@/modules/trial/schema";
 
+import type { SkillsRuntimeField } from "@/modules/leanai-context/product-knowledge/skills";
 import type {
   AssistantRelevantState,
   AssistantTerminologyEntry,
@@ -42,6 +44,8 @@ export type CoachPageContext = {
   relevantState: AssistantRelevantState;
   allowedActions: string[];
   starterPrompts: string[];
+  fieldGuidance: SkillsRuntimeField[];
+  guidanceFacts: string[];
 };
 
 export type CoachExplainContext = {
@@ -95,6 +99,7 @@ export type CoachExplainContext = {
     facts: string[];
     recommendedPath: string;
   };
+  trial: OrganisationTrial;
   page?: CoachPageContext;
 };
 
@@ -110,6 +115,7 @@ export function assembleCoachExplainContext(input: {
   contractVersion?: string;
   multiSiteIntent?: string | null;
   siteNames?: string[];
+  trial?: OrganisationTrial | null;
 }): { context: CoachExplainContext; provenanceHash: string } {
   const definition = leanAiInterventionByKey(input.recommendation.key);
   const requiredPermissions = [...(definition?.requiredPermissions ?? [])];
@@ -199,6 +205,7 @@ export function assembleCoachExplainContext(input: {
       facts: knowledge.facts,
       recommendedPath: knowledge.recommendedPath,
     },
+    trial: input.trial?.active ? input.trial : { active: false },
     ...(input.page ? { page: input.page } : {}),
   };
 

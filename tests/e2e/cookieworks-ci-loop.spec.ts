@@ -8,6 +8,7 @@ import {
   loginAsCookieWorksPersona,
   COOKIEWORKS_ORGANISATION,
 } from "./helpers/cookieworks-auth";
+import { expandDesktopSidebarIfCollapsed } from "./helpers/platform-sidebar";
 import {
   approveCurrentReview,
   beginCurrentReview,
@@ -73,6 +74,7 @@ test.describe("CookieWorks suggestion-action-project smoke loop", () => {
     await expect(unitTreeNode(page, "Packing")).toBeVisible();
     await expect(unitTreeNode(page, "Decorating")).toBeVisible();
     await expect(page.getByText(EXETER_FACTORY_LABEL)).toHaveCount(0);
+    await expandDesktopSidebarIfCollapsed(page);
     await expect(page.getByTestId("platform-sidebar-org-name")).toHaveText(
       COOKIEWORKS_ORGANISATION.name,
     );
@@ -184,6 +186,10 @@ test.describe("CookieWorks suggestion-action-project smoke loop", () => {
     await page.getByRole("tab", { name: "Implementation" }).click();
 
     await page.getByTestId("suggestion-create-action").click();
+    const actionDialog = page.getByTestId("actions-create-dialog");
+    await expect(actionDialog).toBeVisible();
+    await actionDialog.getByTestId("actions-create-submit").click();
+    await expect(actionDialog).not.toBeVisible({ timeout: 30_000 });
     const openCreatedAction = page.getByTestId(
       "suggestion-open-created-action",
     );

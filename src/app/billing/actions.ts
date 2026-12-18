@@ -11,6 +11,7 @@ import {
   increaseCurrentOrganisationSiteQuantity,
   loadAuthoritativeSiteCapacity,
 } from "@/modules/billing/increase-site-quantity";
+import { billingProviderIdForUse } from "@/modules/billing/provider-ids";
 import { BillingProviderError } from "@/modules/billing/provider";
 import { requireClaims } from "@/modules/identity/session";
 import { pathForOrganisationStatus } from "@/modules/organisations/access-path";
@@ -46,7 +47,7 @@ export async function createCustomerPortalSession() {
 
   const supabase = await createServerSupabaseClient();
   const billing = await loadCurrentOrganisationBillingManagement(supabase);
-  const customerId = billing?.provider_customer_id;
+  const customerId = billingProviderIdForUse(billing?.provider_customer_id);
   if (!customerId) {
     redirect(
       pathForOrganisationStatus(

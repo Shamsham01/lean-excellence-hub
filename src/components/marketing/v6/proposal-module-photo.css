@@ -1,0 +1,123 @@
+.leh-v6 .v6-bento:has(.has-proposal-module-photo) {
+  gap: 1.15rem;
+}
+
+.leh-v6 .v6-bento-tile.has-proposal-module-photo {
+  --module-surface: #fff;
+  --module-canvas: #f8fafc;
+  --module-border: #e2e8f0;
+  --module-photo-border: color-mix(in srgb, var(--module-border) 88%, #465fff);
+  --module-photo-fade: linear-gradient(
+    to bottom,
+    rgb(255 255 255 / 0.7),
+    rgb(255 255 255 / 0.36) 40%,
+    rgb(255 255 255 / 0.08) 72%,
+    transparent
+  );
+
+  display: flex;
+  min-width: 0;
+  padding: 1.25rem 1.2rem 1.05rem;
+  gap: 0.9rem;
+  border: 1px solid var(--module-border);
+  border-radius: 14px;
+  background: var(--module-surface);
+}
+
+html.dark .leh-v6 .v6-bento-tile.has-proposal-module-photo {
+  --module-surface: #121b2a;
+  --module-canvas: #090e17;
+  --module-border: #1e2d42;
+  --module-photo-border: var(--module-border);
+  --module-photo-fade: linear-gradient(
+    to bottom,
+    var(--module-surface),
+    rgb(18 27 42 / 0.62) 38%,
+    rgb(18 27 42 / 0.18) 72%,
+    transparent
+  );
+}
+
+.leh-v6 .has-proposal-module-photo .v6-tile-head {
+  padding: 0;
+}
+
+.leh-v6 .has-proposal-module-photo .v6-h3 {
+  font-size: 1.2rem;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+}
+
+.proposal-module-photo {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border: 1px solid var(--module-photo-border);
+  border-radius: 12px;
+  background: var(--module-canvas);
+}
+
+.proposal-module-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.proposal-module-photo[data-shot="gemba"] img {
+  object-position: 58% 46%;
+}
+
+.proposal-module-photo[data-shot="five-s"] img {
+  object-position: 62% 44%;
+}
+
+.proposal-module-photo[data-shot="suggestions"] img {
+  object-position: 54% 42%;
+}
+
+.proposal-module-photo[data-shot="training-skills"] img {
+  object-position: 50% 46%;
+}
+
+.proposal-module-photo::after {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3.25rem;
+  background: var(--module-photo-fade);
+  pointer-events: none;
+  content: "";
+}
+
+@media (min-width: 768px) {
+  .leh-v6 .v6-bento:has(.has-proposal-module-photo) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: row;
+    gap: 2rem;
+  }
+
+  .leh-v6 .v6-bento-row .v6-bento-tile.has-proposal-module-photo {
+    grid-column: auto;
+    padding: 1.75rem 1.75rem 1.35rem;
+    gap: 1.15rem;
+    border-radius: 16px;
+  }
+
+  .leh-v6 .has-proposal-module-photo .v6-h3 {
+    font-size: 1.375rem;
+  }
+
+  .proposal-module-photo {
+    border-radius: 14px;
+  }
+
+  .proposal-module-photo::after {
+    height: 3.85rem;
+  }
+
+  html.dark .proposal-module-photo::after {
+    height: 5.25rem;
+  }
+}

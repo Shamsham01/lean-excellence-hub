@@ -53,6 +53,27 @@ export async function claimSuggestionForReview(
   return { ok: true };
 }
 
+export async function delegateSuggestionApproval(
+  suggestionId: string,
+  delegateMembershipId: string,
+  reason?: string,
+): Promise<ActionResult> {
+  const supabase = await createServerSupabaseClient();
+
+  const trimmedReason = reason?.trim();
+  const { error } = await supabase.rpc("delegate_suggestion_approval", {
+    target_suggestion_id: suggestionId,
+    target_delegate_membership_id: delegateMembershipId,
+    ...(trimmedReason ? { target_reason: trimmedReason } : {}),
+  });
+
+  if (error) return reviewActionError(error);
+
+  reviewWorkflowPaths(suggestionId);
+
+  return { ok: true };
+}
+
 export async function assignSuggestionReviewer(
   suggestionId: string,
   reviewerMembershipId: string,
@@ -203,32 +224,6 @@ export async function recordSuggestionReview(
   reviewWorkflowPaths(suggestionId);
 
   return { ok: true };
-}
-
-export async function createSuggestionAction(
-  suggestionId: string,
-  title: string,
-  description?: string,
-): Promise<ActionResult> {
-  const supabase = await createServerSupabaseClient();
-
-  const { data, error } = await supabase.rpc("create_suggestion_action", {
-    target_suggestion_id: suggestionId,
-    target_title: title,
-    ...(description ? { target_description: description } : {}),
-  });
-
-  if (error) return { error: error.message };
-
-  const actionId = data as string;
-
-  revalidatePath(`/platform/suggestions/${suggestionId}`);
-  revalidatePath("/platform/actions");
-  if (actionId) {
-    revalidatePath(`/platform/actions/${actionId}`);
-  }
-
-  return { ok: true, id: actionId };
 }
 
 export async function createProjectFromSuggestion(

@@ -50,6 +50,7 @@ export type ProjectMetric = {
   baseline_value: number | null;
   target_value: number | null;
   is_locked: boolean;
+  has_measurements?: boolean;
 };
 
 export type ProjectStatusHistoryEntry = {
@@ -85,6 +86,25 @@ export type ProjectSelectorOption = {
   status: string;
   unit_id: string;
   site_unit_id?: string | null;
+};
+
+export type ProjectLinkSummary = {
+  id?: string;
+  project_number?: string;
+  title?: string;
+  status?: string;
+  href?: string;
+  can_open: boolean;
+  linked?: boolean;
+  restricted?: boolean;
+};
+
+export type ProjectLinkedWorkItem = {
+  id: string;
+  kind: "problem_solving_case" | "gemba_observation";
+  title: string;
+  href: string;
+  kindLabel: string;
 };
 
 export type ProjectDetail = {

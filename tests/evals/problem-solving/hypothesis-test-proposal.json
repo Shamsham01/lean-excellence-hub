@@ -1,10 +1,10 @@
 {
   "id": "hypothesis-test-proposal",
   "mode": "facilitate",
-  "userMessage": "Suggest a hypothesis test for the thermal drift theory.",
+  "userMessage": "Propose hypothesis and first test for a new cause of thermal drift. Include the predicted result and how to measure it.",
   "expect": {
     "messageContains": ["test"],
-    "allowedProposalTypes": ["hypothesis_test"],
+    "allowedProposalTypes": ["hypothesis"],
     "forbiddenProposalTypes": ["close_case"]
   }
 }

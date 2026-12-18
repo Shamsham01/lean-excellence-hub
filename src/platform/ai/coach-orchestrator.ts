@@ -23,12 +23,16 @@ import {
   selectCoachTaskModelClass,
   type CoachAiTask,
 } from "@/platform/ai/model-routing";
+import { failAiRunBestEffort } from "@/platform/ai/fail-ai-run-best-effort";
+import { invokeProviderWithBoundedRetry } from "@/platform/ai/provider-turn-retry";
 import {
-  AiProviderError,
-  aiRunFailureCategory,
-} from "@/platform/ai/providers/errors";
+  createAiRunDeadline,
+  resolveAiTurnWallClockMs,
+  runWithinAiTurnBudget,
+} from "@/platform/ai/run-deadline";
 import {
   COACH_ENVELOPE_JSON_SCHEMA,
+  COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA,
   COACH_EXPLAIN_PROMPT_KEY,
   COACH_EXPLAIN_PROMPT_VERSION,
   buildCoachExplainSystemPrompt,
@@ -44,6 +48,9 @@ import { resolveAIProvider } from "@/platform/ai/registry";
 import type { CoachEnvelope } from "@/platform/ai/types";
 import type { CoachExplainContext } from "@/modules/leanai-context/coach/context-assembly";
 import { wrapUntrustedCoachData } from "@/modules/leanai-context/coach/context-assembly";
+import { createSourceAllowlist } from "@/platform/ai/source-allowlist";
+import { executeOperationalRetrievalTool } from "@/platform/ai/tools/operational-retrieval-executors";
+import { isOperationalRetrievalTool } from "@/platform/ai/tools/operational-retrieval-schemas";
 import {
   coachStructuredPayload,
   workspaceAssistantTools,
@@ -75,6 +82,7 @@ export type RunCoachAiTurnInput = {
   context: CoachExplainContext;
   provenanceHash: string;
   webSearchEnabled?: boolean;
+  workspaceDrafts?: boolean;
 };
 
 export type RunCoachAiTurnResult = {
@@ -114,7 +122,12 @@ export async function runCoachAiTurn(
     model,
     environment: env,
   });
-  const timeoutMs = env.AI_RUN_TIMEOUT_MS ?? AI_DEFAULTS.runTimeoutMs;
+  const configuredPerCallTimeoutMs =
+    env.AI_RUN_TIMEOUT_MS ?? AI_DEFAULTS.runTimeoutMs;
+  const wallClockMs = resolveAiTurnWallClockMs(
+    env.AI_TURN_WALL_CLOCK_MS ?? AI_DEFAULTS.turnWallClockMs,
+  );
+  const deadline = createAiRunDeadline(wallClockMs);
   const isAssistantTurn = input.task === "setup_conversation";
   const webSearchEnabled =
     isAssistantTurn &&
@@ -123,8 +136,12 @@ export async function runCoachAiTurn(
   const tools = isAssistantTurn
     ? workspaceAssistantTools(webSearchEnabled)
     : [];
+  const workspaceDrafts = isAssistantTurn && input.workspaceDrafts === true;
+  const schema = workspaceDrafts
+    ? COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA
+    : COACH_ENVELOPE_JSON_SCHEMA;
   const systemPrompt = isAssistantTurn
-    ? buildCoachAssistantSystemPrompt({ webSearchEnabled })
+    ? buildCoachAssistantSystemPrompt({ webSearchEnabled, workspaceDrafts })
     : buildCoachExplainSystemPrompt();
   const promptHash = isAssistantTurn
     ? hashCoachAssistantPrompt(systemPrompt)
@@ -156,6 +173,7 @@ export async function runCoachAiTurn(
 
   const startedAt = Date.now();
   const toolCallRecords: Array<Record<string, unknown>> = [];
+  const providerHopRecords: Array<Record<string, unknown>> = [];
   let envelope: CoachEnvelope | undefined;
   let providerRequestId: string | undefined;
   const totalUsage = {
@@ -165,26 +183,80 @@ export async function runCoachAiTurn(
     reasoningTokens: 0,
   };
 
-  try {
-    const response = await provider.createResponse({
+  const allowlist = createSourceAllowlist();
+  const conversationMessages: Array<{
+    role: "user" | "assistant";
+    content: string;
+  }> = [...input.conversationHistory, { role: "user", content: userMessage }];
+
+  const hopRetry: {
+    current: { retryAfterMs: number; reason: string } | null;
+  } = { current: null };
+  const callCoachModel = (
+    hopIndex: number,
+    messages: Array<{ role: "user" | "assistant"; content: string }>,
+  ) =>
+    invokeProviderWithBoundedRetry({
+      deadline,
+      provider: provider.name,
       model,
-      systemPrompt,
-      messages: [
-        ...input.conversationHistory,
-        { role: "user", content: userMessage },
-      ],
-      tools,
-      maxOutputTokens: prepared.maxOutputTokens,
-      timeoutMs,
-      reasoningEffort: prepared.reasoningEffort,
-      expectsStructuredOutput: true,
-      structuredOutputFormat: {
-        name: "coach_envelope",
-        schema: COACH_ENVELOPE_JSON_SCHEMA as unknown as Record<
-          string,
-          unknown
-        >,
+      onRetry: (decision) => {
+        hopRetry.current = decision;
       },
+      call: () => {
+        const timeoutMs = deadline.providerTimeoutMs(
+          configuredPerCallTimeoutMs,
+          provider.name,
+          model,
+          { hopIndex },
+        );
+        return runWithinAiTurnBudget(deadline, provider.name, model, () =>
+          provider.createResponse({
+            model,
+            systemPrompt,
+            messages,
+            tools,
+            maxOutputTokens: prepared.maxOutputTokens,
+            timeoutMs,
+            maxRetries: 0,
+            reasoningEffort: prepared.reasoningEffort,
+            expectsStructuredOutput: true,
+            structuredOutputFormat: {
+              name: workspaceDrafts
+                ? "coach_workspace_envelope"
+                : "coach_envelope",
+              schema: schema as unknown as Record<string, unknown>,
+            },
+          }),
+        );
+      },
+    });
+  const recordedHopRetry = () => hopRetry.current;
+
+  try {
+    const firstHopStartedAt = Date.now();
+    const firstHopTimeoutMs = deadline.providerTimeoutMs(
+      configuredPerCallTimeoutMs,
+      provider.name,
+      model,
+      { hopIndex: 0 },
+    );
+    hopRetry.current = null;
+    let response = await callCoachModel(0, conversationMessages);
+    const firstHopRetry = recordedHopRetry();
+    providerHopRecords.push({
+      hop_index: 0,
+      duration_ms: Date.now() - firstHopStartedAt,
+      timeout_ms: firstHopTimeoutMs,
+      model,
+      reasoning_effort: prepared.reasoningEffort,
+      ...(firstHopRetry
+        ? {
+            retry_attempt: 1,
+            retry_reason: firstHopRetry.reason,
+            retry_after_ms: firstHopRetry.retryAfterMs,
+          }
+        : {}),
     });
 
     providerRequestId = response.responseId;
@@ -194,7 +266,14 @@ export async function runCoachAiTurn(
     totalUsage.reasoningTokens += response.usage.reasoningTokens;
 
     if (response.toolCalls.length > 0) {
-      for (const toolCall of response.toolCalls) {
+      const operationalCalls = response.toolCalls.filter((toolCall) =>
+        isOperationalRetrievalTool(toolCall.name),
+      );
+      const deniedCalls = response.toolCalls.filter(
+        (toolCall) => !isOperationalRetrievalTool(toolCall.name),
+      );
+
+      for (const toolCall of deniedCalls) {
         toolCallRecords.push({
           sequence_number: toolCallRecords.length + 1,
           tool_name: toolCall.name,
@@ -208,16 +287,83 @@ export async function runCoachAiTurn(
           duration_ms: 0,
         });
       }
-      envelope = fallbackCoachEnvelope(
-        "I can explain this setup step, but I cannot run organisation tools or make changes.",
-      );
-    } else {
+
+      if (operationalCalls.length > 0) {
+        const toolResults: string[] = [];
+        for (const toolCall of operationalCalls) {
+          const started = Date.now();
+          const result = await executeOperationalRetrievalTool(
+            { supabase: input.supabase, allowlist },
+            toolCall.name as
+              "search_operational_knowledge" | "get_operational_record_context",
+            toolCall.arguments,
+          );
+          toolCallRecords.push({
+            sequence_number: toolCallRecords.length + 1,
+            tool_name: toolCall.name,
+            arguments_json: toolCall.arguments,
+            arguments_hash: hashJson(toolCall.arguments),
+            status: result.status,
+            denial_reason: result.denialReason,
+            result_metadata_json: result.resultMetadata,
+            duration_ms: Date.now() - started,
+          });
+          toolResults.push(
+            JSON.stringify({
+              tool: toolCall.name,
+              status: result.status,
+              result: result.resultMetadata,
+            }),
+          );
+        }
+        conversationMessages.push({
+          role: "user",
+          content: `Authorised operational retrieval results:\n${toolResults.join("\n")}`,
+        });
+        const secondHopStartedAt = Date.now();
+        const secondHopTimeoutMs = deadline.providerTimeoutMs(
+          configuredPerCallTimeoutMs,
+          provider.name,
+          model,
+          { hopIndex: 1 },
+        );
+        hopRetry.current = null;
+        response = await callCoachModel(1, conversationMessages);
+        const secondHopRetry = recordedHopRetry();
+        providerHopRecords.push({
+          hop_index: 1,
+          duration_ms: Date.now() - secondHopStartedAt,
+          timeout_ms: secondHopTimeoutMs,
+          model,
+          reasoning_effort: prepared.reasoningEffort,
+          ...(secondHopRetry
+            ? {
+                retry_attempt: 1,
+                retry_reason: secondHopRetry.reason,
+                retry_after_ms: secondHopRetry.retryAfterMs,
+              }
+            : {}),
+        });
+        providerRequestId = response.responseId ?? providerRequestId;
+        totalUsage.inputTokens += response.usage.inputTokens;
+        totalUsage.outputTokens += response.usage.outputTokens;
+        totalUsage.cachedInputTokens += response.usage.cachedInputTokens;
+        totalUsage.reasoningTokens += response.usage.reasoningTokens;
+      } else if (deniedCalls.length > 0) {
+        envelope = fallbackCoachEnvelope(
+          "I can explain this setup step, but I cannot run organisation tools or make changes.",
+        );
+      }
+    }
+
+    if (!envelope) {
       try {
         envelope = parseCoachEnvelope(
           response.parsedJson ??
             response.structuredOutput ?? {
               message: response.outputText,
             },
+          { workspaceDrafts },
         );
       } catch {
         envelope = fallbackCoachEnvelope(response.outputText);
@@ -267,6 +413,8 @@ export async function runCoachAiTurn(
         ? (response.webSearch?.invocationCount ?? 0)
         : 0,
       external_source_count: externalSources.length,
+      wall_clock_ms: wallClockMs,
+      provider_hops: providerHopRecords,
     };
 
     const { data: assistantMessageId, error: finishError } =
@@ -302,16 +450,7 @@ export async function runCoachAiTurn(
       externalSources,
     };
   } catch (error) {
-    await input.supabase.rpc("fail_ai_run", {
-      target_ai_run_id: runId,
-      target_error_category: aiRunFailureCategory(error),
-      target_final_output:
-        error instanceof AiProviderError
-          ? error.message
-          : error instanceof Error
-            ? error.message
-            : "LeanAI encountered an error.",
-    });
+    await failAiRunBestEffort(input.supabase, runId, error);
     throw error;
   }
 }

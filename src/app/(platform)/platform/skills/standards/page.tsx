@@ -1,12 +1,22 @@
+import { ClipboardList } from "lucide-react";
+import { EmptyState } from "@/components/platform/empty-state";
 import { VersionStatusBadge } from "@/components/skills/version-status-badge";
 import { PageHeader } from "@/components/platform/page-header";
+import { StandardCreateDialog } from "@/components/skills/standard-create-dialog";
 import { AppLink } from "@/components/ui/app-link";
 import { Button } from "@/components/ui/button";
 import { SKILLS_PERMISSIONS } from "@/modules/operational/permissions";
 import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
-export default async function SkillsStandardsPage() {
+type PageProps = {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+};
+
+export default async function SkillsStandardsPage({ searchParams }: PageProps) {
+  const query = await searchParams;
+  const newRequested = Array.isArray(query.new) ? query.new[0] : query.new;
+  const openCreateDialog = newRequested === "1";
   const supabase = await createServerSupabaseClient();
   const canManageRequirements = await currentMemberHasPermission(
     SKILLS_PERMISSIONS.requirementsManage,
@@ -36,18 +46,15 @@ export default async function SkillsStandardsPage() {
     >
       <PageHeader
         title="Skills standards"
-        description="Capability requirements that connect a job function, a skill, and the level that job function needs."
         actions={
           <div className="flex flex-wrap gap-2">
-            {canManageRequirements ? (
-              <Button size="sm" asChild>
-                <AppLink
-                  href="/platform/skills/standards/new"
-                  data-testid="skills-standard-new-link"
-                >
-                  New skills standard
-                </AppLink>
-              </Button>
+            {canManageRequirements && (standards?.length ?? 0) > 0 ? (
+              <StandardCreateDialog
+                existingCodes={(standards ?? []).map(
+                  (standard) => standard.code,
+                )}
+                defaultOpen={openCreateDialog}
+              />
             ) : null}
             <Button variant="outline" size="sm" asChild>
               <AppLink href="/platform/skills">Back to skills</AppLink>
@@ -56,24 +63,20 @@ export default async function SkillsStandardsPage() {
         }
       />
       {!standards?.length ? (
-        <section
-          className="flex max-w-xl flex-col gap-3"
-          data-testid="skills-standards-empty"
-        >
-          <h2 className="text-lg font-semibold">No skills standard yet</h2>
-          <p className="text-sm text-muted-foreground">
-            A skills standard is the set of requirements the matrix compares
-            with validated capability. Create job functions first if you have
-            not already.
-          </p>
-          {canManageRequirements ? (
-            <Button className="self-start" asChild>
-              <AppLink href="/platform/skills/standards/new">
-                New skills standard
-              </AppLink>
-            </Button>
-          ) : null}
-        </section>
+        <EmptyState
+          testId="skills-standards-empty"
+          title="No skills standard yet"
+          description="A skills standard is the set of requirements the matrix compares with validated capability. Create job functions first if you have not already."
+          icon={<ClipboardList className="size-5 text-primary" aria-hidden />}
+          action={
+            canManageRequirements ? (
+              <StandardCreateDialog
+                existingCodes={[]}
+                defaultOpen={openCreateDialog}
+              />
+            ) : undefined
+          }
+        />
       ) : (
         <ul className="divide-y divide-border border-y border-border">
           {standards.map((standard) => (

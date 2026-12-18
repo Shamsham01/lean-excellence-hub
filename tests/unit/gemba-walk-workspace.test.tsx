@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -26,16 +27,51 @@ import {
 } from "@/components/gemba/walk-workspace";
 import { gembaWalkPromptStorageKey } from "@/modules/operational/gemba-walk-prompt";
 
+/** Complete walk reads observation integrity from an effect. Retry the click until the dialog opens. */
+async function openCompleteWalkDialog() {
+  await waitFor(() => {
+    fireEvent.click(screen.getByTestId("gemba-complete-walk"));
+    expect(
+      screen.getByTestId("gemba-completion-observation-count"),
+    ).toBeInTheDocument();
+  });
+}
+
+const searchParamsState = vi.hoisted(() => ({
+  prompt: null as string | null,
+}));
+
+function syncMockPromptNavigation(path: string) {
+  const url = new URL(path, "http://localhost");
+  searchParamsState.prompt = url.searchParams.get("prompt");
+  window.history.replaceState(null, "", path);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}
+
 const routerMocks = vi.hoisted(() => ({
   refresh: vi.fn(),
-  replace: vi.fn(),
+  push: vi.fn((path: string) => {
+    const url = new URL(path, "http://localhost");
+    searchParamsState.prompt = url.searchParams.get("prompt");
+    window.history.pushState(null, "", path);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }),
+  replace: vi.fn((path: string) => {
+    syncMockPromptNavigation(path);
+  }),
 }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
     refresh: routerMocks.refresh,
-    push: vi.fn(),
+    push: routerMocks.push,
     replace: routerMocks.replace,
+  }),
+  usePathname: () => "/platform/gemba/walks/walk-1",
+  useSearchParams: () => ({
+    get: (key: string) => (key === "prompt" ? searchParamsState.prompt : null),
+    toString: () =>
+      searchParamsState.prompt ? `prompt=${searchParamsState.prompt}` : "",
   }),
   unstable_rethrow: (error: unknown) => {
     throw error;
@@ -52,6 +88,15 @@ vi.mock("@/app/(platform)/platform/gemba/actions", () => ({
   updateGembaObservation: vi.fn(),
   deleteGembaObservation: vi.fn(),
   deleteGembaObservations: vi.fn(),
+}));
+
+vi.mock("@/app/(platform)/platform/projects/linking-actions", () => ({
+  linkGembaObservationToCiProject: vi.fn(),
+  unlinkGembaObservationFromCiProject: vi.fn(),
+}));
+
+vi.mock("@/components/gemba/gemba-audit-raise-action", () => ({
+  GembaAuditRaiseAction: () => null,
 }));
 
 const saveAnswer = vi.mocked(saveGembaWalkAnswer);
@@ -157,6 +202,7 @@ function confirmCompleteWalk() {
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
+  searchParamsState.prompt = null;
   window.history.replaceState(null, "", "/");
 });
 
@@ -257,7 +303,9 @@ describe("GembaWalkWorkspace answer state", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await waitFor(() => {
       expect(
-        screen.getByRole("heading", { name: "What help does the team need?" }),
+        screen.getByRole("heading", {
+          name: /^What help does the team need\?/,
+        }),
       ).toBeVisible();
     });
     expect(saveAnswer).toHaveBeenCalledWith("walk-1", FIRST_ID, {
@@ -270,7 +318,7 @@ describe("GembaWalkWorkspace answer state", () => {
     });
     expect(
       screen.getByRole("heading", {
-        name: "What did you observe on the operations floor?",
+        name: /^What did you observe on the operations floor\?/,
       }),
     ).toBeVisible();
   });
@@ -296,7 +344,7 @@ describe("GembaWalkWorkspace answer state", () => {
     expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
     expect(
       screen.getByRole("heading", {
-        name: "What did you observe on the operations floor?",
+        name: /^What did you observe on the operations floor\?/,
       }),
     ).toBeVisible();
 
@@ -312,7 +360,9 @@ describe("GembaWalkWorkspace answer state", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await waitFor(() => {
       expect(
-        screen.getByRole("heading", { name: "What help does the team need?" }),
+        screen.getByRole("heading", {
+          name: /^What help does the team need\?/,
+        }),
       ).toBeVisible();
     });
   });
@@ -322,7 +372,9 @@ describe("GembaWalkWorkspace answer state", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await waitFor(() => {
       expect(
-        screen.getByRole("heading", { name: "What help does the team need?" }),
+        screen.getByRole("heading", {
+          name: /^What help does the team need\?/,
+        }),
       ).toBeVisible();
     });
 
@@ -344,7 +396,9 @@ describe("GembaWalkWorkspace answer state", () => {
     });
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
     expect(
-      screen.getByRole("heading", { name: "What help does the team need?" }),
+      screen.getByRole("heading", {
+        name: /^What help does the team need\?/,
+      }),
     ).toBeVisible();
 
     resolveSave({ ok: true });
@@ -359,7 +413,7 @@ describe("GembaWalkWorkspace answer state", () => {
     await waitFor(() => {
       expect(
         screen.getByRole("heading", {
-          name: "What did you observe on the operations floor?",
+          name: /^What did you observe on the operations floor\?/,
         }),
       ).toBeVisible();
     });
@@ -385,7 +439,7 @@ describe("GembaWalkWorkspace answer state", () => {
     expect(screen.getByLabelText("Notes")).toHaveValue("unsaved notes");
     expect(
       screen.getByRole("heading", {
-        name: "What did you observe on the operations floor?",
+        name: /^What did you observe on the operations floor\?/,
       }),
     ).toBeVisible();
 
@@ -397,7 +451,7 @@ describe("GembaWalkWorkspace answer state", () => {
     });
     expect(
       screen.getByRole("heading", {
-        name: "What did you observe on the operations floor?",
+        name: /^What did you observe on the operations floor\?/,
       }),
     ).toBeVisible();
     expect(
@@ -727,18 +781,20 @@ describe("GembaWalkWorkspace answer state", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Prompt two" })).toBeVisible();
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    await waitFor(() => {
       expect(
-        screen.getByRole("heading", { name: "Prompt three" }),
+        screen.getByRole("heading", { name: /^Prompt two/ }),
       ).toBeVisible();
     });
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await waitFor(() => {
       expect(
-        screen.getByRole("heading", { name: "Prompt four" }),
+        screen.getByRole("heading", { name: /^Prompt three/ }),
+      ).toBeVisible();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: /^Prompt four/ }),
       ).toBeVisible();
     });
 
@@ -752,7 +808,9 @@ describe("GembaWalkWorkspace answer state", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await waitFor(() => {
       expect(
-        screen.getByRole("heading", { name: "What help does the team need?" }),
+        screen.getByRole("heading", {
+          name: /^What help does the team need\?/,
+        }),
       ).toBeVisible();
       expect(sessionStorage.getItem(gembaWalkPromptStorageKey("walk-1"))).toBe(
         SECOND_ID,
@@ -763,7 +821,9 @@ describe("GembaWalkWorkspace answer state", () => {
     renderWorkspace();
     await waitFor(() => {
       expect(
-        screen.getByRole("heading", { name: "What help does the team need?" }),
+        screen.getByRole("heading", {
+          name: /^What help does the team need\?/,
+        }),
       ).toBeVisible();
     });
   });
@@ -774,10 +834,62 @@ describe("GembaWalkWorkspace answer state", () => {
     await waitFor(() => {
       expect(
         screen.getByRole("heading", {
-          name: "What did you observe on the operations floor?",
+          name: /^What did you observe on the operations floor\?/,
         }),
       ).toBeVisible();
     });
+  });
+
+  it("prefers the URL prompt over session storage after browser back", async () => {
+    sessionStorage.setItem(gembaWalkPromptStorageKey("walk-1"), SECOND_ID);
+    searchParamsState.prompt = SECOND_ID;
+    window.history.replaceState(
+      null,
+      "",
+      `/platform/gemba/walks/walk-1?prompt=${SECOND_ID}`,
+    );
+    renderWorkspace();
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", {
+          name: /^What help does the team need\?/,
+        }),
+      ).toBeVisible();
+    });
+
+    searchParamsState.prompt = SECOND_ID;
+    window.history.replaceState(
+      null,
+      "",
+      `/platform/gemba/walks/walk-1?prompt=${FIRST_ID}`,
+    );
+    window.dispatchEvent(new PopStateEvent("popstate"));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", {
+          name: /^What did you observe on the operations floor\?/,
+        }),
+      ).toBeVisible();
+    });
+    expect(sessionStorage.getItem(gembaWalkPromptStorageKey("walk-1"))).toBe(
+      FIRST_ID,
+    );
+  });
+
+  it("pushes a history entry when moving to the next prompt", async () => {
+    renderWorkspace();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => {
+      expect(routerMocks.push).toHaveBeenCalledWith(
+        `/platform/gemba/walks/walk-1?prompt=${SECOND_ID}`,
+        { scroll: false },
+      );
+    });
+    expect(routerMocks.replace).not.toHaveBeenCalledWith(
+      `/platform/gemba/walks/walk-1?prompt=${SECOND_ID}`,
+      { scroll: false },
+    );
   });
 
   it("blocks completion while an observation editor is dirty", async () => {
@@ -875,7 +987,9 @@ describe("GembaWalkWorkspace answer state", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole("heading", { name: "What help does the team need?" }),
+        screen.getByRole("heading", {
+          name: /^What help does the team need\?/,
+        }),
       ).toBeVisible();
     });
 
@@ -913,7 +1027,9 @@ describe("GembaWalkWorkspace answer state", () => {
         "RPC failed",
       );
     });
-    expect(routerMocks.replace).not.toHaveBeenCalled();
+    expect(routerMocks.replace).not.toHaveBeenCalledWith(
+      "/platform/gemba/walks/walk-1",
+    );
     expect(screen.getByTestId("gemba-walk-workspace")).toBeVisible();
     expect(screen.getByTestId("gemba-complete-walk")).toBeVisible();
   });
@@ -1203,14 +1319,19 @@ describe("GembaWalkWorkspace answer state", () => {
       expect(screen.getByText("Labels are current.")).toBeVisible();
     });
 
-    fireEvent.click(screen.getByTestId("gemba-complete-walk"));
+    await openCompleteWalkDialog();
     expect(
       screen.getByTestId("gemba-completion-observation-count"),
     ).toHaveTextContent("Positive practice 1");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     fireEvent.click(screen.getByTestId("gemba-observation-edit-obs-new"));
-    fireEvent.click(screen.getByRole("button", { name: "Issue" }));
+    fireEvent.click(
+      within(screen.getByTestId("gemba-observation-card-obs-new")).getByRole(
+        "button",
+        { name: "Issue" },
+      ),
+    );
     fireEvent.click(screen.getByTestId("gemba-observation-edit-save"));
     await waitFor(() => {
       expect(screen.getByText("Observation updated.")).toBeVisible();
@@ -1222,7 +1343,7 @@ describe("GembaWalkWorkspace answer state", () => {
       "issue",
     );
 
-    fireEvent.click(screen.getByTestId("gemba-complete-walk"));
+    await openCompleteWalkDialog();
     expect(
       screen.getByTestId("gemba-completion-observation-count"),
     ).toHaveTextContent("Issue 1");
@@ -1234,7 +1355,7 @@ describe("GembaWalkWorkspace answer state", () => {
       expect(screen.getByText("No observations captured yet.")).toBeVisible();
     });
 
-    fireEvent.click(screen.getByTestId("gemba-complete-walk"));
+    await openCompleteWalkDialog();
     expect(
       screen.getByTestId("gemba-completion-observation-count"),
     ).toHaveTextContent("Observations: 0");

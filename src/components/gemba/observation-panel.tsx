@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { InlineAlert } from "@/components/ui/alert";
+
 import {
   createGembaObservation,
   deleteGembaObservation,
@@ -10,6 +12,11 @@ import {
 } from "@/app/(platform)/platform/gemba/actions";
 import type { EvidenceItem } from "@/components/attachments/evidence-uploader";
 import { GembaEvidenceBlock } from "@/components/gemba/gemba-evidence-block";
+import { GembaAuditRaiseAction } from "@/components/gemba/gemba-audit-raise-action";
+import type {
+  ProjectLinkSummary,
+  ProjectSelectorOption,
+} from "@/lib/projects/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -21,6 +28,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -33,7 +41,9 @@ import {
 export type WalkObservation = {
   id: string;
   observation_text: string;
-  observation_type: string;
+  observation_type: string | null;
+  question_id?: string | null;
+  client_request_id?: string | null;
 };
 
 export type ObservationIntegrity = {
@@ -45,12 +55,21 @@ export type ObservationIntegrity = {
 type SaveStatus = "idle" | "saving" | "saved" | "error";
 
 type GembaObservationPanelProps = {
+  questionId?: string;
+  includeWalkObservations?: boolean;
+  onUploadSuccess?: (item: EvidenceItem) => void;
   walkId: string;
+  siteUnitId?: string | null;
   observations: WalkObservation[];
   evidence: EvidenceItem[];
   canEdit: boolean;
+  projectOptions?: ProjectSelectorOption[];
+  requiresSiteSelection?: boolean;
+  linkedProjectsByObservationId?: Record<string, ProjectLinkSummary | null>;
+  actionCountsByObservation?: Record<string, number>;
   onIntegrityChange?: (integrity: ObservationIntegrity) => void;
   onObservationsChange?: (observations: WalkObservation[]) => void;
+  onActionCountsChange?: () => void;
 };
 
 const CREATE_ERROR_MESSAGE = "Couldn't save this observation. Try again.";
@@ -71,13 +90,26 @@ function isMutationSuccess(result: unknown) {
 
 export function GembaObservationPanel({
   walkId,
+  siteUnitId = null,
   observations,
   evidence,
   canEdit,
+  questionId,
+  includeWalkObservations = false,
+  onUploadSuccess,
+  actionCountsByObservation = {},
   onIntegrityChange,
   onObservationsChange,
+  onActionCountsChange,
 }: GembaObservationPanelProps) {
   const [items, setItems] = useState(observations);
+  const visibleItems = items.filter((item) =>
+    questionId
+      ? (item.question_id === questionId &&
+          item.client_request_id !== questionId) ||
+        (item.question_id == null && includeWalkObservations)
+      : true,
+  );
   const [captureOpen, setCaptureOpen] = useState(false);
   const [selectedType, setSelectedType] = useState<GembaObservationType | null>(
     null,
@@ -87,11 +119,13 @@ export function GembaObservationPanel({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
-  const [editType, setEditType] =
-    useState<GembaObservationType>("positive_practice");
+  const [editType, setEditType] = useState<GembaObservationType | null>(null);
   const [editStatus, setEditStatus] = useState<SaveStatus>("idle");
   const [editError, setEditError] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const visibleSelectedIds = selectedIds.filter((id) =>
+    visibleItems.some((item) => item.id === id),
+  );
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(
     null,
   );
@@ -152,7 +186,7 @@ export function GembaObservationPanel({
   function chooseType(type: GembaObservationType) {
     if (!canEdit || createLockRef.current) return;
     setCaptureOpen(true);
-    setSelectedType(type);
+    setSelectedType(selectedType === type ? null : type);
     setSaveStatus("idle");
     setSaveError(null);
     setNotice(null);
@@ -160,11 +194,6 @@ export function GembaObservationPanel({
 
   async function handleCreate() {
     if (!canEdit || createLockRef.current) return;
-    if (!selectedType) {
-      setSaveStatus("error");
-      setSaveError("Choose an observation type.");
-      return;
-    }
     if (!draftText.trim()) {
       setSaveStatus("error");
       setSaveError(EMPTY_TEXT_MESSAGE);
@@ -182,6 +211,7 @@ export function GembaObservationPanel({
         draftText,
         selectedType,
         requestIdRef.current,
+        ...(questionId ? [questionId] : []),
       );
       if (!isMutationSuccess(result)) {
         setSaveStatus("error");
@@ -202,6 +232,7 @@ export function GembaObservationPanel({
             id: observationId,
             observation_text: draftText.trim(),
             observation_type: selectedType,
+            question_id: questionId ?? null,
           },
         ];
       });
@@ -227,7 +258,7 @@ export function GembaObservationPanel({
     setEditType(
       isGembaObservationType(observation.observation_type)
         ? observation.observation_type
-        : "issue",
+        : null,
     );
     setEditStatus("idle");
     setEditError(null);
@@ -366,17 +397,9 @@ export function GembaObservationPanel({
 
   return (
     <section
-      className="flex flex-col gap-4 rounded-lg border border-border bg-surface p-4 sm:p-6"
+      className="mt-3 flex min-w-0 flex-col gap-4"
       data-testid="gemba-observation-panel"
     >
-      <div className="flex flex-col gap-1">
-        <h2 className="typography-section-title">Observations</h2>
-        <p className="text-sm text-muted-foreground">
-          Capture what you see on the floor. Choosing a type does not save until
-          you press Save.
-        </p>
-      </div>
-
       {notice ? (
         <p
           className="text-sm text-success"
@@ -387,129 +410,115 @@ export function GembaObservationPanel({
       ) : null}
 
       {canEdit ? (
-        <div className="flex flex-col gap-3">
-          {!captureOpen ? (
-            <Button
-              type="button"
-              variant="outline"
-              className="min-h-11 w-full sm:w-auto"
-              onClick={openCapture}
-              data-testid="gemba-capture-observation"
-            >
-              Capture observation
-            </Button>
-          ) : null}
-
-          {captureOpen ? (
-            <div
-              className="flex flex-col gap-4 rounded-md border border-border bg-background p-4"
-              data-testid="gemba-observation-editor"
-            >
-              <fieldset className="flex flex-col gap-2">
-                <legend className="text-sm font-medium">
-                  Observation type
-                </legend>
-                <div className="grid gap-2 sm:grid-cols-3">
-                  {typeOptions.map((option) => (
-                    <Button
-                      key={option.value}
-                      type="button"
-                      variant={
-                        selectedType === option.value ? "default" : "outline"
-                      }
-                      className="min-h-11 w-full justify-center text-center"
-                      aria-pressed={selectedType === option.value}
-                      onClick={() => chooseType(option.value)}
-                      data-testid={`gemba-observation-type-${option.value}`}
-                    >
-                      {option.label}
-                    </Button>
-                  ))}
-                </div>
-              </fieldset>
-
-              {selectedType ? (
-                <>
-                  <div>
-                    <Label htmlFor="gemba-observation-text">Observation</Label>
-                    <Textarea
-                      id="gemba-observation-text"
-                      className="mt-2 min-h-24"
-                      value={draftText}
-                      onChange={(event) => {
-                        setDraftText(event.target.value);
-                        if (saveStatus === "saved") {
-                          setSaveStatus("idle");
-                        }
-                      }}
-                      data-testid="gemba-observation-text"
-                    />
-                  </div>
-                  <div
-                    className="flex min-h-6 flex-wrap items-center gap-2"
-                    aria-live="polite"
-                    data-testid="gemba-observation-save-status"
-                  >
-                    {saveStatus === "saving" ? (
-                      <p className="text-sm text-muted-foreground">Saving…</p>
-                    ) : null}
-                    {saveStatus === "saved" ? (
-                      <p className="text-sm text-success">Saved</p>
-                    ) : null}
-                    {saveStatus === "error" ? (
-                      <p className="text-sm text-destructive" role="alert">
-                        {saveError ?? CREATE_ERROR_MESSAGE}
-                      </p>
-                    ) : null}
-                  </div>
-                </>
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  Select a type, then enter what you observed.
-                </p>
-              )}
-
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <Button
-                  type="button"
-                  className="min-h-11 flex-1"
-                  disabled={
-                    !selectedType ||
-                    saveStatus === "saving" ||
-                    !draftText.trim()
-                  }
-                  onClick={() => {
-                    void handleCreate();
-                  }}
-                  data-testid="gemba-observation-save"
-                >
-                  {saveStatus === "saving" ? "Saving…" : "Save"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="min-h-11 flex-1"
-                  disabled={saveStatus === "saving"}
-                  onClick={resetCapture}
-                  data-testid="gemba-observation-cancel"
-                >
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          ) : null}
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            type="button"
+            variant="ghost"
+            className="min-h-11 whitespace-normal"
+            onClick={openCapture}
+            data-testid="gemba-capture-observation"
+          >
+            + Add another observation
+          </Button>
+          <p className="text-sm text-muted-foreground">
+            {visibleItems.length} observation
+            {visibleItems.length === 1 ? "" : "s"}
+          </p>
         </div>
       ) : null}
 
-      {canEdit && selectedIds.length > 0 ? (
+      {canEdit && captureOpen && (
+        <div data-testid="gemba-observation-editor">
+          <fieldset className="flex flex-col gap-2">
+            <legend className="text-sm font-medium">Observation type</legend>
+            <div className="flex flex-wrap gap-2">
+              {typeOptions.map((option) => (
+                <Button
+                  key={option.value}
+                  type="button"
+                  variant={
+                    selectedType === option.value ? "default" : "outline"
+                  }
+                  className="h-auto min-h-11 max-w-full text-center whitespace-normal"
+                  aria-pressed={selectedType === option.value}
+                  onClick={() => chooseType(option.value)}
+                  data-testid={`gemba-observation-type-${option.value}`}
+                >
+                  {option.label}
+                </Button>
+              ))}
+            </div>
+          </fieldset>
+
+          <>
+            <div className="mt-4">
+              <Label htmlFor="gemba-observation-text">Observation</Label>
+              <Textarea
+                id="gemba-observation-text"
+                className="mt-2 min-h-24"
+                value={draftText}
+                onChange={(event) => {
+                  setDraftText(event.target.value);
+                  if (saveStatus === "saved") {
+                    setSaveStatus("idle");
+                  }
+                }}
+                data-testid="gemba-observation-text"
+              />
+            </div>
+            <div
+              className="mt-2 flex min-h-6 flex-wrap items-center gap-2"
+              aria-live="polite"
+              data-testid="gemba-observation-save-status"
+            >
+              {saveStatus === "saving" ? (
+                <p className="text-sm text-muted-foreground">Saving…</p>
+              ) : null}
+              {saveStatus === "saved" ? (
+                <p className="text-sm text-success">Saved</p>
+              ) : null}
+              {saveStatus === "error" ? (
+                <InlineAlert tone="error">
+                  {saveError ?? CREATE_ERROR_MESSAGE}
+                </InlineAlert>
+              ) : null}
+            </div>
+          </>
+          <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+            <Button
+              type="button"
+              className="min-h-11 flex-1"
+              disabled={saveStatus === "saving" || !draftText.trim()}
+              onClick={() => {
+                void handleCreate();
+              }}
+              data-testid="gemba-observation-save"
+            >
+              {saveStatus === "saving" ? "Saving…" : "Save"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11 flex-1"
+              disabled={saveStatus === "saving"}
+              onClick={resetCapture}
+              data-testid="gemba-observation-cancel"
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {canEdit && visibleSelectedIds.length > 0 ? (
         <Button
           type="button"
           variant="destructive"
           className="min-h-11 w-full sm:w-auto"
-          onClick={() => requestDelete(selectedIds)}
+          onClick={() => requestDelete(visibleSelectedIds)}
           data-testid="gemba-delete-selected"
         >
-          Delete selected ({selectedIds.length})
+          Delete selected ({visibleSelectedIds.length})
         </Button>
       ) : null}
 
@@ -524,12 +533,12 @@ export function GembaObservationPanel({
       ) : null}
 
       <ul className="flex flex-col gap-3" data-testid="gemba-observation-list">
-        {items.length === 0 ? (
+        {visibleItems.length === 0 ? (
           <li className="text-sm text-muted-foreground">
             No observations captured yet.
           </li>
         ) : (
-          items.map((observation) => {
+          visibleItems.map((observation) => {
             const evidenceCount =
               evidenceCountByObservation.get(observation.id) ?? 0;
             const editing = editingId === observation.id;
@@ -570,7 +579,7 @@ export function GembaObservationPanel({
 
                     {editing ? (
                       <div className="flex flex-col gap-3">
-                        <div className="grid gap-2 sm:grid-cols-3">
+                        <div className="flex flex-wrap gap-2">
                           {typeOptions.map((option) => (
                             <Button
                               key={option.value}
@@ -580,8 +589,15 @@ export function GembaObservationPanel({
                                   ? "default"
                                   : "outline"
                               }
-                              className="min-h-11"
-                              onClick={() => setEditType(option.value)}
+                              className="h-auto min-h-11 max-w-full whitespace-normal"
+                              aria-pressed={editType === option.value}
+                              onClick={() =>
+                                setEditType(
+                                  editType === option.value
+                                    ? null
+                                    : option.value,
+                                )
+                              }
                             >
                               {option.label}
                             </Button>
@@ -665,11 +681,42 @@ export function GembaObservationPanel({
                     ) : null}
 
                     <GembaEvidenceBlock
+                      {...(onUploadSuccess ? { onUploadSuccess } : {})}
                       walkId={walkId}
                       observationId={observation.id}
                       evidence={evidence}
                       canEdit={canEdit}
                     />
+                    {observation.observation_type === "issue" &&
+                      !actionCountsByObservation[observation.id] && (
+                        <p className="text-xs text-muted-foreground">
+                          No action raised
+                        </p>
+                      )}
+                    {canEdit ? (
+                      <GembaAuditRaiseAction
+                        linkContext={{
+                          walkId,
+                          siteUnitId,
+                          observationId: observation.id,
+                          questionId: observation.question_id ?? null,
+                          defaultDescription: observation.observation_text,
+                          evidenceNames: evidence
+                            .filter((e) => e.observation_id === observation.id)
+                            .map((e) => e.filename),
+                          defaultTitle: observation.observation_text.slice(
+                            0,
+                            120,
+                          ),
+                        }}
+                        actionCount={
+                          actionCountsByObservation[observation.id] ?? 0
+                        }
+                        {...(onActionCountsChange
+                          ? { onActionCreated: onActionCountsChange }
+                          : {})}
+                      />
+                    ) : null}
                   </div>
                 </div>
               </li>

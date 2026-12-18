@@ -1,5 +1,8 @@
 import "server-only";
 
+import { withActiveSiteRpcArgs } from "@/lib/organisation/portfolio-site-scope";
+import type { ActiveSiteContext } from "@/modules/organisation/site-context";
+
 import { loadSuggestionPortfolioFilterOptions } from "@/lib/suggestions/suggestion-portfolio-filter-options";
 import type { SuggestionPortfolioFilters } from "@/lib/suggestions/suggestion-portfolio-query";
 import type {
@@ -17,8 +20,12 @@ export { loadSuggestionPortfolioFilterOptions };
 
 export async function fetchSuggestionsOverview(
   supabase: ServerSupabaseClient,
+  context?: ActiveSiteContext,
 ): Promise<SuggestionsOverview> {
-  const { data, error } = await supabase.rpc("get_suggestions_overview");
+  const { data, error } = await supabase.rpc(
+    "get_suggestions_overview",
+    context ? withActiveSiteRpcArgs({}, context) : undefined,
+  );
 
   if (error) {
     throw new Error("Unable to load suggestions overview.");
@@ -39,6 +46,7 @@ export async function fetchSuggestionsOverview(
 export async function fetchSuggestionPortfolio(
   supabase: ServerSupabaseClient,
   filters: SuggestionPortfolioFilters,
+  context?: ActiveSiteContext,
 ): Promise<SuggestionPortfolioListResult> {
   const rpcArgs: {
     target_q?: string;
@@ -75,7 +83,7 @@ export async function fetchSuggestionPortfolio(
 
   const { data, error } = await supabase.rpc(
     "get_suggestion_portfolio",
-    rpcArgs,
+    context ? withActiveSiteRpcArgs(rpcArgs, context) : rpcArgs,
   );
 
   if (error) {

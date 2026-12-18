@@ -27,10 +27,16 @@ import {
   resolveLogicalModelId,
   selectCoachTaskModelClass,
 } from "@/platform/ai/model-routing";
+import { invokeProviderWithBoundedRetry } from "@/platform/ai/provider-turn-retry";
 import {
   AiProviderError,
   aiRunFailureCategory,
 } from "@/platform/ai/providers/errors";
+import {
+  AI_TURN_FINALIZE_BUFFER_MS,
+  AI_TURN_MIN_PROVIDER_TIMEOUT_MS,
+  createAiRunDeadline,
+} from "@/platform/ai/run-deadline";
 import {
   MATURITY_FRAMEWORK_BUILDER_FORMAT_NAME,
   MATURITY_FRAMEWORK_BUILDER_JSON_SCHEMA,
@@ -115,25 +121,39 @@ export async function runMaturityBuilderTurn(
 
   const startedAt = Date.now();
   try {
-    const response = await provider.createResponse({
+    const deadline = createAiRunDeadline(
+      timeoutMs + AI_TURN_FINALIZE_BUFFER_MS + AI_TURN_MIN_PROVIDER_TIMEOUT_MS,
+    );
+    const response = await invokeProviderWithBoundedRetry({
+      deadline,
+      provider: provider.name,
       model,
-      systemPrompt,
-      messages: [
-        ...input.conversationHistory,
-        { role: "user", content: providerUserMessage },
-      ],
-      tools: [],
-      maxOutputTokens: prepared.maxOutputTokens,
-      timeoutMs,
-      reasoningEffort: prepared.reasoningEffort,
-      expectsStructuredOutput: true,
-      structuredOutputFormat: {
-        name: MATURITY_FRAMEWORK_BUILDER_FORMAT_NAME,
-        schema: MATURITY_FRAMEWORK_BUILDER_JSON_SCHEMA as unknown as Record<
-          string,
-          unknown
-        >,
-      },
+      call: () =>
+        provider.createResponse({
+          model,
+          systemPrompt,
+          messages: [
+            ...input.conversationHistory,
+            { role: "user", content: providerUserMessage },
+          ],
+          tools: [],
+          maxOutputTokens: prepared.maxOutputTokens,
+          timeoutMs: deadline.providerTimeoutMs(
+            timeoutMs,
+            provider.name,
+            model,
+          ),
+          maxRetries: 0,
+          reasoningEffort: prepared.reasoningEffort,
+          expectsStructuredOutput: true,
+          structuredOutputFormat: {
+            name: MATURITY_FRAMEWORK_BUILDER_FORMAT_NAME,
+            schema: MATURITY_FRAMEWORK_BUILDER_JSON_SCHEMA as unknown as Record<
+              string,
+              unknown
+            >,
+          },
+        }),
     });
 
     const toolCallRecords = response.toolCalls.map((toolCall, index) => ({

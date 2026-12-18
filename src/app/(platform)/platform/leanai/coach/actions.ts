@@ -2,6 +2,8 @@
 
 import { randomUUID } from "node:crypto";
 
+import { assertPlanModuleWrite } from "@/modules/billing/assert-module-write";
+import { planModuleForLeanAiCoachModule } from "@/modules/billing/leanai-coach-plan-gate";
 import { assembleCoachExplainContext } from "@/modules/leanai-context/coach/context-assembly";
 import { readTrustedCoachConversation } from "@/modules/leanai-context/coach/session-validation";
 import {
@@ -17,7 +19,9 @@ import type {
 } from "@/modules/leanai-context/interventions/types";
 import { loadLeanAiContextualSnapshot } from "@/modules/leanai-context/queries";
 import { isSiteUnitType } from "@/modules/organisation/site-semantics";
+import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { loadCurrentOrganisationIdentity } from "@/modules/organisations/context";
+import { loadCurrentOrganisationTrial } from "@/modules/trial/load";
 import { runCoachAiTurn } from "@/platform/ai/coach-orchestrator";
 import type { CoachEnvelope } from "@/platform/ai/types";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
@@ -97,6 +101,21 @@ export async function explainLeanAiCoachIntervention(input: {
       };
     }
 
+    const coachPlanModule = planModuleForLeanAiCoachModule(
+      definition.moduleKey,
+    );
+    if (coachPlanModule) {
+      const moduleGate = await assertPlanModuleWrite(coachPlanModule);
+      if (!moduleGate.ok) {
+        return {
+          ok: false,
+          source: "static",
+          reason: "permission_denied",
+          message: moduleGate.error,
+        };
+      }
+    }
+
     const [snapshot, permissions, organisation] = await Promise.all([
       loadLeanAiContextualSnapshot(),
       loadLeanAiInterventionPermissions(),
@@ -168,15 +187,21 @@ export async function explainLeanAiCoachIntervention(input: {
       webSearchEnabled: false,
       multiSiteIntent: organisation.multiSiteIntent,
       siteNames: await loadCoachSiteNames(supabase),
+      trial: await loadCurrentOrganisationTrial(),
     });
 
     // The browser cannot select which AI conversation receives a Coach turn.
-    // Always resolve the canonical, creator-bound Coach session on the server.
+    // Always resolve the canonical, creator-bound Coach session on the server,
+    // scoped to the active site so a thread cannot cross sites.
+    const site = await loadActiveSiteContext();
+    const siteUnitId =
+      site.context.mode === "site" ? site.context.activeSiteId : null;
     const { data: sessionId, error: sessionError } = await supabase.rpc(
       "create_ai_coach_session",
       {
         target_module_key: definition.moduleKey,
         target_intervention_key: definition.key,
+        ...(siteUnitId ? { target_site_unit_id: siteUnitId } : {}),
         target_title: definition.title,
         target_context_contract_version: context.contractVersion,
       },
@@ -214,6 +239,7 @@ export async function explainLeanAiCoachIntervention(input: {
       sessionId: String(sessionId),
       moduleKey: definition.moduleKey,
       interventionKey: definition.key,
+      siteUnitId,
     });
     if (!trustedHistory) {
       return {

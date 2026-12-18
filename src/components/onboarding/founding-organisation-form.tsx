@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from "react";
 
+import { InlineAlert } from "@/components/ui/alert";
+
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,9 +19,11 @@ import {
 export function FoundingOrganisationForm({
   action,
   error,
+  trialPending = false,
 }: {
   action: (formData: FormData) => void;
   error?: string;
+  trialPending?: boolean;
 }) {
   const [organisationName, setOrganisationName] = useState("");
   const [firstSiteName, setFirstSiteName] = useState("");
@@ -37,9 +41,9 @@ export function FoundingOrganisationForm({
       data-testid="create-organisation-form"
     >
       {error ? (
-        <p className="text-sm text-destructive" role="alert">
+        <InlineAlert tone="error">
           Check the organisation details and try again.
-        </p>
+        </InlineAlert>
       ) : null}
 
       <fieldset className="flex flex-col gap-3">
@@ -143,22 +147,32 @@ export function FoundingOrganisationForm({
         </p>
       ) : null}
 
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="siteQuantity">Paid site quantity</Label>
-        <Input
-          id="siteQuantity"
-          name="siteQuantity"
-          type="number"
-          min={1}
-          max={500}
-          defaultValue={1}
-          required
-        />
-        <p className="text-xs text-muted-foreground">
-          Start with the sites you are paying for now. You can add subscribed
-          capacity later without creating a new organisation.
-        </p>
-      </div>
+      {trialPending ? (
+        <div className="flex flex-col gap-2">
+          <input name="siteQuantity" type="hidden" value="1" />
+          <p className="text-sm text-muted-foreground">
+            This 30-day trial includes one site. You set the organisation and
+            the site up yourself. No card is required.
+          </p>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="siteQuantity">Paid site quantity</Label>
+          <Input
+            id="siteQuantity"
+            name="siteQuantity"
+            type="number"
+            min={1}
+            max={500}
+            defaultValue={1}
+            required
+          />
+          <p className="text-xs text-muted-foreground">
+            Start with the sites you are paying for now. You can add subscribed
+            capacity later without creating a new organisation.
+          </p>
+        </div>
+      )}
 
       <details className="rounded-md border border-border px-3 py-2">
         <summary className="cursor-pointer text-sm font-medium text-foreground">
@@ -181,7 +195,12 @@ export function FoundingOrganisationForm({
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="timeZone">Time zone</Label>
-            <Input id="timeZone" name="timeZone" defaultValue="UTC" required />
+            <Input
+              id="timeZone"
+              name="timeZone"
+              defaultValue="Europe/London"
+              required
+            />
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="reportingCurrency">Reporting currency</Label>
@@ -197,7 +216,7 @@ export function FoundingOrganisationForm({
       </details>
 
       <Button type="submit" className="min-h-11 w-full">
-        Continue to plan
+        {trialPending ? "Create trial organisation" : "Continue to plan"}
       </Button>
     </form>
   );

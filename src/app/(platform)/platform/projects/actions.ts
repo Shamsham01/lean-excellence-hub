@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 
+import { assertPlanModuleWrite } from "@/modules/billing/assert-module-write";
 import { mapProjectMutationError } from "@/lib/projects/errors";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
@@ -9,6 +10,10 @@ type RpcArgs = Record<string, unknown>;
 type ActionResult = { error?: string; ok?: true; id?: string };
 
 async function callRpc<T = unknown>(fn: string, args?: RpcArgs): Promise<T> {
+  const moduleGate = await assertPlanModuleWrite("projects");
+  if (!moduleGate.ok) {
+    throw new Error(moduleGate.error);
+  }
   const supabase = await createServerSupabaseClient();
   const { data, error } = await supabase.rpc(
     fn as "create_improvement_project",
@@ -253,6 +258,21 @@ export async function createProjectMetric(input: {
   }
 }
 
+export async function removeProjectMetric(input: {
+  projectId: string;
+  metricId: string;
+}): Promise<ActionResult> {
+  try {
+    await callRpc("remove_ci_project_metric", {
+      target_metric_id: input.metricId,
+    });
+    revalidateProjectPaths(input.projectId);
+    return { ok: true };
+  } catch (error) {
+    return { error: mapProjectMutationError(error) };
+  }
+}
+
 export async function submitProject(projectId: string): Promise<ActionResult> {
   try {
     await callRpc("submit_project", { target_project_id: projectId });
@@ -447,6 +467,7 @@ export async function createCiProjectMethodologyDraft(input: {
     },
   );
   revalidatePath("/platform/projects/methodologies");
+  revalidatePath(`/platform/projects/methodologies/${methodologyId}`);
   return methodologyId;
 }
 

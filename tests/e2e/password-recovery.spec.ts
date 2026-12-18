@@ -1,10 +1,12 @@
 import { expect, test } from "@playwright/test";
+import { createClient } from "@supabase/supabase-js";
 
 import {
   ensureInvitationLifecycleUser,
   getInvitationLifecycleClients,
 } from "./helpers/invitation-lifecycle";
 import { fetchLatestEmailHrefWithRetry } from "./helpers/mailpit";
+import { totpCode } from "./helpers/totp";
 
 const e2eOrigin = "http://127.0.0.1:3000";
 const hasSupabaseE2e = process.env.E2E_WITH_SUPABASE === "1";
@@ -22,6 +24,17 @@ function toE2eOriginUrl(pathOrUrl: string) {
 
 function uniqueRecoveryEmail(label: string) {
   return `recovery-e2e-${label}-${Date.now()}@example.test`;
+}
+
+/** Supabase rejects a TOTP that was already used in the current 30s step. */
+async function freshTotp(secret: string, used: string) {
+  const deadline = Date.now() + 35_000;
+  let code = totpCode(secret);
+  while (code === used && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    code = totpCode(secret);
+  }
+  return code;
 }
 
 async function submitRecoveryRequest(
@@ -107,6 +120,7 @@ test.describe("Password recovery", () => {
     await expect(
       page.getByRole("heading", { name: "Set a new password" }),
     ).toBeVisible();
+    await expect(page.getByLabel("Authenticator code")).toHaveCount(0);
 
     await page.locator("#password").fill(NEW_PASSWORD);
     await page.getByRole("button", { name: "Update password" }).click();
@@ -122,6 +136,85 @@ test.describe("Password recovery", () => {
       /unable to sign in\. check your email and password/i,
     );
 
+    await submitEmailLogin(page, email, NEW_PASSWORD);
+    await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
+  });
+
+  test("MFA recovery challenges the authenticator before the password can change", async ({
+    page,
+  }) => {
+    const email = uniqueRecoveryEmail("mfa");
+    const { admin, publishableKey, url } = getInvitationLifecycleClients();
+    await ensureInvitationLifecycleUser(admin, {
+      email,
+      password: OLD_PASSWORD,
+    });
+
+    const user = createClient(url, publishableKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+    const signedIn = await user.auth.signInWithPassword({
+      email,
+      password: OLD_PASSWORD,
+    });
+    expect(signedIn.error).toBeNull();
+    const enrolled = await user.auth.mfa.enroll({
+      factorType: "totp",
+      friendlyName: "Recovery test",
+    });
+    expect(enrolled.error).toBeNull();
+    const factorId = enrolled.data?.id;
+    const secret = enrolled.data?.totp?.secret;
+    expect(factorId).toBeTruthy();
+    expect(secret).toBeTruthy();
+    const enrolledCode = totpCode(secret!);
+    const enrolledChallenge = await user.auth.mfa.challenge({
+      factorId: factorId!,
+    });
+    expect(enrolledChallenge.error).toBeNull();
+    const enrolledVerify = await user.auth.mfa.verify({
+      challengeId: enrolledChallenge.data!.id,
+      code: enrolledCode,
+      factorId: factorId!,
+    });
+    expect(enrolledVerify.error).toBeNull();
+    await user.auth.signOut();
+
+    await submitRecoveryRequest(page, email);
+    const recoveryHref = await fetchLatestEmailHrefWithRetry(
+      email,
+      "/auth/recovery",
+    );
+    await stageAndContinueRecovery(page, recoveryHref);
+    await expect(page).toHaveURL(/\/update-password(?:\?|$)/);
+    await expect(
+      page.getByRole("heading", { name: "Confirm your authenticator" }),
+    ).toBeVisible();
+    await expect(page.locator("#password")).toHaveCount(0);
+
+    const wrongCode = totpCode(secret!) === "000000" ? "111111" : "000000";
+    await page.locator("#mfa-code").fill(wrongCode);
+    await page.getByRole("button", { name: "Confirm code" }).click();
+    await expect(page.getByTestId("update-password-mfa-error")).toBeVisible();
+    await expect(page.getByTestId("update-password-mfa-error")).toContainText(
+      /that code was not accepted/i,
+    );
+    await expect(page.locator("#password")).toHaveCount(0);
+
+    await page
+      .locator("#mfa-code")
+      .fill(await freshTotp(secret!, enrolledCode));
+    await page.getByRole("button", { name: "Confirm code" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Set a new password" }),
+    ).toBeVisible();
+    await page.locator("#password").fill(NEW_PASSWORD);
+    await page.getByRole("button", { name: "Update password" }).click();
+    await expect(page).not.toHaveURL(/\/update-password(?:\?|$)/, {
+      timeout: 30_000,
+    });
+
+    await signOut(page);
     await submitEmailLogin(page, email, NEW_PASSWORD);
     await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
   });

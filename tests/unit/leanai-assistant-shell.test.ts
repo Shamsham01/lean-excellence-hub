@@ -12,8 +12,10 @@ describe("LeanAI assistant platform shell integration", () => {
     const shell = read("src/components/platform/platform-shell.tsx");
     expect(shell).toContain("LeanAiAssistantShell");
     expect(shell).toContain("organisationId");
+    expect(shell).toContain("platform-main-viewport");
+    expect(shell).toContain("overflow-y-hidden");
     expect(shell).toContain(
-      "platform-scroll flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden lg:overflow-y-auto lg:overscroll-y-contain",
+      "platform-scroll flex min-h-0 min-w-0 flex-1 flex-col",
     );
 
     const chrome = read("src/components/leanai/leanai-assistant-chrome.tsx");
@@ -27,13 +29,20 @@ describe("LeanAI assistant platform shell integration", () => {
     expect(chrome).toContain('title="Open LeanAI"');
     expect(chrome).toContain("leanai-assistant-rail-guidance");
     expect(chrome).toContain("view?.recommendation");
+    expect(chrome).toContain("isDedicatedLeanAiRoute");
+    expect(
+      read("src/components/leanai/dedicated-assistant-routes.ts"),
+    ).toContain("MATURITY_BUILDER_ROUTE");
+    expect(read("src/modules/maturity/ai-builder/types.ts")).toContain(
+      'export const MATURITY_BUILDER_ROUTE = "/platform/maturity/builder"',
+    );
 
     const assistantShell = read(
       "src/components/leanai/leanai-assistant-shell.tsx",
     );
     expect(assistantShell).toContain("fallback={null}");
     expect(assistantShell).toContain(
-      "lg:h-full lg:max-h-full lg:overflow-hidden",
+      "h-full max-h-full min-h-0 min-w-0 flex-1 overflow-hidden",
     );
     expect(assistantShell).toContain('data-testid="leanai-assistant-shell"');
     expect(assistantShell.indexOf("{children}")).toBe(
@@ -43,10 +52,12 @@ describe("LeanAI assistant platform shell integration", () => {
 
     const panel = read("src/components/leanai/leanai-assistant-panel.tsx");
     expect(panel).toContain('aria-label="LeanAI assistant"');
-    expect(panel).toContain("Ask LeanAI");
+    expect(panel).toContain("LeanAiComposer");
     expect(panel).not.toContain("Message LeanAI");
     expect(panel).toContain("aria-live");
-    expect(panel).toContain("leanai-assistant-input");
+    const composer = read("src/components/leanai/leanai-composer.tsx");
+    expect(composer).toContain("Ask LeanAI");
+    expect(composer).toContain("leanai-assistant-input");
     expect(panel).toContain("overscroll-y-contain");
     expect(panel).toContain("overflow-hidden");
     expect(panel).toContain("platform-scroll");
@@ -79,7 +90,7 @@ describe("LeanAI assistant platform shell integration", () => {
     expect(load).toContain("webSearchEnabled: snapshot.webSearchEnabled");
   });
 
-  it("keeps organisation switching on a server-owned session key", () => {
+  it("keeps organisation and site switching on a server-owned session key", () => {
     const actions = read(
       "src/app/(platform)/platform/leanai/assistant/actions.ts",
     );
@@ -87,13 +98,14 @@ describe("LeanAI assistant platform shell integration", () => {
     expect(actions).toContain("LEANAI_ASSISTANT_INTERVENTION_KEY");
     expect(actions).toContain("create_ai_coach_session");
     expect(actions).toContain("setup_conversation");
-    expect(actions).toContain(
-      "This LeanAI conversation belongs to a different workspace",
-    );
+    expect(actions).toContain("different organisation or site");
+    expect(actions).toContain("loadActiveAssistantSiteUnitId");
+    expect(actions).toContain("target_site_unit_id: siteUnitId");
     expect(actions).not.toContain("previous_response_id");
     expect(actions).toContain("conversationStartedAt");
     expect(actions).toContain("failClosedConversationStartedAt");
     expect(actions).toContain("assessCoachAiEligibility");
+    expect(actions).toContain("siteUnitId");
     expect(actions).toContain(
       "webSearchEnabled: view.capabilities.webSearchEnabled",
     );
@@ -102,12 +114,17 @@ describe("LeanAI assistant platform shell integration", () => {
     expect(read("src/modules/leanai-context/assistant/constants.ts")).toContain(
       "workspace_assistant",
     );
+    expect(read("src/modules/leanai-context/assistant/constants.ts")).toContain(
+      "assistantStorageScope",
+    );
     expect(read("src/components/leanai/leanai-assistant-panel.tsx")).toContain(
       "disabled={sending}",
     );
 
     const problemSolving = read("src/platform/ai/orchestrator.ts");
-    expect(problemSolving).toContain("buildOpenAiTools()");
+    expect(problemSolving).toContain(
+      "buildProblemSolvingFacilitatorProviderTools",
+    );
     expect(problemSolving).not.toContain("workspaceAssistantTools");
     expect(problemSolving).not.toContain("web_search");
 

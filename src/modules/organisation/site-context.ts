@@ -27,6 +27,7 @@ export type ActiveSiteContext = {
 };
 
 export type SelectablePerson = {
+  avatarUrl?: string | null;
   id: string;
   displayName: string;
   jobTitle: string | null;
@@ -36,6 +37,7 @@ export type SelectablePerson = {
 };
 
 export type PersonSelectOption = {
+  avatarUrl?: string | null;
   id: string;
   label: string;
   name: string;
@@ -61,8 +63,9 @@ export function listAccessibleSites(
 }
 
 /**
- * Resolve the UX active-site context from accessible (RLS-visible) sites and
- * an untrusted cookie/request value. The result never grants extra sites.
+ * Resolve the active-site view filter from accessible (RLS-visible) sites and
+ * an untrusted cookie/request value. Modules may use it to narrow their
+ * queries, but it never grants access and cannot replace authorisation.
  */
 export function resolveActiveSiteContext(
   sites: AccessibleSite[],
@@ -163,7 +166,7 @@ export function filterUnitOptionsByIds(
 
 /**
  * Compose RLS-visible units → active-site UX filter → exact-unit applicability.
- * Active site remains UX context only; allowedIds never enlarge the candidate set.
+ * Both filters only narrow the authorised candidate set.
  */
 export function buildApplicableSiteScopedUnitOptions(
   units: FlatOrganisationUnit[],
@@ -247,6 +250,7 @@ export function toPersonSelectOption(
   return {
     id: person.id,
     name: person.displayName,
+    ...(person.avatarUrl ? { avatarUrl: person.avatarUrl } : {}),
     label: formatPersonOptionLabel(person),
     placementUnitId: person.placementUnitId,
   };
@@ -320,6 +324,7 @@ export function mergeSelectablePeople(input: {
     job_title: string | null;
   }>;
   directoryPeople?: Array<{
+    avatar_url?: string | null;
     membership_id: string;
     display_name: string | null;
     job_title?: string | null;
@@ -357,6 +362,7 @@ export function mergeSelectablePeople(input: {
 
     people.push({
       id: membership.id,
+      ...(directory?.avatar_url ? { avatarUrl: directory.avatar_url } : {}),
       displayName: resolvePersonDisplayName(
         directory?.display_name,
         membership.display_name,

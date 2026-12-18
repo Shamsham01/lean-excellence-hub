@@ -12,8 +12,10 @@ describe("Suggestions overview page data loading", () => {
     expect(source).not.toMatch(
       /\.from\(["']improvement_suggestions["']\)[\s\S]*count:\s*["']exact["']/,
     );
-    expect(source).toContain("fetchSuggestionsOverview(supabase)");
-    expect(source).toContain("fetchSuggestionPortfolio(supabase, filters)");
+    expect(source).toContain("fetchSuggestionsOverview(supabase, context)");
+    expect(source).toContain(
+      "fetchSuggestionPortfolio(supabase, filters, context)",
+    );
     expect(source).toContain("prefetchMemberPermissions");
     expect(source).toContain("suggestionsOverviewPermissionKeys");
   });

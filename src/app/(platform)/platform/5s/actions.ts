@@ -5,6 +5,12 @@ import { redirect } from "next/navigation";
 
 import { buildAuthoringSavedRedirectPath } from "@/lib/authoring/authoring-query";
 import { readApplicableUnitIds } from "@/modules/operational/five-s-applicability";
+import { fiveSAuthoringQuestionTypeError } from "@/modules/5s/question-types";
+import {
+  readFiveSScoringScaleForm,
+  resolveFiveSScoringScale,
+  scoreIsOnFiveSScale,
+} from "@/modules/5s/scoring-scale";
 import {
   loadTemplateAuthoringChildren,
   nextQuestionPosition,
@@ -48,7 +54,6 @@ export async function setFiveSStandardApplicableUnits(
     target_unit_ids: unitIds,
   });
   if (error) return { error: error.message };
-  revalidatePath("/platform/5s");
   revalidatePath(`/platform/5s/standards/${standardId}`);
   return { ok: true };
 }
@@ -64,6 +69,17 @@ export async function createFiveSStandard(formData: FormData) {
     return { error: "Select at least one applicable area" };
   }
 
+  const hasScaleInput =
+    formData.has("scaleMin") ||
+    formData.has("scaleMax") ||
+    formData.has("scaleStep");
+  const scale = readFiveSScoringScaleForm(formData);
+  if (hasScaleInput && !scale) {
+    return {
+      error: "Enter a valid scoring scale with a minimum, maximum and step.",
+    };
+  }
+
   const supabase = await createServerSupabaseClient();
   const { data, error } = await supabase.rpc("create_five_s_standard_draft", {
     target_display_name: name,
@@ -73,7 +89,30 @@ export async function createFiveSStandard(formData: FormData) {
   });
 
   if (error) return { error: error.message };
-  return { standardId: data as string };
+  const standardId = data as string;
+  if (scale) {
+    const { data: version, error: versionError } = await supabase
+      .from("five_s_standard_versions")
+      .select("id")
+      .eq("standard_id", standardId)
+      .eq("status", "draft")
+      .maybeSingle();
+    if (versionError) return { error: versionError.message };
+    if (!version) {
+      return { error: "5S standard draft could not be prepared" };
+    }
+    const { error: scaleError } = await supabase.rpc(
+      "set_five_s_standard_scoring_scale",
+      {
+        target_standard_version_id: version.id,
+        target_min: scale.min,
+        target_max: scale.max,
+        target_step: scale.step,
+      },
+    );
+    if (scaleError) return { error: scaleError.message };
+  }
+  return { standardId };
 }
 
 export async function setFiveSStandardApplicableUnitsFromForm(
@@ -91,12 +130,6 @@ export async function setFiveSStandardApplicableUnitsFromForm(
   if (result.error) {
     throw new Error(result.error);
   }
-  redirect(
-    buildAuthoringSavedRedirectPath(
-      `/platform/5s/standards/${standardId}`,
-      "applicability",
-    ),
-  );
 }
 
 export async function addFiveSSection(
@@ -121,6 +154,11 @@ export async function addFiveSQuestion(
   position: number,
   questionType: string,
 ) {
+  const typeError = fiveSAuthoringQuestionTypeError(questionType);
+  if (typeError) {
+    return { error: typeError };
+  }
+
   const supabase = await createServerSupabaseClient();
   const contributesToScore =
     questionType === "score" || questionType === "yes_no";
@@ -195,6 +233,34 @@ export async function startFiveSAudit(
   return { auditId: data as string };
 }
 
+const NUMERIC_SCORE_TYPES = new Set(["score", "number", "percentage"]);
+
+export async function setFiveSStandardScoringScaleFromForm(formData: FormData) {
+  const versionId = String(formData.get("versionId") ?? "").trim();
+  const standardId = String(formData.get("standardId") ?? "").trim();
+  const scale = readFiveSScoringScaleForm(formData);
+  if (!versionId || !standardId) {
+    throw new Error("Standard is required");
+  }
+  if (!scale) {
+    throw new Error(
+      "Enter a valid scoring scale with a minimum, maximum and step.",
+    );
+  }
+  const supabase = await createServerSupabaseClient();
+  const { error } = await supabase.rpc("set_five_s_standard_scoring_scale", {
+    target_standard_version_id: versionId,
+    target_min: scale.min,
+    target_max: scale.max,
+    target_step: scale.step,
+  });
+  if (error) {
+    throw new Error(error.message);
+  }
+  revalidatePath("/platform/5s");
+  revalidatePath(`/platform/5s/standards/${standardId}`);
+}
+
 export async function saveFiveSAuditAnswer(
   auditId: string,
   questionId: string,
@@ -205,6 +271,51 @@ export async function saveFiveSAuditAnswer(
   },
 ) {
   const supabase = await createServerSupabaseClient();
+  if (!payload.isNotApplicable) {
+    const { data: audit, error: auditError } = await supabase
+      .from("five_s_audits")
+      .select("id, standard_version_id")
+      .eq("id", auditId)
+      .maybeSingle();
+    if (auditError) return { error: auditError.message };
+    if (!audit) {
+      return { error: "5S audit answer upsert is not authorised" };
+    }
+
+    const { data: version, error: versionError } = await supabase
+      .from("five_s_standard_versions")
+      .select("template_version_id, scoring_scale")
+      .eq("id", audit.standard_version_id)
+      .maybeSingle();
+    if (versionError) return { error: versionError.message };
+    if (!version) {
+      return { error: "5S audit answer upsert is not authorised" };
+    }
+
+    const { data: question, error: questionError } = await supabase
+      .from("template_questions")
+      .select("id, question_type, template_version_id")
+      .eq("id", questionId)
+      .maybeSingle();
+    if (questionError) return { error: questionError.message };
+    if (
+      !question ||
+      question.template_version_id !== version.template_version_id
+    ) {
+      return { error: "question does not belong to audit template version" };
+    }
+
+    if (NUMERIC_SCORE_TYPES.has(question.question_type)) {
+      const scale = resolveFiveSScoringScale(version.scoring_scale);
+      if (
+        payload.numberValue == null ||
+        !scoreIsOnFiveSScale(payload.numberValue, scale)
+      ) {
+        return { error: "5S score is not on the published scale" };
+      }
+    }
+  }
+
   const rpcArgs: {
     target_audit_id: string;
     target_question_id: string;
@@ -272,29 +383,6 @@ export async function createFiveSFinding(
   return { findingId: data as string };
 }
 
-export async function createFiveSAction(
-  auditId: string,
-  title: string,
-  description?: string,
-) {
-  const supabase = await createServerSupabaseClient();
-  const rpcArgs: {
-    target_title: string;
-    target_audit_id: string;
-    target_description?: string;
-  } = {
-    target_title: title,
-    target_audit_id: auditId,
-  };
-  if (description) {
-    rpcArgs.target_description = description;
-  }
-
-  const { data, error } = await supabase.rpc("create_five_s_action", rpcArgs);
-  if (error) return { error: error.message };
-  return { actionId: data as string };
-}
-
 export async function startFiveSAuditFromForm(formData: FormData) {
   const standardId = String(formData.get("standardId"));
   const unitId = String(formData.get("unitId"));
@@ -326,12 +414,8 @@ export async function addFiveSSectionFromForm(formData: FormData) {
     authoring.nextSectionPosition,
   );
   throwIfActionError(result);
-  redirect(
-    buildAuthoringSavedRedirectPath(
-      `/platform/5s/standards/${standardId}`,
-      "section",
-    ),
-  );
+  revalidatePath("/platform/5s");
+  revalidatePath(`/platform/5s/standards/${standardId}`);
 }
 
 export async function addFiveSQuestionFromForm(formData: FormData) {
@@ -342,6 +426,10 @@ export async function addFiveSQuestionFromForm(formData: FormData) {
   const standardId = String(formData.get("standardId"));
   if (!prompt) {
     throw new Error("Question prompt is required");
+  }
+  const typeError = fiveSAuthoringQuestionTypeError(questionType);
+  if (typeError) {
+    throw new Error(typeError);
   }
 
   const supabase = await createServerSupabaseClient();
@@ -366,12 +454,8 @@ export async function addFiveSQuestionFromForm(formData: FormData) {
     questionType,
   );
   throwIfActionError(result);
-  redirect(
-    buildAuthoringSavedRedirectPath(
-      `/platform/5s/standards/${standardId}`,
-      "question",
-    ),
-  );
+  revalidatePath("/platform/5s");
+  revalidatePath(`/platform/5s/standards/${standardId}`);
 }
 
 export async function publishFiveSStandardFromForm(formData: FormData) {
@@ -474,4 +558,68 @@ export async function createFiveSStandardSuccessorFromForm(formData: FormData) {
     throw new Error(result.error);
   }
   redirect(`/platform/5s/standards/${standardId}`);
+}
+
+export async function removeFiveSQuestion(questionId: string) {
+  const supabase = await createServerSupabaseClient();
+  const { error } = await supabase.rpc("remove_five_s_question", {
+    target_question_id: questionId,
+  });
+  if (error) return { error: error.message };
+  return { ok: true };
+}
+
+export async function removeFiveSSection(sectionId: string) {
+  const supabase = await createServerSupabaseClient();
+  const { error } = await supabase.rpc("remove_five_s_section", {
+    target_section_id: sectionId,
+  });
+  if (error) return { error: error.message };
+  return { ok: true };
+}
+
+export async function discardFiveSStandardDraft(standardVersionId: string) {
+  const supabase = await createServerSupabaseClient();
+  const { error } = await supabase.rpc("discard_five_s_standard_draft", {
+    target_standard_version_id: standardVersionId,
+  });
+  if (error) return { error: error.message };
+  return { ok: true };
+}
+
+export async function removeFiveSQuestionFromForm(formData: FormData) {
+  const questionId = String(formData.get("questionId") ?? "").trim();
+  const standardId = String(formData.get("standardId") ?? "").trim();
+  if (!questionId || !standardId) {
+    throw new Error("Question and standard are required");
+  }
+  throwIfActionError(await removeFiveSQuestion(questionId));
+  revalidatePath("/platform/5s");
+  revalidatePath(`/platform/5s/standards/${standardId}`);
+}
+
+export async function removeFiveSSectionFromForm(formData: FormData) {
+  const sectionId = String(formData.get("sectionId") ?? "").trim();
+  const standardId = String(formData.get("standardId") ?? "").trim();
+  if (!sectionId || !standardId) {
+    throw new Error("Category and standard are required");
+  }
+  throwIfActionError(await removeFiveSSection(sectionId));
+  revalidatePath("/platform/5s");
+  revalidatePath(`/platform/5s/standards/${standardId}`);
+}
+
+export async function discardFiveSStandardDraftFromForm(formData: FormData) {
+  const versionId = String(formData.get("versionId") ?? "").trim();
+  const standardId = String(formData.get("standardId") ?? "").trim();
+  if (!versionId || !standardId) {
+    throw new Error("Draft version and standard are required");
+  }
+  throwIfActionError(await discardFiveSStandardDraft(versionId));
+  redirect(
+    buildAuthoringSavedRedirectPath(
+      `/platform/5s/standards/${standardId}`,
+      "discard",
+    ),
+  );
 }

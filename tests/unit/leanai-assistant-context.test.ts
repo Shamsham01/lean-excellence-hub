@@ -395,6 +395,7 @@ describe("Coach history display", () => {
       applicationAiAvailable: true,
       conversationAvailable: true,
       conversationUnavailableReason: null,
+      conversationUnavailableCta: null,
       contextLabel: "LeanAI Settings",
       page: {
         module: "lean_ai",
@@ -411,6 +412,8 @@ describe("Coach history display", () => {
       remainingSetup: [],
       relevantState: {},
       allowedActions: [],
+      fieldGuidance: [],
+      guidanceFacts: [],
       recommendation: null,
     };
     const page = coachPageContextFromView(view);
@@ -479,5 +482,15 @@ describe("LeanAI logical conversation boundary", () => {
     expect(filterConversationAfterBoundary(messages, boundary)).toEqual([
       messages[2],
     ]);
+  });
+});
+
+it("recognises the dedicated LeanAI workspace rather than treating it as settings", () => {
+  expect(parseAssistantRoute("/platform/leanai/")).toMatchObject({
+    module: "lean_ai",
+    workflow: "lean_ai_workspace",
+    pathname: "/platform/leanai",
+    surface: "workspace",
+    pageTitle: "LeanAI workspace",
   });
 });

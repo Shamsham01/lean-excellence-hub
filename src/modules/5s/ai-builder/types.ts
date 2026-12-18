@@ -1,3 +1,4 @@
+import type { FiveSScoringScale } from "@/modules/5s/scoring-scale";
 import type { FiveSTemplateQuestionType } from "@/modules/5s/templates";
 
 export const FIVE_S_BUILDER_MODULE_KEY = "five_s" as const;
@@ -27,8 +28,6 @@ export const FIVE_S_BUILDER_LIMITS = {
 export const FIVE_S_QUESTION_TYPES = [
   "yes_no",
   "score",
-  "short_text",
-  "long_text",
 ] as const satisfies readonly FiveSTemplateQuestionType[];
 
 export type FiveSBuilderQuestion = {
@@ -47,6 +46,7 @@ export type FiveSBuilderProposal = {
   name: string;
   description: string;
   thresholdPercent: number;
+  scoringScale: FiveSScoringScale | null;
   categories: FiveSBuilderCategory[];
 };
 

@@ -1,73 +1,129 @@
 name: Full Regression
+run-name: >-
+  ${{ github.event_name == 'pull_request' && github.event.action == 'labeled' &&
+  github.event.label.name != 'full-regression' && 'Full Regression (unrelated label)' ||
+  format('Full Regression ({0})', github.event_name) }}
 
 on:
   pull_request:
     types:
       - opened
-      - synchronize
       - reopened
       - ready_for_review
+      - labeled
   push:
     branches:
       - main
+    paths:
+      - "src/**"
+      - "supabase/**"
+      - "public/**"
+      - "scripts/**"
+      - "tests/**"
+      - "third-party/**"
+      - ".github/workflows/ci-*.yml"
+      - ".github/actions/**"
+      - "package*.json"
+      - "*.config.*"
+      - "tsconfig.json"
+      - "next-env.d.ts"
+      - "proxy.ts"
+      - "netlify.toml"
+      - "!**/*.md"
+      - "!**/*.mdx"
+      - "!public/marketing/**"
+      - "!src/lib/marketing/early-access-copy.ts"
+  schedule:
+    - cron: "27 2 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
   checks: read
   actions: read
+  pull-requests: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('main-{0}', github.sha) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Unrelated labels cannot cancel a real regression run; nightly is independent of main pushes.
+  group: >-
+    ${{ github.workflow }}-${{
+    github.event_name == 'pull_request' &&
+    (github.event.action != 'labeled' || github.event.label.name == 'full-regression') &&
+    format('pr-{0}', github.event.pull_request.number) ||
+    github.event_name == 'pull_request' && format('label-{0}', github.run_id) ||
+    format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: true
 
 env:
   APP_ORIGIN: http://127.0.0.1:3000
+  AUTH_EMAIL_FROM: onboarding@test.test
+  AUTH_EMAIL_FROM_NAME: Lean Excellence Hub
+  # Edge functions run in Docker; reach host Mailpit via the default bridge gateway.
+  INVITATION_DELIVERY_MAILPIT_URL: http://172.17.0.1:54324
   AUTH_RATE_LIMIT_PEPPER: ci-only-pepper-that-is-at-least-32-characters
   BILLING_PROVIDER: fake
+  LEH_SELF_SERVICE_CHECKOUT_ENABLED: "true"
   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_placeholder
   NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
   SUPABASE_SECRET_KEY: sb_secret_ci_placeholder
   CREDENTIAL_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 
 jobs:
-  quality-warmup:
-    name: Prepare quality gate
-    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Allow Fast CI to register on synchronize
-        run: sleep 30
-
   changes:
-    name: Detect specialised regression scope
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    name: Detect regression scope
+    if: >-
+      github.event_name != 'pull_request' ||
+      (!github.event.pull_request.draft &&
+       (github.event.action == 'ready_for_review' || github.event.action == 'opened' ||
+        github.event.action == 'reopened' || github.event.label.name == 'full-regression'))
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
+      database: ${{ steps.filter.outputs.database }}
+      e2e: ${{ steps.filter.outputs.e2e }}
       qa_tenant_replacement: ${{ steps.filter.outputs.qa_tenant_replacement }}
     steps:
       - uses: actions/checkout@v7
+        if: github.event_name != 'pull_request'
+        with:
+          fetch-depth: 0
+      - name: Refuse an incomplete pull request path list
+        if: github.event_name == 'pull_request' && github.event.pull_request.changed_files > 3000
+        run: |
+          echo "::error::GitHub lists at most 3,000 PR files for path filtering; split the PR before running the merge gate."
+          exit 1
       - uses: dorny/paths-filter@v3
         id: filter
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         with:
+          base: ${{ github.event.before || github.event.repository.default_branch }}
+          predicate-quantifier: every
           filters: |
+            database:
+              - "{supabase/**,scripts/qa-tenant/**,tests/integration/**,src/platform/supabase/**,package.json,package-lock.json,.github/workflows/ci-*.yml,.github/actions/supabase-*/**}"
+              - "!**/*.md"
+              - "!**/*.mdx"
+            e2e:
+              - "**"
+              - "!docs/**"
+              - "!agents/**"
+              - "!.cursor/**"
+              - "!**/*.md"
+              - "!**/*.mdx"
+              - "!public/marketing/**"
+              - "!src/lib/marketing/early-access-copy.ts"
             qa_tenant_replacement:
-              - "scripts/qa-tenant/**"
-              - "tests/integration/qa-tenant-hosted-replacement.test.ts"
-              - ".github/workflows/ci-database.yml"
-              - ".github/workflows/ci-full.yml"
-              - ".github/actions/supabase-local-start/**"
+              - "{scripts/qa-tenant/**,tests/integration/qa-tenant-hosted-replacement.test.ts,.github/workflows/ci-database.yml,.github/workflows/ci-full.yml,.github/actions/supabase-local-start/**}"
+              - "!**/*.md"
+              - "!**/*.mdx"
 
   quality:
     name: Full Regression / Quality
-    needs:
-      - quality-warmup
     if: >-
-      always() &&
-      !cancelled() &&
-      (needs.quality-warmup.result == 'success' || needs.quality-warmup.result == 'skipped') &&
-      (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+      github.event_name != 'pull_request' ||
+      (!github.event.pull_request.draft &&
+       (github.event.action == 'ready_for_review' || github.event.action == 'opened' ||
+        github.event.action == 'reopened' || github.event.label.name == 'full-regression'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -81,7 +137,7 @@ jobs:
         uses: ./.github/actions/wait-for-pr-check
         with:
           check-name: Fast CI / Quality
-          timeout-minutes: "8"
+          timeout-minutes: "12"
       - uses: actions/setup-node@v7
         if: github.event_name != 'pull_request'
         with:
@@ -119,7 +175,11 @@ jobs:
 
   end-to-end-smoke:
     name: Full Regression / E2E smoke
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: >-
+      github.event_name != 'pull_request' ||
+      (!github.event.pull_request.draft &&
+       (github.event.action == 'ready_for_review' || github.event.action == 'opened' ||
+        github.event.action == 'reopened' || github.event.label.name == 'full-regression'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -136,7 +196,10 @@ jobs:
 
   database-core:
     name: Full Regression / Database core
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    needs: changes
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      needs.changes.outputs.database == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -166,12 +229,8 @@ jobs:
     name: Full Regression / QA hosted replacement
     needs: changes
     if: >-
-      (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
-      (
-        github.event_name == 'push' ||
-        github.event_name == 'workflow_dispatch' ||
-        needs.changes.outputs.qa_tenant_replacement == 'true'
-      )
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      needs.changes.outputs.qa_tenant_replacement == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -200,9 +259,12 @@ jobs:
 
   e2e-shards:
     name: Full Regression / E2E ${{ matrix.label }}
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    needs: changes
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 32
     strategy:
       fail-fast: false
       matrix:
@@ -210,23 +272,32 @@ jobs:
           - label: platform
             specs: >-
               tests/e2e/platform-shell.spec.ts
+              tests/e2e/platform-android-scroll.spec.ts
               tests/e2e/platform-reliability.spec.ts
               tests/e2e/maturity-journeys.spec.ts
               tests/e2e/maturity-quick-start.spec.ts
               tests/e2e/maturity-ai-builder.spec.ts
               tests/e2e/five-s-journeys.spec.ts
               tests/e2e/gemba-journeys.spec.ts
+              tests/e2e/site-scope-audits.spec.ts
+              tests/e2e/site-scope-home.spec.ts
               tests/e2e/scheduling-journeys.spec.ts
               tests/e2e/schedule-lifecycle.spec.ts
               tests/e2e/schedule-nav-click.spec.ts
+              tests/e2e/schedule-activity-picker.spec.ts
               tests/e2e/core-platform-nav-click.spec.ts
               tests/e2e/milestone6-closure.spec.ts
-              tests/e2e/five-s-gemba-authoring.spec.ts
+              tests/e2e/five-s-scoring-scale.spec.ts
               tests/e2e/maturity-authoring-step-reload.spec.ts
               tests/e2e/mobile-shell-tabs.spec.ts
+              tests/e2e/mobile-dialog-location-scroll.spec.ts
+              tests/e2e/form-dialog-mobile-sheets.spec.ts
               tests/e2e/site-security-boundary.spec.ts
               tests/e2e/cookieworks-execution-site-context.spec.ts
               tests/e2e/billing-founding-onboarding.spec.ts
+              tests/e2e/internal-trial.spec.ts
+              tests/e2e/clean-org-onboarding-journey.spec.ts
+              tests/e2e/customer-go-live-journey.spec.ts
               tests/e2e/site-capacity.spec.ts
               tests/e2e/organisation-ownership-transfer.spec.ts
               tests/e2e/leanai-context-readiness.spec.ts
@@ -234,8 +305,15 @@ jobs:
               tests/e2e/leanai-coach-explain.spec.ts
               tests/e2e/leanai-assistant.spec.ts
               tests/e2e/maturity-assessment-workspace.spec.ts
+              tests/e2e/in-app-notification-journey-341.spec.ts
+              tests/e2e/platform-notification-bell.spec.ts
+          - label: five-s-authoring
+            specs: >-
+              tests/e2e/five-s-gemba-authoring.spec.ts
+              tests/e2e/five-s-standard-draft-removal.spec.ts
           - label: workforce
             specs: >-
+              tests/e2e/skills-assessment-method-persistence.spec.ts
               tests/e2e/training-journeys.spec.ts
               tests/e2e/milestone7-closure.spec.ts
               tests/e2e/invitation-lifecycle.spec.ts
@@ -245,24 +323,41 @@ jobs:
               tests/e2e/workforce-provisioning.spec.ts
               tests/e2e/workforce-bulk-import.spec.ts
               tests/e2e/training-skills-recognition-nav-click.spec.ts
+              tests/e2e/skills-setup.spec.ts
+              tests/e2e/skills-setup-recovery.spec.ts
+              tests/e2e/training-setup.spec.ts
               tests/e2e/training-course-authoring.spec.ts
               tests/e2e/training-curriculum-authoring.spec.ts
+              tests/e2e/skills-training-matrix-two-site.spec.ts
+              tests/e2e/people-mobile-organisation-assignment.spec.ts
+              tests/e2e/people-access.spec.ts
+              tests/e2e/site-scope-people.spec.ts
+              tests/e2e/people-colleague-import.spec.ts
           - label: improvement
             specs: >-
               tests/e2e/milestone8-closure.spec.ts
               tests/e2e/milestone9-closure.spec.ts
+              tests/e2e/workplace-viewer-routing.spec.ts
               tests/e2e/suggestion-portfolio.spec.ts
               tests/e2e/suggestion-reviewer-workflow.spec.ts
+              tests/e2e/site-scope-benefits-suggestions.spec.ts
               tests/e2e/nav-click.spec.ts
               tests/e2e/projects-benefits-nav-click.spec.ts
               tests/e2e/problem-solving-maturity-nav-click.spec.ts
               tests/e2e/problem-solving-detail-reload.spec.ts
               tests/e2e/suggestions-nav-click.spec.ts
+              tests/e2e/form-dialog-deep-links.spec.ts
               tests/e2e/suggestion-submission-evidence.spec.ts
               tests/e2e/action-lifecycle.spec.ts
+              tests/e2e/actions-planner.spec.ts
+              tests/e2e/site-scope-actions-schedule.spec.ts
+              tests/e2e/actions-planner-screenshots.spec.ts
+              tests/e2e/chart-tooltip-theme.spec.ts
+              tests/e2e/benefit-chart-tooltip.spec.ts
               tests/e2e/project-charter-benefits-lineage.spec.ts
               tests/e2e/milestone10-closure.spec.ts
               tests/e2e/milestone11-closure.spec.ts
+              tests/e2e/suggestion-approval-delegation.spec.ts
           - label: cookieworks
             specs: >-
               tests/e2e/cookieworks-ci-loop.spec.ts
@@ -282,44 +377,112 @@ jobs:
           startup-timeout-minutes: "8"
           max-attempts: "2"
       - uses: ./.github/actions/playwright-chromium
+        with:
+          browsers: ${{ matrix.label == 'platform' && 'chromium webkit' || 'chromium' }}
       - uses: ./.github/actions/supabase-playwright-e2e
         with:
           shard-label: ${{ matrix.label }}
           spec-list: ${{ matrix.specs }}
+      - name: Upload Playwright screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-screenshots-${{ matrix.label }}
+          path: test-results/**/*.png
+          if-no-files-found: ignore
+          retention-days: 14
       - if: always()
         run: npm run db:stop
 
   database:
     name: Full Regression / Database
     needs:
+      - changes
+      - quality
+      - end-to-end-smoke
       - database-core
       - qa-recovery
       - e2e-shards
-    if: >-
-      always() &&
-      !cancelled() &&
-      (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
-      needs.database-core.result == 'success' &&
-      (needs.qa-recovery.result == 'success' || needs.qa-recovery.result == 'skipped') &&
-      needs.e2e-shards.result == 'success'
+    # A skipped required job counts as passing on GitHub. This gate must explicitly
+    # reject a missing prerequisite or an out-of-scope label on an unverified head.
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Publish database regression gate summary
+      - name: Preserve a verified gate on unrelated label events
+        if: github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'full-regression'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+            if (pr.draft) {
+              core.setFailed("Mark the PR ready for review to run Full Regression.");
+              return;
+            }
+            // Never turn an unrelated label into a successful skipped check on an untested head.
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              owner, repo, workflow_id: "ci-full.yml", event: "pull_request",
+              head_sha: pr.head.sha, per_page: 30,
+            });
+            const latest = data.workflow_runs.find(run =>
+              run.pull_requests?.some(link =>
+                link.number === pr.number && link.head.sha === pr.head.sha && link.base.sha === pr.base.sha
+              )
+            );
+            if (latest?.conclusion !== "success") {
+              core.setFailed("No successful Full Regression for this PR head. Add or re-apply the full-regression label.");
+            }
+      - name: Enforce regression prerequisites
+        if: github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'full-regression'
+        shell: bash
+        env:
+          DRAFT: ${{ github.event.pull_request.draft }}
+          SCOPE_RESULT: ${{ needs.changes.result }}
+          QUALITY_RESULT: ${{ needs.quality.result }}
+          SMOKE_RESULT: ${{ needs.end-to-end-smoke.result }}
+          DATABASE_SCOPE: ${{ needs.changes.outputs.database }}
+          QA_SCOPE: ${{ needs.changes.outputs.qa_tenant_replacement }}
+          E2E_SCOPE: ${{ needs.changes.outputs.e2e }}
+          DATABASE_RESULT: ${{ needs.database-core.result }}
+          QA_RESULT: ${{ needs.qa-recovery.result }}
+          E2E_RESULT: ${{ needs.e2e-shards.result }}
         run: |
-          {
-            echo "## Full Regression / Database gate"
-            echo ""
-            echo "- Database core: success"
-            echo "- QA hosted replacement: ${{ needs.qa-recovery.result }}"
-            echo "- Supabase-backed Playwright shards: success"
-            echo ""
-            echo "All required database and Supabase-backed E2E coverage completed for this ref."
-          } >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          if [[ "$DRAFT" == "true" ]]; then
+            echo "::error::Mark the PR ready for review to run Full Regression."
+            exit 1
+          fi
+          require() {
+            local name="$1" actual="$2" wanted="$3"
+            if [[ "$actual" != "$wanted" ]]; then
+              echo "::error::$name must be $wanted (got: $actual)."
+              exit 1
+            fi
+            echo "- $name: $actual" >> "$GITHUB_STEP_SUMMARY"
+          }
+          scoped() {
+            local name="$1" scope="$2" actual="$3" wanted=success
+            if [[ "$GITHUB_EVENT_NAME" != "schedule" && "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]]; then
+              case "$scope" in
+                true) ;;
+                false) wanted=skipped ;;
+                *) echo "::error::Missing scope result for $name."; exit 1 ;;
+              esac
+            fi
+            require "$name" "$actual" "$wanted"
+          }
+          require "Scope detection" "$SCOPE_RESULT" success
+          require "Quality" "$QUALITY_RESULT" success
+          require "E2E smoke" "$SMOKE_RESULT" success
+          scoped "Database core" "$DATABASE_SCOPE" "$DATABASE_RESULT"
+          scoped "QA hosted replacement (local Supabase)" "$QA_SCOPE" "$QA_RESULT"
+          scoped "Supabase-backed E2E shards" "$E2E_SCOPE" "$E2E_RESULT"
 
   qa-harness-windows:
     name: Full Regression / Windows QA harness
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    # Keep the existing check context, but execute the Windows suite only out of band.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -331,7 +494,7 @@ jobs:
       - run: npm ci
       - name: Run cross-platform QA harness unit tests
         shell: pwsh
-        run: npm test -- tests/unit/qa-tenant-npm-exec.test.ts tests/unit/qa-tenant-db-cli.test.ts tests/unit/qa-tenant-db-query-result.test.ts tests/unit/qa-tenant-database-types-verify.test.ts tests/unit/qa-tenant-inventory.test.ts tests/unit/qa-tenant-working-tree-verify.test.ts tests/unit/qa-tenant-guards.test.ts tests/unit/qa-tenant-constants.test.ts
+        run: npm test -- tests/unit/qa-tenant-npm-exec.test.ts tests/unit/qa-tenant-db-cli.test.ts tests/unit/qa-tenant-db-cli-retry.test.ts tests/unit/qa-tenant-db-query-result.test.ts tests/unit/qa-tenant-database-types-verify.test.ts tests/unit/qa-tenant-inventory.test.ts tests/unit/qa-tenant-working-tree-verify.test.ts tests/unit/qa-tenant-guards.test.ts tests/unit/qa-tenant-constants.test.ts
       - name: Verify Supabase CLI resolves via npm exec on Windows
         shell: pwsh
         run: npm exec -- supabase --version

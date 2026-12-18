@@ -8,10 +8,14 @@ import {
   setGembaDefinitionApplicableUnitsFromForm,
   startGembaWalkFromForm,
 } from "@/app/(platform)/platform/gemba/actions";
-import { AuthoringSaveFeedback } from "@/components/authoring/authoring-save-feedback";
+import { LiveAuthoringSaveFeedback } from "@/components/authoring/authoring-save-feedback";
 import { ApplicableUnitsField } from "@/components/organisation/applicable-units-field";
 import { parseAuthoringSavedKey } from "@/lib/authoring/authoring-query";
-import { ExecutionUnitStartForm } from "@/components/organisation/execution-unit-start-form";
+import {
+  GembaApplicabilityEditor,
+  GembaDraftAuthoringPanels,
+} from "@/components/gemba/gemba-definition-authoring-client";
+import { ExecutionUnitStartDialog } from "@/components/organisation/execution-unit-start-dialog";
 import { PublishedExecutionHeader } from "@/components/organisation/published-execution-header";
 import { AppLink } from "@/components/ui/app-link";
 import { Button } from "@/components/ui/button";
@@ -41,9 +45,14 @@ import {
 import {
   buildApplicableSiteScopedUnitOptions,
   buildSiteScopedUnitOptions,
+  filterUnitsForActiveSite,
 } from "@/modules/organisation/site-context";
 import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
+import {
+  loadWorkplaceRecordFallback,
+  loadWorkplaceRecordView,
+} from "@/modules/workplace/access";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
 const APPLICABILITY_DESCRIPTION =
@@ -57,36 +66,62 @@ export default async function GembaDefinitionPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { id } = await params;
+  const workplaceView = await loadWorkplaceRecordView({
+    readPermission: GEMBA_PERMISSIONS.read,
+    module: "gemba",
+    recordId: id,
+    title: "Gemba definition",
+    denyWithoutAccess: false,
+  });
+  if (workplaceView) return workplaceView;
+
   const query = await searchParams;
   const savedKey = parseAuthoringSavedKey(
     Array.isArray(query.saved) ? query.saved[0] : query.saved,
   );
   const supabase = await createServerSupabaseClient();
-  const canManage = await currentMemberHasPermission(
-    GEMBA_PERMISSIONS.definitionsManage,
-  );
-  const canSchedule = await currentMemberHasPermission(
-    SCHEDULE_PERMISSIONS.manage,
-  );
-
-  const { data: definition, error: definitionError } = await supabase
-    .from("gemba_definitions")
-    .select("id, display_name, description")
-    .eq("id", id)
-    .maybeSingle();
+  const [canManage, canSchedule, definitionResult] = await Promise.all([
+    currentMemberHasPermission(GEMBA_PERMISSIONS.definitionsManage),
+    currentMemberHasPermission(SCHEDULE_PERMISSIONS.manage),
+    supabase
+      .from("gemba_definitions")
+      .select("id, display_name, description")
+      .eq("id", id)
+      .maybeSingle(),
+  ]);
+  const { data: definition, error: definitionError } = definitionResult;
 
   requireQuerySuccess(
     definitionError,
     definition,
     "Failed to load Gemba definition",
   );
-  if (!definition) notFound();
+  if (!definition) {
+    const workplaceRecord = await loadWorkplaceRecordFallback({
+      module: "gemba",
+      recordId: id,
+      title: "Gemba definition",
+    });
+    if (workplaceRecord) return workplaceRecord;
+    notFound();
+  }
 
-  const { data: versions, error: versionsError } = await supabase
-    .from("gemba_definition_versions")
-    .select("id, version_number, status, template_version_id")
-    .eq("definition_id", id)
-    .order("version_number", { ascending: false });
+  const [
+    { data: versions, error: versionsError },
+    { data: applicabilityRows, error: applicabilityError },
+    { units, context },
+  ] = await Promise.all([
+    supabase
+      .from("gemba_definition_versions")
+      .select("id, version_number, status, template_version_id")
+      .eq("definition_id", id)
+      .order("version_number", { ascending: false }),
+    supabase
+      .from("gemba_definition_applicable_units")
+      .select("unit_id")
+      .eq("definition_id", id),
+    loadActiveSiteContext(),
+  ]);
 
   const loadedVersions = requireQuerySuccess(
     versionsError,
@@ -98,23 +133,25 @@ export default async function GembaDefinitionPage({
   const publishedVersion = loadedVersions.find((v) => v.status === "published");
   const editorVersion = draftVersion ?? publishedVersion;
 
-  const { data: applicabilityRows, error: applicabilityError } = await supabase
-    .from("gemba_definition_applicable_units")
-    .select("unit_id")
-    .eq("definition_id", id);
-
   const applicableIds = requireGembaApplicableUnitIds(
     applicabilityError,
     applicabilityRows,
   );
   const mappedUnitIds = [...applicableIds];
-  const { data: mappedUnits, error: mappedUnitsError } =
+  const [mappedUnitsResult, authoring, activeWalks] = await Promise.all([
     mappedUnitIds.length > 0
-      ? await supabase
+      ? supabase
           .from("organisation_units")
           .select("id, status")
           .in("id", mappedUnitIds)
-      : { data: [], error: null };
+      : { data: [], error: null },
+    loadTemplateAuthoringChildren(supabase, editorVersion?.template_version_id),
+    loadActiveGembaWalksForDefinitionVersions(
+      supabase,
+      loadedVersions.map((version) => version.id),
+    ),
+  ]);
+  const { data: mappedUnits, error: mappedUnitsError } = mappedUnitsResult;
 
   const unitStatusById = collectUnitStatuses(
     requireQuerySuccess(
@@ -123,10 +160,14 @@ export default async function GembaDefinitionPage({
       "Failed to load applicable organisational units",
     ),
   );
-  const { units, context } = await loadActiveSiteContext();
-  const configurationUnits = buildSiteScopedUnitOptions(units, context, {
-    requireConcreteSite: true,
-  });
+  const configurationUnits = {
+    ...buildSiteScopedUnitOptions(units, context, {
+      requireConcreteSite: true,
+    }),
+    hierarchyUnits: filterUnitsForActiveSite(units, context, {
+      requireConcreteSite: true,
+    }),
+  };
   const applicabilitySelection = splitApplicabilitySelection(
     applicableIds,
     configurationUnits.units,
@@ -146,17 +187,9 @@ export default async function GembaDefinitionPage({
     applicabilitySelection.staleInactiveIds.length,
   );
 
-  const authoring = await loadTemplateAuthoringChildren(
-    supabase,
-    editorVersion?.template_version_id,
-  );
   const canPublishQuestions = isTemplateAuthoringPublishReady(authoring);
   const hasApplicableUnits = applicabilitySelection.confirmedActiveIds.size > 0;
   const canPublish = canPublishQuestions && hasApplicableUnits;
-  const activeWalks = await loadActiveGembaWalksForDefinitionVersions(
-    supabase,
-    loadedVersions.map((version) => version.id),
-  );
 
   const managementActions =
     (publishedVersion && !draftVersion && canManage) ||
@@ -185,7 +218,7 @@ export default async function GembaDefinitionPage({
 
   return (
     <div className="flex flex-col gap-8">
-      <AuthoringSaveFeedback savedKey={savedKey} />
+      <LiveAuthoringSaveFeedback savedKey={savedKey} />
       <PublishedExecutionHeader
         title={definition.display_name}
         description={definition.description ?? "Gemba definition"}
@@ -195,7 +228,10 @@ export default async function GembaDefinitionPage({
         {...(publishedVersion
           ? {
               executionActions: (
-                <ExecutionUnitStartForm
+                <ExecutionUnitStartDialog
+                  dialogTitle="Start walk"
+                  triggerLabel="Start walk"
+                  openTestId="gemba-start-walk-open"
                   action={startGembaWalkFromForm}
                   hiddenFields={
                     <input type="hidden" name="definitionId" value={id} />
@@ -273,33 +309,12 @@ export default async function GembaDefinitionPage({
             )}
           </p>
           {canManage ? (
-            <form
-              action={setGembaDefinitionApplicableUnitsFromForm}
-              className="flex max-w-lg flex-col gap-4"
-            >
-              <input type="hidden" name="definitionId" value={id} />
-              <ApplicableUnitsField
-                options={configurationUnits.units}
-                selectedIds={applicabilitySelection.selectedIds}
-                preservedIds={applicabilitySelection.preservedIds}
-                staleWarning={staleWarning}
-                staleWarningTestId="gemba-stale-applicability-warning"
-                requiresSiteSelection={configurationUnits.requiresSiteSelection}
-                description={APPLICABILITY_DESCRIPTION}
-              />
-              <Button
-                type="submit"
-                variant="outline"
-                className="min-h-11"
-                disabled={
-                  configurationUnits.units.length === 0 &&
-                  applicabilitySelection.preservedIds.length === 0
-                }
-                data-testid="save-gemba-applicability"
-              >
-                Save applicable areas
-              </Button>
-            </form>
+            <GembaApplicabilityEditor
+              definitionId={id}
+              configurationUnits={configurationUnits}
+              applicabilitySelection={applicabilitySelection}
+              staleWarning={staleWarning}
+            />
           ) : null}
         </CardContent>
       </Card>
@@ -310,78 +325,47 @@ export default async function GembaDefinitionPage({
             <CardTitle>Draft v{draftVersion.version_number}</CardTitle>
           </CardHeader>
           <CardContent className="flex flex-col gap-6">
-            <form
-              action={addGembaSectionFromForm}
-              className="flex flex-wrap items-end gap-3"
-            >
-              <input type="hidden" name="versionId" value={draftVersion.id} />
-              <input type="hidden" name="definitionId" value={id} />
-              <div>
-                <Label htmlFor="sectionTitle">Section title</Label>
-                <Input
-                  id="sectionTitle"
-                  name="sectionTitle"
-                  required
-                  className="mt-2 min-h-11"
-                  data-testid="gemba-section-title"
-                />
-              </div>
-              <Button type="submit" className="min-h-11">
-                Add section
-              </Button>
-            </form>
-
-            {authoring.sections.map((section) => (
-              <div
-                key={section.id}
-                className="rounded-lg border border-border p-4"
-                data-testid="authoring-section"
-              >
-                <p className="font-medium">{section.title}</p>
-                {section.questions.length > 0 ? (
-                  <ul className="mt-3 flex flex-col gap-2">
-                    {section.questions.map((question) => (
-                      <li
-                        key={question.id}
-                        className="rounded-md border border-border bg-surface px-3 py-2"
-                        data-testid="authoring-question"
-                      >
-                        <p className="font-medium">{question.prompt}</p>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="mt-3 text-sm text-muted-foreground">
-                    No walk prompts in this section yet.
-                  </p>
-                )}
-                <form
-                  action={addGembaQuestionFromForm}
-                  className="mt-3 flex flex-wrap items-end gap-3"
+            {canManage ? (
+              <GembaDraftAuthoringPanels
+                definitionId={id}
+                versionId={draftVersion.id}
+                sections={authoring.sections.map((section) => ({
+                  id: section.id,
+                  title: section.title,
+                  questions: section.questions.map((question) => ({
+                    id: question.id,
+                    prompt: question.prompt,
+                  })),
+                }))}
+              />
+            ) : (
+              authoring.sections.map((section) => (
+                <div
+                  key={section.id}
+                  className="rounded-lg border border-border p-4"
+                  data-testid="authoring-section"
                 >
-                  <input
-                    type="hidden"
-                    name="versionId"
-                    value={draftVersion.id}
-                  />
-                  <input type="hidden" name="sectionId" value={section.id} />
-                  <input type="hidden" name="definitionId" value={id} />
-                  <div>
-                    <Label htmlFor={`prompt-${section.id}`}>Walk prompt</Label>
-                    <Input
-                      id={`prompt-${section.id}`}
-                      name="prompt"
-                      required
-                      className="mt-2 min-h-11"
-                      data-testid="gemba-question-prompt"
-                    />
-                  </div>
-                  <Button type="submit" className="min-h-11">
-                    Add prompt
-                  </Button>
-                </form>
-              </div>
-            ))}
+                  <p className="font-medium">{section.title}</p>
+                  {section.questions.length > 0 ? (
+                    <ul className="mt-3 flex flex-col gap-2">
+                      {section.questions.map((question) => (
+                        <li
+                          key={question.id}
+                          className="rounded-md border border-border bg-surface px-3 py-2"
+                          data-testid="authoring-question"
+                        >
+                          <p className="font-medium">{question.prompt}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-3 text-sm text-muted-foreground">
+                      No walk prompts in this section yet.
+                    </p>
+                  )}
+                </div>
+              ))
+            )}
 
             <form action={publishGembaDefinitionFromForm}>
               <input type="hidden" name="versionId" value={draftVersion.id} />
