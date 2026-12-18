@@ -278,7 +278,7 @@ describe("runCoachAiTurn", () => {
       "start_ai_run",
       expect.objectContaining({
         target_prompt_key: "leanai-workspace-assistant",
-        target_prompt_version: "v1",
+        target_prompt_version: "v2",
         target_user_message: "Research examples of public best practice",
       }),
     );

@@ -30,6 +30,8 @@ export class FakeAIProvider implements AIProvider {
     }
 
     if (input.structuredOutputFormat?.name === "coach_workspace_envelope") {
+      const interactive = fakeWorkspaceInteractiveResponse(lastUser);
+      if (interactive) return interactive;
       const scope = extractWorkspaceScope(lastUser);
       if (
         scope &&
@@ -489,6 +491,175 @@ function extractUserRequest(lastUser: string): string {
   const marker = "User request:";
   const index = lastUser.lastIndexOf(marker);
   return index >= 0 ? lastUser.slice(index + marker.length) : lastUser;
+}
+
+type FakeOption = { id: string; name: string };
+
+function fakeWorkspaceInteractiveResponse(
+  user: string,
+): CreateResponseResult | null {
+  const request = extractUserRequest(user);
+  const asksSuggestion = request.includes("leanai-e2e-suggestion");
+  const asksAction = request.includes("leanai-e2e-action");
+  const suggestionAnswers = request.includes(
+    "Paper labels tear during packing.",
+  );
+  const actionAnswers = request.includes("Inspect the packing label printer");
+  if (!asksSuggestion && !asksAction && !suggestionAnswers && !actionAnswers)
+    return null;
+  const [marker, data] = user.split("\n", 2);
+  if (marker !== "UNTRUSTED_ORGANISATION_DATA_START" || !data) return null;
+
+  const { workspaceKnowledge, workspaceAnswers } = JSON.parse(data) as {
+    workspaceAnswers?: Array<{ fieldKey: string; value: string }>;
+    workspaceKnowledge?: {
+      formOptions?: {
+        suggestions?: {
+          programmes?: FakeOption[];
+          categories?: FakeOption[];
+          canSubmit?: boolean;
+        };
+        actions?: { priorities?: string[] };
+      };
+    };
+  };
+  const suggestions = workspaceKnowledge?.formOptions?.suggestions;
+  const priorities = workspaceKnowledge?.formOptions?.actions?.priorities;
+  const programme = suggestions?.programmes?.find(
+    (option) => option.name === "LeanAI packing ideas",
+  );
+  const category = suggestions?.categories?.find(
+    (option) => option.name === "LeanAI packing safety",
+  );
+  const programmeOptions = (suggestions?.programmes ?? []).map(
+    ({ id, name }) => ({ label: name, value: id }),
+  );
+  const categoryOptions = (suggestions?.categories ?? []).map(
+    ({ id, name }) => ({ label: name, value: id }),
+  );
+  let questionCard = null;
+  let recordProposal = null;
+  let message = "The fixture did not make the required site options available.";
+  if (asksSuggestion && programme && category && suggestions?.canSubmit) {
+    message =
+      "Which programme and category should we use, and what did you notice?";
+    questionCard = {
+      questions: [
+        {
+          id: "q1",
+          prompt: "Which published programme?",
+          field_key: "programme_version_id",
+          options: programmeOptions,
+          allow_custom: false,
+        },
+        {
+          id: "q2",
+          prompt: "Which category?",
+          field_key: "category_id",
+          options: categoryOptions,
+          allow_custom: false,
+        },
+        {
+          id: "q3",
+          prompt: "What have you noticed?",
+          field_key: "problem_or_opportunity",
+          options: [],
+          allow_custom: true,
+        },
+      ],
+    };
+  } else if (
+    suggestionAnswers &&
+    programme &&
+    category &&
+    suggestions?.canSubmit &&
+    workspaceAnswers?.some(
+      ({ fieldKey, value }) =>
+        fieldKey === "programme_version_id" && value === programme.id,
+    ) &&
+    workspaceAnswers.some(
+      ({ fieldKey, value }) =>
+        fieldKey === "category_id" && value === category.id,
+    )
+  ) {
+    message = "Review the suggestion, then click Approve & Create.";
+    recordProposal = {
+      type: "suggestion.create",
+      suggestion: {
+        programme_version_id: programme.id,
+        category_id: category.id,
+        title: "Use durable labels in packing",
+        problem_or_opportunity: "Paper labels tear during packing.",
+        proposed_idea: "Try durable labels on one shift.",
+        expected_benefit_summary: null,
+      },
+      action: null,
+      why: "Try a small change first.",
+    };
+  } else if (asksAction && priorities?.includes("high")) {
+    message = "What action should we create, and what priority should it have?";
+    questionCard = {
+      questions: [
+        {
+          id: "q1",
+          prompt: "What should the action be called?",
+          field_key: "action_title",
+          options: [],
+          allow_custom: true,
+        },
+        {
+          id: "q2",
+          prompt: "Which priority?",
+          field_key: "priority",
+          options: priorities.map((value) => ({
+            label: value.charAt(0).toUpperCase() + value.slice(1),
+            value,
+          })),
+          allow_custom: false,
+        },
+      ],
+    };
+  } else if (
+    actionAnswers &&
+    priorities?.includes("high") &&
+    workspaceAnswers?.some(
+      ({ fieldKey, value }) => fieldKey === "priority" && value === "high",
+    )
+  ) {
+    message = "Review the action, then click Approve & Create.";
+    recordProposal = {
+      type: "action.create",
+      suggestion: null,
+      action: {
+        title: "Inspect the packing label printer",
+        description: null,
+        priority: "high",
+        due_date: null,
+        assignee_membership_id: null,
+      },
+      why: "Check the printer before the next trial.",
+    };
+  }
+  return {
+    outputText: message,
+    parsedJson: {
+      message,
+      next_step_label: "",
+      next_step_route: "",
+      permission_note: "",
+      follow_up_prompts: ["Which area needs help?"],
+      proposal: null,
+      question_card: questionCard,
+      record_proposal: recordProposal,
+    },
+    toolCalls: [],
+    usage: {
+      inputTokens: 40,
+      outputTokens: 90,
+      cachedInputTokens: 0,
+      reasoningTokens: 0,
+    },
+  };
 }
 
 function extractWorkspaceScope(lastUser: string): string | null {

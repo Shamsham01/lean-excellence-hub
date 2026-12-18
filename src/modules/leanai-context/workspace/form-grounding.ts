@@ -1,0 +1,198 @@
+import type {
+  WorkspaceQuestion,
+  WorkspaceQuestionCard,
+  WorkspaceRecordProposal,
+} from "@/platform/ai/workspace-interactive";
+
+import type { WorkspaceFormOptions } from "./form-options";
+
+const uuidInText = /\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b/gi;
+
+export function groundWorkspaceQuestionCard(
+  card: WorkspaceQuestionCard | undefined,
+  formOptions: WorkspaceFormOptions | undefined,
+): { card?: WorkspaceQuestionCard; messages: string[] } {
+  const suggestions = formOptions?.suggestions;
+  const actions = formOptions?.actions;
+  const questions: WorkspaceQuestion[] = [];
+  const messages: string[] = [];
+  for (const question of card?.questions ?? []) {
+    const field = question.field_key;
+    let allowed: Map<string | null, string> | undefined;
+    let emptyMessage: string | undefined;
+    if (field === "programme_version_id" || field === "category_id") {
+      const published =
+        suggestions && !("unavailable" in suggestions) && suggestions.canSubmit
+          ? field === "programme_version_id"
+            ? suggestions.programmes
+            : suggestions.categories
+          : [];
+      allowed = new Map(published.map(({ id, name }) => [id, name]));
+      emptyMessage = !suggestions
+        ? "You don't have permission to submit suggestions here."
+        : "unavailable" in suggestions
+          ? "Suggestion form options couldn't be loaded. Please try again."
+          : !suggestions.canSubmit
+            ? suggestions.reason ||
+              "Please assign a primary work area before submitting a suggestion."
+            : field === "programme_version_id"
+              ? "No published programme was available among the proposed options for this site."
+              : "No active category was available among the proposed options.";
+    } else if (field === "priority" || field === "assignee_membership_id") {
+      const available =
+        actions && !("unavailable" in actions) ? actions : undefined;
+      allowed = new Map(
+        field === "priority"
+          ? available?.priorities.map((priority) => [
+              priority,
+              priority[0]!.toUpperCase() + priority.slice(1),
+            ])
+          : available?.assignees.map(({ membershipId, displayName }) => [
+              membershipId,
+              displayName,
+            ]),
+      );
+      if (available && field === "assignee_membership_id")
+        allowed.set(null, "Unassigned");
+      emptyMessage = available
+        ? "No allowed option was available for this action field."
+        : "Action form options aren't available in this workspace.";
+    }
+    const prompt = question.prompt.replace(uuidInText, "").trim();
+    if (!prompt) continue;
+    if (!allowed) {
+      const options = question.options.flatMap(({ label, value }) => {
+        const cleanLabel = label.replace(uuidInText, "").trim();
+        return cleanLabel
+          ? [
+              {
+                label: cleanLabel,
+                value: value?.replace(uuidInText, "").trim() || null,
+              },
+            ]
+          : [];
+      });
+      if (options.length || question.allow_custom)
+        questions.push({ ...question, prompt, options });
+      continue;
+    }
+    const seen = new Set<string | null>();
+    const options = question.options.flatMap(({ value }) => {
+      const label = allowed.get(value)?.replace(uuidInText, "").trim();
+      if (!label || seen.has(value)) return [];
+      seen.add(value);
+      return [{ value, label }];
+    });
+    if (!options.length) {
+      if (emptyMessage && !messages.includes(emptyMessage))
+        messages.push(emptyMessage);
+      continue;
+    }
+    questions.push({ ...question, prompt, options, allow_custom: false });
+  }
+  return { ...(questions.length ? { card: { questions } } : {}), messages };
+}
+
+type Preview =
+  | { ok: true; rows: { label: string; value: string }[] }
+  | { ok: false; message: string };
+
+export function validateWorkspaceRecordProposal(
+  proposal: WorkspaceRecordProposal,
+  formOptions: WorkspaceFormOptions | undefined,
+): Preview {
+  const row = (label: string, value: string | null | undefined) => ({
+    label,
+    value: value?.replace(uuidInText, "").trim() || "Not specified",
+  });
+  if (proposal.type === "suggestion.create") {
+    const options = formOptions?.suggestions;
+    if (!options)
+      return {
+        ok: false,
+        message: "You don't have permission to submit suggestions here.",
+      };
+    if ("unavailable" in options)
+      return {
+        ok: false,
+        message:
+          "Suggestion form options couldn't be loaded. Please try again.",
+      };
+    if (!options.canSubmit)
+      return {
+        ok: false,
+        message:
+          options.reason ||
+          "Your primary work area must be set before submitting a suggestion.",
+      };
+    const draft = proposal.suggestion;
+    const programme = options.programmes.find(
+      ({ id }) => id === draft.programme_version_id,
+    );
+    const category = options.categories.find(
+      ({ id }) => id === draft.category_id,
+    );
+    if (!programme)
+      return {
+        ok: false,
+        message:
+          "Choose a currently available suggestion programme for this site.",
+      };
+    if (!category)
+      return { ok: false, message: "Choose an active suggestion category." };
+    return {
+      ok: true,
+      rows: [
+        row("Title", draft.title || draft.proposed_idea.slice(0, 80)),
+        row("Programme", programme.name),
+        row("Category", category.name),
+        row("What you noticed", draft.problem_or_opportunity),
+        row("What you would change", draft.proposed_idea),
+        row("Expected benefit", draft.expected_benefit_summary),
+        row(
+          "Site / primary work area",
+          options.primaryUnitName || "Your primary work area",
+        ),
+      ],
+    };
+  }
+  const options = formOptions?.actions;
+  if (!options)
+    return {
+      ok: false,
+      message: "You don't have permission to create actions here.",
+    };
+  if ("unavailable" in options)
+    return {
+      ok: false,
+      message: "Action form options couldn't be loaded. Please try again.",
+    };
+  const draft = proposal.action;
+  if (!options.priorities.includes(draft.priority))
+    return { ok: false, message: "Choose a valid action priority." };
+  const assignee = draft.assignee_membership_id
+    ? options.assignees.find(
+        ({ membershipId }) => membershipId === draft.assignee_membership_id,
+      )
+    : undefined;
+  if (draft.assignee_membership_id && !assignee)
+    return {
+      ok: false,
+      message:
+        "Choose an available assignee for this site or leave the action unassigned.",
+    };
+  return {
+    ok: true,
+    rows: [
+      row("Title", draft.title),
+      row("Description", draft.description),
+      row("Site", options.site ?? "All sites (not tied to a site)"),
+      row(
+        "Priority",
+        draft.priority[0]!.toUpperCase() + draft.priority.slice(1),
+      ),
+      row("Due date", draft.due_date),
+      row("Assignee", assignee?.displayName ?? "Unassigned"),
+    ],
+  };
+}

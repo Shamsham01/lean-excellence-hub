@@ -1,4 +1,8 @@
 import { createHash } from "node:crypto";
+import {
+  WORKSPACE_ACTION_PRIORITIES,
+  WORKSPACE_QUESTION_FIELDS,
+} from "@/platform/ai/workspace-interactive";
 
 export const COACH_EXPLAIN_PROMPT_KEY = "leanai-coach-explain";
 export const COACH_EXPLAIN_PROMPT_VERSION = "v2";
@@ -25,10 +29,69 @@ export const COACH_ENVELOPE_JSON_SCHEMA = {
   additionalProperties: false,
 } as const;
 
+const TEXT = { type: "string" } as const;
+const NULLABLE_TEXT = { type: ["string", "null"] } as const;
+function strictObject<T extends Record<string, unknown>>(properties: T) {
+  return {
+    type: "object",
+    properties,
+    required: Object.keys(properties),
+    additionalProperties: false,
+  } as const;
+}
+function nullable<T>(schema: T) {
+  return { anyOf: [{ type: "null" }, schema] } as const;
+}
+
 export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
   ...COACH_ENVELOPE_JSON_SCHEMA,
   properties: {
     ...COACH_ENVELOPE_JSON_SCHEMA.properties,
+    question_card: nullable(
+      strictObject({
+        questions: {
+          type: "array",
+          items: strictObject({
+            id: TEXT,
+            prompt: TEXT,
+            field_key: {
+              type: ["string", "null"],
+              enum: [...WORKSPACE_QUESTION_FIELDS, null],
+            },
+            options: {
+              type: "array",
+              items: strictObject({ label: TEXT, value: NULLABLE_TEXT }),
+            },
+            allow_custom: { type: "boolean" },
+          }),
+        },
+      }),
+    ),
+    record_proposal: nullable(
+      strictObject({
+        type: { type: "string", enum: ["suggestion.create", "action.create"] },
+        suggestion: nullable(
+          strictObject({
+            programme_version_id: TEXT,
+            category_id: TEXT,
+            title: NULLABLE_TEXT,
+            problem_or_opportunity: TEXT,
+            proposed_idea: TEXT,
+            expected_benefit_summary: NULLABLE_TEXT,
+          }),
+        ),
+        action: nullable(
+          strictObject({
+            title: TEXT,
+            description: NULLABLE_TEXT,
+            priority: { type: "string", enum: WORKSPACE_ACTION_PRIORITIES },
+            due_date: NULLABLE_TEXT,
+            assignee_membership_id: NULLABLE_TEXT,
+          }),
+        ),
+        why: TEXT,
+      }),
+    ),
     proposal: {
       anyOf: [
         { type: "null" },
@@ -58,7 +121,12 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
       ],
     },
   },
-  required: [...COACH_ENVELOPE_JSON_SCHEMA.required, "proposal"],
+  required: [
+    ...COACH_ENVELOPE_JSON_SCHEMA.required,
+    "proposal",
+    "question_card",
+    "record_proposal",
+  ],
 } as const;
 
 const BASE_INSTRUCTIONS = `

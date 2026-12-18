@@ -643,3 +643,178 @@ test("LeanAI workspace follows site selection and resets web search between scop
   await expect(workspace.getByText(`Scope: ${secondarySite}.`)).toBeVisible();
   await expect(workspace.getByText(/Reload LeanAI/i)).toHaveCount(0);
 });
+
+test("LeanAI workspace answers site questions and creates Suggestions and Actions only on approval", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
+  test.setTimeout(180_000);
+  const databaseUrl = new URL(
+    process.env.NEXT_PUBLIC_SUPABASE_URL ?? "http://127.0.0.1:54321",
+  );
+  expect(["localhost", "127.0.0.1", "[::1]"]).toContain(databaseUrl.hostname);
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const settings = await owner.rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  if (settings.error) throw settings.error;
+  const programme = await owner.rpc("create_suggestion_programme_draft", {
+    target_code: "leanai-packing-ideas",
+    target_name: "LeanAI packing ideas",
+  });
+  if (programme.error) throw programme.error;
+  const version = await owner
+    .from("suggestion_programme_versions")
+    .select("id")
+    .eq("programme_id", programme.data)
+    .eq("version_number", 1)
+    .single();
+  if (version.error) throw version.error;
+  const published = await owner.rpc("publish_suggestion_programme_version", {
+    target_programme_version_id: version.data.id,
+  });
+  if (published.error) throw published.error;
+  const category = await owner.rpc("create_suggestion_category", {
+    target_code: "leanai-packing-safety",
+    target_name: "LeanAI packing safety",
+  });
+  if (category.error) throw category.error;
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  const workspace = page.getByTestId("leanai-workspace");
+  const selectedScope = workspace.getByTestId("leanai-workspace-scope");
+  if ((await selectedScope.textContent())?.trim() !== fixture.siteName) {
+    await selectPlatformActiveSite(page, fixture.siteName);
+  }
+  await expect(workspace.getByTestId("leanai-workspace-scope")).toHaveText(
+    fixture.siteName,
+  );
+  const ask = async (message: string) => {
+    await workspace.getByRole("textbox", { name: "Ask LeanAI" }).fill(message);
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+  };
+  const approve = workspace.getByRole("button", { name: "Approve & Create" });
+  const next = workspace.getByRole("button", { name: "Next", exact: true });
+  const sendAnswers = workspace.getByRole("button", { name: "Send answers" });
+
+  await ask("leanai-e2e-suggestion: Help submit a packing suggestion.");
+  await expect(workspace.getByText("Step 1 of 3")).toBeVisible({
+    timeout: 45_000,
+  });
+  await workspace.getByRole("button", { name: "LeanAI packing ideas" }).click();
+  await next.click();
+  await workspace
+    .getByRole("button", { name: "LeanAI packing safety" })
+    .click();
+  await next.click();
+  await workspace
+    .getByLabel("Your answer")
+    .fill("Paper labels tear during packing.");
+  await sendAnswers.click();
+  await expect(approve).toBeEnabled({ timeout: 45_000 });
+  await expect(
+    workspace.getByText(/My answers:.*LeanAI packing ideas/s),
+  ).toBeVisible();
+  await expect(
+    workspace.getByText(version.data.id, { exact: false }),
+  ).toHaveCount(0);
+  await expect(
+    workspace.getByRole("button", { name: "Which area needs help?" }),
+  ).toHaveCount(0);
+  const suggestionTitle = "Use durable labels in packing";
+  const suggestionsBefore = await owner
+    .from("improvement_suggestions")
+    .select("id", { count: "exact", head: true })
+    .eq("organisation_id", fixture.organisationId)
+    .eq("title", suggestionTitle);
+  if (suggestionsBefore.error) throw suggestionsBefore.error;
+  expect(suggestionsBefore.count).toBe(0);
+  await approve.click();
+  const suggestionLink = workspace.getByRole("link", {
+    name: "Open suggestion",
+  });
+  await expect(suggestionLink).toHaveAttribute(
+    "href",
+    /\/platform\/suggestions\/[0-9a-f-]+$/i,
+    { timeout: 30_000 },
+  );
+  await expect(
+    workspace.getByText("Suggestion submitted", { exact: true }),
+  ).toBeVisible();
+  const savedSuggestion = await owner
+    .from("improvement_suggestions")
+    .select("programme_version_id, category_id, submitted_at")
+    .eq("organisation_id", fixture.organisationId)
+    .eq("title", suggestionTitle)
+    .single();
+  if (savedSuggestion.error) throw savedSuggestion.error;
+  expect(savedSuggestion.data).toMatchObject({
+    programme_version_id: version.data.id,
+    category_id: category.data,
+    submitted_at: expect.any(String),
+  });
+  await suggestionLink.click();
+  await expect(page).toHaveURL(/\/platform\/suggestions\/[0-9a-f-]+$/i);
+  await expect(
+    page
+      .getByTestId("platform-main")
+      .getByText(suggestionTitle, { exact: true })
+      .first(),
+  ).toBeVisible();
+
+  await page.goto("/platform/leanai");
+  await expect(workspace.getByTestId("leanai-workspace-scope")).toHaveText(
+    fixture.siteName,
+  );
+  await ask("leanai-e2e-action: Help create a packing action.");
+  await workspace
+    .getByLabel("Your answer")
+    .fill("Inspect the packing label printer", { timeout: 45_000 });
+  await next.click();
+  await workspace.getByRole("button", { name: "High", exact: true }).click();
+  await sendAnswers.click();
+  await expect(approve).toBeEnabled({ timeout: 45_000 });
+  await approve.click();
+  const actionLink = workspace.getByRole("link", { name: "Open action" });
+  await expect(actionLink).toHaveAttribute(
+    "href",
+    /\/platform\/actions\/[0-9a-f-]+$/i,
+    { timeout: 30_000 },
+  );
+  await expect(
+    workspace.getByText("Action created", { exact: true }),
+  ).toBeVisible();
+  const createdAction = await owner
+    .from("actions")
+    .select("priority, unit_id")
+    .eq("organisation_id", fixture.organisationId)
+    .eq("title", "Inspect the packing label printer")
+    .single();
+  if (createdAction.error) throw createdAction.error;
+  expect(createdAction.data.priority).toBe("high");
+  const assignedSite = await owner
+    .from("organisation_units")
+    .select("name")
+    .eq("id", createdAction.data.unit_id)
+    .single();
+  if (assignedSite.error) throw assignedSite.error;
+  expect(assignedSite.data.name).toBe(fixture.siteName);
+  await actionLink.click();
+  await expect(page).toHaveURL(/\/platform\/actions\/[0-9a-f-]+$/i);
+  await expect(
+    page
+      .getByTestId("platform-main")
+      .getByText("Inspect the packing label printer", { exact: true })
+      .first(),
+  ).toBeVisible();
+});

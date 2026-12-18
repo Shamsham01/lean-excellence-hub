@@ -1,3 +1,8 @@
+import type {
+  WorkspaceQuestionCard,
+  WorkspaceRecordProposal,
+} from "@/platform/ai/workspace-interactive";
+
 export type AiMessageRole = "user" | "assistant";
 
 export type AiSessionMode = "ask" | "facilitate" | "review" | "challenge";
@@ -23,6 +28,8 @@ export type CoachDraftProposal = {
 
 export type CoachEnvelope = {
   proposal?: CoachDraftProposal;
+  question_card?: WorkspaceQuestionCard;
+  record_proposal?: WorkspaceRecordProposal;
   message: string;
   suggested_next_step: { label: string; route: string } | null;
   permission_note: string | null;
