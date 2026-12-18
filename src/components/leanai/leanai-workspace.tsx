@@ -5,14 +5,18 @@ import {
   Building2,
   Compass,
   FilePenLine,
+  Globe,
   Layers3,
   MapPin,
   Plus,
   Sparkles,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { sendLeanAiAssistantMessageAction } from "@/app/(platform)/platform/leanai/assistant/actions";
+import {
+  getLeanAiWorkspaceScopeAction,
+  sendLeanAiAssistantMessageAction,
+} from "@/app/(platform)/platform/leanai/assistant/actions";
 import { LeanAiCardRenderer } from "@/components/leanai/cards";
 import type {
   LeanAiAdaptiveCard,
@@ -29,6 +33,7 @@ import {
   workspaceReplyCards,
 } from "@/components/leanai/leanai-workspace-cards";
 import { Button } from "@/components/ui/button";
+import { reloadCurrentLocation } from "@/lib/navigation/reload-current-location";
 import { safeMarkdownHref } from "@/lib/leanai/safe-markdown-url";
 import type {
   LeanAiAssistantChatMessage,
@@ -37,12 +42,14 @@ import type {
 
 type WorkspaceMessage = LeanAiAssistantChatMessage & {
   cards?: LeanAiAdaptiveCard[];
+  usedWebSearch?: boolean;
 };
 type Turn = {
   id: string;
   text: string;
   visibleText: string;
   startedAt: string;
+  webSearchRequested: boolean;
 };
 const WORKSPACE_PATH = "/platform/leanai";
 const starters = [
@@ -83,6 +90,10 @@ export function LeanAiWorkspace({
   const [draft, setDraft] = useState("");
   const [mode, setMode] = useState("Workspace assistant");
   const [sending, setSending] = useState(false);
+  const [webSearchRequested, setWebSearchRequested] = useState(false);
+  const [scopeRefresh, setScopeRefresh] = useState<string | null>(null);
+  const refreshing = useRef(false);
+  const scopeCheck = useRef<Promise<void> | null>(null);
   const [error, setError] = useState<{ message: string; turn: Turn } | null>(
     null,
   );
@@ -96,7 +107,8 @@ export function LeanAiWorkspace({
   const boundary = useRef<string | null>(null);
   const tail = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLDivElement>(null);
-  const canSend = view.conversationAvailable;
+  const canSend = view.conversationAvailable && !scopeRefresh;
+  const webAllowed = view.capabilities.webSearchEnabled;
   const scopeName =
     view.site.activeSiteName ??
     (view.site.mode === "all" ? "All sites" : "Organisation scope");
@@ -104,6 +116,72 @@ export function LeanAiWorkspace({
   useEffect(() => {
     tail.current?.scrollIntoView?.({ block: "nearest" });
   }, [messages, sending, error]);
+
+  const refreshScope = useCallback((message: string) => {
+    if (refreshing.current) return;
+    refreshing.current = true;
+    generation.current++;
+    setMessages([]);
+    setSending(false);
+    setError(null);
+    setDraft("");
+    setTweak(null);
+    setWebSearchRequested(false);
+    setScopeRefresh(message);
+    reloadCurrentLocation(true);
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    let wasHidden = document.visibilityState === "hidden";
+    function checkScope() {
+      if (refreshing.current || scopeCheck.current) return;
+      scopeCheck.current = getLeanAiWorkspaceScopeAction()
+        .then((scope) => {
+          if (disposed) return;
+          if (
+            !scope ||
+            scope.organisationId !== view.organisationId ||
+            scope.membershipId !== view.membershipId ||
+            scope.siteUnitId !== siteUnitId ||
+            scope.siteMode !== view.site.mode
+          ) {
+            refreshScope(
+              "Your site selection changed. Refreshing LeanAI for the current site…",
+            );
+          }
+        })
+        .catch(() => {
+          // The send action still independently checks the server scope.
+        })
+        .finally(() => {
+          scopeCheck.current = null;
+        });
+    }
+    function handleVisibility() {
+      if (document.visibilityState === "hidden") wasHidden = true;
+      else if (wasHidden) {
+        wasHidden = false;
+        checkScope();
+      }
+    }
+    function handlePageShow(event: PageTransitionEvent) {
+      if (event.persisted) checkScope();
+    }
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("pageshow", handlePageShow);
+    return () => {
+      disposed = true;
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("pageshow", handlePageShow);
+    };
+  }, [
+    refreshScope,
+    siteUnitId,
+    view.membershipId,
+    view.organisationId,
+    view.site.mode,
+  ]);
 
   function focusComposer() {
     composer.current?.querySelector("textarea")?.focus();
@@ -120,6 +198,7 @@ export function LeanAiWorkspace({
     setDraft("");
     setTweak(null);
     setMode("Workspace assistant");
+    setWebSearchRequested(false);
   }
 
   async function send(
@@ -127,7 +206,12 @@ export function LeanAiWorkspace({
     retry?: Turn,
     visibleText?: string,
   ): Promise<void> {
-    if (!canSend || pending.current || (!retry && error)) {
+    if (
+      !canSend ||
+      refreshing.current ||
+      pending.current ||
+      (!retry && error)
+    ) {
       throw new Error("Finish the current reply first.");
     }
     const trimmed = text.trim();
@@ -139,6 +223,7 @@ export function LeanAiWorkspace({
       text: trimmed,
       visibleText: visibleText ?? trimmed,
       startedAt: boundary.current ?? new Date().toISOString(),
+      webSearchRequested: webAllowed && webSearchRequested,
     };
     boundary.current = turn.startedAt;
     const current = generation.current;
@@ -164,14 +249,23 @@ export function LeanAiWorkspace({
         sessionId: sessionId.current,
         idempotencyKey: turn.id,
         conversationStartedAt: turn.startedAt,
+        webSearchRequested: webAllowed && turn.webSearchRequested,
         expectedWorkspaceScope: {
           organisationId: view.organisationId,
           membershipId: view.membershipId,
           siteUnitId,
+          siteMode: view.site.mode,
         },
       });
+      await scopeCheck.current;
       if (generation.current !== current) return;
-      if (!result.ok) throw new Error(result.message);
+      if (!result.ok) {
+        if ("scopeChanged" in result && result.scopeChanged) {
+          refreshScope(result.message);
+          return;
+        }
+        throw new Error(result.message);
+      }
       sessionId.current = result.sessionId;
       const replyId = `${turn.id}-answer`;
       const permissionNote = result.envelope.permission_note;
@@ -184,6 +278,7 @@ export function LeanAiWorkspace({
             .filter(Boolean)
             .join("\n\n"),
           source: "ai",
+          usedWebSearch: result.usedWebSearch === true,
           createdAt: new Date().toISOString(),
           ...(result.externalSources?.length
             ? { externalSources: result.externalSources }
@@ -260,7 +355,10 @@ export function LeanAiWorkspace({
                 <Building2 className="size-3" aria-hidden />
                 {view.organisation.name}
               </span>
-              <span className="inline-flex items-center gap-1">
+              <span
+                data-testid="leanai-workspace-scope"
+                className="inline-flex items-center gap-1"
+              >
                 <MapPin className="size-3" aria-hidden />
                 {scopeName}
               </span>
@@ -275,12 +373,34 @@ export function LeanAiWorkspace({
             variant="outline"
             size="sm"
             type="button"
-            disabled={sending}
+            aria-label="Web search"
+            aria-pressed={webAllowed && webSearchRequested}
+            aria-describedby={webAllowed ? undefined : "leanai-web-disabled"}
+            disabled={!webAllowed || sending || !!scopeRefresh}
+            onClick={() => setWebSearchRequested((value) => !value)}
+          >
+            <Globe className="size-4" aria-hidden /> Web search:{" "}
+            {webAllowed && webSearchRequested ? "On" : "Off"}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            type="button"
+            disabled={sending || !!scopeRefresh}
             onClick={newConversation}
           >
             <Plus className="size-4" aria-hidden /> New conversation
           </Button>
         </div>
+        {!webAllowed && (
+          <p
+            id="leanai-web-disabled"
+            className="w-full text-xs text-muted-foreground"
+          >
+            Public web research is disabled for this organisation. An
+            organisation administrator can enable it in LeanAI Settings.
+          </p>
+        )}
       </header>
 
       <div
@@ -358,6 +478,11 @@ export function LeanAiWorkspace({
                     <div className="space-y-3">
                       <p className="flex items-center gap-2 text-xs font-semibold text-primary-text">
                         <Sparkles className="size-4" aria-hidden /> LeanAI
+                        {entry.usedWebSearch && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-muted-foreground">
+                            <Globe className="size-3" aria-hidden /> Web
+                          </span>
+                        )}
                       </p>
                       <LeanAiMarkdown text={entry.content} />
                       {entry.externalSources?.map(({ title, url }) => {
@@ -409,7 +534,12 @@ export function LeanAiWorkspace({
         ref={composer}
       >
         <div className="mx-auto w-full max-w-[44.5rem]">
-          {!canSend && (
+          {scopeRefresh && (
+            <p className="mb-2 text-sm text-muted-foreground" role="status">
+              {scopeRefresh}
+            </p>
+          )}
+          {!scopeRefresh && !canSend && (
             <p className="mb-2 text-sm text-muted-foreground">
               {view.conversationUnavailableReason ??
                 "LeanAI conversation is unavailable."}

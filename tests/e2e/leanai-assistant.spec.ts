@@ -9,6 +9,16 @@ import {
   type LeanAiContextE2eUser,
 } from "./helpers/leanai-context";
 
+import { loginAsOnboardingUser } from "./helpers/onboarding-auth";
+import {
+  expandDesktopSidebarIfCollapsed,
+  selectPlatformActiveSite,
+} from "./helpers/platform-sidebar";
+import {
+  ensureSkillsAuthoringOrganisation,
+  skillsAuthoringOwner,
+} from "./helpers/skills-authoring-org";
+
 const hasSupabaseE2e = process.env.E2E_WITH_SUPABASE === "1";
 
 async function screenshotIfPossible(page: Page, name: string) {
@@ -581,4 +591,55 @@ test.describe("LeanAI persistent workspace assistant", () => {
       answer.last().getByRole("heading", { name: "Next step" }),
     ).toBeVisible({ timeout: 30_000 });
   });
+});
+
+test("LeanAI workspace follows site selection and resets web search between scopes", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
+  test.setTimeout(120_000);
+  const databaseUrl = new URL(
+    process.env.NEXT_PUBLIC_SUPABASE_URL ?? "http://127.0.0.1:54321",
+  );
+  expect(["localhost", "127.0.0.1", "[::1]"]).toContain(databaseUrl.hostname);
+  const secondarySite = "LeanAI secondary site";
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    secondarySiteName: secondarySite,
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const settings = await owner.rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: true,
+  });
+  if (settings.error) throw settings.error;
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  const workspace = page.getByTestId("leanai-workspace");
+  const scope = workspace.getByTestId("leanai-workspace-scope");
+  const web = workspace.getByRole("button", { name: "Web search" });
+  await selectPlatformActiveSite(page, fixture.siteName);
+  await expect(scope).toHaveText(fixture.siteName);
+  await expect(web).toHaveAttribute("aria-pressed", "false");
+  await web.click();
+  await expect(web).toHaveAttribute("aria-pressed", "true");
+
+  await selectPlatformActiveSite(page, secondarySite);
+  await expect(scope).toHaveText(secondarySite);
+  await expect(web).toHaveAttribute("aria-pressed", "false");
+  await expect(workspace.getByText(/Reload LeanAI/i)).toHaveCount(0);
+  const textbox = workspace.getByRole("textbox", { name: "Ask LeanAI" });
+  await textbox.fill("Which site am I currently answering for?");
+  await workspace.getByRole("button", { name: "Send" }).click();
+  await expect(
+    workspace.getByRole("list", { name: "Messages" }).getByRole("listitem"),
+  ).toHaveCount(2, { timeout: 45_000 });
+  await expect(workspace.getByText(`Scope: ${secondarySite}.`)).toBeVisible();
+  await expect(workspace.getByText(/Reload LeanAI/i)).toHaveCount(0);
 });

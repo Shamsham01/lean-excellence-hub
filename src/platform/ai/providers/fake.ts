@@ -29,6 +29,28 @@ export class FakeAIProvider implements AIProvider {
       await new Promise((resolve) => setTimeout(resolve, 5_000));
     }
 
+    if (input.structuredOutputFormat?.name === "coach_workspace_envelope") {
+      const scope = extractWorkspaceScope(lastUser);
+      if (
+        scope &&
+        /which site.*answering for/i.test(extractUserRequest(lastUser))
+      ) {
+        return this.coachJson(`Scope: ${scope}.`, "", [], "", "");
+      }
+      const researchOff = input.systemPrompt.includes(
+        "Public web research is off for this turn",
+      );
+      if (researchOff && isExplicitExternalResearchRequest(lastUser)) {
+        return this.coachJson(
+          "Public web research is off. Turn on Web search to research this question.",
+          "",
+          [],
+          "",
+          "",
+        );
+      }
+      return this.coachResponse(lastUser, input.tools);
+    }
     if (input.structuredOutputFormat?.name === "coach_envelope") {
       return this.coachResponse(lastUser, input.tools);
     }
@@ -467,6 +489,24 @@ function extractUserRequest(lastUser: string): string {
   const marker = "User request:";
   const index = lastUser.lastIndexOf(marker);
   return index >= 0 ? lastUser.slice(index + marker.length) : lastUser;
+}
+
+function extractWorkspaceScope(lastUser: string): string | null {
+  const [marker, payload] = lastUser.split("\n", 2);
+  if (marker !== "UNTRUSTED_ORGANISATION_DATA_START" || !payload) return null;
+  try {
+    const { workspaceKnowledge } = JSON.parse(payload) as {
+      workspaceKnowledge?: {
+        scope?: { mode: string; activeSiteName: string | null };
+      };
+    };
+    if (!workspaceKnowledge?.scope) return null;
+    return workspaceKnowledge.scope.mode === "site"
+      ? workspaceKnowledge.scope.activeSiteName
+      : "All sites";
+  } catch {
+    return null;
+  }
 }
 
 function extractUntrustedOrganisationName(lastUser: string): string | null {

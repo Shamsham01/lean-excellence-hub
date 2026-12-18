@@ -40,6 +40,7 @@ export const COACH_AI_TASKS = [
   "explain",
   "explain_follow_up",
   "setup_conversation",
+  "workspace_assistant",
   "framework_builder",
   "setup_builder",
   "complex_reasoning",
@@ -84,6 +85,7 @@ export function selectCoachTaskModelClass(
     case "explain":
     case "explain_follow_up":
     case "setup_conversation":
+    case "workspace_assistant":
     case "framework_builder":
     case "setup_builder":
     case "complex_reasoning":

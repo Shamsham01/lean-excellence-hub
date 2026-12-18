@@ -44,10 +44,16 @@ import {
   buildCoachAssistantSystemPrompt,
   hashCoachAssistantPrompt,
 } from "@/platform/ai/prompts/coach-assistant";
+import {
+  WORKSPACE_ASSISTANT_PROMPT_KEY,
+  WORKSPACE_ASSISTANT_PROMPT_VERSION,
+  buildWorkspaceAssistantSystemPrompt,
+} from "@/platform/ai/prompts/workspace-assistant";
 import { resolveAIProvider } from "@/platform/ai/registry";
 import type { CoachEnvelope } from "@/platform/ai/types";
 import type { CoachExplainContext } from "@/modules/leanai-context/coach/context-assembly";
 import { wrapUntrustedCoachData } from "@/modules/leanai-context/coach/context-assembly";
+import { sanitiseExternalWebSources } from "@/modules/leanai-context/assistant/external-sources";
 import { createSourceAllowlist } from "@/platform/ai/source-allowlist";
 import { executeOperationalRetrievalTool } from "@/platform/ai/tools/operational-retrieval-executors";
 import { isOperationalRetrievalTool } from "@/platform/ai/tools/operational-retrieval-schemas";
@@ -92,6 +98,7 @@ export type RunCoachAiTurnResult = {
   model: string;
   logicalModelClass: "economy" | "standard" | "deep";
   externalSources: Array<{ title: string; url: string }>;
+  usedWebSearch: boolean;
 };
 
 export async function runCoachAiTurn(
@@ -102,13 +109,14 @@ export async function runCoachAiTurn(
   }
 
   const allowedClass = selectCoachTaskModelClass(input.task);
-  const classCeiling =
-    input.task === "setup_conversation" ? "standard" : "economy";
+  const isWorkspace = input.task === "workspace_assistant";
+  const isAssistantTurn = isWorkspace || input.task === "setup_conversation";
+  const classCeiling = isAssistantTurn ? "standard" : "economy";
   assertModelClassNotEscalated(allowedClass, classCeiling);
   if (
     input.task !== "explain" &&
     input.task !== "explain_follow_up" &&
-    input.task !== "setup_conversation"
+    !isAssistantTurn
   ) {
     throw new Error("This Coach task is not enabled in this milestone.");
   }
@@ -128,7 +136,6 @@ export async function runCoachAiTurn(
     env.AI_TURN_WALL_CLOCK_MS ?? AI_DEFAULTS.turnWallClockMs,
   );
   const deadline = createAiRunDeadline(wallClockMs);
-  const isAssistantTurn = input.task === "setup_conversation";
   const webSearchEnabled =
     isAssistantTurn &&
     input.webSearchEnabled === true &&
@@ -140,9 +147,16 @@ export async function runCoachAiTurn(
   const schema = workspaceDrafts
     ? COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA
     : COACH_ENVELOPE_JSON_SCHEMA;
-  const systemPrompt = isAssistantTurn
-    ? buildCoachAssistantSystemPrompt({ webSearchEnabled, workspaceDrafts })
-    : buildCoachExplainSystemPrompt();
+  const systemPrompt = isWorkspace
+    ? buildWorkspaceAssistantSystemPrompt({
+        webSearchEnabled,
+        webSearchAllowedByOrganisation:
+          input.context.capabilities.webSearchEnabled,
+        workspaceDrafts,
+      })
+    : isAssistantTurn
+      ? buildCoachAssistantSystemPrompt({ webSearchEnabled, workspaceDrafts })
+      : buildCoachExplainSystemPrompt();
   const promptHash = isAssistantTurn
     ? hashCoachAssistantPrompt(systemPrompt)
     : hashCoachPrompt(systemPrompt);
@@ -153,16 +167,22 @@ export async function runCoachAiTurn(
     "start_ai_run",
     {
       target_ai_session_id: input.sessionId,
-      target_user_message: userMessage,
+      // Live aggregates are prompt inputs, not transcript content. Store the
+      // user request only; provenance still fingerprints the complete context.
+      target_user_message: isWorkspace ? input.userMessage : userMessage,
       target_idempotency_key: input.idempotencyKey,
       target_provider: provider.name,
       target_model: model,
-      target_prompt_key: isAssistantTurn
-        ? COACH_ASSISTANT_PROMPT_KEY
-        : COACH_EXPLAIN_PROMPT_KEY,
-      target_prompt_version: isAssistantTurn
-        ? COACH_ASSISTANT_PROMPT_VERSION
-        : COACH_EXPLAIN_PROMPT_VERSION,
+      target_prompt_key: isWorkspace
+        ? WORKSPACE_ASSISTANT_PROMPT_KEY
+        : isAssistantTurn
+          ? COACH_ASSISTANT_PROMPT_KEY
+          : COACH_EXPLAIN_PROMPT_KEY,
+      target_prompt_version: isWorkspace
+        ? WORKSPACE_ASSISTANT_PROMPT_VERSION
+        : isAssistantTurn
+          ? COACH_ASSISTANT_PROMPT_VERSION
+          : COACH_EXPLAIN_PROMPT_VERSION,
       target_prompt_hash: promptHash,
     },
   );
@@ -243,6 +263,7 @@ export async function runCoachAiTurn(
     );
     hopRetry.current = null;
     let response = await callCoachModel(0, conversationMessages);
+    const workspaceResponses = isWorkspace ? [response] : [];
     const firstHopRetry = recordedHopRetry();
     providerHopRecords.push({
       hop_index: 0,
@@ -312,6 +333,12 @@ export async function runCoachAiTurn(
             JSON.stringify({
               tool: toolCall.name,
               status: result.status,
+              ...(isWorkspace
+                ? {
+                    siteVerification: "unverified",
+                    contentTrust: "untrusted_record",
+                  }
+                : {}),
               result: result.resultMetadata,
             }),
           );
@@ -329,6 +356,7 @@ export async function runCoachAiTurn(
         );
         hopRetry.current = null;
         response = await callCoachModel(1, conversationMessages);
+        if (isWorkspace) workspaceResponses.push(response);
         const secondHopRetry = recordedHopRetry();
         providerHopRecords.push({
           hop_index: 1,
@@ -351,7 +379,9 @@ export async function runCoachAiTurn(
         totalUsage.reasoningTokens += response.usage.reasoningTokens;
       } else if (deniedCalls.length > 0) {
         envelope = fallbackCoachEnvelope(
-          "I can explain this setup step, but I cannot run organisation tools or make changes.",
+          isWorkspace
+            ? "I can answer questions about permitted workspace data, but I cannot run that tool or make changes."
+            : "I can explain this setup step, but I cannot run organisation tools or make changes.",
         );
       }
     }
@@ -370,10 +400,23 @@ export async function runCoachAiTurn(
       }
     }
 
+    const webResponses = isWorkspace ? workspaceResponses : [response];
+    const webSearchUsed =
+      webSearchEnabled &&
+      webResponses.some((hop) => hop.webSearch?.used === true);
     const externalSources = webSearchEnabled
-      ? (response.externalSources ?? [])
+      ? isWorkspace
+        ? sanitiseExternalWebSources(
+            webResponses.flatMap((hop) => hop.externalSources ?? []),
+          )
+        : (response.externalSources ?? [])
       : [];
-    const webSearchUsed = webSearchEnabled && response.webSearch?.used === true;
+    const webInvocationCount = webSearchUsed
+      ? webResponses.reduce(
+          (sum, hop) => sum + (hop.webSearch?.invocationCount ?? 0),
+          0,
+        )
+      : 0;
     if (webSearchUsed) {
       toolCallRecords.push({
         sequence_number: toolCallRecords.length + 1,
@@ -383,7 +426,7 @@ export async function runCoachAiTurn(
         status: "succeeded",
         result_metadata_json: {
           used: true,
-          invocation_count: response.webSearch?.invocationCount ?? 0,
+          invocation_count: webInvocationCount,
           source_count: externalSources.length,
         },
         duration_ms: 0,
@@ -409,9 +452,7 @@ export async function runCoachAiTurn(
       ).length,
       web_search_enabled: webSearchEnabled,
       web_search_used: webSearchUsed,
-      web_search_invocation_count: webSearchUsed
-        ? (response.webSearch?.invocationCount ?? 0)
-        : 0,
+      web_search_invocation_count: webInvocationCount,
       external_source_count: externalSources.length,
       wall_clock_ms: wallClockMs,
       provider_hops: providerHopRecords,
@@ -448,6 +489,7 @@ export async function runCoachAiTurn(
       model,
       logicalModelClass,
       externalSources,
+      usedWebSearch: webSearchUsed,
     };
   } catch (error) {
     await failAiRunBestEffort(input.supabase, runId, error);

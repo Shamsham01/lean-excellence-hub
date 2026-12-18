@@ -243,6 +243,58 @@ describe("runCoachAiTurn", () => {
     ).toBe(40);
   });
 
+  it("runs dedicated workspace Q&A with its own bounded prompt and preserves read-only settlement", async () => {
+    const rpc = vi.fn(async (name: string) => ({
+      data: name === "start_ai_run" ? "workspace-run" : "workspace-message",
+      error: null,
+    }));
+    const result = await runCoachAiTurn({
+      supabase: { rpc } as never,
+      sessionId: "workspace-session",
+      task: "workspace_assistant",
+      userMessage: "Research examples of public best practice",
+      idempotencyKey: "workspace-1",
+      conversationHistory: [],
+      context: { ...context, capabilities: { webSearchEnabled: true } },
+      provenanceHash: "workspace-context-hash",
+      workspaceDrafts: true,
+      webSearchEnabled: true,
+    });
+
+    expect(createResponseCalls[0]).toMatchObject({
+      model: "gpt-6-luna",
+      reasoningEffort: "low",
+      maxOutputTokens: 3000,
+      structuredOutputFormat: { name: "coach_workspace_envelope" },
+      tools: workspaceAssistantTools(true),
+    });
+    expect(createResponseCalls[0]?.systemPrompt).toContain(
+      "never present an unverified tool hit",
+    );
+    expect(createResponseCalls[0]?.messages[0]?.content).toContain(
+      "UNTRUSTED_ORGANISATION_DATA_START",
+    );
+    expect(rpc).toHaveBeenCalledWith(
+      "start_ai_run",
+      expect.objectContaining({
+        target_prompt_key: "leanai-workspace-assistant",
+        target_prompt_version: "v1",
+        target_user_message: "Research examples of public best practice",
+      }),
+    );
+    expect(rpc).toHaveBeenCalledWith(
+      "finish_ai_run",
+      expect.objectContaining({
+        target_proposals: [],
+        target_manifest_json: expect.objectContaining({
+          context_hash: "workspace-context-hash",
+          web_search_used: true,
+        }),
+      }),
+    );
+    expect(result.usedWebSearch).toBe(true);
+  });
+
   it("denies Problem Solving tools when retrieved data contains prompt injection", async () => {
     const finishPayloads: Array<{
       target_tool_calls: Array<{ status: string }>;

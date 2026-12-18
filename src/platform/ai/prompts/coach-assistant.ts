@@ -52,7 +52,7 @@ Response style:
 - Offer at most three short follow_up_prompts the user might ask next.
 `.trim();
 
-const WEB_SEARCH_ENABLED_INSTRUCTIONS = `
+export const WEB_SEARCH_ENABLED_INSTRUCTIONS = `
 Public web research:
 - capabilities.webSearchEnabled is true. You may use the web_search tool when a question requires current or external information.
 - USE web search for explicit/current external research, including requests that use words such as search, research, latest, current, recent, online, web, or news, and questions such as recent ISO changes, current best practices, or "research this organisation on the web".
@@ -80,7 +80,7 @@ Public web research:
 - Do not invent external facts or pretend you searched the public web.
 `.trim();
 
-const WORKSPACE_DRAFT_INSTRUCTIONS = `
+export const WORKSPACE_DRAFT_INSTRUCTIONS = `
 Draft proposals in the dedicated workspace:
 - Return proposal as null for questions that do not ask for a draft or revision.
 - For a permissible draft or revision, provide a plain text title (120 characters), human-readable target (160), one to eight rows and a short why (600).
