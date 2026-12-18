@@ -2,65 +2,69 @@ import type {
   LeanAiAdaptiveCard,
   RecordApproval,
 } from "@/components/leanai/cards/types";
-import type { LeanAiAssistantView } from "@/modules/leanai-context/assistant/types";
-import { setupReadinessPrerequisiteKeys } from "@/modules/leanai-context/prerequisite-graph";
-import {
-  SETUP_READINESS_KEYS,
-  type SetupReadinessKey,
-} from "@/modules/leanai-context/types";
+import type {
+  SiteSetupReadiness,
+  SiteSetupStep,
+} from "@/modules/leanai-context/workspace/site-setup-readiness-types";
 import type { CoachEnvelope } from "@/platform/ai/types";
 
-const setupLabels: Record<SetupReadinessKey, string> = {
-  organisation: "Organisation profile",
-  sites: "Sites and structure",
-  people: "People and job functions",
-  maturity: "Lean maturity",
-  suggestions: "Suggestions",
-  five_s: "5S",
-  gemba: "Gemba",
-  training: "Training",
-  skills: "Skills",
-  recognition: "Recognition",
-  lean_ai: "LeanAI",
+const setupStatuses: Record<SiteSetupStep["status"], string> = {
+  ready: "Ready",
+  missing: "Missing",
+  restricted: "Restricted",
+  unavailable: "Unavailable",
 };
 
-const statuses: Record<string, string> = {
-  not_started: "Not started",
-  incomplete: "In progress",
-  blocked: "Blocked",
-};
-
-export function setupStatusCard(
-  items: LeanAiAssistantView["remainingSetup"],
-): LeanAiAdaptiveCard {
-  type Item = (typeof items)[number];
-  const known = new Map(items.map((item) => [item.key, item]));
-  const ordered: Item[] = [];
-  const visited = new Set<string>();
-  function visit(key: SetupReadinessKey) {
-    if (visited.has(key)) return;
-    visited.add(key);
-    for (const prerequisite of setupReadinessPrerequisiteKeys(key)) {
-      visit(prerequisite);
-    }
-    const item = known.get(key);
-    if (item && item.status !== "ready") ordered.push(item);
-  }
-  SETUP_READINESS_KEYS.forEach(visit);
-  const first = ordered.find((item) => item.status !== "blocked");
-  return {
-    id: "setup-readiness",
+export function siteSetupStatusCard(
+  readiness: SiteSetupReadiness,
+): Extract<LeanAiAdaptiveCard, { kind: "status" }> {
+  const card = {
+    id: "site-setup-readiness",
     kind: "status",
     title: "Site setup readiness",
-    description:
-      first?.reason ??
-      (ordered.length
-        ? "These steps are waiting on prerequisites."
-        : "No outstanding setup steps are visible to you here."),
-    metrics: ordered.slice(0, 3).map((item) => ({
-      label: setupLabels[item.key as SetupReadinessKey],
-      value: statuses[item.status] ?? "Needs review",
-    })),
+  } as const;
+
+  if ("unavailable" in readiness) {
+    return {
+      ...card,
+      description: "Site setup readiness is currently unavailable.",
+    };
+  }
+  if (readiness.mode === "all") {
+    return { ...card, description: readiness.explanation };
+  }
+
+  const next = readiness.nextPrerequisite;
+  const unchecked = readiness.steps.filter(
+    (step) => step.status === "restricted" || step.status === "unavailable",
+  );
+  const restricted = unchecked.some((step) => step.status === "restricted");
+  const uncheckedText = unchecked.length
+    ? ` Could not verify: ${unchecked.map(({ label }) => label).join(", ")}.`
+    : "";
+  const description = next
+    ? `Next prerequisite: ${next.label}. ${next.why}`
+    : unchecked.length
+      ? restricted
+        ? "Some setup steps are restricted for your account."
+        : "Some setup steps are currently unavailable."
+      : readiness.checkedCount
+        ? `All checked setup steps for ${readiness.siteName} are ready.`
+        : "Setup status could not be checked for this site.";
+  return {
+    ...card,
+    title: `Site setup readiness · ${readiness.siteName}`,
+    description: description + uncheckedText,
+    metrics: readiness.steps
+      .filter((step) => step.status !== "ready")
+      .slice(0, 4)
+      .map((step) => ({
+        label: `${step.label} (${step.scope})`,
+        value: setupStatuses[step.status],
+      })),
+    ...(next && next.canOpenRoute !== false
+      ? { link: { label: next.routeLabel, href: next.route } }
+      : {}),
   };
 }
 

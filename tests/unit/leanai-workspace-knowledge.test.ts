@@ -4,13 +4,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   loadLeanAiWorkspaceKnowledge,
   WORKSPACE_KNOWLEDGE_CAP,
+  WORKSPACE_SITE_SETUP_CAP,
 } from "@/modules/leanai-context/workspace/knowledge-snapshot";
 import { WORKSPACE_FORM_OPTIONS_CAP } from "@/modules/leanai-context/workspace/form-options";
 import { groundWorkspaceQuestionCard } from "@/modules/leanai-context/workspace/form-grounding";
+import { loadLeanAiSiteSetupReadiness } from "@/modules/leanai-context/workspace/site-setup-readiness";
+import type { SiteSetupStep } from "@/modules/leanai-context/workspace/site-setup-readiness-types";
 import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 import type { Database } from "@/platform/supabase/database.types";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/modules/leanai-context/workspace/site-setup-readiness", () => ({
+  loadLeanAiSiteSetupReadiness: vi.fn(async () => ({ unavailable: true })),
+}));
 const { grant, scoped } = vi.hoisted(() => ({
   grant: vi.fn<(key: string) => Promise<boolean>>(),
   scoped: vi.fn<(key: string) => Promise<boolean>>(),
@@ -327,6 +333,64 @@ describe("workspace knowledge snapshot", () => {
       assignees: [{ membershipId: "me", displayName: "Me" }],
     });
     expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("keeps the exact next-step route and caps serialized site readiness", async () => {
+    const keys = [
+      "site_structure",
+      "site_people",
+      "org_ci_foundations",
+      "site_suggestions",
+      "site_five_s",
+      "site_gemba",
+      "site_maturity_assessment",
+      "site_skills_training",
+    ] as const;
+    const steps: SiteSetupStep[] = keys.map((key, i) => ({
+      key,
+      order: i + 1,
+      scope: key === "org_ci_foundations" ? "organisation" : "site",
+      label: i === 0 ? "Site structure" : key,
+      status: "missing",
+      why: "Long explanation. ".repeat(120),
+      route: "/platform/settings/structure",
+      routeLabel: "Open organisation structure",
+      canApplyInChat: i === 0,
+    }));
+    vi.mocked(loadLeanAiSiteSetupReadiness).mockResolvedValueOnce({
+      mode: "site",
+      siteName: "Site A",
+      steps,
+      nextPrerequisite: steps[0]!,
+      readyCount: 0,
+      checkedCount: steps.length,
+    });
+    const result = await setup().load("site");
+    expect(result.truncated).toBe(true);
+    expect(result.siteSetupReadiness).toMatchObject({
+      mode: "site",
+      nextPrerequisite: {
+        key: "site_structure",
+        route: "/platform/settings/structure",
+        canApplyInChat: true,
+      },
+    });
+    expect(
+      JSON.stringify(result.siteSetupReadiness).length,
+    ).toBeLessThanOrEqual(WORKSPACE_SITE_SETUP_CAP);
+    expect(JSON.stringify(result).length).toBeLessThanOrEqual(
+      WORKSPACE_KNOWLEDGE_CAP,
+    );
+  });
+
+  it("marks the response truncated if the setup block cannot fit after shortening", async () => {
+    vi.mocked(loadLeanAiSiteSetupReadiness).mockResolvedValueOnce({
+      mode: "all",
+      explanation: "a".repeat(WORKSPACE_SITE_SETUP_CAP + 1),
+    });
+    const result = await setup().load("all");
+    expect(result.truncated).toBe(true);
+    expect(result.siteSetupReadiness).toBeUndefined();
   });
 
   it("bounds form options and contains failures", async () => {

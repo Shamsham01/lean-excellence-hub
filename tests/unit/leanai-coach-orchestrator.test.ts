@@ -271,6 +271,13 @@ describe("runCoachAiTurn", () => {
     expect(createResponseCalls[0]?.systemPrompt).toContain(
       "never present an unverified tool hit",
     );
+    expect(createResponseCalls[0]?.systemPrompt).toContain(
+      "siteSetupReadiness",
+    );
+    expect(createResponseCalls[0]?.systemPrompt).toContain(
+      "If canOpenRoute is false",
+    );
+    expect(createResponseCalls[0]?.systemPrompt).toContain('"unit.create"');
     expect(createResponseCalls[0]?.messages[0]?.content).toContain(
       "UNTRUSTED_ORGANISATION_DATA_START",
     );
@@ -278,7 +285,7 @@ describe("runCoachAiTurn", () => {
       "start_ai_run",
       expect.objectContaining({
         target_prompt_key: "leanai-workspace-assistant",
-        target_prompt_version: "v2",
+        target_prompt_version: "v3",
         target_user_message: "Research examples of public best practice",
       }),
     );

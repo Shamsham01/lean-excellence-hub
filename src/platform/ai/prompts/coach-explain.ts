@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   WORKSPACE_ACTION_PRIORITIES,
   WORKSPACE_QUESTION_FIELDS,
+  WORKSPACE_UNIT_TYPES,
 } from "@/platform/ai/workspace-interactive";
 
 export const COACH_EXPLAIN_PROMPT_KEY = "leanai-coach-explain";
@@ -69,7 +70,10 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
     ),
     record_proposal: nullable(
       strictObject({
-        type: { type: "string", enum: ["suggestion.create", "action.create"] },
+        type: {
+          type: "string",
+          enum: ["suggestion.create", "action.create", "unit.create"],
+        },
         suggestion: nullable(
           strictObject({
             programme_version_id: TEXT,
@@ -87,6 +91,18 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             priority: { type: "string", enum: WORKSPACE_ACTION_PRIORITIES },
             due_date: NULLABLE_TEXT,
             assignee_membership_id: NULLABLE_TEXT,
+          }),
+        ),
+        unit: nullable(
+          strictObject({
+            units: {
+              type: "array",
+              items: strictObject({
+                name: TEXT,
+                unit_type: { type: "string", enum: WORKSPACE_UNIT_TYPES },
+              }),
+            },
+            parent: { type: "string", enum: ["active_site"] },
           }),
         ),
         why: TEXT,

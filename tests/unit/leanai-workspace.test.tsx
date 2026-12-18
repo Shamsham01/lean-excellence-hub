@@ -10,6 +10,10 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LeanAiAssistantView } from "@/modules/leanai-context/assistant/types";
+import type {
+  SiteSetupReadiness,
+  SiteSetupStep,
+} from "@/modules/leanai-context/workspace/site-setup-readiness-types";
 
 const { send, apply, getScope, reload } = vi.hoisted(() => ({
   send: vi.fn(),
@@ -82,18 +86,58 @@ const reply = {
   },
 };
 
-function mount(overrides: Partial<LeanAiAssistantView> = {}) {
+const structureStep: SiteSetupStep = {
+  key: "site_structure",
+  order: 1,
+  scope: "site",
+  label: "Site structure",
+  status: "missing",
+  count: 0,
+  why: "Areas and lines are where other setup attaches.",
+  route: "/platform/settings/structure",
+  routeLabel: "Open organisation structure",
+  canApplyInChat: true,
+};
+
+const blankSiteSetup: Extract<SiteSetupReadiness, { mode: "site" }> = {
+  mode: "site",
+  siteName: "Bodmin Bakery",
+  steps: [
+    structureStep,
+    {
+      ...structureStep,
+      key: "org_ci_foundations",
+      order: 3,
+      label: "CI foundations",
+      scope: "organisation",
+      status: "restricted",
+      canApplyInChat: false,
+    },
+  ],
+  nextPrerequisite: structureStep,
+  readyCount: 0,
+  checkedCount: 1,
+};
+
+function mount(
+  overrides: Partial<LeanAiAssistantView> = {},
+  siteSetupReadiness: SiteSetupReadiness = blankSiteSetup,
+) {
   return render(
-    <LeanAiWorkspace view={{ ...view, ...overrides }} siteUnitId="site-a" />,
+    <LeanAiWorkspace
+      view={{ ...view, ...overrides }}
+      siteUnitId="site-a"
+      siteSetupReadiness={siteSetupReadiness}
+    />,
   );
 }
 
-async function ask(text: string) {
+async function ask(text: string, replyTitle = "Draft area name") {
   fireEvent.change(screen.getByRole("textbox", { name: "Ask LeanAI" }), {
     target: { value: text },
   });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
-  await screen.findByText("Draft area name");
+  await screen.findByText(replyTitle);
 }
 
 describe("LeanAI Workspace", () => {
@@ -166,6 +210,7 @@ describe("LeanAI Workspace", () => {
         ],
         record_proposal: {
           type: "action.create",
+          unit: null,
           suggestion: null,
           action: {
             title: "Inspect guards",
@@ -216,18 +261,176 @@ describe("LeanAI Workspace", () => {
     expect(screen.getByText("Created", { exact: true })).toBeVisible();
   });
 
-  it("shows the active site and server-visible readiness in prerequisite order", () => {
+  it("shows the missing prerequisite of the active site without using organisation readiness", () => {
     mount();
     expect(screen.getByText("Bodmin Bakery")).toBeVisible();
     const setup = within(
-      screen.getByRole("region", { name: "Site setup readiness" }),
+      screen.getByRole("region", {
+        name: "Site setup readiness · Bodmin Bakery",
+      }),
     );
-    expect(setup.getByText("Add your area structure.")).toBeVisible();
+    expect(setup.getByText(/Next prerequisite: Site structure/)).toBeVisible();
     expect(setup.getAllByRole("term").map((node) => node.textContent)).toEqual([
-      "Sites and structure",
-      "5S",
+      "Site structure (site)",
+      "CI foundations (organisation)",
     ]);
+    expect(setup.getByText("Missing")).toBeVisible();
+    expect(setup.getByText("Restricted")).toBeVisible();
+    expect(
+      setup.getByRole("link", { name: "Open organisation structure" }),
+    ).toHaveAttribute("href", "/platform/settings/structure");
+    expect(
+      setup.queryByText(/Add your area structure/),
+    ).not.toBeInTheDocument();
+    expect(
+      setup.queryByText(/No outstanding setup steps/),
+    ).not.toBeInTheDocument();
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("does not link to a setup screen outside the member's management scope", () => {
+    const next = {
+      ...structureStep,
+      canApplyInChat: false,
+      canOpenRoute: false as const,
+    };
+    mount(
+      {},
+      {
+        ...blankSiteSetup,
+        steps: [next],
+        nextPrerequisite: next,
+      },
+    );
+    expect(screen.getByText(/Next prerequisite: Site structure/)).toBeVisible();
+    expect(
+      screen.queryByRole("link", { name: "Open organisation structure" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("explains that all-site setup requires selecting a specific site", () => {
+    mount(
+      { site: { mode: "all", activeSiteName: null } },
+      {
+        mode: "all",
+        explanation:
+          "Site setup is checked one site at a time. Choose a site in the site selector to see its setup order.",
+      },
+    );
+    expect(
+      screen.getByText(/Site setup is checked one site at a time/),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(/All checked setup steps/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("only calls checked steps ready when all checked steps are ready", () => {
+    mount(
+      {},
+      {
+        ...blankSiteSetup,
+        steps: [{ ...structureStep, status: "ready", count: 1 }],
+        nextPrerequisite: null,
+        readyCount: 1,
+        checkedCount: 1,
+      },
+    );
+    expect(
+      screen.getByText("All checked setup steps for Bodmin Bakery are ready."),
+    ).toBeVisible();
+    expect(screen.queryByText(/Next prerequisite/)).not.toBeInTheDocument();
+  });
+
+  it("reports restricted status rather than claiming setup is complete", () => {
+    mount(
+      {},
+      {
+        ...blankSiteSetup,
+        steps: [
+          { ...structureStep, status: "restricted", canApplyInChat: false },
+        ],
+        nextPrerequisite: null,
+        checkedCount: 0,
+      },
+    );
+    expect(
+      screen.getByText(/setup steps are restricted for your account/),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(/All checked setup steps/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("retains a signed partial retry and names the areas created on approval", async () => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        record_proposal: {
+          type: "unit.create",
+          suggestion: null,
+          action: null,
+          unit: {
+            parent: "active_site",
+            units: [
+              { name: "Packing", unit_type: "area" },
+              { name: "Oven", unit_type: "area" },
+            ],
+          },
+          why: "Create shop floor areas.",
+        },
+      },
+      recordApproval: {
+        turnId: "unit-turn",
+        proposalKey: "unit-key",
+        token: "initial-approval",
+        preview: {
+          title: "Review new areas for Bodmin Bakery",
+          target: "Organisation structure",
+          changes: [
+            { label: "New units", value: "Packing (Area), Oven (Area)" },
+          ],
+        },
+      },
+    });
+    apply
+      .mockResolvedValueOnce({
+        ok: false,
+        message: "Packing created. Oven failed.",
+        unitRetryToken: "signed-partial",
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        recordType: "unit",
+        label: "Packing, Oven",
+        href: "/platform/settings/structure",
+      });
+    mount();
+    await ask("Set up these areas.", "Review new areas for Bodmin Bakery");
+    const approve = await screen.findByRole("button", {
+      name: "Approve & Create",
+    });
+    expect(apply).not.toHaveBeenCalled();
+    fireEvent.click(approve);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Packing created. Oven failed.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Approve & Create" }));
+    const created = within(
+      await screen.findByRole("region", { name: "Areas created" }),
+    );
+    expect(created.getByText("Packing, Oven")).toBeVisible();
+    expect(
+      created.getByRole("link", { name: "Open organisation structure" }),
+    ).toHaveAttribute("href", "/platform/settings/structure");
+    expect(apply).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        approvalToken: "initial-approval",
+        unitRetryToken: "signed-partial",
+      }),
+    );
   });
 
   it("uses the existing assistant action with scope and renders inline reply cards", async () => {
@@ -289,7 +492,9 @@ describe("LeanAI Workspace", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
     expect(
-      screen.getByRole("region", { name: "Site setup readiness" }),
+      screen.getByRole("region", {
+        name: "Site setup readiness · Bodmin Bakery",
+      }),
     ).toBeVisible();
     expect(screen.queryByText("Draft area name")).not.toBeInTheDocument();
   });

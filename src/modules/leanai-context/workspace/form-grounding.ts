@@ -1,3 +1,4 @@
+import { COMMON_UNIT_TYPES } from "@/modules/organisation/unit-types";
 import type {
   WorkspaceQuestion,
   WorkspaceQuestionCard,
@@ -60,6 +61,22 @@ export function groundWorkspaceQuestionCard(
     }
     const prompt = question.prompt.replace(uuidInText, "").trim();
     if (!prompt) continue;
+    if (field === "unit_type") {
+      questions.push({
+        ...question,
+        prompt,
+        options: COMMON_UNIT_TYPES.map(({ label, value }) => ({
+          label,
+          value,
+        })),
+        allow_custom: false,
+      });
+      continue;
+    }
+    if (field === "unit_name") {
+      questions.push({ ...question, prompt, options: [], allow_custom: true });
+      continue;
+    }
     if (!allowed) {
       const options = question.options.flatMap(({ label, value }) => {
         const cleanLabel = label.replace(uuidInText, "").trim();
@@ -98,7 +115,7 @@ type Preview =
   | { ok: false; message: string };
 
 export function validateWorkspaceRecordProposal(
-  proposal: WorkspaceRecordProposal,
+  proposal: Exclude<WorkspaceRecordProposal, { type: "unit.create" }>,
   formOptions: WorkspaceFormOptions | undefined,
 ): Preview {
   const row = (label: string, value: string | null | undefined) => ({

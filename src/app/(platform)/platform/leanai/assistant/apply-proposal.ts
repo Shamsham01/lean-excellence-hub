@@ -15,6 +15,11 @@ import {
   type WorkspaceRecordProposal,
 } from "@/platform/ai/workspace-interactive";
 import type { Database } from "@/platform/supabase/database.types";
+import { validateOrganisationUnitCode } from "@/modules/organisation-setup/unit-code";
+
+import { createWorkspaceUnits } from "./unit-proposal";
+
+export { prepareWorkspaceUnitProposal } from "./unit-proposal";
 
 const uuid = z.string().uuid();
 const TTL_MS = 30 * 60 * 1000;
@@ -39,11 +44,12 @@ export type ApplyWorkspaceProposalInput = {
   approvalToken: string;
   draftSuggestionId?: string;
   draftRetryToken?: string;
+  unitRetryToken?: string;
 };
 
 type Created = {
   ok: true;
-  recordType: "suggestion" | "action";
+  recordType: "suggestion" | "action" | "unit";
   id: string;
   label: string;
   href: string;
@@ -59,12 +65,14 @@ export type ApplyWorkspaceProposalResult =
       scopeChanged?: true;
       draftSuggestionId?: string;
       draftRetryToken?: string;
+      unitRetryToken?: string;
     };
 
 function digest(
   binding: WorkspaceApprovalBinding,
   expiresAt: number,
   draftId?: string,
+  unitPayload?: string,
 ): string | null {
   // Existing server-only key; used only as HMAC key material, never to make DB calls here.
   const secret = process.env.SUPABASE_SECRET_KEY;
@@ -83,6 +91,7 @@ function digest(
         binding.turnId,
         binding.proposalKey,
         binding.proposal,
+        ...(unitPayload === undefined ? [] : [unitPayload]),
       ]),
     )
     .digest("hex");
@@ -90,10 +99,24 @@ function digest(
 
 export function signWorkspaceApproval(
   binding: WorkspaceApprovalBinding,
+  options?: { unitCodes: string[] },
 ): string | null {
   const proposal = parseWorkspaceRecordProposal(binding.proposal);
   if (!proposal) return null;
   const expiresAt = Date.now() + TTL_MS;
+  if (proposal.type === "unit.create") {
+    if (
+      !options ||
+      !areApprovedCodes(options.unitCodes, proposal.unit.units.length)
+    )
+      return null;
+    return signUnitToken(
+      { ...binding, proposal },
+      expiresAt,
+      "codes",
+      options.unitCodes,
+    );
+  }
   const signature = digest({ ...binding, proposal }, expiresAt);
   return signature ? `${expiresAt}.${signature}` : null;
 }
@@ -118,9 +141,78 @@ function verifyToken(
     : null;
 }
 
+function areApprovedCodes(value: unknown, count: number): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length === count &&
+    new Set(value).size === count &&
+    value.every((code: unknown) => {
+      if (typeof code !== "string") return false;
+      const result = validateOrganisationUnitCode(code);
+      return result.ok && result.normalised === code;
+    })
+  );
+}
+
+function signUnitToken(
+  binding: WorkspaceApprovalBinding,
+  expiresAt: number,
+  purpose: "codes" | "completed",
+  values: string[],
+) {
+  const payload = Buffer.from(JSON.stringify(values), "utf8").toString(
+    "base64url",
+  );
+  const signature = digest(
+    binding,
+    expiresAt,
+    undefined,
+    `unit/${purpose}/${payload}`,
+  );
+  return signature ? `${expiresAt}.${payload}.${signature}` : null;
+}
+
+function readUnitToken(
+  binding: WorkspaceApprovalBinding,
+  token: unknown,
+  purpose: "codes" | "completed",
+) {
+  if (
+    typeof token !== "string" ||
+    !/^\d{13}\.[a-zA-Z0-9_-]{1,600}\.[a-f\d]{64}$/.test(token)
+  )
+    return null;
+  const [expiry, payload, signature] = token.split(".");
+  const expiresAt = Number(expiry);
+  if (expiresAt <= Date.now()) return null;
+  const expected = digest(
+    binding,
+    expiresAt,
+    undefined,
+    `unit/${purpose}/${payload}`,
+  );
+  if (
+    !expected ||
+    !timingSafeEqual(
+      Buffer.from(signature!, "hex"),
+      Buffer.from(expected, "hex"),
+    )
+  )
+    return null;
+  try {
+    const values: unknown = JSON.parse(
+      Buffer.from(payload!, "base64url").toString("utf8"),
+    );
+    return { expiresAt, values };
+  } catch {
+    return null;
+  }
+}
+
 type Receipt =
   | { expiresAt: number; draftId: string; result?: never }
-  | { expiresAt: number; result: Created; draftId?: never };
+  | { expiresAt: number; result: Created; draftId?: never; unitIds?: string[] }
+  | { expiresAt: number; unitIds: string[]; draftId?: never; result?: never };
 
 const inFlight = new Set<string>();
 const receipts = new Map<string, Receipt>();
@@ -192,7 +284,14 @@ export async function applyValidatedWorkspaceProposal({
     siteMode: site.mode,
     siteUnitId: site.mode === "site" ? site.activeSiteId : null,
   };
-  const expiresAt = verifyToken(binding, input.approvalToken);
+  const unitToken =
+    proposal.type === "unit.create"
+      ? readUnitToken(binding, input.approvalToken, "codes")
+      : null;
+  const expiresAt =
+    proposal.type === "unit.create"
+      ? unitToken?.expiresAt
+      : verifyToken(binding, input.approvalToken);
   if (!expiresAt)
     return {
       ok: false,
@@ -216,6 +315,29 @@ export async function applyValidatedWorkspaceProposal({
     }
   }
 
+  let completedIds: string[] = [];
+  if (input.unitRetryToken !== undefined) {
+    const retry =
+      proposal.type === "unit.create"
+        ? readUnitToken(binding, input.unitRetryToken, "completed")
+        : null;
+    if (
+      proposal.type !== "unit.create" ||
+      !retry ||
+      retry.expiresAt !== expiresAt ||
+      !Array.isArray(retry.values) ||
+      retry.values.length < 1 ||
+      retry.values.length >= proposal.unit.units.length ||
+      !retry.values.every((id: unknown) => uuid.safeParse(id).success)
+    ) {
+      return {
+        ok: false,
+        message: "This retry does not match the saved areas.",
+      };
+    }
+    completedIds = retry.values as string[];
+  }
+
   const key = JSON.stringify([
     organisationId,
     membershipId,
@@ -226,6 +348,81 @@ export async function applyValidatedWorkspaceProposal({
     return { ok: false, message: "This proposal is still being saved." };
   inFlight.add(key);
   try {
+    if (proposal.type === "unit.create") {
+      if (!areApprovedCodes(unitToken?.values, proposal.unit.units.length))
+        return {
+          ok: false,
+          message:
+            "The approved area codes are invalid. Request a new proposal.",
+        };
+      const receipt = receipts.get(key);
+      const rememberedIds =
+        receipt && "unitIds" in receipt && receipt.expiresAt > Date.now()
+          ? receipt.unitIds
+          : undefined;
+      if (rememberedIds && rememberedIds.length >= completedIds.length)
+        completedIds = rememberedIds;
+      const applied = await createWorkspaceUnits({
+        supabase,
+        site,
+        organisationId,
+        proposal,
+        codes: unitToken.values,
+        completedIds,
+      });
+      if (!applied.ok) return applied;
+      const { outcome } = applied;
+      const names = proposal.unit.units.map(({ name }) => name);
+      const changed = outcome.completedIds.length > completedIds.length;
+      const refreshStructure = () => {
+        if (!changed) return;
+        for (const path of [
+          "/platform/settings/structure",
+          "/platform/setup",
+          "/platform",
+          "/platform/leanai",
+        ])
+          revalidatePath(path);
+      };
+      if (outcome.failed) {
+        if (!outcome.completedIds.length)
+          return {
+            ok: false,
+            message:
+              `Could not create “${outcome.failed}”. ${outcome.message ?? ""}`.trim(),
+          };
+        remember(key, { expiresAt, unitIds: outcome.completedIds });
+        refreshStructure();
+        const signedRetry = signUnitToken(
+          binding,
+          expiresAt,
+          "completed",
+          outcome.completedIds,
+        );
+        const created = names.slice(0, outcome.completedIds.length).join(", ");
+        const stopped = names.slice(outcome.completedIds.length + 1).join(", ");
+        return {
+          ok: false,
+          message:
+            `Created: ${created}. Could not create “${outcome.failed}”.${stopped ? ` Not attempted: ${stopped}.` : ""} ${outcome.message ?? ""}`.trim(),
+          ...(signedRetry ? { unitRetryToken: signedRetry } : {}),
+        };
+      }
+      const result: Created = {
+        ok: true,
+        recordType: "unit",
+        id: outcome.completedIds[0]!,
+        label: names.join(", "),
+        href: "/platform/settings/structure",
+        ...(completedIds.length === names.length
+          ? { alreadyCreated: true }
+          : {}),
+      };
+      remember(key, { expiresAt, result, unitIds: outcome.completedIds });
+      refreshStructure();
+      return result;
+    }
+
     const options = await loadWorkspaceFormOptions({
       supabase,
       site,

@@ -22,7 +22,14 @@ import {
   type WorkspaceFormOptions,
 } from "./form-options";
 
+import { loadLeanAiSiteSetupReadiness } from "./site-setup-readiness";
+import type {
+  SiteSetupReadiness,
+  SiteSetupStep,
+} from "./site-setup-readiness-types";
+
 export const WORKSPACE_KNOWLEDGE_CAP = 6000;
+export const WORKSPACE_SITE_SETUP_CAP = 1800;
 const ITEM_LIMIT = 5;
 
 type ModuleConfig = {
@@ -152,6 +159,20 @@ type Usage =
       credits: "View credits in LeanAI Settings";
     };
 
+type SiteSetupPromptSummary =
+  | Exclude<SiteSetupReadiness, { mode: "site" }>
+  | {
+      mode: "site";
+      siteName: string;
+      steps: Array<
+        Pick<SiteSetupStep, "key" | "scope" | "label" | "status" | "count"> &
+          Partial<Pick<SiteSetupStep, "why">>
+      >;
+      nextPrerequisite: SiteSetupStep | null;
+      readyCount: number;
+      checkedCount: number;
+    };
+
 export type WorkspaceKnowledgeSnapshot = {
   scope: {
     mode: ActiveSiteContext["mode"];
@@ -162,6 +183,7 @@ export type WorkspaceKnowledgeSnapshot = {
   modules: Partial<Record<ModuleKey, ModuleSummary>>;
   usage: Usage;
   formOptions?: WorkspaceFormOptions;
+  siteSetupReadiness?: SiteSetupPromptSummary;
   truncated?: true;
 };
 
@@ -171,10 +193,56 @@ function clipped(value: unknown, max: number): string | null {
     : null;
 }
 
+function compactSiteSetup(
+  readiness: SiteSetupReadiness,
+): SiteSetupPromptSummary {
+  if (!("mode" in readiness) || readiness.mode !== "site") return readiness;
+  return {
+    mode: "site",
+    siteName: readiness.siteName.slice(0, 80),
+    nextPrerequisite: readiness.nextPrerequisite
+      ? { ...readiness.nextPrerequisite }
+      : null,
+    steps: readiness.steps.map(({ key, scope, label, status, count, why }) => ({
+      key,
+      scope,
+      label,
+      status,
+      ...(count !== undefined ? { count } : {}),
+      ...(key === "org_ci_foundations" || key === "site_skills_training"
+        ? { why: why.slice(0, 180) }
+        : {}),
+    })),
+    readyCount: readiness.readyCount,
+    checkedCount: readiness.checkedCount,
+  };
+}
+
+function shortenSetupWhys(readiness: SiteSetupPromptSummary) {
+  if (!("mode" in readiness) || readiness.mode !== "site") return;
+  if (readiness.nextPrerequisite)
+    readiness.nextPrerequisite.why = readiness.nextPrerequisite.why.slice(
+      0,
+      90,
+    );
+  for (const step of readiness.steps) {
+    if (step.why) step.why = step.why.slice(0, 90);
+  }
+}
+
 function bound(
   snapshot: WorkspaceKnowledgeSnapshot,
 ): WorkspaceKnowledgeSnapshot {
   const fits = () => JSON.stringify(snapshot).length <= WORKSPACE_KNOWLEDGE_CAP;
+  const readiness = snapshot.siteSetupReadiness;
+  const setupFits = () =>
+    JSON.stringify(readiness).length <= WORKSPACE_SITE_SETUP_CAP;
+  if (readiness && !setupFits()) {
+    snapshot.truncated = true;
+    shortenSetupWhys(readiness);
+    if (!setupFits()) delete snapshot.siteSetupReadiness;
+  }
+
   if (fits()) return snapshot;
   snapshot.truncated = true;
 
@@ -182,6 +250,12 @@ function bound(
   for (const key of keys) {
     const summary = snapshot.modules[key];
     if (summary && "notableItems" in summary) delete summary.notableItems;
+    if (fits()) return snapshot;
+  }
+  if (snapshot.siteSetupReadiness) {
+    shortenSetupWhys(snapshot.siteSetupReadiness);
+    if (fits()) return snapshot;
+    delete snapshot.siteSetupReadiness;
     if (fits()) return snapshot;
   }
   for (const key of keys) {
@@ -363,7 +437,7 @@ export async function loadLeanAiWorkspaceKnowledge({
           () => null,
         )
       : null;
-  const [modules, usage, formOptions] = await Promise.all([
+  const [modules, usage, formOptions, siteSetupReadiness] = await Promise.all([
     Promise.all(
       (Object.keys(MODULES) as ModuleKey[]).map(
         async (key) =>
@@ -388,6 +462,13 @@ export async function loadLeanAiWorkspaceKnowledge({
       membershipId,
       scope,
     }),
+    loadLeanAiSiteSetupReadiness({
+      supabase,
+      site,
+      organisationId,
+      ...(membershipId ? { membershipId } : {}),
+      scope,
+    }).catch(() => ({ unavailable: true as const })),
   ]);
   return bound({
     scope: {
@@ -401,5 +482,6 @@ export async function loadLeanAiWorkspaceKnowledge({
     modules: Object.fromEntries(modules),
     usage,
     formOptions,
+    siteSetupReadiness: compactSiteSetup(siteSetupReadiness),
   });
 }
