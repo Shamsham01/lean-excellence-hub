@@ -43,12 +43,14 @@ import type { WorkspaceFormOptions } from "@/modules/leanai-context/workspace/fo
 import { loadLeanAiWorkspaceKnowledge } from "@/modules/leanai-context/workspace/knowledge-snapshot";
 import { loadLeanAiContextualSnapshot } from "@/modules/leanai-context/queries";
 import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
+import { COMMON_UNIT_TYPES } from "@/modules/organisation/unit-types";
 import { runCoachAiTurn } from "@/platform/ai/coach-orchestrator";
 import type { CoachEnvelope } from "@/platform/ai/types";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
 import {
   applyValidatedWorkspaceProposal,
+  prepareWorkspaceUnitProposal,
   signWorkspaceApproval,
 } from "./apply-proposal";
 
@@ -328,9 +330,9 @@ function workspaceOptionAnswers(
   input: unknown,
   formOptions: WorkspaceFormOptions | undefined,
 ): WorkspaceOptionAnswer[] {
-  if (!Array.isArray(input) || !formOptions) return [];
-  const suggestions = formOptions.suggestions;
-  const actions = formOptions.actions;
+  if (!Array.isArray(input)) return [];
+  const suggestions = formOptions?.suggestions;
+  const actions = formOptions?.actions;
   const optionMap: Record<string, Array<{ id: string; name: string }>> = {
     programme_version_id:
       suggestions && !("unavailable" in suggestions) && suggestions.canSubmit
@@ -355,6 +357,10 @@ function workspaceOptionAnswers(
           }))
         : [],
   };
+  optionMap.unit_type = COMMON_UNIT_TYPES.map(({ value, label }) => ({
+    id: value,
+    name: label,
+  }));
   const result: WorkspaceOptionAnswer[] = [];
   for (const item of input.slice(0, 3)) {
     if (
@@ -667,47 +673,89 @@ export async function sendLeanAiAssistantMessageAction(input: {
         else envelope.follow_up_prompts = [];
         notes.push(...grounded.messages);
       }
+      // The model explains the next step, but its concierge CTA uses the
+      // server's exact route/label and applicable destination permission.
+      const readiness = workspaceKnowledge?.siteSetupReadiness;
+      const next =
+        readiness && "mode" in readiness && readiness.mode === "site"
+          ? readiness.nextPrerequisite
+          : null;
+      if (
+        message ===
+          "Check the setup order for my current site. What is the next prerequisite I should complete and why?" ||
+        (next && envelope.suggested_next_step?.route === next.route)
+      ) {
+        envelope.suggested_next_step =
+          next &&
+          next.canOpenRoute !== false &&
+          (!next.canApplyInChat || (trial.active && trial.readOnly))
+            ? { label: next.routeLabel, route: next.route }
+            : null;
+      }
       if (record_proposal) {
-        const validation = validateWorkspaceRecordProposal(
-          record_proposal,
-          formOptions,
-        );
-        if (!validation.ok) {
-          notes.push(validation.message);
-        } else if (trial.active && trial.readOnly) {
+        if (trial.active && trial.readOnly) {
           notes.push(
             "This trial workspace is read-only. The record cannot be created here.",
           );
         } else {
-          const turnId = result.assistantMessageId;
-          const proposalKey = workspaceProposalKey(turnId);
-          const token = signWorkspaceApproval({
-            proposal: record_proposal,
-            turnId,
-            sessionId: resolved.sessionId,
-            proposalKey,
-            organisationId: view.organisationId,
-            membershipId: view.membershipId,
-            siteUnitId,
-            siteMode: site.context.mode,
-          });
-          if (token) {
-            envelope.record_proposal = record_proposal;
-            const suggestion = record_proposal.type === "suggestion.create";
-            recordApproval = {
-              token,
-              turnId,
-              proposalKey,
-              preview: {
-                title: "Review new " + (suggestion ? "suggestion" : "action"),
-                target: suggestion ? "Suggestions" : "Actions",
-                changes: validation.rows,
-              },
-            };
+          const valid =
+            record_proposal.type === "unit.create"
+              ? await prepareWorkspaceUnitProposal({
+                  supabase,
+                  site: site.context,
+                  organisationId: view.organisationId,
+                  proposal: record_proposal,
+                })
+              : (() => {
+                  const validated = validateWorkspaceRecordProposal(
+                    record_proposal,
+                    formOptions,
+                  );
+                  if (!validated.ok) return validated;
+                  const suggestion =
+                    record_proposal.type === "suggestion.create";
+                  return {
+                    ok: true as const,
+                    codes: undefined,
+                    preview: {
+                      title:
+                        "Review new " + (suggestion ? "suggestion" : "action"),
+                      target: suggestion ? "Suggestions" : "Actions",
+                      changes: validated.rows,
+                    },
+                  };
+                })();
+          if (!valid.ok) {
+            notes.push(valid.message);
           } else {
-            notes.push(
-              "Approval is unavailable here. You can still create the record from its form.",
+            const turnId = result.assistantMessageId;
+            const proposalKey = workspaceProposalKey(turnId);
+            const token = signWorkspaceApproval(
+              {
+                proposal: record_proposal,
+                turnId,
+                sessionId: resolved.sessionId,
+                proposalKey,
+                organisationId: view.organisationId,
+                membershipId: view.membershipId,
+                siteUnitId,
+                siteMode: site.context.mode,
+              },
+              valid.codes ? { unitCodes: valid.codes } : undefined,
             );
+            if (token) {
+              envelope.record_proposal = record_proposal;
+              recordApproval = {
+                token,
+                turnId,
+                proposalKey,
+                preview: valid.preview,
+              };
+            } else {
+              notes.push(
+                "Approval is unavailable here. You can still create the record from its form.",
+              );
+            }
           }
         }
       }
@@ -746,6 +794,7 @@ export async function applyLeanAiProposalAction(input: {
   approvalToken: string;
   draftSuggestionId?: string;
   draftRetryToken?: string;
+  unitRetryToken?: string;
   expectedWorkspaceScope: WorkspaceExpectedScope;
 }) {
   try {

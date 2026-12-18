@@ -1,3 +1,12 @@
+import {
+  COMMON_UNIT_TYPES,
+  type CommonUnitTypeValue,
+} from "@/modules/organisation/unit-types";
+
+export const WORKSPACE_UNIT_TYPES = COMMON_UNIT_TYPES.map(({ value }) => value);
+export const WORKSPACE_UNIT_NAME_CAP = 80;
+export const WORKSPACE_UNIT_BATCH_CAP = 5;
+
 export const WORKSPACE_QUESTION_FIELDS = [
   "programme_version_id",
   "category_id",
@@ -10,6 +19,8 @@ export const WORKSPACE_QUESTION_FIELDS = [
   "priority",
   "due_date",
   "assignee_membership_id",
+  "unit_name",
+  "unit_type",
   "intent",
   "other",
 ] as const;
@@ -50,17 +61,33 @@ export type WorkspaceActionDraft = {
   assignee_membership_id: string | null;
 };
 
+export type WorkspaceUnitDraft = {
+  units: Array<{ name: string; unit_type: CommonUnitTypeValue }>;
+  parent: "active_site";
+};
+
+export type WorkspaceUnitProposal = {
+  type: "unit.create";
+  suggestion: null;
+  action: null;
+  unit: WorkspaceUnitDraft;
+  why: string;
+};
+
 export type WorkspaceRecordProposal =
+  | WorkspaceUnitProposal
   | {
       type: "suggestion.create";
       suggestion: WorkspaceSuggestionDraft;
       action: null;
+      unit: null;
       why: string;
     }
   | {
       type: "action.create";
       suggestion: null;
       action: WorkspaceActionDraft;
+      unit: null;
       why: string;
     };
 
@@ -172,6 +199,7 @@ export function parseWorkspaceQuestionCard(
         "category_id",
         "priority",
         "assignee_membership_id",
+        "unit_type",
       ].some((key) => key === field)
     )
       continue;
@@ -194,11 +222,55 @@ export function parseWorkspaceRecordProposal(
   const proposal = record(value);
   if (
     !proposal ||
-    !exactKeys(proposal, ["type", "suggestion", "action", "why"])
+    !exactKeys(proposal, ["type", "suggestion", "action", "unit", "why"])
   )
     return undefined;
   const why = plainText(proposal.why, 600);
   if (!why) return undefined;
+  if (proposal.type === "unit.create") {
+    if (proposal.suggestion !== null || proposal.action !== null)
+      return undefined;
+    const draft = record(proposal.unit);
+    if (
+      !draft ||
+      !exactKeys(draft, ["units", "parent"]) ||
+      draft.parent !== "active_site" ||
+      !Array.isArray(draft.units) ||
+      draft.units.length < 1 ||
+      draft.units.length > WORKSPACE_UNIT_BATCH_CAP
+    )
+      return undefined;
+
+    const units: WorkspaceUnitDraft["units"] = [];
+    const seen = new Set<string>();
+    for (const entry of draft.units) {
+      const row = record(entry);
+      if (!row || !exactKeys(row, ["name", "unit_type"])) return undefined;
+      const name = plainText(row.name, WORKSPACE_UNIT_NAME_CAP);
+      const unit_type = WORKSPACE_UNIT_TYPES.find(
+        (value) => value === row.unit_type,
+      );
+      if (
+        !name ||
+        !unit_type ||
+        /[<>]/u.test(name) ||
+        /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/iu.test(name)
+      )
+        return undefined;
+      const identity = name.normalize("NFKC").toLowerCase();
+      if (seen.has(identity)) return undefined;
+      seen.add(identity);
+      units.push({ name, unit_type });
+    }
+    return {
+      type: proposal.type,
+      suggestion: null,
+      action: null,
+      unit: { units, parent: draft.parent },
+      why,
+    };
+  }
+  if (proposal.unit !== null) return undefined;
   if (proposal.type === "suggestion.create" && proposal.action === null) {
     const draft = record(proposal.suggestion);
     if (!draft || !exactKeys(draft, SUGGESTION_KEYS)) return undefined;
@@ -223,6 +295,7 @@ export function parseWorkspaceRecordProposal(
     return {
       type: proposal.type,
       action: null,
+      unit: null,
       why,
       suggestion: {
         programme_version_id,
@@ -259,6 +332,7 @@ export function parseWorkspaceRecordProposal(
     return {
       type: proposal.type,
       suggestion: null,
+      unit: null,
       why,
       action: {
         title,

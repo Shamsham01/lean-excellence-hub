@@ -403,7 +403,7 @@ describe("dedicated workspace action", () => {
           webSearchEnabled: expected,
           provenanceHash: expect.stringMatching(/^[a-f0-9]{64}$/),
           context: expect.objectContaining({
-            contractVersion: "leanai-workspace-context-v2",
+            contractVersion: "leanai-workspace-context-v3",
             workspaceKnowledge: expect.objectContaining({
               scope: expect.anything(),
             }),
@@ -413,6 +413,72 @@ describe("dedicated workspace action", () => {
           }),
         }),
       );
+    },
+  );
+
+  it.each([true, false])(
+    "uses the canonical setup route only when the destination is allowed: %s",
+    async (allowed) => {
+      const mocks = await setup(false);
+      const next = {
+        key: "site_people",
+        order: 2,
+        scope: "site" as const,
+        label: "People assigned to this site",
+        status: "missing" as const,
+        why: "No people are assigned to this site.",
+        route: "/platform/settings/people",
+        routeLabel: "Open people settings",
+        canApplyInChat: false,
+        ...(!allowed ? { canOpenRoute: false as const } : {}),
+      };
+      vi.mocked(mocks.loadLeanAiWorkspaceKnowledge).mockResolvedValueOnce({
+        scope: {
+          mode: "site",
+          activeSiteName: "Deserts Deluxe LTD",
+          accessibleSiteNames: [],
+          generatedAt: "",
+        },
+        modules: {},
+        usage: { unavailable: true },
+        siteSetupReadiness: {
+          mode: "site",
+          siteName: "Deserts Deluxe LTD",
+          steps: [next],
+          nextPrerequisite: next,
+          readyCount: 1,
+          checkedCount: 2,
+        },
+      });
+      const result = await mocks.sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message:
+          "Check the setup order for my current site. What is the next prerequisite I should complete and why?",
+        workspaceAnswers: [
+          { fieldKey: "unit_type", value: "area", label: "a forged label" },
+          { fieldKey: "unit_type", value: "factory", label: "Factory" },
+        ],
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        envelope: {
+          suggested_next_step: allowed
+            ? { label: next.routeLabel, route: next.route }
+            : null,
+        },
+      });
+      expect(mocks.runCoachAiTurn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          context: expect.objectContaining({
+            workspaceAnswers: [
+              { fieldKey: "unit_type", value: "area", label: "Area" },
+            ],
+          }),
+        }),
+      );
+      expect(
+        rpc.mock.calls.every(([name]) => name !== "create_organisation_unit"),
+      ).toBe(true);
     },
   );
 

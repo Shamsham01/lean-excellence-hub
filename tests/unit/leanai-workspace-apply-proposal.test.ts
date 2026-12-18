@@ -5,6 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   applyValidatedWorkspaceProposal,
   signWorkspaceApproval,
+  prepareWorkspaceUnitProposal,
   type ApplyWorkspaceProposalInput,
 } from "@/app/(platform)/platform/leanai/assistant/apply-proposal";
 import type { WorkspaceFormOptions } from "@/modules/leanai-context/workspace/form-options";
@@ -12,11 +13,15 @@ import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 import type { WorkspaceRecordProposal } from "@/platform/ai/workspace-interactive";
 import type { Database } from "@/platform/supabase/database.types";
 
-const { loadOptions, revalidate } = vi.hoisted(() => ({
+const { loadOptions, revalidate, hasScopedPermission } = vi.hoisted(() => ({
   loadOptions: vi.fn(),
   revalidate: vi.fn(),
+  hasScopedPermission: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
+vi.mock("@/modules/platform-shell/permissions", () => ({
+  currentMemberHasScopedPermission: hasScopedPermission,
+}));
 vi.mock("next/cache", () => ({ revalidatePath: revalidate }));
 vi.mock("@/modules/leanai-context/workspace/form-options", () => ({
   loadWorkspaceFormOptions: loadOptions,
@@ -28,7 +33,12 @@ const siteUnitId = randomUUID();
 const other = randomUUID();
 const programme = randomUUID();
 const category = randomUUID();
-const site = { mode: "site", activeSiteId: siteUnitId } as ActiveSiteContext;
+const site: ActiveSiteContext = {
+  mode: "site",
+  activeSiteId: siteUnitId,
+  locked: false,
+  sites: [{ id: siteUnitId, name: "Bodmin", code: "bodmin" }],
+};
 
 const suggestion: WorkspaceRecordProposal = {
   type: "suggestion.create",
@@ -41,6 +51,7 @@ const suggestion: WorkspaceRecordProposal = {
     expected_benefit_summary: null,
   },
   action: null,
+  unit: null,
   why: "Improve consistency",
 };
 const action: WorkspaceRecordProposal = {
@@ -53,48 +64,88 @@ const action: WorkspaceRecordProposal = {
     assignee_membership_id: other,
   },
   suggestion: null,
+  unit: null,
   why: "Follow through",
 };
 
-function runner(proposal: WorkspaceRecordProposal) {
+function runner(
+  proposal: WorkspaceRecordProposal,
+  {
+    activeSite = site,
+    unitCodes,
+  }: { activeSite?: ActiveSiteContext; unitCodes?: string[] } = {},
+) {
   const scope = {
     organisationId,
     membershipId,
-    siteUnitId,
-    siteMode: site.mode,
+    siteUnitId: activeSite.activeSiteId,
+    siteMode: activeSite.mode,
   };
   const proposalKey = randomUUID();
   const turnId = randomUUID();
   const sessionId = randomUUID();
-  const approvalToken = signWorkspaceApproval({
-    ...scope,
-    proposal,
-    proposalKey,
-    turnId,
-    sessionId,
-  });
+  const approvalToken = signWorkspaceApproval(
+    {
+      ...scope,
+      proposal,
+      proposalKey,
+      turnId,
+      sessionId,
+    },
+    unitCodes ? { unitCodes } : undefined,
+  );
   expect(approvalToken).toBeTruthy();
   const rpc = vi.fn();
-  const supabase = { rpc } as unknown as SupabaseClient<Database>;
-  const run = (
+  const siblings: {
+    id: string;
+    code: string;
+    name: string;
+    unit_type: string;
+  }[] = [];
+  const takenCodes = [{ code: "packing" }];
+  const from = vi.fn().mockImplementation(() => ({
+    select: vi.fn().mockImplementation((columns: string) => {
+      const query = {
+        eq: vi.fn().mockReturnThis(),
+        order: vi.fn().mockReturnThis(),
+        range: vi.fn().mockImplementation(async () => ({
+          data: columns === "code" ? takenCodes : siblings,
+          error: null,
+        })),
+      };
+      return query;
+    }),
+  }));
+  const supabase = { rpc, from } as unknown as SupabaseClient<Database>;
+  const args = (
     overrides: Partial<ApplyWorkspaceProposalInput> = {},
-    activeSite = site,
-  ) =>
-    applyValidatedWorkspaceProposal({
-      supabase,
-      site: activeSite,
-      organisationId,
-      membershipId,
-      input: {
-        proposal,
-        proposalKey,
-        turnId,
-        sessionId,
-        approvalToken: approvalToken!,
-        ...overrides,
-      },
-    });
-  return { run, rpc, proposalKey };
+    siteForApply = activeSite,
+  ) => ({
+    supabase,
+    site: siteForApply,
+    organisationId,
+    membershipId,
+    input: {
+      proposal,
+      proposalKey,
+      turnId,
+      sessionId,
+      approvalToken: approvalToken!,
+      ...overrides,
+    },
+  });
+  const run = (...params: Parameters<typeof args>) =>
+    applyValidatedWorkspaceProposal(args(...params));
+  return {
+    run,
+    args,
+    rpc,
+    proposalKey,
+    from,
+    siblings,
+    supabase,
+    approvalToken,
+  };
 }
 
 beforeEach(() => {
@@ -113,6 +164,7 @@ beforeEach(() => {
   } satisfies WorkspaceFormOptions;
   loadOptions.mockReset().mockResolvedValue(options);
   revalidate.mockClear();
+  hasScopedPermission.mockReset().mockResolvedValue(true);
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -269,5 +321,207 @@ describe("applying a workspace proposal", () => {
       target_membership_id: other,
     });
     expect(revalidate).toHaveBeenCalledWith(`/platform/actions/${id}`);
+  });
+});
+
+const unitProposal = {
+  type: "unit.create",
+  suggestion: null,
+  action: null,
+  unit: {
+    parent: "active_site",
+    units: [
+      { name: "Packing", unit_type: "area" },
+      { name: "Oven", unit_type: "department" },
+    ],
+  },
+  why: "Set up the site structure",
+} satisfies WorkspaceRecordProposal;
+
+const unitCodes = ["packing", "oven"];
+
+function commitUnit(test: ReturnType<typeof runner>, index: number) {
+  const unit = unitProposal.unit.units[index]!;
+  const row = {
+    id: randomUUID(),
+    name: unit.name,
+    code: unitCodes[index]!,
+    unit_type: unit.unit_type,
+  };
+  test.siblings.push(row);
+  return { data: row.id, error: null };
+}
+
+describe("applying a site structure proposal", () => {
+  it("previews the exact names, types and safe codes, without writing", async () => {
+    const test = runner(unitProposal, { unitCodes });
+    await expect(
+      prepareWorkspaceUnitProposal({
+        supabase: test.supabase,
+        site,
+        organisationId,
+        proposal: unitProposal,
+      }),
+    ).resolves.toMatchObject({
+      ok: true,
+      codes: ["packing-2", "oven"],
+      preview: {
+        title: "Review new areas for Bodmin",
+        target: "Organisation structure",
+        changes: [
+          { label: "Site", value: "Bodmin" },
+          { label: "New units", value: "Packing (Area), Oven (Department)" },
+          { label: "Code", value: "packing-2, oven" },
+        ],
+      },
+    });
+    expect(hasScopedPermission).toHaveBeenCalledWith(
+      "hierarchy.manage",
+      siteUnitId,
+    );
+    expect(test.rpc).not.toHaveBeenCalled();
+  });
+
+  it("rejects all-sites, denied permission, unsigned parent changes, and sibling duplicates", async () => {
+    const all = runner(unitProposal, {
+      activeSite: { ...site, mode: "all", activeSiteId: null },
+      unitCodes,
+    });
+    await expect(all.run()).resolves.toMatchObject({
+      ok: false,
+      message: expect.stringContaining("specific site"),
+    });
+    expect(all.rpc).not.toHaveBeenCalled();
+
+    const test = runner(unitProposal, { unitCodes });
+    hasScopedPermission.mockResolvedValueOnce(false);
+    await expect(test.run()).resolves.toMatchObject({
+      ok: false,
+      message: expect.stringContaining("permission"),
+    });
+    hasScopedPermission
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+    await expect(test.run()).resolves.toMatchObject({
+      ok: false,
+      message: expect.stringContaining("verify existing areas"),
+    });
+    expect(test.from).not.toHaveBeenCalled();
+    await expect(
+      test.run({
+        proposal: {
+          ...unitProposal,
+          unit: { ...unitProposal.unit, parent: randomUUID() },
+        },
+      }),
+    ).resolves.toMatchObject({ ok: false });
+    test.siblings.push({
+      id: randomUUID(),
+      name: "PACKING",
+      code: "another-code",
+      unit_type: "team",
+    });
+    await expect(test.run()).resolves.toMatchObject({
+      ok: false,
+      message: expect.stringContaining("already exists"),
+    });
+    expect(test.rpc).not.toHaveBeenCalled();
+  });
+
+  it("rejects changed codes and expired tokens before any reads or writes", async () => {
+    vi.useFakeTimers();
+    const test = runner(unitProposal, { unitCodes });
+    const [expires, , signature] = test.approvalToken!.split(".");
+    const changedCodes = Buffer.from(
+      JSON.stringify(["foreign-code", "oven"]),
+    ).toString("base64url");
+    await expect(
+      test.run({ approvalToken: `${expires}.${changedCodes}.${signature}` }),
+    ).resolves.toMatchObject({ ok: false });
+    vi.advanceTimersByTime(31 * 60 * 1000);
+    await expect(test.run()).resolves.toMatchObject({ ok: false });
+    expect(test.from).not.toHaveBeenCalled();
+    expect(test.rpc).not.toHaveBeenCalled();
+  });
+
+  it("uses only the active parent and approved codes, then returns the same receipt on a repeat approval", async () => {
+    const test = runner(unitProposal, { unitCodes });
+    test.rpc
+      .mockImplementationOnce(async () => commitUnit(test, 0))
+      .mockImplementationOnce(async () => commitUnit(test, 1));
+    await expect(test.run()).resolves.toMatchObject({
+      ok: true,
+      recordType: "unit",
+      label: "Packing, Oven",
+      href: "/platform/settings/structure",
+    });
+    expect(test.rpc.mock.calls).toEqual([
+      [
+        "create_organisation_unit",
+        {
+          target_organisation_id: organisationId,
+          target_parent_unit_id: siteUnitId,
+          unit_code: "packing",
+          unit_name: "Packing",
+          unit_type: "area",
+        },
+      ],
+      [
+        "create_organisation_unit",
+        {
+          target_organisation_id: organisationId,
+          target_parent_unit_id: siteUnitId,
+          unit_code: "oven",
+          unit_name: "Oven",
+          unit_type: "department",
+        },
+      ],
+    ]);
+    await expect(test.run()).resolves.toMatchObject({
+      ok: true,
+      alreadyCreated: true,
+    });
+    expect(test.rpc).toHaveBeenCalledTimes(2);
+    expect(revalidate.mock.calls.flat()).toEqual([
+      "/platform/settings/structure",
+      "/platform/setup",
+      "/platform",
+      "/platform/leanai",
+    ]);
+  });
+
+  it("reports partial failure and retries only the missing suffix", async () => {
+    const test = runner(unitProposal, { unitCodes });
+    test.rpc
+      .mockImplementationOnce(async () => commitUnit(test, 0))
+      .mockResolvedValueOnce({ data: null, error: { code: "23505" } })
+      .mockImplementationOnce(async () => commitUnit(test, 1));
+    const failed = await test.run();
+    expect(failed).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(
+        /Created: Packing.*Could not create “Oven”.*code already exists/,
+      ),
+      unitRetryToken: expect.any(String),
+    });
+    if (failed.ok || !failed.unitRetryToken)
+      throw new Error("expected signed retry");
+    await expect(
+      test.run({ unitRetryToken: `${failed.unitRetryToken}a` }),
+    ).resolves.toMatchObject({ ok: false });
+    // A fresh module has an empty process-local receipt map.
+    vi.resetModules();
+    const fresh =
+      await import("@/app/(platform)/platform/leanai/assistant/apply-proposal");
+    await expect(
+      fresh.applyValidatedWorkspaceProposal(
+        test.args({ unitRetryToken: failed.unitRetryToken }),
+      ),
+    ).resolves.toMatchObject({ ok: true, label: "Packing, Oven" });
+    expect(test.rpc.mock.calls.map(([, args]) => args.unit_name)).toEqual([
+      "Packing",
+      "Oven",
+      "Oven",
+    ]);
   });
 });

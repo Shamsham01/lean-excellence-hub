@@ -818,3 +818,121 @@ test("LeanAI workspace answers site questions and creates Suggestions and Action
       .first(),
   ).toBeVisible();
 });
+
+test("LeanAI guides blank site setup and creates areas only after approval", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
+  test.setTimeout(180_000);
+  const databaseUrl = new URL(
+    process.env.NEXT_PUBLIC_SUPABASE_URL ?? "http://127.0.0.1:54321",
+  );
+  expect(["localhost", "127.0.0.1", "[::1]"]).toContain(databaseUrl.hostname);
+  // The provisioned local fixture has no paid site limit. Give it its own
+  // third site: both of the fixture's default sites already have children.
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const settings = await owner.rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  if (settings.error) throw settings.error;
+
+  const siteName = "Deserts Deluxe E2E";
+  const site = await owner.rpc("create_organisation_unit", {
+    target_organisation_id: fixture.organisationId,
+    target_parent_unit_id: null,
+    unit_code: "deserts-deluxe-e2e",
+    unit_name: siteName,
+    unit_type: "site",
+  });
+  if (site.error || !site.data)
+    throw site.error ?? new Error("Blank site was not created");
+  const siteId = site.data;
+  const childUnits = () =>
+    owner
+      .from("organisation_units")
+      .select("name, unit_type, parent_unit_id")
+      .eq("organisation_id", fixture.organisationId)
+      .eq("parent_unit_id", siteId)
+      .order("name");
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  await selectPlatformActiveSite(page, siteName);
+
+  const workspace = page.getByTestId("leanai-workspace");
+  await expect(workspace.getByTestId("leanai-workspace-scope")).toHaveText(
+    siteName,
+  );
+  const readiness = workspace.getByRole("region", {
+    name: `Site setup readiness · ${siteName}`,
+  });
+  await expect(readiness).toBeVisible();
+  await expect(
+    readiness.getByText(/Next prerequisite: Site structure/i),
+  ).toBeVisible();
+  await expect(
+    readiness
+      .getByText("Site structure (site)", { exact: true })
+      .locator("..")
+      .getByText("Missing", { exact: true }),
+  ).toBeVisible();
+  await expect(workspace.getByText(/No outstanding setup steps/i)).toHaveCount(
+    0,
+  );
+  await workspace
+    .getByRole("button", { name: "Check site setup order" })
+    .click();
+
+  await expect(workspace.getByText("Step 1 of 2")).toBeVisible({
+    timeout: 45_000,
+  });
+  await workspace.getByLabel("Your answer").fill("Packing, Oven");
+  await workspace.getByRole("button", { name: "Next", exact: true }).click();
+  await workspace.getByRole("button", { name: "Area", exact: true }).click();
+  await workspace.getByRole("button", { name: "Send answers" }).click();
+  const approve = workspace.getByRole("button", { name: "Approve & Create" });
+  await expect(approve).toBeEnabled({ timeout: 45_000 });
+  await expect(
+    workspace.getByText(`Review new areas for ${siteName}`, { exact: true }),
+  ).toBeVisible();
+
+  const beforeApproval = await childUnits();
+  if (beforeApproval.error) throw beforeApproval.error;
+  expect(beforeApproval.data).toEqual([]);
+
+  await approve.click();
+  await expect(
+    workspace.getByText("Areas created", { exact: true }),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(
+    workspace.getByRole("link", { name: "Open organisation structure" }),
+  ).toHaveAttribute("href", "/platform/settings/structure");
+  const created = await childUnits();
+  if (created.error) throw created.error;
+  expect(created.data).toEqual(
+    ["Oven", "Packing"].map((name) => ({
+      name,
+      unit_type: "area",
+      parent_unit_id: siteId,
+    })),
+  );
+
+  await page.reload();
+  await expect(workspace.getByTestId("leanai-workspace-scope")).toHaveText(
+    siteName,
+  );
+  // The rest of the fixture still has no people assigned to the new site.
+  await expect(readiness.getByText(/Next prerequisite: People/i)).toBeVisible();
+  await expect(
+    readiness.getByText(/Next prerequisite: Site structure/i),
+  ).toHaveCount(0);
+});

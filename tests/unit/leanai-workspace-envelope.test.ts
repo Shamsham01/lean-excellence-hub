@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { groundWorkspaceQuestionCard } from "@/modules/leanai-context/workspace/form-grounding";
 import { parseCoachEnvelope } from "@/platform/ai/coach-envelope";
 import {
   COACH_ENVELOPE_JSON_SCHEMA,
   COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA,
 } from "@/platform/ai/prompts/coach-explain";
-import { parseWorkspaceRecordProposal } from "@/platform/ai/workspace-interactive";
+import {
+  parseWorkspaceQuestionCard,
+  parseWorkspaceRecordProposal,
+} from "@/platform/ai/workspace-interactive";
 
 const id = "00000000-0000-4000-8000-000000000001";
 const question = {
@@ -16,6 +20,7 @@ const question = {
 };
 const proposal = {
   type: "suggestion.create",
+  unit: null,
   action: null,
   suggestion: {
     programme_version_id: id,
@@ -29,6 +34,7 @@ const proposal = {
 };
 const action = {
   type: "action.create",
+  unit: null,
   suggestion: null,
   action: {
     title: "Clear the aisle",
@@ -38,6 +44,20 @@ const action = {
     assignee_membership_id: null,
   },
   why: "A safer space",
+};
+
+const unit = {
+  type: "unit.create",
+  suggestion: null,
+  action: null,
+  unit: {
+    parent: "active_site",
+    units: [
+      { name: " Packing ", unit_type: "area" },
+      { name: "Oven\u202e", unit_type: "department" },
+    ],
+  },
+  why: "Give work a location",
 };
 
 describe("workspace structured envelope", () => {
@@ -147,5 +167,102 @@ describe("workspace structured envelope", () => {
         action: { ...action.action, title: "t".repeat(121) },
       }),
     ).toBeUndefined();
+  });
+  it("exposes and parses typed unit creation only in the workspace", () => {
+    const schema =
+      COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA.properties.record_proposal.anyOf[1];
+    expect(schema.required).toContain("unit");
+    expect(schema.properties.type.enum).toContain("unit.create");
+    const raw = { message: "Review the areas", record_proposal: unit };
+    expect(
+      parseCoachEnvelope(raw, { workspaceDrafts: true }).record_proposal,
+    ).toMatchObject({
+      type: "unit.create",
+      unit: {
+        parent: "active_site",
+        units: [
+          { name: "Packing", unit_type: "area" },
+          { name: "Oven", unit_type: "department" },
+        ],
+      },
+    });
+    expect(parseCoachEnvelope(raw)).not.toHaveProperty("record_proposal");
+  });
+
+  it("rejects overlarge batches, duplicate names, invented types and location authority", () => {
+    const trial = (units: unknown) =>
+      parseWorkspaceRecordProposal({ ...unit, unit: { ...unit.unit, units } });
+    expect(trial([])).toBeUndefined();
+    expect(
+      trial(
+        Array.from({ length: 5 }, (_, i) => ({
+          name: `A${i}`,
+          unit_type: "area",
+        })),
+      ),
+    ).toBeDefined();
+    expect(
+      trial(
+        Array.from({ length: 6 }, (_, i) => ({
+          name: `A${i}`,
+          unit_type: "area",
+        })),
+      ),
+    ).toBeUndefined();
+    expect(
+      trial([...unit.unit.units, { name: "packing", unit_type: "team" }]),
+    ).toBeUndefined();
+    for (const unit_type of [
+      "site",
+      "plant",
+      "facility",
+      "factory",
+      "location",
+      "warehouse",
+    ]) {
+      expect(trial([{ name: "Oven", unit_type }])).toBeUndefined();
+    }
+    expect(
+      trial([{ name: "o".repeat(81), unit_type: "area" }]),
+    ).toBeUndefined();
+    expect(trial([{ name: id, unit_type: "area" }])).toBeUndefined();
+    expect(
+      trial([{ name: "Oven", unit_type: "area", code: "oven" }]),
+    ).toBeUndefined();
+    expect(
+      parseWorkspaceRecordProposal({
+        ...unit,
+        unit: { ...unit.unit, parent: id },
+      }),
+    ).toBeUndefined();
+    expect(
+      parseWorkspaceRecordProposal({ ...unit, action: action.action }),
+    ).toBeUndefined();
+  });
+
+  it("grounds unit questions without model-provided options or labels", () => {
+    const card = parseWorkspaceQuestionCard({
+      questions: [
+        { ...question, field_key: "unit_name", allow_custom: true },
+        { ...question, id: "q2", field_key: "unit_type", options: [] },
+      ],
+    });
+    const result = groundWorkspaceQuestionCard(card, undefined);
+    expect(result.card?.questions[0]).toMatchObject({
+      field_key: "unit_name",
+      options: [],
+      allow_custom: true,
+    });
+    expect(result.card?.questions[1]).toMatchObject({
+      field_key: "unit_type",
+      allow_custom: false,
+      options: [
+        { label: "Department", value: "department" },
+        { label: "Area", value: "area" },
+        { label: "Team", value: "team" },
+        { label: "Line", value: "line" },
+        { label: "Function", value: "function" },
+      ],
+    });
   });
 });

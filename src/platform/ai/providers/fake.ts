@@ -1,3 +1,4 @@
+import { COMMON_UNIT_TYPES } from "@/modules/organisation/unit-types";
 import { MATURITY_FRAMEWORK_BUILDER_FORMAT_NAME } from "@/platform/ai/prompts/maturity-framework-builder";
 import { fakeMaturityBuilderResponse } from "@/platform/ai/providers/fake-maturity-builder";
 import { fakeModuleSetupBuilderResponse } from "@/platform/ai/providers/fake-module-setup-builder";
@@ -505,7 +506,19 @@ function fakeWorkspaceInteractiveResponse(
     "Paper labels tear during packing.",
   );
   const actionAnswers = request.includes("Inspect the packing label printer");
-  if (!asksSuggestion && !asksAction && !suggestionAnswers && !actionAnswers)
+  const asksSiteSetup = request.includes(
+    "Check the setup order for my current site. What is the next prerequisite I should complete and why?",
+  );
+  const siteSetupAnswers =
+    request.includes("My answers:") && request.includes("Packing, Oven");
+  if (
+    !asksSuggestion &&
+    !asksAction &&
+    !suggestionAnswers &&
+    !actionAnswers &&
+    !asksSiteSetup &&
+    !siteSetupAnswers
+  )
     return null;
   const [marker, data] = user.split("\n", 2);
   if (marker !== "UNTRUSTED_ORGANISATION_DATA_START" || !data) return null;
@@ -513,6 +526,11 @@ function fakeWorkspaceInteractiveResponse(
   const { workspaceKnowledge, workspaceAnswers } = JSON.parse(data) as {
     workspaceAnswers?: Array<{ fieldKey: string; value: string }>;
     workspaceKnowledge?: {
+      siteSetupReadiness?: {
+        mode?: string;
+        siteName?: string;
+        nextPrerequisite?: { key?: string; canApplyInChat?: boolean };
+      };
       formOptions?: {
         suggestions?: {
           programmes?: FakeOption[];
@@ -523,6 +541,14 @@ function fakeWorkspaceInteractiveResponse(
       };
     };
   };
+  const setup = workspaceKnowledge?.siteSetupReadiness;
+  const isBlankSetupFixture =
+    setup?.mode === "site" &&
+    setup.siteName === "Deserts Deluxe E2E" &&
+    setup.nextPrerequisite?.key === "site_structure" &&
+    setup.nextPrerequisite.canApplyInChat === true;
+  if ((asksSiteSetup || siteSetupAnswers) && !isBlankSetupFixture) return null;
+
   const suggestions = workspaceKnowledge?.formOptions?.suggestions;
   const priorities = workspaceKnowledge?.formOptions?.actions?.priorities;
   const programme = suggestions?.programmes?.find(
@@ -540,7 +566,58 @@ function fakeWorkspaceInteractiveResponse(
   let questionCard = null;
   let recordProposal = null;
   let message = "The fixture did not make the required site options available.";
-  if (asksSuggestion && programme && category && suggestions?.canSubmit) {
+  if (asksSiteSetup && isBlankSetupFixture) {
+    message =
+      "Site structure comes first: people, standards, and schedules need a place to attach.";
+    questionCard = {
+      questions: [
+        {
+          id: "q1",
+          prompt:
+            "Which units do you want to create? Separate names with commas.",
+          field_key: "unit_name",
+          options: [],
+          allow_custom: true,
+        },
+        {
+          id: "q2",
+          prompt: "Which unit type?",
+          field_key: "unit_type",
+          options: COMMON_UNIT_TYPES.map(({ value, label }) => ({
+            value,
+            label,
+          })),
+          allow_custom: false,
+        },
+      ],
+    };
+  } else if (
+    siteSetupAnswers &&
+    isBlankSetupFixture &&
+    workspaceAnswers?.some(
+      ({ fieldKey, value }) => fieldKey === "unit_type" && value === "area",
+    )
+  ) {
+    message = "Review the areas, then click Approve & Create.";
+    recordProposal = {
+      type: "unit.create",
+      suggestion: null,
+      action: null,
+      unit: {
+        parent: "active_site",
+        units: [
+          { name: "Packing", unit_type: "area" },
+          { name: "Oven", unit_type: "area" },
+        ],
+      },
+      why: "Create these areas so people and work can be assigned.",
+    };
+  } else if (
+    asksSuggestion &&
+    programme &&
+    category &&
+    suggestions?.canSubmit
+  ) {
     message =
       "Which programme and category should we use, and what did you notice?";
     questionCard = {
@@ -594,6 +671,7 @@ function fakeWorkspaceInteractiveResponse(
         expected_benefit_summary: null,
       },
       action: null,
+      unit: null,
       why: "Try a small change first.",
     };
   } else if (asksAction && priorities?.includes("high")) {
@@ -637,6 +715,7 @@ function fakeWorkspaceInteractiveResponse(
         due_date: null,
         assignee_membership_id: null,
       },
+      unit: null,
       why: "Check the printer before the next trial.",
     };
   }

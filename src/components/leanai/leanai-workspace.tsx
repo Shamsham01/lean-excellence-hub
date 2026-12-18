@@ -31,7 +31,7 @@ import {
 import { LeanAiMarkdown } from "@/components/leanai/leanai-markdown";
 import { LeanAiMessageActions } from "@/components/leanai/leanai-message-actions";
 import {
-  setupStatusCard,
+  siteSetupStatusCard,
   workspaceReplyCards,
 } from "@/components/leanai/leanai-workspace-cards";
 import { Button } from "@/components/ui/button";
@@ -41,6 +41,7 @@ import type {
   LeanAiAssistantChatMessage,
   LeanAiAssistantView,
 } from "@/modules/leanai-context/assistant/types";
+import type { SiteSetupReadiness } from "@/modules/leanai-context/workspace/site-setup-readiness-types";
 
 type WorkspaceMessage = LeanAiAssistantChatMessage & {
   cards?: LeanAiAdaptiveCard[];
@@ -85,9 +86,11 @@ const starters = [
 export function LeanAiWorkspace({
   view,
   siteUnitId,
+  siteSetupReadiness,
 }: {
   view: LeanAiAssistantView;
   siteUnitId: string | null;
+  siteSetupReadiness: SiteSetupReadiness;
 }) {
   const [messages, setMessages] = useState<WorkspaceMessage[]>([]);
   const [draft, setDraft] = useState("");
@@ -407,6 +410,9 @@ export function LeanAiWorkspace({
           ...(approval.draftRetryToken
             ? { draftRetryToken: approval.draftRetryToken }
             : {}),
+          ...(approval.unitRetryToken
+            ? { unitRetryToken: approval.unitRetryToken }
+            : {}),
           expectedWorkspaceScope: {
             organisationId: view.organisationId,
             membershipId: view.membershipId,
@@ -433,21 +439,33 @@ export function LeanAiWorkspace({
                 ...("draftRetryToken" in result && result.draftRetryToken
                   ? { draftRetryToken: result.draftRetryToken }
                   : {}),
+                ...("unitRetryToken" in result && result.unitRetryToken
+                  ? { unitRetryToken: result.unitRetryToken }
+                  : {}),
               },
             },
           ]);
           throw new Error(result.message);
         }
-        const suggestion = result.recordType === "suggestion";
+        const recordStatus = {
+          suggestion: ["Suggestion submitted", "Open suggestion"],
+          action: ["Action created", "Open action"],
+          unit: ["Areas created", "Open organisation structure"],
+        } as const;
+        const [title, linkLabel] = recordStatus[result.recordType];
+        const description =
+          result.recordType === "unit"
+            ? [result.label, result.warning].filter(Boolean).join(". ")
+            : result.warning;
         updateProposal((proposal) => [
           { ...proposal, settled: "Created" },
           {
             id: `${card.id}-created`,
             kind: "status",
-            title: suggestion ? "Suggestion submitted" : "Action created",
-            ...(result.warning ? { description: result.warning } : {}),
+            title,
+            ...(description ? { description } : {}),
             link: {
-              label: suggestion ? "Open suggestion" : "Open action",
+              label: linkLabel,
               href: result.href,
             },
           },
@@ -573,7 +591,7 @@ export function LeanAiWorkspace({
                 </p>
               </div>
               <LeanAiCardRenderer
-                card={setupStatusCard(view.remainingSetup)}
+                card={siteSetupStatusCard(siteSetupReadiness)}
                 onAction={() => {}}
               />
               <div
