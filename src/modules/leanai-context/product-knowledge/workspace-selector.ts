@@ -18,8 +18,15 @@ import { TRAINING_KNOWLEDGE_ARTICLES } from "./training";
 
 export const WORKSPACE_PRODUCT_KNOWLEDGE_MAX_CHARS = 4_000;
 
+type SelectableArticle = Pick<
+  PlatformKnowledgeArticle,
+  "id" | "module" | "title" | "purpose" | "facts"
+> & {
+  fields: readonly { name: string; purpose: string; constraints: string }[];
+};
+
 const bundles: readonly {
-  articles: readonly PlatformKnowledgeArticle[];
+  articles: readonly SelectableArticle[];
   matches: RegExp;
 }[] = [
   {
@@ -31,7 +38,10 @@ const bundles: readonly {
     matches: /\b(projects?|charters?|tollgates?)\b/g,
   },
   {
-    articles: PROBLEM_SOLVING_KNOWLEDGE_ARTICLES,
+    articles: PROBLEM_SOLVING_KNOWLEDGE_ARTICLES.map((article) => ({
+      ...article,
+      module: "problem_solving",
+    })),
     matches:
       /\b(problem.solving|pps|5 whys?|fishbone|hypotheses|hypothesis|root causes?)\b/g,
   },
@@ -46,7 +56,10 @@ const bundles: readonly {
     matches: /\b(maturity|official results?)\b/g,
   },
   {
-    articles: SKILLS_KNOWLEDGE_ARTICLES,
+    articles: SKILLS_KNOWLEDGE_ARTICLES.map((article) => ({
+      ...article,
+      module: "skills",
+    })),
     matches: /\b(skills?|competenc(?:y|ies)|skills? matrix)\b/g,
   },
   {
@@ -79,7 +92,7 @@ type WorkspaceProductModule = {
   fields?: { name: string; purpose: string; constraints: string }[];
 };
 
-const overview = (articles: readonly PlatformKnowledgeArticle[]) =>
+const overview = (articles: readonly SelectableArticle[]) =>
   articles.find((article) => article.id.endsWith(".overview")) ?? articles[0];
 
 function words(value: string) {
@@ -113,6 +126,7 @@ export function selectWorkspaceProductKnowledge(message: string) {
             Number(right === summary) - Number(left === summary),
         )[0]
       : summary;
+    if (!article) continue;
     result.modules.push({
       module: article.module,
       title: article.title,
@@ -137,17 +151,17 @@ export function selectWorkspaceProductKnowledge(message: string) {
     JSON.stringify(result).length > WORKSPACE_PRODUCT_KNOWLEDGE_MAX_CHARS
   ) {
     result.truncated = true;
-    const withFields = result.modules.findLast(
-      (module) => module.fields?.length,
-    );
+    const withFields = [...result.modules]
+      .reverse()
+      .find((module) => module.fields?.length);
     if (withFields?.fields) {
       withFields.fields.pop();
       if (!withFields.fields.length) delete withFields.fields;
       continue;
     }
-    const withExtraFacts = result.modules.findLast(
-      (module) => module.facts.length > 1,
-    );
+    const withExtraFacts = [...result.modules]
+      .reverse()
+      .find((module) => module.facts.length > 1);
     if (withExtraFacts) {
       withExtraFacts.facts.pop();
       continue;

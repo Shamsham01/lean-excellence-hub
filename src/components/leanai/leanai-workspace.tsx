@@ -278,7 +278,7 @@ export function LeanAiWorkspace({
             .filter(Boolean)
             .join("\n\n"),
           source: "ai",
-          usedWebSearch: result.usedWebSearch,
+          usedWebSearch: result.usedWebSearch === true,
           createdAt: new Date().toISOString(),
           ...(result.externalSources?.length
             ? { externalSources: result.externalSources }

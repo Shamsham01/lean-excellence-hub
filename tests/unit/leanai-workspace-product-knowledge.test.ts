@@ -22,7 +22,7 @@ describe("workspace product knowledge", () => {
       "How do I set action priority?",
     );
     expect(modules.map((module) => module.module)).toEqual(["actions"]);
-    expect(modules[0].fields).toEqual(
+    expect(modules[0]?.fields).toEqual(
       expect.arrayContaining([expect.objectContaining({ name: "Priority" })]),
     );
   });
