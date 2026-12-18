@@ -49,7 +49,7 @@ import { GET as continueAuthentication } from "@/app/auth/continue/route";
 import { ThemeProvider } from "@/app/theme-provider";
 import { MarketingHome } from "@/components/marketing/home";
 
-const DEMO_URL = "https://cal.com/lean-excellence-hub/demo";
+const DEMO_URL = "/demo";
 
 describe("public marketing homepage", () => {
   beforeEach(() => {
@@ -108,7 +108,7 @@ describe("public marketing homepage", () => {
     expect(within(hero).queryByRole("link", { name: "Sign in" })).toBeNull();
   });
 
-  it("points every Book a demo at Cal.com and every Get free access at /early-access", () => {
+  it("points every Book a demo at /demo and every Get free access at /early-access", () => {
     render(<MarketingHome />);
 
     const demo = screen.getAllByRole("link", { name: "Book a demo" });

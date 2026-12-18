@@ -66,18 +66,17 @@ const MOCK_CAL_EMBED = `
 })();
 `;
 
-test("homepage demo CTA links directly to the Cal.com event and the local route remains available", async ({
-  page,
-}) => {
+test("homepage demo CTA opens the booking page", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
 
-  await expect(
-    page.getByRole("banner").getByRole("link", { name: "Book a demo" }),
-  ).toHaveAttribute("href", "https://cal.com/lean-excellence-hub/demo");
-  await page.goto("/demo");
+  await page
+    .getByRole("banner")
+    .getByRole("link", { name: "Book a demo" })
+    .click();
+
   await expect(page).toHaveURL(/\/demo$/);
   await expect(
     page.getByRole("heading", {
@@ -110,16 +109,16 @@ test("demo page has no horizontal overflow at mobile, tablet and desktop", async
   }
 });
 
-test("mobile header has the direct event link and the booking page supports reduced motion", async ({
+test("mobile header books a demo and reduced motion still shows the page", async ({
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
-  await expect(
-    page.getByRole("banner").getByRole("link", { name: "Book a demo" }),
-  ).toHaveAttribute("href", "https://cal.com/lean-excellence-hub/demo");
-  await page.goto("/demo");
+  await page
+    .getByRole("banner")
+    .getByRole("link", { name: "Book a demo" })
+    .click();
   await expect(page).toHaveURL(/\/demo$/);
   await expect(
     page.getByRole("heading", {
@@ -150,10 +149,10 @@ test("client navigation remounts the mocked calendar", async ({ page }) => {
     }),
   );
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/early-access");
+  await page.goto("/");
 
   const book = page
-    .getByRole("complementary")
+    .getByRole("banner")
     .getByRole("link", { name: "Book a demo" });
   await book.click();
   await expect(page).toHaveURL(/\/demo$/);
@@ -165,11 +164,6 @@ test("client navigation remounts the mocked calendar", async ({ page }) => {
   await expect(page).toHaveURL(/\/$/);
   await expect(page.locator("[data-leh-mock-embed]")).toHaveCount(0);
 
-  await page
-    .getByRole("banner")
-    .getByRole("link", { name: "Get free access" })
-    .click();
-  await expect(page).toHaveURL(/\/early-access$/);
   await book.click();
   await expect(page).toHaveURL(/\/demo$/);
   const second = page.locator("[data-leh-mock-embed]");
