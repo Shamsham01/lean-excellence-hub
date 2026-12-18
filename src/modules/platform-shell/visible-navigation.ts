@@ -1,3 +1,5 @@
+import { resolveLeanAiConversationPermission } from "@/modules/leanai-context/assistant/access";
+import { createServerSupabaseClient } from "@/platform/supabase/server";
 import { loadCurrentOrganisationEntitlements } from "@/modules/billing/load-current-entitlements";
 import { organisationHasModuleEntitlement } from "@/modules/billing/module-entitlements";
 import { platformHomeFallbackPermissions } from "@/modules/platform-shell/home-fallback";
@@ -26,12 +28,28 @@ export async function canAccessSetupNavigation() {
   return results.some(Boolean);
 }
 
-export async function buildVisibleNavigation() {
+export async function buildVisibleNavigation(context?: {
+  organisationId: string;
+  membershipId: string;
+}) {
   await prefetchPlatformShellPermissionProbes();
   const entitlements = await loadCurrentOrganisationEntitlements();
 
   const access = await Promise.all(
     platformNavigation.map(async (item) => {
+      if (item.href === "/platform/leanai") {
+        const canUseAi = await currentMemberHasPermission(item.permission);
+        const hasOwnerGrant =
+          !canUseAi && context
+            ? await resolveLeanAiConversationPermission(
+                await createServerSupabaseClient(),
+                context.organisationId,
+                context.membershipId,
+                false,
+              )
+            : false;
+        return { item, canAccess: canUseAi || hasOwnerGrant };
+      }
       if (
         item.planModule &&
         !organisationHasModuleEntitlement(entitlements, item.planModule)

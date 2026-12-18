@@ -32,6 +32,7 @@ import {
 } from "@/platform/ai/run-deadline";
 import {
   COACH_ENVELOPE_JSON_SCHEMA,
+  COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA,
   COACH_EXPLAIN_PROMPT_KEY,
   COACH_EXPLAIN_PROMPT_VERSION,
   buildCoachExplainSystemPrompt,
@@ -81,6 +82,7 @@ export type RunCoachAiTurnInput = {
   context: CoachExplainContext;
   provenanceHash: string;
   webSearchEnabled?: boolean;
+  workspaceDrafts?: boolean;
 };
 
 export type RunCoachAiTurnResult = {
@@ -134,8 +136,12 @@ export async function runCoachAiTurn(
   const tools = isAssistantTurn
     ? workspaceAssistantTools(webSearchEnabled)
     : [];
+  const workspaceDrafts = isAssistantTurn && input.workspaceDrafts === true;
+  const schema = workspaceDrafts
+    ? COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA
+    : COACH_ENVELOPE_JSON_SCHEMA;
   const systemPrompt = isAssistantTurn
-    ? buildCoachAssistantSystemPrompt({ webSearchEnabled })
+    ? buildCoachAssistantSystemPrompt({ webSearchEnabled, workspaceDrafts })
     : buildCoachExplainSystemPrompt();
   const promptHash = isAssistantTurn
     ? hashCoachAssistantPrompt(systemPrompt)
@@ -216,11 +222,10 @@ export async function runCoachAiTurn(
             reasoningEffort: prepared.reasoningEffort,
             expectsStructuredOutput: true,
             structuredOutputFormat: {
-              name: "coach_envelope",
-              schema: COACH_ENVELOPE_JSON_SCHEMA as unknown as Record<
-                string,
-                unknown
-              >,
+              name: workspaceDrafts
+                ? "coach_workspace_envelope"
+                : "coach_envelope",
+              schema: schema as unknown as Record<string, unknown>,
             },
           }),
         );
@@ -358,6 +363,7 @@ export async function runCoachAiTurn(
             response.structuredOutput ?? {
               message: response.outputText,
             },
+          { workspaceDrafts },
         );
       } catch {
         envelope = fallbackCoachEnvelope(response.outputText);

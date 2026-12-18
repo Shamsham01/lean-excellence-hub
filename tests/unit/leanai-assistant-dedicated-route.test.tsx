@@ -286,3 +286,13 @@ describe("LeanAI assistant on the maturity builder route", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
+
+it("suppresses the global assistant on the dedicated LeanAI workspace", () => {
+  navigation.pathname = "/platform/leanai";
+  renderAssistant();
+  expect(screen.queryByTestId("leanai-assistant-open")).not.toBeInTheDocument();
+  expect(
+    screen.queryByTestId("leanai-assistant-desktop"),
+  ).not.toBeInTheDocument();
+  cleanup();
+});

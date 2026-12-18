@@ -1,4 +1,4 @@
-import type { CoachEnvelope } from "@/platform/ai/types";
+import type { CoachDraftProposal, CoachEnvelope } from "@/platform/ai/types";
 
 const MAX_MESSAGE_LENGTH = 4000;
 const MAX_FOLLOW_UPS = 3;
@@ -6,7 +6,10 @@ const MAX_LABEL = 80;
 const MAX_ROUTE = 200;
 const MAX_PERMISSION_NOTE = 400;
 
-export function parseCoachEnvelope(value: unknown): CoachEnvelope {
+export function parseCoachEnvelope(
+  value: unknown,
+  options?: { workspaceDrafts?: boolean },
+): CoachEnvelope {
   const record =
     value !== null && typeof value === "object" && !Array.isArray(value)
       ? (value as Record<string, unknown>)
@@ -17,7 +20,11 @@ export function parseCoachEnvelope(value: unknown): CoachEnvelope {
   }
   const nextLabel = sanitiseText(record.next_step_label, MAX_LABEL);
   const nextRoute = sanitiseText(record.next_step_route, MAX_ROUTE);
+  const proposal = options?.workspaceDrafts
+    ? parseDraftProposal(record.proposal)
+    : undefined;
   return {
+    ...(proposal ? { proposal } : {}),
     message,
     suggested_next_step:
       nextLabel && nextRoute && isSafeInternalRoute(nextRoute)
@@ -81,4 +88,56 @@ function sanitiseText(value: unknown, max: number): string | null {
     return null;
   }
   return trimmed.slice(0, max);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function draftText(value: unknown, max: number): string | undefined {
+  if (typeof value !== "string" || value.length > max) return undefined;
+  // Display-only plain text. Remove terminal, direction and invisible format controls.
+  const text = value
+    .replace(/\s+/gu, " ")
+    .replace(/[\p{Cc}\p{Cf}]/gu, "")
+    .trim();
+  return text || undefined;
+}
+
+function parseDraftProposal(value: unknown): CoachDraftProposal | undefined {
+  if (
+    !isRecord(value) ||
+    Object.keys(value).some(
+      (key) => !["title", "target", "rows", "why"].includes(key),
+    )
+  )
+    return undefined;
+  const title = draftText(value.title, 120);
+  const target = draftText(value.target, 160);
+  const why = draftText(value.why, 600);
+  if (
+    !title ||
+    !target ||
+    !why ||
+    !Array.isArray(value.rows) ||
+    value.rows.length === 0 ||
+    value.rows.length > 8
+  )
+    return undefined;
+  const rows: CoachDraftProposal["rows"] = [];
+  for (const row of value.rows) {
+    if (
+      !isRecord(row) ||
+      Object.keys(row).some(
+        (key) => !["label", "value", "before"].includes(key),
+      )
+    )
+      return undefined;
+    const label = draftText(row.label, 80);
+    const text = draftText(row.value, 300);
+    const before = draftText(row.before, 300);
+    if (!label || !text || (row.before != null && !before)) return undefined;
+    rows.push({ label, value: text, ...(before ? { before } : {}) });
+  }
+  return { title, target, rows, why };
 }

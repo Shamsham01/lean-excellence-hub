@@ -25,6 +25,42 @@ export const COACH_ENVELOPE_JSON_SCHEMA = {
   additionalProperties: false,
 } as const;
 
+export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
+  ...COACH_ENVELOPE_JSON_SCHEMA,
+  properties: {
+    ...COACH_ENVELOPE_JSON_SCHEMA.properties,
+    proposal: {
+      anyOf: [
+        { type: "null" },
+        {
+          type: "object",
+          properties: {
+            title: { type: "string" },
+            target: { type: "string" },
+            rows: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  label: { type: "string" },
+                  value: { type: "string" },
+                  before: { type: ["string", "null"] },
+                },
+                required: ["label", "value", "before"],
+                additionalProperties: false,
+              },
+            },
+            why: { type: "string" },
+          },
+          required: ["title", "target", "rows", "why"],
+          additionalProperties: false,
+        },
+      ],
+    },
+  },
+  required: [...COACH_ENVELOPE_JSON_SCHEMA.required, "proposal"],
+} as const;
+
 const BASE_INSTRUCTIONS = `
 You are LeanAI, the Lean Excellence Hub assistant. Speak as one LeanAI identity.
 You provide contextual product assistance for configuring and operating Lean Excellence Hub.

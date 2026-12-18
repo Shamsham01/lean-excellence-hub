@@ -53,6 +53,65 @@ describe("parseCoachEnvelope", () => {
     }
   });
 
+  it("accepts one bounded display-only proposal only on workspace turns", () => {
+    const input = {
+      message: "A draft for you.",
+      proposal: {
+        title: "  Proposed \u202e agenda  ",
+        target: "Tier 1 meeting",
+        rows: [
+          { label: "Owner", value: "Team lead", before: null },
+          { label: "Duration", value: "15 min", before: "30 min" },
+        ],
+        why: "Keep the meeting focused.",
+      },
+    };
+    expect(parseCoachEnvelope(input).proposal).toBeUndefined();
+    expect(
+      parseCoachEnvelope(input, { workspaceDrafts: true }).proposal,
+    ).toEqual({
+      title: "Proposed  agenda",
+      target: "Tier 1 meeting",
+      rows: [
+        { label: "Owner", value: "Team lead" },
+        { label: "Duration", value: "15 min", before: "30 min" },
+      ],
+      why: "Keep the meeting focused.",
+    });
+  });
+
+  it("rejects oversized or malformed drafts but keeps the answer", () => {
+    const draft = {
+      title: "Draft",
+      target: "Tier 1",
+      rows: [{ label: "Owner", value: "Lead", before: null }],
+      why: "Clarify ownership.",
+    };
+    for (const proposal of [
+      { ...draft, title: "x".repeat(121) },
+      { ...draft, rows: Array(9).fill(draft.rows[0]) },
+      { ...draft, rows: [{ label: "Owner", value: "Lead", extra: "write" }] },
+      { ...draft, why: " " },
+    ]) {
+      expect(
+        parseCoachEnvelope(
+          { message: "Here is some help.", proposal },
+          {
+            workspaceDrafts: true,
+          },
+        ),
+      ).toMatchObject({ message: "Here is some help." });
+      expect(
+        parseCoachEnvelope(
+          { message: "Answer", proposal },
+          {
+            workspaceDrafts: true,
+          },
+        ).proposal,
+      ).toBeUndefined();
+    }
+  });
+
   it("falls back to a safe empty envelope", () => {
     expect(fallbackCoachEnvelope("").message).toMatch(/could not complete/i);
   });

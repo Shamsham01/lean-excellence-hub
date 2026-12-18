@@ -84,6 +84,27 @@ function definitionFor(
 ): AssistantPageDefinition {
   const knowledge = coachProductKnowledgeFor(identity.module);
 
+  if (identity.workflow === "lean_ai_workspace") {
+    return {
+      module: "lean_ai",
+      workflow: identity.workflow,
+      pageTitle: "LeanAI Workspace",
+      contextLabel: "LeanAI · Workspace",
+      summary:
+        "Use the current site context to check setup order, draft form fields for review, and review accessible improvement priorities.",
+      terminology: [],
+      starterPrompts: [
+        "What should I set up next?",
+        "Help me draft a form",
+        "Review my active improvement priorities",
+      ],
+      facts: [
+        "Drafts are reviewed in chat; approval does not update a record.",
+        "Use the existing module screen to save an approved draft.",
+      ],
+    };
+  }
+
   if (identity.workflow === "programme_configuration") {
     return {
       module: "suggestions",
