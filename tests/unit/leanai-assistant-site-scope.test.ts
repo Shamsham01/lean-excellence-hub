@@ -26,6 +26,13 @@ vi.mock("@/modules/leanai-context/assistant/load", () => ({
   loadLeanAiAssistantView: vi.fn(),
 }));
 
+vi.mock("@/modules/leanai-context/workspace/knowledge-snapshot", () => ({
+  loadLeanAiWorkspaceKnowledge: vi.fn(async () => ({
+    scope: { mode: "site", activeSiteName: "Deserts Deluxe LTD" },
+    modules: { actions: { permitted: true, counts: { open: 0 } } },
+  })),
+}));
+
 vi.mock("@/modules/leanai-context/queries", () => ({
   loadLeanAiContextualSnapshot: vi.fn(),
 }));
@@ -225,6 +232,7 @@ describe("LeanAI assistant site-scoped conversation loading", () => {
       model: "test-model",
       logicalModelClass: "standard",
       externalSources: [],
+      usedWebSearch: false,
     } satisfies RunCoachAiTurnResult);
 
     const rpcCalls: Array<{ name: string; args: unknown }> = [];
@@ -256,6 +264,15 @@ describe("LeanAI assistant site-scoped conversation loading", () => {
     expect(created?.args).toMatchObject({
       target_site_unit_id: "site-deserts-deluxe",
     });
+    expect(runCoachAiTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        task: "setup_conversation",
+        context: expect.not.objectContaining({
+          workspaceKnowledge: expect.anything(),
+          workspaceProductKnowledge: expect.anything(),
+        }),
+      }),
+    );
   });
   it("rejects changed workspace scope before resolving the session or invoking AI", async () => {
     loadActiveSiteContext.mockResolvedValue(siteContext("site", "site-new"));
@@ -283,8 +300,134 @@ describe("LeanAI assistant site-scoped conversation loading", () => {
           siteUnitId: "site-old",
         },
       }),
-    ).toMatchObject({ ok: false, reason: "permission_denied" });
+    ).toMatchObject({ ok: false, reason: "scope_changed", scopeChanged: true });
     expect(rpc).not.toHaveBeenCalled();
     expect(runCoachAiTurn).not.toHaveBeenCalled();
+  });
+});
+
+describe("dedicated workspace action", () => {
+  async function setup(policy: boolean, sessionSite = "site-current") {
+    rpc.mockReset();
+    loadActiveSiteContext.mockResolvedValue(
+      siteContext("site", "site-current"),
+    );
+    const { loadLeanAiAssistantView } =
+      await import("@/modules/leanai-context/assistant/load");
+    vi.mocked(loadLeanAiAssistantView).mockResolvedValue({
+      ...assistantView,
+      capabilities: { webSearchEnabled: policy },
+      page: { ...assistantView.page, route: "/platform/leanai" },
+    });
+    const { loadLeanAiContextualSnapshot } =
+      await import("@/modules/leanai-context/queries");
+    vi.mocked(loadLeanAiContextualSnapshot).mockResolvedValue(snapshot);
+    const { runCoachAiTurn } = await import("@/platform/ai/coach-orchestrator");
+    vi.mocked(runCoachAiTurn)
+      .mockReset()
+      .mockResolvedValue({
+        runId: "run-1",
+        assistantMessageId: "assistant-1",
+        envelope: {
+          message: "Deserts Deluxe LTD has zero open actions.",
+          suggested_next_step: null,
+          permission_note: null,
+          follow_up_prompts: [],
+        },
+        model: "test-model",
+        logicalModelClass: "economy",
+        externalSources: [],
+        usedWebSearch: false,
+      });
+    const { loadLeanAiWorkspaceKnowledge } =
+      await import("@/modules/leanai-context/workspace/knowledge-snapshot");
+    vi.mocked(loadLeanAiWorkspaceKnowledge).mockClear();
+    rpc.mockImplementation(async (name: string) => ({
+      data:
+        name === "create_ai_coach_session"
+          ? "session-1"
+          : coachSessionDetail(sessionSite),
+      error: null,
+    }));
+    const { sendLeanAiAssistantMessageAction, getLeanAiWorkspaceScopeAction } =
+      await import("@/app/(platform)/platform/leanai/assistant/actions");
+    return {
+      sendLeanAiAssistantMessageAction,
+      getLeanAiWorkspaceScopeAction,
+      runCoachAiTurn,
+      loadLeanAiWorkspaceKnowledge,
+    };
+  }
+
+  it.each([
+    [false, false, false],
+    [false, true, false],
+    [true, false, false],
+    [true, true, true],
+  ])(
+    "gates web search (policy %s, requested %s)",
+    async (policy, requested, expected) => {
+      const mocks = await setup(policy);
+      const scope = await mocks.getLeanAiWorkspaceScopeAction();
+      expect(scope).toMatchObject({
+        organisationId: "org-a",
+        siteUnitId: "site-current",
+        siteMode: "site",
+      });
+      const result = await mocks.sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: "How many open actions?",
+        webSearchRequested: requested,
+        ...(scope ? { expectedWorkspaceScope: scope } : {}),
+      });
+      expect(result).toMatchObject({ ok: true, modelClass: "economy" });
+      expect(mocks.loadLeanAiWorkspaceKnowledge).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organisationId: "org-a",
+          site: expect.objectContaining({ activeSiteId: "site-current" }),
+        }),
+      );
+      expect(mocks.runCoachAiTurn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          task: "workspace_assistant",
+          workspaceDrafts: true,
+          webSearchEnabled: expected,
+          provenanceHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+          context: expect.objectContaining({
+            contractVersion: "leanai-workspace-context-v1",
+            workspaceKnowledge: expect.objectContaining({
+              scope: expect.anything(),
+            }),
+            workspaceProductKnowledge: expect.objectContaining({
+              modules: expect.any(Array),
+            }),
+          }),
+        }),
+      );
+    },
+  );
+
+  it("refreshes when a previously selected canonical session no longer matches", async () => {
+    const mocks = await setup(true);
+    expect(
+      await mocks.sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: "How many open actions?",
+        sessionId: "old-session",
+      }),
+    ).toMatchObject({ ok: false, reason: "scope_changed", scopeChanged: true });
+    expect(mocks.loadLeanAiWorkspaceKnowledge).not.toHaveBeenCalled();
+    expect(mocks.runCoachAiTurn).not.toHaveBeenCalled();
+  });
+
+  it("refreshes when the canonical session detail is bound to another site", async () => {
+    const mocks = await setup(true, "site-other");
+    expect(
+      await mocks.sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: "How many open actions?",
+      }),
+    ).toMatchObject({ ok: false, reason: "scope_changed", scopeChanged: true });
+    expect(mocks.runCoachAiTurn).not.toHaveBeenCalled();
   });
 });

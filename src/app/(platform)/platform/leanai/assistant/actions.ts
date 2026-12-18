@@ -22,6 +22,7 @@ import type {
 import {
   assembleCoachExplainContext,
   COACH_ASSISTANT_CONTEXT_CONTRACT_VERSION,
+  WORKSPACE_ASSISTANT_CONTEXT_CONTRACT_VERSION,
 } from "@/modules/leanai-context/coach/context-assembly";
 import { loadCurrentOrganisationTrial } from "@/modules/trial/load";
 import {
@@ -32,6 +33,8 @@ import {
 import { readTrustedCoachConversation } from "@/modules/leanai-context/coach/session-validation";
 import { loadLeanAiInterventionPermissions } from "@/modules/leanai-context/interventions/load";
 import type { LeanAiInterventionCandidate } from "@/modules/leanai-context/interventions/types";
+import { selectWorkspaceProductKnowledge } from "@/modules/leanai-context/product-knowledge/workspace-selector";
+import { loadLeanAiWorkspaceKnowledge } from "@/modules/leanai-context/workspace/knowledge-snapshot";
 import { loadLeanAiContextualSnapshot } from "@/modules/leanai-context/queries";
 import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { runCoachAiTurn } from "@/platform/ai/coach-orchestrator";
@@ -118,7 +121,12 @@ async function resolveWorkspaceAssistantSession(
   siteUnitId: string | null,
 ): Promise<
   | { ok: true; sessionId: string; detail: unknown }
-  | { ok: false; reason: CoachAiDenialReason; message: string }
+  | {
+      ok: false;
+      reason: CoachAiDenialReason;
+      message: string;
+      siteMismatch?: true;
+    }
 > {
   const { data: resolvedId, error: sessionError } = await supabase.rpc(
     "create_ai_coach_session",
@@ -145,6 +153,7 @@ async function resolveWorkspaceAssistantSession(
       reason: "permission_denied",
       message:
         "This LeanAI conversation belongs to a different organisation or site. Start again from the current site.",
+      siteMismatch: true,
     };
   }
   const { data: detail, error: detailError } = await supabase.rpc(
@@ -169,6 +178,7 @@ async function resolveWorkspaceAssistantSession(
       ok: false,
       reason: "permission_denied",
       message: "The LeanAI conversation could not be verified.",
+      ...(sessionSiteDiffers(detail, siteUnitId) ? { siteMismatch: true } : {}),
     };
   }
   return { ok: true, sessionId: canonicalId, detail };
@@ -223,19 +233,67 @@ export async function loadLeanAiAssistantConversationAction(input: {
   }
 }
 
+function sessionSiteDiffers(
+  detail: unknown,
+  siteUnitId: string | null,
+): boolean {
+  if (!detail || typeof detail !== "object" || !("session" in detail))
+    return false;
+  const session = detail.session;
+  if (!session || typeof session !== "object") return false;
+  const actual =
+    "site_unit_id" in session && typeof session.site_unit_id === "string"
+      ? session.site_unit_id
+      : null;
+  return actual !== siteUnitId;
+}
+
+function workspaceScopeChanged() {
+  return {
+    ok: false,
+    reason: "scope_changed",
+    scopeChanged: true,
+    message:
+      "Your site selection changed. Refreshing LeanAI for the current site…",
+  } as const;
+}
+
+/** Used only to validate the workspace after tab visibility or BFCache restore. */
+export async function getLeanAiWorkspaceScopeAction() {
+  try {
+    const [view, site] = await Promise.all([
+      loadLeanAiAssistantView({ pathname: "/platform/leanai" }),
+      loadActiveSiteContext(),
+    ]);
+    if (!view?.conversationAvailable || view.site.mode !== site.context.mode)
+      return null;
+    return {
+      organisationId: view.organisationId,
+      membershipId: view.membershipId,
+      siteUnitId:
+        site.context.mode === "site" ? site.context.activeSiteId : null,
+      siteMode: site.context.mode,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export type AssistantChatResult =
   | {
       ok: true;
       sessionId: string;
       envelope: CoachEnvelope;
-      modelClass: "standard";
+      modelClass: "economy" | "standard";
+      usedWebSearch?: boolean;
       externalSources: Array<{ title: string; url: string }>;
     }
   | {
       ok: false;
       reason: CoachAiDenialReason;
       message: string;
-    };
+    }
+  | ReturnType<typeof workspaceScopeChanged>;
 
 function syntheticWorkspaceRecommendation(
   view: LeanAiAssistantView,
@@ -265,10 +323,12 @@ export async function sendLeanAiAssistantMessageAction(input: {
   sessionId?: string | null;
   idempotencyKey?: string;
   conversationStartedAt?: string;
+  webSearchRequested?: boolean;
   expectedWorkspaceScope?: {
     organisationId: string;
     membershipId: string;
     siteUnitId: string | null;
+    siteMode?: string;
   };
 }): Promise<AssistantChatResult> {
   const message = input.message.trim();
@@ -332,39 +392,46 @@ export async function sendLeanAiAssistantMessageAction(input: {
       };
     }
 
-    const [snapshot, permissions] = await Promise.all([
+    const dedicatedWorkspace =
+      input.pathname === "/platform/leanai" &&
+      view.page.route.split("?")[0] === "/platform/leanai";
+    const expectedScope = input.expectedWorkspaceScope;
+    const [snapshot, permissions, site] = await Promise.all([
       loadLeanAiContextualSnapshot(),
       loadLeanAiInterventionPermissions(),
+      loadActiveSiteContext(),
     ]);
     if (snapshot.journey.organisationId !== view.organisationId) {
+      if (dedicatedWorkspace) return workspaceScopeChanged();
       return {
         ok: false,
         reason: "permission_denied",
         message: "The workspace organisation changed. Reload LeanAI.",
       };
     }
-
-    const siteUnitId = await loadActiveAssistantSiteUnitId();
+    const siteUnitId =
+      site.context.mode === "site" ? site.context.activeSiteId : null;
     if (view.site.mode === "site" && !siteUnitId) {
+      if (dedicatedWorkspace) return workspaceScopeChanged();
       return {
         ok: false,
         reason: "permission_denied",
         message: "The active site changed. Reload LeanAI.",
       };
     }
-
-    const dedicatedWorkspace =
-      input.pathname === "/platform/leanai" &&
-      view.page.route.split("?")[0] === "/platform/leanai";
-    const expectedScope = input.expectedWorkspaceScope;
+    if (dedicatedWorkspace && view.site.mode !== site.context.mode)
+      return workspaceScopeChanged();
     if (
       expectedScope &&
       (!dedicatedWorkspace ||
         expectedScope.organisationId !== view.organisationId ||
         expectedScope.membershipId !== view.membershipId ||
         expectedScope.membershipId !== snapshot.journey.membershipId ||
-        expectedScope.siteUnitId !== siteUnitId)
+        expectedScope.siteUnitId !== siteUnitId ||
+        (expectedScope.siteMode !== undefined &&
+          expectedScope.siteMode !== site.context.mode))
     ) {
+      if (dedicatedWorkspace) return workspaceScopeChanged();
       return {
         ok: false,
         reason: "permission_denied",
@@ -372,27 +439,14 @@ export async function sendLeanAiAssistantMessageAction(input: {
       };
     }
 
-    const identity = parseAssistantRoute(input.pathname, input.search);
-    const recommendation = syntheticWorkspaceRecommendation(view);
-    const { context, provenanceHash } = assembleCoachExplainContext({
-      snapshot,
-      recommendation,
-      permissions,
-      surface: identity.surface,
-      canUseAi: true,
-      organisationName: view.organisation.name,
-      webSearchEnabled: view.capabilities.webSearchEnabled,
-      page: coachPageContextFromView(view),
-      contractVersion: COACH_ASSISTANT_CONTEXT_CONTRACT_VERSION,
-      trial: await loadCurrentOrganisationTrial(),
-    });
-
     const resolved = await resolveWorkspaceAssistantSession(
       supabase,
       input.sessionId,
       siteUnitId,
     );
     if (!resolved.ok) {
+      if (dedicatedWorkspace && resolved.siteMismatch)
+        return workspaceScopeChanged();
       return {
         ok: false,
         reason: resolved.reason,
@@ -410,6 +464,8 @@ export async function sendLeanAiAssistantMessageAction(input: {
       siteUnitId,
     );
     if (!trustedHistory) {
+      if (dedicatedWorkspace && sessionSiteDiffers(resolved.detail, siteUnitId))
+        return workspaceScopeChanged();
       return {
         ok: false,
         reason: "permission_denied",
@@ -425,6 +481,39 @@ export async function sendLeanAiAssistantMessageAction(input: {
       };
     }
 
+    const [trial, workspaceKnowledge] = await Promise.all([
+      loadCurrentOrganisationTrial(),
+      dedicatedWorkspace
+        ? loadLeanAiWorkspaceKnowledge({
+            supabase,
+            site: site.context,
+            organisationId: view.organisationId,
+          })
+        : undefined,
+    ]);
+    const identity = parseAssistantRoute(input.pathname, input.search);
+    const recommendation = syntheticWorkspaceRecommendation(view);
+    const { context, provenanceHash } = assembleCoachExplainContext({
+      snapshot,
+      recommendation,
+      permissions,
+      surface: identity.surface,
+      canUseAi: true,
+      organisationName: view.organisation.name,
+      webSearchEnabled: view.capabilities.webSearchEnabled,
+      page: coachPageContextFromView(view),
+      contractVersion: dedicatedWorkspace
+        ? WORKSPACE_ASSISTANT_CONTEXT_CONTRACT_VERSION
+        : COACH_ASSISTANT_CONTEXT_CONTRACT_VERSION,
+      trial,
+      ...(workspaceKnowledge ? { workspaceKnowledge } : {}),
+      ...(dedicatedWorkspace
+        ? {
+            workspaceProductKnowledge: selectWorkspaceProductKnowledge(message),
+          }
+        : {}),
+    });
+
     const conversationHistory = trustedHistory.conversationHistory.slice(
       -LEANAI_ASSISTANT_HISTORY_WINDOW,
     );
@@ -432,22 +521,26 @@ export async function sendLeanAiAssistantMessageAction(input: {
     const result = await runCoachAiTurn({
       supabase,
       sessionId: resolved.sessionId,
-      task: "setup_conversation",
+      task: dedicatedWorkspace ? "workspace_assistant" : "setup_conversation",
       userMessage: message,
       idempotencyKey: input.idempotencyKey ?? randomUUID(),
       conversationHistory,
       context,
       provenanceHash,
-      webSearchEnabled: view.capabilities.webSearchEnabled,
-      ...(dedicatedWorkspace && expectedScope ? { workspaceDrafts: true } : {}),
+      webSearchEnabled: dedicatedWorkspace
+        ? view.capabilities.webSearchEnabled &&
+          input.webSearchRequested === true
+        : view.capabilities.webSearchEnabled,
+      ...(dedicatedWorkspace ? { workspaceDrafts: true } : {}),
     });
 
     return {
       ok: true,
       sessionId: resolved.sessionId,
       envelope: result.envelope,
-      modelClass: "standard",
+      modelClass: dedicatedWorkspace ? "economy" : "standard",
       externalSources: result.externalSources,
+      ...(dedicatedWorkspace ? { usedWebSearch: result.usedWebSearch } : {}),
     };
   } catch (error) {
     const messageText =

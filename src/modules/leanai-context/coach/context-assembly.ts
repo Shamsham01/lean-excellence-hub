@@ -11,6 +11,8 @@ import type {
   SetupReadinessItem,
 } from "@/modules/leanai-context/types";
 import { coachProductKnowledgeFor } from "@/modules/leanai-context/coach/product-knowledge";
+import type { selectWorkspaceProductKnowledge } from "@/modules/leanai-context/product-knowledge/workspace-selector";
+import type { WorkspaceKnowledgeSnapshot } from "@/modules/leanai-context/workspace/knowledge-snapshot";
 import type { OrganisationTrial } from "@/modules/trial/schema";
 
 import type { SkillsRuntimeField } from "@/modules/leanai-context/product-knowledge/skills";
@@ -22,6 +24,8 @@ import type {
 export const COACH_EXPLAIN_CONTEXT_CONTRACT_VERSION = "coach-explain-v1";
 export const COACH_ASSISTANT_CONTEXT_CONTRACT_VERSION =
   "leanai-page-context-v1";
+export const WORKSPACE_ASSISTANT_CONTEXT_CONTRACT_VERSION =
+  "leanai-workspace-context-v1";
 
 const MAX_READINESS_ITEMS = 8;
 const UNTRUSTED_START = "UNTRUSTED_ORGANISATION_DATA_START";
@@ -99,6 +103,10 @@ export type CoachExplainContext = {
     facts: string[];
     recommendedPath: string;
   };
+  workspaceKnowledge?: WorkspaceKnowledgeSnapshot;
+  workspaceProductKnowledge?: ReturnType<
+    typeof selectWorkspaceProductKnowledge
+  >;
   trial: OrganisationTrial;
   page?: CoachPageContext;
 };
@@ -116,6 +124,10 @@ export function assembleCoachExplainContext(input: {
   multiSiteIntent?: string | null;
   siteNames?: string[];
   trial?: OrganisationTrial | null;
+  workspaceKnowledge?: WorkspaceKnowledgeSnapshot;
+  workspaceProductKnowledge?: ReturnType<
+    typeof selectWorkspaceProductKnowledge
+  >;
 }): { context: CoachExplainContext; provenanceHash: string } {
   const definition = leanAiInterventionByKey(input.recommendation.key);
   const requiredPermissions = [...(definition?.requiredPermissions ?? [])];
@@ -207,6 +219,12 @@ export function assembleCoachExplainContext(input: {
     },
     trial: input.trial?.active ? input.trial : { active: false },
     ...(input.page ? { page: input.page } : {}),
+    ...(input.workspaceKnowledge
+      ? { workspaceKnowledge: input.workspaceKnowledge }
+      : {}),
+    ...(input.workspaceProductKnowledge
+      ? { workspaceProductKnowledge: input.workspaceProductKnowledge }
+      : {}),
   };
 
   return {

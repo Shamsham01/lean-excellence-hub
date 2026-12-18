@@ -1,0 +1,389 @@
+import "server-only";
+
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+import {
+  narrowToActiveSite,
+  resolveActiveSiteScope,
+  type PortfolioSiteScope,
+} from "@/lib/organisation/portfolio-site-scope";
+import { SUGGESTION_AWAITING_REVIEW_STATUSES } from "@/lib/suggestions/status";
+import type { ActiveSiteContext } from "@/modules/organisation/site-context";
+import { ACTION_OPEN_STATUSES } from "@/modules/platform-analytics/actions";
+import { maturityOfficialResultsForSite } from "@/modules/platform-analytics/maturity";
+import {
+  currentMemberHasGrantPermission,
+  currentMemberHasScopedPermission,
+} from "@/modules/platform-shell/permissions";
+import type { Database } from "@/platform/supabase/database.types";
+
+export const WORKSPACE_KNOWLEDGE_CAP = 6000;
+const ITEM_LIMIT = 5;
+
+type ModuleConfig = {
+  table: keyof Database["public"]["Tables"];
+  permission: string;
+  title: string;
+  code?: string;
+  due?: string;
+  dateOnly?: boolean;
+  order: string;
+  statuses: Record<string, readonly string[]>;
+  organisationLevel?: true;
+};
+
+const MODULES = {
+  actions: {
+    table: "actions",
+    permission: "actions.read",
+    title: "title",
+    code: "action_number",
+    due: "due_at",
+    order: "created_at",
+    statuses: { open: ACTION_OPEN_STATUSES },
+  },
+  problemSolving: {
+    table: "problem_solving_cases",
+    permission: "problem_solving.view",
+    title: "title",
+    code: "case_number",
+    due: "target_due_at",
+    order: "created_at",
+    statuses: { open: ["draft", "active"] },
+  },
+  projects: {
+    table: "ci_projects",
+    permission: "projects.read",
+    title: "title",
+    code: "project_number",
+    due: "planned_end_date",
+    dateOnly: true,
+    order: "created_at",
+    statuses: {
+      open: ["draft", "charter_submitted", "active"],
+      awaitingReview: ["charter_submitted"],
+    },
+  },
+  suggestions: {
+    table: "improvement_suggestions",
+    permission: "suggestions.read",
+    title: "title",
+    code: "suggestion_number",
+    order: "created_at",
+    statuses: {
+      awaitingReview: SUGGESTION_AWAITING_REVIEW_STATUSES,
+      implemented: ["implemented"],
+    },
+  },
+  fiveS: {
+    table: "five_s_audits",
+    permission: "five_s.read",
+    title: "standard_name_snapshot",
+    order: "created_at",
+    statuses: { open: ["draft", "in_progress"], completed: ["completed"] },
+  },
+  gemba: {
+    table: "gemba_walks",
+    permission: "gemba.read",
+    title: "definition_name_snapshot",
+    order: "created_at",
+    statuses: { inProgress: ["in_progress"], completed: ["completed"] },
+  },
+  maturity: {
+    table: "maturity_assessments",
+    permission: "maturity.read",
+    title: "assessment_type",
+    order: "updated_at",
+    statuses: {
+      open: ["draft", "in_progress", "submitted", "assessor_review"],
+      awaitingReview: ["submitted", "assessor_review"],
+    },
+  },
+  skills: {
+    table: "skills",
+    permission: "skills.read",
+    title: "name",
+    code: "code",
+    order: "updated_at",
+    statuses: { active: ["active"] },
+    organisationLevel: true,
+  },
+  training: {
+    table: "training_sessions",
+    permission: "training.read",
+    title: "title",
+    due: "scheduled_start",
+    order: "created_at",
+    statuses: { scheduled: ["scheduled"] },
+  },
+} satisfies Record<string, ModuleConfig>;
+
+type ModuleKey = keyof typeof MODULES;
+type Item = {
+  code: string;
+  title: string | null;
+  status: string | null;
+  dueDate: string | null;
+};
+type ModuleSummary =
+  | { permitted: false }
+  | { unavailable: true }
+  | {
+      permitted: true;
+      scope?: "organisation-level";
+      counts: Record<string, number>;
+      notableItems?: Item[];
+      latestOfficialResult?: { score: number; publishedAt: string } | null;
+    };
+
+type Usage =
+  | { restricted: "restricted to LeanAI administrators" }
+  | { unavailable: true }
+  | {
+      scope: "organisation-level";
+      runsThisMonth: number;
+      inputTokensThisMonth: number;
+      outputTokensThisMonth: number;
+      credits: "View credits in LeanAI Settings";
+    };
+
+export type WorkspaceKnowledgeSnapshot = {
+  scope: {
+    mode: ActiveSiteContext["mode"];
+    activeSiteName: string | null;
+    accessibleSiteNames: string[];
+    generatedAt: string;
+  };
+  modules: Partial<Record<ModuleKey, ModuleSummary>>;
+  usage: Usage;
+  truncated?: true;
+};
+
+function clipped(value: unknown, max: number): string | null {
+  return typeof value === "string" || typeof value === "number"
+    ? String(value).slice(0, max)
+    : null;
+}
+
+function bound(
+  snapshot: WorkspaceKnowledgeSnapshot,
+): WorkspaceKnowledgeSnapshot {
+  const fits = () => JSON.stringify(snapshot).length <= WORKSPACE_KNOWLEDGE_CAP;
+  if (fits()) return snapshot;
+  snapshot.truncated = true;
+
+  const keys = (Object.keys(MODULES) as ModuleKey[]).reverse();
+  for (const key of keys) {
+    const summary = snapshot.modules[key];
+    if (summary && "notableItems" in summary) delete summary.notableItems;
+    if (fits()) return snapshot;
+  }
+  for (const key of keys) {
+    delete snapshot.modules[key];
+    if (fits()) break;
+  }
+  return snapshot;
+}
+
+async function summarise(
+  supabase: SupabaseClient<Database>,
+  config: ModuleConfig,
+  key: ModuleKey,
+  scope: PortfolioSiteScope | null,
+  organisationId: string,
+  now: string,
+): Promise<ModuleSummary> {
+  try {
+    if (!(await currentMemberHasGrantPermission(config.permission))) {
+      return { permitted: false };
+    }
+    const effectiveScope = config.organisationLevel ? { unitIds: null } : scope;
+    if (!effectiveScope) return { unavailable: true };
+
+    // A union of table builders loses common columns in PostgREST generic inference.
+    const sessionClient: SupabaseClient = supabase;
+    const select = (columns: string, count = false) =>
+      narrowToActiveSite(
+        sessionClient
+          .from(config.table)
+          .select(columns, count ? { count: "exact", head: true } : undefined)
+          .eq("organisation_id", organisationId),
+        effectiveScope,
+      );
+    const dueCutoff = config.dateOnly ? now.slice(0, 10) : now;
+    const overdue =
+      config.due && config.statuses.open
+        ? { column: config.due, statuses: config.statuses.open }
+        : null;
+    const columns = ["id", "status", config.title, config.code, config.due]
+      .filter(Boolean)
+      .join(", ");
+    const notable = select(columns)
+      .order(config.order, { ascending: false })
+      .order("id")
+      .limit(ITEM_LIMIT);
+
+    const [total, statusCounts, overdueCount, overdueRows, recent, result] =
+      await Promise.all([
+        select("id", true),
+        Promise.all(
+          Object.entries(config.statuses).map(
+            async ([label, statuses]) =>
+              [label, await select("id", true).in("status", statuses)] as const,
+          ),
+        ),
+        overdue
+          ? select("id", true)
+              .in("status", overdue.statuses)
+              .lt(overdue.column, dueCutoff)
+          : null,
+        overdue
+          ? select(columns)
+              .in("status", overdue.statuses)
+              .lt(overdue.column, dueCutoff)
+              .order(overdue.column)
+              .order("id")
+              .limit(ITEM_LIMIT)
+          : null,
+        notable,
+        key === "maturity"
+          ? maturityOfficialResultsForSite(supabase, effectiveScope)
+              .eq("organisation_id", organisationId)
+              .order("published_at", { ascending: false })
+              .limit(1)
+              .maybeSingle()
+          : null,
+      ]);
+    const counts: Record<string, number> = {};
+    const addCount = (
+      label: string,
+      entry: { count: number | null; error: unknown },
+    ) => {
+      if (entry.error || entry.count === null)
+        throw new Error("Count unavailable");
+      counts[label] = entry.count;
+    };
+    addCount("total", total);
+    for (const [label, entry] of statusCounts) addCount(label, entry);
+    if (overdueCount) addCount("overdue", overdueCount);
+    if (overdueRows?.error || recent.error || result?.error)
+      return { unavailable: true };
+
+    // Dynamic column names above come only from fixed server-owned module descriptors.
+    const rows = [
+      ...(overdueRows?.data ?? []),
+      ...(recent.data ?? []),
+    ] as unknown as Record<string, unknown>[];
+    const distinct = new Map<unknown, Record<string, unknown>>();
+    for (const row of rows)
+      if (!distinct.has(row.id)) distinct.set(row.id, row);
+    const notableItems = [...distinct.values()]
+      .slice(0, ITEM_LIMIT)
+      .map((row) => ({
+        code:
+          clipped(config.code ? (row[config.code] ?? row.id) : row.id, 64) ??
+          "",
+        title: clipped(row[config.title], 80),
+        status: clipped(row.status, 32),
+        dueDate: config.due ? clipped(row[config.due], 40) : null,
+      }));
+    return {
+      permitted: true,
+      ...(config.organisationLevel ? { scope: "organisation-level" } : {}),
+      counts,
+      notableItems,
+      ...(result
+        ? {
+            latestOfficialResult: result.data
+              ? {
+                  score: result.data.overall_score,
+                  publishedAt: result.data.published_at,
+                }
+              : null,
+          }
+        : {}),
+    };
+  } catch {
+    return { unavailable: true };
+  }
+}
+
+async function loadUsage(supabase: SupabaseClient<Database>): Promise<Usage> {
+  try {
+    if (!(await currentMemberHasScopedPermission("ai.manage_settings"))) {
+      return { restricted: "restricted to LeanAI administrators" };
+    }
+    const { data, error } = await supabase.rpc("get_ai_usage_summary");
+    if (error || !data || typeof data !== "object" || Array.isArray(data)) {
+      return { unavailable: true };
+    }
+    const { runs_this_month, input_tokens, output_tokens } = data;
+    if (
+      typeof runs_this_month !== "number" ||
+      typeof input_tokens !== "number" ||
+      typeof output_tokens !== "number"
+    ) {
+      return { unavailable: true };
+    }
+    return {
+      scope: "organisation-level",
+      runsThisMonth: runs_this_month,
+      inputTokensThisMonth: input_tokens,
+      outputTokensThisMonth: output_tokens,
+      credits: "View credits in LeanAI Settings",
+    };
+  } catch {
+    return { unavailable: true };
+  }
+}
+
+/** The caller must supply site context resolved on the server, never request input. */
+export async function loadLeanAiWorkspaceKnowledge({
+  supabase,
+  site,
+  organisationId,
+}: {
+  supabase: SupabaseClient<Database>;
+  site: ActiveSiteContext;
+  organisationId: string;
+}): Promise<WorkspaceKnowledgeSnapshot> {
+  const generatedAt = new Date().toISOString();
+  const active = site.sites.find((entry) => entry.id === site.activeSiteId);
+  const scope =
+    site.mode !== "site" || active
+      ? await resolveActiveSiteScope(supabase, site, organisationId).catch(
+          () => null,
+        )
+      : null;
+  const [modules, usage] = await Promise.all([
+    Promise.all(
+      (Object.keys(MODULES) as ModuleKey[]).map(
+        async (key) =>
+          [
+            key,
+            await summarise(
+              supabase,
+              MODULES[key],
+              key,
+              scope,
+              organisationId,
+              generatedAt,
+            ),
+          ] as const,
+      ),
+    ),
+    loadUsage(supabase),
+  ]);
+  return bound({
+    scope: {
+      mode: site.mode,
+      activeSiteName: site.mode === "site" ? clipped(active?.name, 80) : null,
+      accessibleSiteNames: site.sites
+        .slice(0, 10)
+        .map((entry) => entry.name.slice(0, 80)),
+      generatedAt,
+    },
+    modules: Object.fromEntries(modules),
+    usage,
+  });
+}
