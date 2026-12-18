@@ -61,7 +61,7 @@ function siteContext(mode: "site" | "all", activeSiteId: string | null) {
   };
 }
 
-function coachSessionDetail(siteUnitId: string | null) {
+function coachSessionDetail(siteUnitId: string | null, membershipId = "mem-a") {
   return {
     session: {
       id: "session-1",
@@ -70,6 +70,7 @@ function coachSessionDetail(siteUnitId: string | null) {
       module_key: "platform",
       intervention_key: "workspace_assistant",
       site_unit_id: siteUnitId,
+      created_by_membership_id: membershipId,
       status: "active",
     },
     messages: [
@@ -307,7 +308,11 @@ describe("LeanAI assistant site-scoped conversation loading", () => {
 });
 
 describe("dedicated workspace action", () => {
-  async function setup(policy: boolean, sessionSite = "site-current") {
+  async function setup(
+    policy: boolean,
+    sessionSite = "site-current",
+    membershipId = "mem-a",
+  ) {
     rpc.mockReset();
     loadActiveSiteContext.mockResolvedValue(
       siteContext("site", "site-current"),
@@ -346,7 +351,7 @@ describe("dedicated workspace action", () => {
       data:
         name === "create_ai_coach_session"
           ? "session-1"
-          : coachSessionDetail(sessionSite),
+          : coachSessionDetail(sessionSite, membershipId),
       error: null,
     }));
     const { sendLeanAiAssistantMessageAction, getLeanAiWorkspaceScopeAction } =
@@ -428,6 +433,17 @@ describe("dedicated workspace action", () => {
         message: "How many open actions?",
       }),
     ).toMatchObject({ ok: false, reason: "scope_changed", scopeChanged: true });
+    expect(mocks.runCoachAiTurn).not.toHaveBeenCalled();
+  });
+  it("never loads workspace facts for a canonical session belonging to another membership", async () => {
+    const mocks = await setup(true, "site-current", "different-membership");
+    expect(
+      await mocks.sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: "How many open actions?",
+      }),
+    ).toMatchObject({ ok: false, reason: "scope_changed" });
+    expect(mocks.loadLeanAiWorkspaceKnowledge).not.toHaveBeenCalled();
     expect(mocks.runCoachAiTurn).not.toHaveBeenCalled();
   });
 });

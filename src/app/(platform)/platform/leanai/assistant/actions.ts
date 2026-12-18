@@ -248,6 +248,21 @@ function sessionSiteDiffers(
   return actual !== siteUnitId;
 }
 
+function sessionBelongsToMember(
+  detail: unknown,
+  membershipId: string,
+): boolean {
+  if (!detail || typeof detail !== "object" || !("session" in detail))
+    return false;
+  const { session } = detail;
+  return (
+    !!session &&
+    typeof session === "object" &&
+    "created_by_membership_id" in session &&
+    session.created_by_membership_id === membershipId
+  );
+}
+
 function workspaceScopeChanged() {
   return {
     ok: false,
@@ -452,6 +467,13 @@ export async function sendLeanAiAssistantMessageAction(input: {
         reason: resolved.reason,
         message: resolved.message,
       };
+    }
+
+    if (
+      dedicatedWorkspace &&
+      !sessionBelongsToMember(resolved.detail, view.membershipId)
+    ) {
+      return workspaceScopeChanged();
     }
 
     const conversationStartedAt = failClosedConversationStartedAt(
