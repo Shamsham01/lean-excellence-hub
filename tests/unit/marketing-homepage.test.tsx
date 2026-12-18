@@ -48,24 +48,11 @@ import Home, { metadata } from "@/app/page";
 import { GET as continueAuthentication } from "@/app/auth/continue/route";
 import { ThemeProvider } from "@/app/theme-provider";
 import { MarketingHome } from "@/components/marketing/home";
-
-const DEMO_URL = "/demo";
+import { restingPosition } from "@/components/marketing/v6/thread-carousel";
 
 describe("public marketing homepage", () => {
-  beforeEach(() => {
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((media: string) => ({
-        media,
-        matches: false,
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-      })),
-    );
-  });
   afterEach(() => {
     cleanup();
-    vi.unstubAllGlobals();
   });
 
   it("renders one H1 and the connected-system story", () => {
@@ -75,11 +62,13 @@ describe("public marketing homepage", () => {
     expect(
       screen.getByRole("heading", {
         level: 1,
-        name: "All your CI work, one hub.",
+        name: "Make continuous improvement visible, accountable and measurable.",
       }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("img", { name: /Lean Excellence Hub Actions board/ }),
+      screen.getByText(
+        /connect frontline observations, actions, problem solving and organisational learning/i,
+      ),
     ).toBeInTheDocument();
     for (const name of [
       "One finding. Every next step connected.",
@@ -101,10 +90,13 @@ describe("public marketing homepage", () => {
     const hero = document.getElementById("connect") as HTMLElement;
     expect(
       within(hero).getByRole("link", { name: "Book a demo" }),
-    ).toHaveAttribute("href", DEMO_URL);
+    ).toHaveAttribute("href", "/demo");
     expect(
       within(hero).getByRole("link", { name: "Get free access" }),
     ).toHaveAttribute("href", "/early-access");
+    expect(
+      within(hero).getByRole("link", { name: /Explore the platform/ }),
+    ).toHaveAttribute("href", "#platform");
     expect(within(hero).queryByRole("link", { name: "Sign in" })).toBeNull();
   });
 
@@ -114,7 +106,7 @@ describe("public marketing homepage", () => {
     const demo = screen.getAllByRole("link", { name: "Book a demo" });
     expect(demo.length).toBeGreaterThanOrEqual(4);
     for (const link of demo) {
-      expect(link).toHaveAttribute("href", DEMO_URL);
+      expect(link).toHaveAttribute("href", "/demo");
     }
     const access = screen.getAllByRole("link", { name: "Get free access" });
     expect(access.length).toBeGreaterThanOrEqual(4);
@@ -181,76 +173,50 @@ describe("public marketing homepage", () => {
     expect(container.querySelector(".editorial-module")).toBeNull();
   });
 
-  it("presents five ordered finding steps with framed real captures", () => {
-    const { container } = render(<MarketingHome />);
-    const list = screen.getByRole("list", {
-      name: "Five steps from one finding",
-    });
-    expect(
-      within(list)
-        .getAllByRole("heading", { level: 3 })
-        .map((step) => step.textContent?.trim().replace(/\s+/g, " ")),
-    ).toEqual(["01 Observe", "02 Act", "03 Solve", "04 Improve", "05 Learn"]);
-    expect(within(list).getAllByRole("img")).toHaveLength(5);
-    expect(within(list).queryByRole("tab")).toBeNull();
-    expect(within(list).queryByRole("button")).toBeNull();
-    expect(
-      container.querySelector("#why .proposal-finding__rail"),
-    ).toHaveAttribute("aria-hidden", "true");
+  it("tells the evidence-to-impact loop as Observe through Learn tabs", () => {
+    render(<MarketingHome />);
 
-    for (const card of list.querySelectorAll("[data-finding-card]")) {
-      const frame = card.querySelector('figure[role="img"]');
-      expect(frame?.getAttribute("aria-label")).toBeTruthy();
-      const captures = Array.from(frame?.querySelectorAll("img") ?? []);
-      expect(captures).toHaveLength(2);
-      expect(
-        captures.map((capture) =>
-          decodeURIComponent(capture.getAttribute("src") ?? ""),
-        ),
-      ).toEqual(
-        expect.arrayContaining([
-          expect.stringMatching(/landing-proposal\/finding\/.+-light\.webp/),
-          expect.stringMatching(/landing-proposal\/finding\/.+-dark\.webp/),
-        ]),
-      );
-      expect(
-        captures.every((capture) => capture.getAttribute("alt") === ""),
-      ).toBe(true);
-    }
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent)).toEqual([
+      expect.stringMatching(/01Observe/),
+      expect.stringMatching(/02Act/),
+      expect.stringMatching(/03Solve/),
+      expect.stringMatching(/04Improve/),
+      expect.stringMatching(/05Learn/),
+    ]);
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(tabs[0] as HTMLElement, { key: "ArrowRight" });
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Previous step" }));
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
   });
 
-  it("uses four optimised module photos with useful alternative text", () => {
+  it("never ships retired or rejected capture slots", () => {
     const { container } = render(<MarketingHome />);
-    for (const [id, file] of [
-      ["gemba", "gemba"],
-      ["five-s", "5s"],
-      ["suggestions", "suggestions"],
-      ["training-skills", "training"],
-    ]) {
-      const tile = container.querySelector(`#${id}`);
-      const img = tile?.querySelector(".proposal-module-photo img");
-      expect(img).toHaveAttribute("width", "1440");
-      expect(img).toHaveAttribute("height", "900");
-      expect(img?.getAttribute("alt")).toBeTruthy();
-      expect(decodeURIComponent(img?.getAttribute("src") ?? "")).toContain(
-        `/images/landing-proposal/modules/${file}.webp`,
-      );
-      expect(tile?.querySelector(".v6-tile-window")).toBeNull();
-      expect(tile?.querySelector("figcaption")).toBeNull();
-    }
-  });
 
-  it("does not load superseded homepage visual sections", () => {
-    const { container } = render(<MarketingHome />);
-    expect(container.querySelector(".v6-hero-composite")).toBeNull();
-    expect(container.querySelector(".v6-carousel")).toBeNull();
-    expect(container.querySelector("#projects-benefits")).toBeNull();
-    const sources = Array.from(container.querySelectorAll("main img"))
-      .map((img) => img.getAttribute("src"))
+    const sources = Array.from(
+      container.querySelectorAll("main picture img, main picture source"),
+    )
+      .map((el) => el.getAttribute("src") ?? el.getAttribute("srcset") ?? "")
       .join(" ");
+    expect(sources).toMatch(/hero-devices-/);
+    // Scroll story: the Action Card is the scroll-scrubbed phone, so the
+    // action-detail drawer captures are no longer on the landing.
+    expect(sources).not.toMatch(/action-detail-/);
     expect(sources).not.toMatch(
-      /hero-dashboard|hero-devices|action-detail-|tile-projects|tile-pps/,
+      /hero-dashboard|step-act-(light|dark|m)|leanai-panel-(light|dark)|tile-projects|tile-pps/,
     );
+    // PIXEL round 3: the 390 px phone crops are delivered and wired.
+    for (const slot of [
+      "step-observe-m",
+      "step-solve-m",
+      "step-improve-m",
+      "step-learn-m",
+      "step-act-list-m",
+    ]) {
+      expect(sources).toContain(`${slot}-light`);
+    }
+    expect(container.querySelector("#projects-benefits")).toBeNull();
   });
 
   it("turns the Action Card phone to the action as the page scrolls", () => {
@@ -291,13 +257,41 @@ describe("public marketing homepage", () => {
     }
   });
 
-  it("leaves the landing on native scrolling instead of the previous snap engine", () => {
-    const landing = readFileSync(
-      "src/components/marketing/v6/landing.tsx",
+  it("pins From one finding and rests on each step", () => {
+    const { container } = render(<MarketingHome />);
+    const track = container.querySelector("#why [data-pin-track]");
+    expect(track).toHaveAttribute("data-pin-steps", "5");
+    expect(container.querySelectorAll("#why [role=tabpanel]")).toHaveLength(5);
+    expect(restingPosition(0, 5)).toBe(0);
+    expect(restingPosition(1, 5)).toBe(4);
+    expect(restingPosition(0.5, 5)).toBe(2);
+    // A short rest either side of each step.
+    expect(restingPosition(0.04, 5)).toBe(0);
+    expect(restingPosition(0.5 + 0.04, 5)).toBe(2);
+    expect(restingPosition(0.375, 5)).toBeCloseTo(1.5, 5);
+  });
+
+  it("snaps gently only where it cannot fight the reader", () => {
+    const { container } = render(<MarketingHome />);
+    const snaps = Array.from(
+      container.querySelectorAll<HTMLElement>("section[data-snap]"),
+    ).map((el) => el.id || el.className.split(" ")[0]);
+    expect(snaps).toEqual([
+      "connect",
+      "v6-statement",
+      "why",
+      "action",
+      "platform",
+      "leanai",
+      "faq",
+      "close",
+    ]);
+    const engine = readFileSync(
+      "src/components/marketing/v6/scroll-engine.tsx",
       "utf8",
     );
-    expect(landing).not.toContain("<SmoothScroll");
-    expect(landing).not.toContain("<ThreadCarousel");
+    expect(engine).toMatch(/\(pointer: fine\)/);
+    expect(engine).toMatch(/prefers-reduced-motion: no-preference/);
   });
 
   it("draws the pillar maturity radar with the real values", () => {
@@ -352,7 +346,7 @@ describe("public marketing homepage", () => {
     const footer = screen.getByRole("contentinfo");
     expect(
       within(footer).getByRole("link", { name: "Book a demo" }),
-    ).toHaveAttribute("href", DEMO_URL);
+    ).toHaveAttribute("href", "/demo");
     expect(
       within(footer).getByRole("link", { name: "Get free access" }),
     ).toHaveAttribute("href", "/early-access");
@@ -414,7 +408,7 @@ describe("public marketing homepage", () => {
 
     const leanai = document.getElementById("leanai") as HTMLElement;
     expect(
-      within(leanai).getByText(/a person chooses whether to act/i),
+      within(leanai).getByText(/a person reviews\. a person decides/i),
     ).toBeInTheDocument();
     expect(
       within(leanai).getByText(
@@ -442,20 +436,20 @@ describe("public marketing homepage", () => {
       container.querySelectorAll(".v6-statement .v6-mega-line"),
     ).map((el) => el.textContent);
     expect(lines).toEqual(["Operational excellence.", "Connected."]);
-    // Keep thread endpoints and section markers outside the new finding rail.
+    // B4 + r2 m2: nodes beside kickers, the carousel rail, and the close icon.
     const kinds = new Set(
       Array.from(container.querySelectorAll<HTMLElement>("[data-thread]")).map(
         (el) => el.dataset.thread,
       ),
     );
-    expect(kinds).toEqual(new Set(["end", "node"]));
-    const board = container.querySelector("#connect .proposal-hero-window");
-    expect(board).toHaveAttribute("role", "img");
-    expect(
-      board?.querySelector(".proposal-hero-window-inside"),
-    ).toHaveAttribute("aria-hidden", "true");
-
-    expect(board?.querySelector("a, button, input, [tabindex]")).toBeNull();
+    expect([...kinds].sort()).toEqual(["end", "node", "stub"]);
+    // The device mockup is the hero's high-priority LCP image.
+    const heroImgs = container.querySelectorAll(".v6-hero-devices img");
+    expect(heroImgs.length).toBeGreaterThan(0);
+    for (const img of heroImgs) {
+      expect(img.getAttribute("loading")).toBe("eager");
+      expect(img.getAttribute("fetchpriority")).toBe("high");
+    }
 
     const css = readFileSync("src/components/marketing/v6/v6.css", "utf8");
     // B2: captures are never cropped to fill a window.
@@ -464,6 +458,10 @@ describe("public marketing homepage", () => {
     expect(css).toMatch(
       /@media \(max-width: 1279px\) \{\s*\.v6-thread \{\s*display: none/,
     );
+    // B1: no translucent or 3-D hero layers.
+    expect(css).not.toMatch(/preserve-3d|perspective:/);
+    // G1 art waits for the page to load.
+    expect(css).toMatch(/html\.v6-art \.v6-hero-aurora::before/);
   });
 
   it("gives every section a transparent background (one page background)", () => {
@@ -613,7 +611,7 @@ describe("homepage authentication routing", () => {
 
     expect(
       screen.getByRole("heading", {
-        name: "All your CI work, one hub.",
+        name: "Make continuous improvement visible, accountable and measurable.",
       }),
     ).toBeInTheDocument();
     expect(getClaims).not.toHaveBeenCalled();
