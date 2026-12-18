@@ -54,6 +54,8 @@ export function LeanAiComposer({
   disabled,
   sending,
   enterSends,
+  showAttachment = true,
+  placeholder = "Ask LeanAI about this page",
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -61,6 +63,8 @@ export function LeanAiComposer({
   disabled: boolean;
   sending: boolean;
   enterSends?: boolean;
+  showAttachment?: boolean;
+  placeholder?: string;
 }) {
   const inputId = useId();
   const hintId = useId();
@@ -98,17 +102,19 @@ export function LeanAiComposer({
           (disabled || sending) && "opacity-80",
         )}
       >
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          className="size-9 shrink-0 rounded-full"
-          disabled={disabled || sending}
-          aria-label="Attach context"
-          title="Attachments follow existing LeanAI workflows"
-        >
-          <Paperclip className="size-4" aria-hidden />
-        </Button>
+        {showAttachment && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="size-9 shrink-0 rounded-full"
+            disabled={disabled || sending}
+            aria-label="Attach context"
+            title="Attachments follow existing LeanAI workflows"
+          >
+            <Paperclip className="size-4" aria-hidden />
+          </Button>
+        )}
         <Textarea
           ref={inputRef}
           id={inputId}
@@ -116,11 +122,7 @@ export function LeanAiComposer({
           value={value}
           maxLength={LEANAI_COMPOSER_MAX_LENGTH}
           disabled={disabled || sending}
-          placeholder={
-            disabled
-              ? "AI conversation unavailable"
-              : "Ask LeanAI about this page"
-          }
+          placeholder={disabled ? "AI conversation unavailable" : placeholder}
           aria-describedby={hintId}
           data-testid="leanai-assistant-input"
           className="[field-sizing:content] max-h-32 min-h-10 min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-1 py-2 shadow-none"

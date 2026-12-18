@@ -42,7 +42,10 @@ export async function PlatformShell({
   notifications,
   notificationsPromise,
 }: PlatformShellProps) {
-  const navWithSetup = await buildVisibleNavigation();
+  const navWithSetup = await buildVisibleNavigation({
+    organisationId,
+    membershipId,
+  });
   const initialSidebarCollapsed = parseSidebarCollapsedCookie(
     (await cookies()).get(SIDEBAR_COLLAPSED_COOKIE)?.value,
   );

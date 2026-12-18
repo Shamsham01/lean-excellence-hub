@@ -187,11 +187,18 @@ export const platformNavigation: PlatformNavItem[] = [
     planModule: "templates",
   },
   {
+    href: "/platform/leanai",
+    label: "LeanAI",
+    permission: "ai.use",
+    icon: "lean-ai",
+    section: "main",
+  },
+  {
     href: "/platform/settings/ai",
-    label: "Lean AI",
+    label: "LeanAI settings",
     permission: "ai.manage_settings",
     organisationScopeOnly: true,
-    icon: "lean-ai",
+    icon: "settings",
     section: "platform",
   },
 ];

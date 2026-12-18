@@ -44,6 +44,7 @@ export const ASSISTANT_WORKFLOWS = [
   "problem_solving_create",
   "problem_solving_case",
   "lean_ai_settings",
+  "lean_ai_workspace",
   "generic_platform",
 ] as const;
 

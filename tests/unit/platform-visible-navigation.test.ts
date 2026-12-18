@@ -87,7 +87,9 @@ describe("buildVisibleNavigation", () => {
     );
 
     for (const item of platformNavigation) {
-      if (item.organisationScopeOnly) {
+      if (item.href === "/platform/leanai") {
+        expect(participation).toContain(item.permission);
+      } else if (item.organisationScopeOnly) {
         expect(scoped).toContain(item.permission);
       } else {
         expect(grants).toContain(item.permission);
@@ -123,5 +125,17 @@ describe("buildVisibleNavigation", () => {
       true,
     );
     expect(items.some((item) => item.href === "/platform/5s")).toBe(false);
+  });
+
+  it("keeps LeanAI workspace separate from the AI settings grant", async () => {
+    currentMemberHasPermission.mockImplementation(
+      async (permission) => permission === "ai.use",
+    );
+    currentMemberHasScopedPermission.mockResolvedValue(false);
+    const items = await buildVisibleNavigation();
+    expect(items.some((item) => item.href === "/platform/leanai")).toBe(true);
+    expect(items.some((item) => item.href === "/platform/settings/ai")).toBe(
+      false,
+    );
   });
 });

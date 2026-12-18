@@ -257,4 +257,34 @@ describe("LeanAI assistant site-scoped conversation loading", () => {
       target_site_unit_id: "site-deserts-deluxe",
     });
   });
+  it("rejects changed workspace scope before resolving the session or invoking AI", async () => {
+    loadActiveSiteContext.mockResolvedValue(siteContext("site", "site-new"));
+    const { loadLeanAiAssistantView } =
+      await import("@/modules/leanai-context/assistant/load");
+    vi.mocked(loadLeanAiAssistantView).mockResolvedValue({
+      ...assistantView,
+      page: { ...assistantView.page, route: "/platform/leanai" },
+    });
+    const { loadLeanAiContextualSnapshot } =
+      await import("@/modules/leanai-context/queries");
+    vi.mocked(loadLeanAiContextualSnapshot).mockResolvedValue(snapshot);
+    const { runCoachAiTurn } = await import("@/platform/ai/coach-orchestrator");
+    vi.mocked(runCoachAiTurn).mockClear();
+    const { sendLeanAiAssistantMessageAction } =
+      await import("@/app/(platform)/platform/leanai/assistant/actions");
+
+    expect(
+      await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: "Draft a checklist",
+        expectedWorkspaceScope: {
+          organisationId: "org-a",
+          membershipId: "mem-a",
+          siteUnitId: "site-old",
+        },
+      }),
+    ).toMatchObject({ ok: false, reason: "permission_denied" });
+    expect(rpc).not.toHaveBeenCalled();
+    expect(runCoachAiTurn).not.toHaveBeenCalled();
+  });
 });

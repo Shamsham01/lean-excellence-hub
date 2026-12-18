@@ -484,3 +484,13 @@ describe("LeanAI logical conversation boundary", () => {
     ]);
   });
 });
+
+it("recognises the dedicated LeanAI workspace rather than treating it as settings", () => {
+  expect(parseAssistantRoute("/platform/leanai/")).toMatchObject({
+    module: "lean_ai",
+    workflow: "lean_ai_workspace",
+    pathname: "/platform/leanai",
+    surface: "workspace",
+    pageTitle: "LeanAI workspace",
+  });
+});

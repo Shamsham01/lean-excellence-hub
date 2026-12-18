@@ -14,7 +14,15 @@ export const AI_LOGICAL_MODEL_CLASSES = [
 
 export type AiLogicalModelClass = (typeof AI_LOGICAL_MODEL_CLASSES)[number];
 
+export type CoachDraftProposal = {
+  title: string;
+  target: string;
+  rows: Array<{ label: string; value: string; before?: string }>;
+  why: string;
+};
+
 export type CoachEnvelope = {
+  proposal?: CoachDraftProposal;
   message: string;
   suggested_next_step: { label: string; route: string } | null;
   permission_note: string | null;

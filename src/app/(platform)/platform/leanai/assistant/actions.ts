@@ -265,6 +265,11 @@ export async function sendLeanAiAssistantMessageAction(input: {
   sessionId?: string | null;
   idempotencyKey?: string;
   conversationStartedAt?: string;
+  expectedWorkspaceScope?: {
+    organisationId: string;
+    membershipId: string;
+    siteUnitId: string | null;
+  };
 }): Promise<AssistantChatResult> {
   const message = input.message.trim();
   if (!message) {
@@ -348,6 +353,25 @@ export async function sendLeanAiAssistantMessageAction(input: {
       };
     }
 
+    const dedicatedWorkspace =
+      input.pathname === "/platform/leanai" &&
+      view.page.route.split("?")[0] === "/platform/leanai";
+    const expectedScope = input.expectedWorkspaceScope;
+    if (
+      expectedScope &&
+      (!dedicatedWorkspace ||
+        expectedScope.organisationId !== view.organisationId ||
+        expectedScope.membershipId !== view.membershipId ||
+        expectedScope.membershipId !== snapshot.journey.membershipId ||
+        expectedScope.siteUnitId !== siteUnitId)
+    ) {
+      return {
+        ok: false,
+        reason: "permission_denied",
+        message: "The LeanAI workspace context changed. Reload LeanAI.",
+      };
+    }
+
     const identity = parseAssistantRoute(input.pathname, input.search);
     const recommendation = syntheticWorkspaceRecommendation(view);
     const { context, provenanceHash } = assembleCoachExplainContext({
@@ -415,6 +439,7 @@ export async function sendLeanAiAssistantMessageAction(input: {
       context,
       provenanceHash,
       webSearchEnabled: view.capabilities.webSearchEnabled,
+      ...(dedicatedWorkspace && expectedScope ? { workspaceDrafts: true } : {}),
     });
 
     return {

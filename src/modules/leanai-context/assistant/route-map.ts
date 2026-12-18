@@ -35,6 +35,14 @@ function matchPlatformRoute(pathname: string): RouteMatch {
       surface: "platform_home",
     };
   }
+  if (pathname === "/platform/leanai") {
+    return {
+      module: "lean_ai",
+      workflow: "lean_ai_workspace",
+      pageTitle: "LeanAI workspace",
+      surface: "workspace",
+    };
+  }
   if (pathname === "/platform/setup") {
     return {
       module: "setup",
