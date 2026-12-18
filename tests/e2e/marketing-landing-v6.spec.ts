@@ -53,7 +53,8 @@ test("the maturity radar draws the real pillar values", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/#maturity");
   const radar = page.getByRole("img", { name: "Pillar maturity radar" });
-  await expect(radar).toBeVisible();
+  await radar.scrollIntoViewIfNeeded();
+  await expect(radar).toBeInViewport();
   await expect(page.locator("[data-radar]")).toHaveClass(/is-drawn/);
   await expect(page.getByLabel("Overall maturity 2.7 out of 5")).toBeVisible();
 });
@@ -67,66 +68,179 @@ test("the header gains its hairline after scrolling", async ({ page }) => {
   await expect(banner).toHaveAttribute("data-scrolled", "true");
 });
 
-test("windows never crop and match across themes (ATELIER r1 B2/B3)", async ({
+test("desktop hero plays once and leaves the Actions board available", async ({
   page,
 }) => {
-  const measure = async (theme: "light" | "dark") => {
-    await page.addInitScript((value) => {
-      window.localStorage.setItem("theme", value);
-    }, theme);
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto("/");
-    await expect(page.locator("html")).toHaveClass(new RegExp(theme));
-    const heights: number[] = [];
-    const tabs = page.getByRole("tab");
-    for (let i = 0; i < (await tabs.count()); i += 1) {
-      await tabs.nth(i).click();
-      await page.waitForTimeout(400);
-      heights.push(
-        await page
-          .locator(".v6-hpanel.is-active .v6-hpanel-desk")
-          .evaluate((el) => Math.round(el.getBoundingClientRect().height)),
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  const hero = page.locator("#connect");
+  await expect(hero).toHaveAttribute("data-hero-playing", "");
+  await expect(hero).not.toHaveAttribute("data-hero-playing", "", {
+    timeout: 8000,
+  });
+  await expect(hero.getByRole("img", { name: /Actions board/ })).toBeVisible();
+  // Returning after scrolling must not replay the once-per-load sequence.
+  await page.locator("#why").scrollIntoViewIfNeeded();
+  await hero.scrollIntoViewIfNeeded();
+  await expect(hero).not.toHaveAttribute("data-hero-playing", "");
+});
+
+test("finding deck scrubs on desktop and stays in native flow on mobile", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/#why");
+
+  const finding = page.locator("#why");
+  const stage = finding.locator(".proposal-finding__stage");
+  const cards = finding.locator("[data-finding-card]");
+  await expect(finding).toHaveAttribute("data-stack", "pinned");
+  await expect(stage).toHaveCSS("position", "sticky");
+  await expect(cards).toHaveCount(5);
+
+  for (const [ratio, step] of [
+    [0, "Observe"],
+    [0.43, "Solve"],
+    [0.9, "Learn"],
+    [0, "Observe"],
+  ] as const) {
+    await finding.evaluate((element, progress) => {
+      const track = element.querySelector<HTMLElement>(
+        ".proposal-finding__track",
+      )!;
+      const panel = element.querySelector<HTMLElement>(
+        ".proposal-finding__stage",
+      )!;
+      const top = parseFloat(getComputedStyle(panel).top) || 64;
+      const range = track.offsetHeight - panel.offsetHeight;
+      window.scrollTo(
+        0,
+        window.scrollY +
+          track.getBoundingClientRect().top -
+          top +
+          progress * range,
+      );
+    }, ratio);
+    await expect(
+      finding.locator(".proposal-finding__rail-row[data-state=current]"),
+    ).toContainText(step);
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#why");
+  await expect(finding).toHaveAttribute("data-stack", "sticky");
+  await expect(cards.first()).toHaveCSS("position", "sticky");
+  await expect(finding.locator(".proposal-finding__rail")).toBeHidden();
+  await expect(cards.last().getByRole("heading")).toHaveText(/05\s+Learn/);
+});
+
+test("reduced-motion and no-script views present all five captures without pinning", async ({
+  browser,
+  page,
+  baseURL,
+}) => {
+  for (const noScript of [false, true]) {
+    const context = noScript
+      ? await browser.newContext({
+          ...(baseURL ? { baseURL } : {}),
+          javaScriptEnabled: false,
+        })
+      : null;
+    const view = context ? await context.newPage() : page;
+    try {
+      await view.setViewportSize({ width: 1440, height: 900 });
+      if (!noScript) await view.emulateMedia({ reducedMotion: "reduce" });
+      await view.goto("/#why");
+      const finding = view.locator("#why");
+      const cards = finding.getByRole("list", {
+        name: "Five steps from one finding",
+      });
+      await expect(cards.getByRole("heading")).toHaveText([
+        /01\s+Observe/,
+        /02\s+Act/,
+        /03\s+Solve/,
+        /04\s+Improve/,
+        /05\s+Learn/,
+      ]);
+      await expect(cards.getByRole("img")).toHaveCount(5);
+      await expect(finding.locator(".proposal-finding__stage")).not.toHaveCSS(
+        "position",
+        "sticky",
+      );
+      await expect(view.locator("#connect")).not.toHaveAttribute(
+        "data-hero-playing",
+        "",
+      );
+    } finally {
+      await context?.close();
+    }
+  }
+});
+
+test("module photos stay inside equally sized cards in both themes", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem(
+      "theme",
+      new URLSearchParams(location.search).get("theme") ?? "light",
+    );
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    const layouts = [];
+    for (const theme of THEMES) {
+      await page.goto(`/?theme=${theme}#platform`);
+      await expect(page.locator("html")).toHaveClass(new RegExp(theme));
+      const frames = page.locator(".proposal-module-photo");
+      await expect(frames).toHaveCount(4);
+      const sizes = await frames.evaluateAll((photos) =>
+        photos.map((photo) => {
+          const tile = photo.closest("article")!;
+          const frame = photo.getBoundingClientRect();
+          const card = tile.getBoundingClientRect();
+          const image = photo.querySelector("img")!;
+          return {
+            width: Math.round(frame.width),
+            height: Math.round(frame.height),
+            left: Math.round(frame.left - card.left),
+            right: Math.round(card.right - frame.right),
+            cardTop: Math.round(card.top),
+            cardHeight: Math.round(card.height),
+            imageRatio: Number(image.width) / Number(image.height),
+          };
+        }),
+      );
+      for (const [index, size] of sizes.entries()) {
+        expect(size.width).toBe(sizes[0]!.width);
+        expect(size.cardHeight).toBe(sizes[0]!.cardHeight);
+        expect(size.left).toBe(size.right);
+        expect(size.left).toBeGreaterThan(15);
+        expect(size.width / size.height).toBeCloseTo(1.6, 1);
+        expect(size.imageRatio).toBeCloseTo(1.6, 1);
+        if (index > 0) {
+          const previous = sizes[index - 1]!;
+          if (width === 390 || index % 2 === 0) {
+            expect(size.cardTop).toBeGreaterThan(previous.cardTop);
+          } else {
+            expect(size.cardTop).toBe(previous.cardTop);
+          }
+        }
+      }
+      layouts.push(
+        sizes.map(({ width, height, left, right, cardHeight }) => ({
+          width,
+          height,
+          left,
+          right,
+          cardHeight,
+        })),
       );
     }
-    const tiles = await page.evaluate(() =>
-      [...document.querySelectorAll(".v6-bento-tile")].flatMap((tile) => {
-        const t = tile.getBoundingClientRect();
-        return [...tile.querySelectorAll<HTMLElement>(".v6-tile-window")]
-          .filter((w) => w.offsetParent !== null)
-          .map((w) => {
-            const r = w.getBoundingClientRect();
-            const media = w.parentElement!.getBoundingClientRect();
-            return {
-              left: Math.round(r.left - t.left - tile.clientLeft),
-              right: Math.round(t.right - r.right - tile.clientLeft),
-              width: Math.round(r.width),
-              mediaHeight: Math.round(media.height),
-              tileTop: Math.round(t.top + window.scrollY),
-              tileHeight: Math.round(t.height),
-            };
-          });
-      }),
-    );
-    return { heights, tiles };
-  };
-
-  const light = await measure("light");
-  const dark = await measure("dark");
-  expect(dark.heights).toEqual(light.heights);
-  // r3 M1: all four windows identical, on the 24 px inset both sides.
-  const all = [...light.tiles, ...dark.tiles];
-  expect(all.length).toBe(8);
-  for (const tile of all) {
-    expect(tile.left).toBe(24);
-    expect(tile.right).toBe(24);
-    expect(tile.width).toBe(all[0]!.width);
-    // r4 P1: tiles in a row share one media height and one tile height (the
-    // short Training capture sets its row's crop, so it leaves no gap).
-    const rowMate = all.find(
-      (other) => other !== tile && other.tileTop === tile.tileTop,
-    );
-    expect(rowMate).toBeDefined();
-    expect(tile.mediaHeight).toBe(rowMate!.mediaHeight);
-    expect(tile.tileHeight).toBe(rowMate!.tileHeight);
+    expect(layouts[0]).toEqual(layouts[1]);
   }
 });

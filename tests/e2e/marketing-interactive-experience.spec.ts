@@ -5,7 +5,7 @@ test("homepage does not host the interactive playground", async ({ page }) => {
 
   await expect(
     page.getByRole("heading", {
-      name: "Make continuous improvement visible, accountable and measurable.",
+      name: "All your CI work, one hub.",
     }),
   ).toBeVisible();
   await expect(

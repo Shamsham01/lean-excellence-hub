@@ -1,4 +1,3 @@
-import type { CSSProperties } from "react";
 import Link from "next/link";
 import { ArrowRight, Plus } from "lucide-react";
 
@@ -11,31 +10,35 @@ import {
 } from "@/lib/marketing/demo-booking";
 
 import { CAPTURES, OPTIONAL_CAPTURES } from "./assets";
-import type { BentoTile } from "./content";
 import {
   BENTO_ROWS,
   FAQ_ITEMS,
   OVERALL_SCORE,
   PILLARS,
   SCORE_MAX,
-  THREAD_STEPS,
 } from "./content";
 import { ActionScrub } from "./action-scrub";
 import { GoldenThread } from "./golden-thread";
-import { HeroComposite } from "./hero-composite";
 import { LeanAiBeats } from "./leanai-beats";
 import { MaturityRadar } from "./maturity-radar";
 import { V6Motion } from "./motion";
 import { ProductWindow } from "./product-window";
-import { SmoothScroll } from "./scroll-engine";
-import { ThreadCarousel } from "./thread-carousel";
+import { ProposalFinding } from "./proposal-finding";
+import { ProposalHero } from "./proposal-hero";
+import { ProposalModulePhoto } from "./proposal-module-photo";
 
 const ROOT_ID = "v6-landing";
 
-function DemoButton({ size = "lg" }: { size?: "lg" | "default" }) {
+function DemoButton({
+  href,
+  size = "lg",
+}: {
+  href: string;
+  size?: "lg" | "default";
+}) {
   return (
     <Button asChild size={size} className="v6-btn v6-btn-primary">
-      <Link href="/demo">{DEMO_BOOKING_CTA}</Link>
+      <Link href={href}>{DEMO_BOOKING_CTA}</Link>
     </Button>
   );
 }
@@ -56,12 +59,10 @@ function AccessButton({ size = "lg" }: { size?: "lg" | "default" }) {
 function SectionHead({
   kicker,
   title,
-  lede,
   id,
 }: {
   kicker: string;
   title: string;
-  lede?: string;
   id: string;
 }) {
   return (
@@ -72,52 +73,26 @@ function SectionHead({
       <h2 className="v6-h2" id={id}>
         {title}
       </h2>
-      {lede ? <p className="v6-lede">{lede}</p> : null}
     </div>
   );
 }
 
-/** Landing v6 — "The Golden Thread" (ATELIER art direction, 18 Nov 2026). */
-export function V6Landing() {
+/** Landing proposal: one hub, the evidence-to-impact flow, and module photos. */
+export function V6Landing({ demoHref }: { demoHref: string }) {
   return (
     <div className="v6-page" id={ROOT_ID}>
       <V6Motion rootId={ROOT_ID} />
-      <SmoothScroll rootId={ROOT_ID} />
       <GoldenThread rootId={ROOT_ID} />
 
       {/* 1 · Hero */}
-      <section
-        id="connect"
-        className="v6-hero"
-        aria-labelledby="v6-hero-title"
-        data-snap
-      >
-        <div className="v6-hero-aurora" aria-hidden="true" />
-        <div className="v6-container v6-hero-grid">
-          <div className="v6-hero-copy">
-            <p className="v6-kicker" data-thread="node">
-              The Continuous Improvement Platform
-            </p>
-            <h1 className="v6-display" id="v6-hero-title">
-              Make continuous improvement visible, accountable and measurable.
-            </h1>
-            <p className="v6-lede">
-              Connect frontline observations, actions, problem solving and
-              organisational learning in one platform built around your
-              standards.
-            </p>
-            <div className="v6-ctas">
-              <DemoButton />
-              <AccessButton />
-            </div>
-            <a className="v6-text-link" href="#platform">
-              Explore the platform
-              <ArrowRight aria-hidden="true" className="size-4" />
-            </a>
-          </div>
-          <HeroComposite />
-        </div>
-      </section>
+      <ProposalHero
+        actions={
+          <>
+            <DemoButton href={demoHref} />
+            <AccessButton />
+          </>
+        }
+      />
 
       {/* 2 · Statement */}
       <section
@@ -130,40 +105,11 @@ export function V6Landing() {
             <span className="v6-mega-line">Operational excellence.</span>{" "}
             <span className="v6-mega-line v6-gradient-text">Connected.</span>
           </p>
-          <p className="v6-lede v6-statement-sub">
-            One spine of evidence — from the floor, through LeanAI, into owned
-            actions, to verified results on the dashboard.
-          </p>
         </div>
       </section>
 
-      {/* 3 · Golden Thread: pinned horizontal story ≥1024, swipe below */}
-      <section
-        id="why"
-        className="v6-section v6-why"
-        aria-labelledby="v6-why-title"
-        data-snap
-      >
-        <div
-          className="v6-why-track"
-          data-pin-track
-          data-pin-steps={THREAD_STEPS.length}
-        >
-          <div className="v6-why-stage" data-pin-stage>
-            <div className="v6-container v6-why-inner">
-              <SectionHead
-                id="v6-why-title"
-                kicker="From one finding"
-                title="One finding. Every next step connected."
-                lede="A quality or operational issue is identified during a Gemba walk. Lean Excellence Hub connects that observation to action, structured problem solving, an improvement project and benefit validation."
-              />
-              <div className="v6-visual v6-why-visual" data-reveal>
-                <ThreadCarousel />
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
+      {/* 3 · One finding */}
+      <ProposalFinding />
 
       {/* 4 · Action Card: the phone turns to the action as the page scrolls */}
       <section
@@ -182,13 +128,8 @@ export function V6Landing() {
               <h2 className="v6-h2" id="v6-action-title">
                 Accountability you can see on the floor and on the dashboard.
               </h2>
-              <p className="v6-lede">
-                The same object carries owner, due date, linked source and
-                status whether it started on a Gemba walk, a 5S audit or a
-                problem-solving case.
-              </p>
               <div className="v6-ctas">
-                <DemoButton />
+                <DemoButton href={demoHref} />
               </div>
             </div>
           }
@@ -207,7 +148,6 @@ export function V6Landing() {
             id="v6-platform-title"
             kicker="The platform"
             title="One connected improvement system."
-            lede="Maturity, frontline evidence, actions, problem solving, projects and capability stay in one operating system. Each area is useful on its own. Together they are how improvement actually runs."
           />
 
           <div className="v6-visual">
@@ -219,7 +159,6 @@ export function V6Landing() {
             >
               <div className="v6-maturity-radar">
                 <h3 className="v6-h3">Maturity</h3>
-                <p className="v6-small">Define your operating standard.</p>
                 <MaturityRadar />
               </div>
               <div className="v6-maturity-scores">
@@ -261,45 +200,15 @@ export function V6Landing() {
                       key={tile.id}
                       id={tile.id}
                       className={cn(
-                        "v6-tile v6-bento-tile",
+                        "v6-tile v6-bento-tile has-proposal-module-photo",
                         `v6-tile-${tile.id}`,
-                        !tile.slot && !tile.desktop && "is-text-only",
-                        tile.desktop && "has-desktop",
-                        tile.desktop &&
-                          tile.desktop.height / tile.desktop.width ===
-                            rowHeightRatio(row) &&
-                          rowHeightRatio(row) < BENTO_BLEED_RATIO &&
-                          "is-row-short",
                       )}
                       data-reveal
-                      style={
-                        {
-                          "--row-hr": rowHeightRatio(row).toFixed(4),
-                        } as CSSProperties
-                      }
                     >
                       <div className="v6-tile-head">
                         <h3 className="v6-h3">{tile.name}</h3>
-                        <p className="v6-small">{tile.line}</p>
                       </div>
-                      {tile.slot || tile.desktop ? (
-                        <div className="v6-tile-media">
-                          {tile.slot ? (
-                            <ProductWindow
-                              slot={tile.slot}
-                              sizes="420px"
-                              className="v6-tile-window is-phone"
-                            />
-                          ) : null}
-                          {tile.desktop ? (
-                            <ProductWindow
-                              slot={tile.desktop}
-                              sizes="(min-width: 1024px) 600px, 1px"
-                              className="v6-tile-window is-desktop"
-                            />
-                          ) : null}
-                        </div>
-                      ) : null}
+                      <ProposalModulePhoto id={tile.id} />
                     </article>
                   ))}
                 </div>
@@ -322,7 +231,6 @@ export function V6Landing() {
               id="v6-leanai-title"
               kicker="LeanAI"
               title="Context first. Assistance second. You decide."
-              lede="LeanAI can find, explain and recommend inside the current organisation, site and workflow. A person reviews. A person decides."
             />
             <LeanAiBeats />
           </div>
@@ -394,7 +302,12 @@ export function V6Landing() {
                   <p>{item.a}</p>
                   {item.link ? (
                     <p>
-                      <Link href={item.link.href} className="v6-text-link">
+                      <Link
+                        href={
+                          item.link.href === "/demo" ? demoHref : item.link.href
+                        }
+                        className="v6-text-link"
+                      >
                         {item.link.label}
                         <ArrowRight aria-hidden="true" className="size-4" />
                       </Link>
@@ -424,9 +337,8 @@ export function V6Landing() {
             <span>Your framework.</span> <span>Your standards.</span>{" "}
             <span>Your way of working.</span>
           </h2>
-          <p className="v6-lede">One connected platform.</p>
           <div className="v6-ctas v6-ctas-centre">
-            <DemoButton />
+            <DemoButton href={demoHref} />
             <AccessButton />
           </div>
         </div>
@@ -454,20 +366,4 @@ function ThemedIcon() {
       />
     </>
   );
-}
-
-/** ≥1024 the bento media box is 0.6 × the window width (the bleed). */
-const BENTO_BLEED_RATIO = 0.6;
-
-/**
- * ATELIER r4 P1: a row's media box is never taller than its shortest -d
- * capture, so a short capture (Training, ~3:1) leaves no gap and the tiles in
- * the row stay equal height.
- */
-function rowHeightRatio(row: readonly BentoTile[]): number {
-  const ratios = row
-    .map((tile) => tile.desktop)
-    .filter((slot): slot is NonNullable<typeof slot> => slot !== null)
-    .map((slot) => slot.height / slot.width);
-  return Math.min(BENTO_BLEED_RATIO, ...ratios);
 }
