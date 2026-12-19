@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+
 import { expect, test, type Page } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 
@@ -675,6 +677,14 @@ test("LeanAI workspace answers site questions and creates Suggestions and Action
     .eq("version_number", 1)
     .single();
   if (version.error) throw version.error;
+  const reviewTarget = await owner
+    .from("suggestion_programme_versions")
+    .update({ review_target_days: 5 })
+    .eq("id", version.data.id)
+    .select("review_target_days")
+    .single();
+  if (reviewTarget.error) throw reviewTarget.error;
+  expect(reviewTarget.data.review_target_days).toBe(5);
   const published = await owner.rpc("publish_suggestion_programme_version", {
     target_programme_version_id: version.data.id,
   });
@@ -684,6 +694,113 @@ test("LeanAI workspace answers site questions and creates Suggestions and Action
     target_name: "LeanAI packing safety",
   });
   if (category.error) throw category.error;
+
+  const day = 86_400_000;
+  const ago = (days: number) => new Date(Date.now() - days * day).toISOString();
+  const seedSuggestion = async (
+    title: string,
+    state: "draft" | "submitted" | "under_review",
+  ) => {
+    const draft = await owner.rpc("create_suggestion_draft", {
+      target_programme_version_id: version.data.id,
+      target_category_id: category.data,
+      target_title: title,
+      target_problem_or_opportunity: "Packing labels are difficult to read.",
+      target_proposed_idea: "Use larger, more durable labels.",
+    });
+    if (draft.error || !draft.data) throw draft.error ?? new Error("No draft");
+    if (state === "draft") return;
+    const submitted = await owner.rpc("submit_suggestion", {
+      target_suggestion_id: draft.data,
+    });
+    if (submitted.error) throw submitted.error;
+    if (state === "under_review") {
+      // Backdate only this fixture in the disposable local database.
+      // The service role intentionally has no table UPDATE grant here.
+      const updatedStatus = execFileSync(
+        "docker",
+        [
+          "exec",
+          "-i",
+          "supabase_db_lean-excellence-hub",
+          "psql",
+          "-U",
+          "postgres",
+          "-d",
+          "postgres",
+          "-Atq",
+          "-v",
+          "ON_ERROR_STOP=1",
+          "-v",
+          `fixture_org=${fixture.organisationId}`,
+          "-v",
+          `fixture_suggestion=${draft.data}`,
+        ],
+        {
+          encoding: "utf8",
+          input: `
+            update public.improvement_suggestions
+            set status = 'under_review', submitted_at = now() - interval '10 days'
+            where organisation_id = :'fixture_org'::uuid
+              and id = :'fixture_suggestion'::uuid
+              and status = 'submitted'
+            returning status;
+          `,
+        },
+      ).trim();
+      expect(updatedStatus).toBe(state);
+    }
+  };
+  await seedSuggestion("Old label review", "under_review");
+  await seedSuggestion("New label review", "submitted");
+  await seedSuggestion("Unsubmitted label draft", "draft");
+
+  const membership = await owner.rpc("list_my_eligible_organisations");
+  if (membership.error) throw membership.error;
+  const ownerMembershipId = (
+    membership.data as Array<{ organisation_id: string; membership_id: string }>
+  ).find(
+    (entry) => entry.organisation_id === fixture.organisationId,
+  )?.membership_id;
+  if (!ownerMembershipId) throw new Error("No test owner membership");
+  const resolveSite = async (name: string) => {
+    const site = await owner
+      .from("organisation_units")
+      .select("id")
+      .eq("organisation_id", fixture.organisationId)
+      .eq("name", name)
+      .eq("unit_type", "site")
+      .single();
+    if (site.error) throw site.error;
+    return site.data.id;
+  };
+  const [primarySiteId, secondarySiteId] = await Promise.all([
+    resolveSite(fixture.siteName),
+    resolveSite("Exeter Bakery"),
+  ]);
+  const seedAction = async (
+    title: string,
+    siteId: string,
+    assigned = false,
+  ) => {
+    const action = await owner.rpc("create_action", {
+      target_title: title,
+      target_unit_id: siteId,
+      target_due_at: ago(5),
+    });
+    if (action.error || !action.data)
+      throw action.error ?? new Error("No action");
+    if (assigned) {
+      const assignment = await owner.rpc("set_action_assignee", {
+        target_action_id: action.data,
+        target_membership_id: ownerMembershipId,
+      });
+      if (assignment.error) throw assignment.error;
+    }
+  };
+  await seedAction("My overdue packing action", primarySiteId, true);
+  await seedAction("Unassigned overdue packing action", primarySiteId);
+  await seedAction("Outside-scope overdue action", secondarySiteId);
 
   await page.setViewportSize({ width: 1280, height: 900 });
   await loginAsOnboardingUser(page, fixture, {
@@ -706,6 +823,30 @@ test("LeanAI workspace answers site questions and creates Suggestions and Action
   const approve = workspace.getByRole("button", { name: "Approve & Create" });
   const next = workspace.getByRole("button", { name: "Next", exact: true });
   const sendAnswers = workspace.getByRole("button", { name: "Send answers" });
+
+  await test.step("LeanAI answers scoped overdue counts from live fixtures", async () => {
+    await ask(
+      "thanks. Can you tell me how many overdue suggestions do I have?",
+    );
+    await expect(
+      workspace.getByText(
+        /Past your programme review target: 1\. Your suggestions awaiting review: 2\./,
+      ),
+    ).toBeVisible({ timeout: 45_000 });
+    await expect(
+      workspace.getByText(/Site statuses: 1 submitted, 1 under review\./),
+    ).toBeVisible();
+    await expect(
+      workspace.getByText(/does not provide an overdue count/i),
+    ).toHaveCount(0);
+
+    await ask("How many overdue actions are there, and how many are mine?");
+    await expect(
+      workspace.getByText(
+        /Site overdue actions: 2\. Your overdue assigned actions: 1\./,
+      ),
+    ).toBeVisible({ timeout: 45_000 });
+  });
 
   await ask("leanai-e2e-suggestion: Help submit a packing suggestion.");
   await expect(workspace.getByText("Step 1 of 3")).toBeVisible({
@@ -740,9 +881,9 @@ test("LeanAI workspace answers site questions and creates Suggestions and Action
   if (suggestionsBefore.error) throw suggestionsBefore.error;
   expect(suggestionsBefore.count).toBe(0);
   await approve.click();
-  const suggestionLink = workspace.getByRole("link", {
-    name: "Open suggestion",
-  });
+  const suggestionLink = workspace
+    .getByRole("region", { name: "Suggestion submitted" })
+    .getByRole("link", { name: "Open suggestion" });
   await expect(suggestionLink).toHaveAttribute(
     "href",
     /\/platform\/suggestions\/[0-9a-f-]+$/i,
@@ -762,6 +903,27 @@ test("LeanAI workspace answers site questions and creates Suggestions and Action
     programme_version_id: version.data.id,
     category_id: category.data,
     submitted_at: expect.any(String),
+  });
+  await test.step("Photo follow-up deduplicates the note and opens the submitted record", async () => {
+    const createdHref = await suggestionLink.getAttribute("href");
+    expect(createdHref).toMatch(/^\/platform\/suggestions\/[0-9a-f-]+$/i);
+    await ask("I want to upload a picture");
+    const nextStep = workspace.getByRole("region", {
+      name: "Suggested next step",
+    });
+    await expect(nextStep.getByRole("link")).toHaveAttribute(
+      "href",
+      createdHref!,
+      {
+        timeout: 45_000,
+      },
+    );
+    await expect(
+      workspace.getByText(/(photos|evidence) while a suggestion is a draft/i),
+    ).toBeVisible();
+    await expect(
+      workspace.getByText(/can.t upload a photo from chat/i),
+    ).toHaveCount(1);
   });
   await suggestionLink.click();
   await expect(page).toHaveURL(/\/platform\/suggestions\/[0-9a-f-]+$/i);

@@ -7,6 +7,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { resetPermissionResolutionStoreForTests } from "@/modules/platform-shell/permission-resolution-store";
+
 const rpc = vi.fn();
 const loadActiveSiteContext = vi.fn();
 
@@ -314,6 +316,7 @@ describe("dedicated workspace action", () => {
     membershipId = "mem-a",
   ) {
     rpc.mockReset();
+    resetPermissionResolutionStoreForTests();
     loadActiveSiteContext.mockResolvedValue(
       siteContext("site", "site-current"),
     );
@@ -347,13 +350,27 @@ describe("dedicated workspace action", () => {
     const { loadLeanAiWorkspaceKnowledge } =
       await import("@/modules/leanai-context/workspace/knowledge-snapshot");
     vi.mocked(loadLeanAiWorkspaceKnowledge).mockClear();
-    rpc.mockImplementation(async (name: string) => ({
-      data:
-        name === "create_ai_coach_session"
-          ? "session-1"
-          : coachSessionDetail(sessionSite, membershipId),
-      error: null,
-    }));
+    rpc.mockImplementation(
+      async (name: string, args?: { target_permission_keys?: string[] }) => ({
+        data:
+          name === "create_ai_coach_session"
+            ? "session-1"
+            : name === "current_organisation_id"
+              ? "org-a"
+              : name === "get_current_organisation_billing"
+                ? []
+                : name === "member_has_permissions" ||
+                    name === "member_has_grant_permissions"
+                  ? Object.fromEntries(
+                      (args?.target_permission_keys ?? []).map((key) => [
+                        key,
+                        key === "actions.read" || key === "suggestions.read",
+                      ]),
+                    )
+                  : coachSessionDetail(sessionSite, membershipId),
+        error: null,
+      }),
+    );
     const {
       applyLeanAiProposalAction,
       sendLeanAiAssistantMessageAction,
@@ -403,7 +420,7 @@ describe("dedicated workspace action", () => {
           webSearchEnabled: expected,
           provenanceHash: expect.stringMatching(/^[a-f0-9]{64}$/),
           context: expect.objectContaining({
-            contractVersion: "leanai-workspace-context-v3",
+            contractVersion: "leanai-workspace-context-v4",
             workspaceKnowledge: expect.objectContaining({
               scope: expect.anything(),
             }),
@@ -532,10 +549,26 @@ describe("dedicated workspace action", () => {
         }),
       }),
     );
-    expect(rpc.mock.calls.map(([name]) => name)).toEqual([
+    expect(rpc.mock.calls.map(([name]) => name).sort()).toEqual([
       "create_ai_coach_session",
+      "current_organisation_id",
       "get_ai_session_detail",
+      "get_current_organisation_billing",
+      "member_has_grant_permissions",
+      "member_has_permissions",
     ]);
+    expect(mocks.runCoachAiTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        context: expect.objectContaining({
+          workspaceReplyRoutes: expect.arrayContaining([
+            {
+              label: "Open overdue actions",
+              route: "/platform/actions?due=overdue",
+            },
+          ]),
+        }),
+      }),
+    );
   });
 
   it("rejects stale approval scope before even reading the old session", async () => {

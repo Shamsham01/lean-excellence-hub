@@ -7,9 +7,12 @@ import {
   resolveActiveSiteScope,
   type PortfolioSiteScope,
 } from "@/lib/organisation/portfolio-site-scope";
+import { ACTION_PROJECT_STATUSES } from "@/lib/projects/status";
 import { SUGGESTION_AWAITING_REVIEW_STATUSES } from "@/lib/suggestions/status";
 import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 import { ACTION_OPEN_STATUSES } from "@/modules/platform-analytics/actions";
+import { zonedCivilDate } from "@/modules/platform-analytics/iso-week";
+import { resolveAnalyticsTimeZoneFallback } from "@/modules/platform-analytics/org-time-zone";
 import { maturityOfficialResultsForSite } from "@/modules/platform-analytics/maturity";
 import {
   currentMemberHasGrantPermission,
@@ -22,6 +25,17 @@ import {
   type WorkspaceFormOptions,
 } from "./form-options";
 
+import {
+  loadWorkspaceModuleOps,
+  OPERATIONAL_MODULE_KEYS,
+  PROJECT_OVERDUE_STATUSES,
+  type OperationalModuleKey,
+  type WorkspaceModuleOps,
+} from "./operational-breakdowns";
+import {
+  loadWorkspaceOperationalSchedules,
+  type WorkspaceScheduleOps,
+} from "./operational-schedules";
 import { loadLeanAiSiteSetupReadiness } from "./site-setup-readiness";
 import type {
   SiteSetupReadiness,
@@ -30,6 +44,7 @@ import type {
 
 export const WORKSPACE_KNOWLEDGE_CAP = 6000;
 export const WORKSPACE_SITE_SETUP_CAP = 1800;
+export const WORKSPACE_OPS_CAP = 1500;
 const ITEM_LIMIT = 5;
 
 type ModuleConfig = {
@@ -39,6 +54,7 @@ type ModuleConfig = {
   code?: string;
   due?: string;
   dateOnly?: boolean;
+  overdueStatuses?: readonly string[];
   order: string;
   statuses: Record<string, readonly string[]>;
   organisationLevel?: true;
@@ -70,10 +86,11 @@ const MODULES = {
     code: "project_number",
     due: "planned_end_date",
     dateOnly: true,
+    overdueStatuses: PROJECT_OVERDUE_STATUSES,
     order: "created_at",
     statuses: {
-      open: ["draft", "charter_submitted", "active"],
-      awaitingReview: ["charter_submitted"],
+      open: ACTION_PROJECT_STATUSES,
+      awaitingReview: ["submitted"],
     },
   },
   suggestions: {
@@ -143,7 +160,10 @@ type ModuleSummary =
   | {
       permitted: true;
       scope?: "organisation-level";
-      counts: Record<string, number>;
+      counts: Record<string, number | "unavailable">;
+      ops?:
+        | (WorkspaceModuleOps & { schedules?: WorkspaceScheduleOps })
+        | "unavailable";
       notableItems?: Item[];
       latestOfficialResult?: { score: number; publishedAt: string } | null;
     };
@@ -230,8 +250,20 @@ function shortenSetupWhys(readiness: SiteSetupPromptSummary) {
   }
 }
 
-function bound(
+const SCHEDULE_MODULES = ["fiveS", "gemba"] as const;
+
+const ASKED_MODULES: Record<OperationalModuleKey, RegExp> = {
+  actions: /\b(actions?|tasks?)\b/iu,
+  problemSolving: /\b(problem.solving|pps|cases?|[58]d)\b/iu,
+  projects: /\b(projects?|charters?)\b/iu,
+  suggestions: /\b(suggestions?|ideas?|review queue)\b/iu,
+  fiveS: /\b(5\s*-?\s*s|five.s|audits?)\b/iu,
+  gemba: /\b(gemba|walks?)\b/iu,
+};
+
+export function boundWorkspaceKnowledge(
   snapshot: WorkspaceKnowledgeSnapshot,
+  question = "",
 ): WorkspaceKnowledgeSnapshot {
   const fits = () => JSON.stringify(snapshot).length <= WORKSPACE_KNOWLEDGE_CAP;
   const readiness = snapshot.siteSetupReadiness;
@@ -243,26 +275,72 @@ function bound(
     if (!setupFits()) delete snapshot.siteSetupReadiness;
   }
 
-  if (fits()) return snapshot;
+  const keys = (Object.keys(MODULES) as ModuleKey[]).reverse();
+  const operational = [...OPERATIONAL_MODULE_KEYS].reverse();
+  const notAsked = operational.filter(
+    (key) => !ASKED_MODULES[key].test(question),
+  );
+  const asked = operational.filter((key) => ASKED_MODULES[key].test(question));
+  const getOps = (key: OperationalModuleKey) => {
+    const summary = snapshot.modules[key];
+    return summary && "permitted" in summary && summary.permitted
+      ? summary
+      : undefined;
+  };
+  const opsFits = () =>
+    JSON.stringify(
+      Object.fromEntries(
+        operational.flatMap((key) => {
+          const value = getOps(key)?.ops;
+          return value === undefined ? [] : [[key, value]];
+        }),
+      ),
+    ).length <= WORKSPACE_OPS_CAP;
+  const bothFit = () => fits() && opsFits();
+  if (bothFit()) return snapshot;
   snapshot.truncated = true;
 
-  const keys = (Object.keys(MODULES) as ModuleKey[]).reverse();
   for (const key of keys) {
     const summary = snapshot.modules[key];
     if (summary && "notableItems" in summary) delete summary.notableItems;
-    if (fits()) return snapshot;
+    if (bothFit()) return snapshot;
   }
+  // Zero statuses are omitted when collected. Drop the per-status detail of
+  // other modules first, then their ops blocks, before touching the asked one.
+  for (const key of notAsked) {
+    const ops = getOps(key)?.ops;
+    if (ops && typeof ops === "object") delete ops.byStatus;
+    if (bothFit()) return snapshot;
+  }
+  for (const key of [...notAsked, ...asked]) {
+    const summary = getOps(key);
+    if (summary) delete summary.ops;
+    if (bothFit()) return snapshot;
+  }
+
   if (snapshot.siteSetupReadiness) {
     shortenSetupWhys(snapshot.siteSetupReadiness);
-    if (fits()) return snapshot;
-    delete snapshot.siteSetupReadiness;
     if (fits()) return snapshot;
   }
   for (const key of keys) {
     delete snapshot.modules[key];
-    if (fits()) break;
+    if (fits()) return snapshot;
   }
+  if (snapshot.siteSetupReadiness && !fits())
+    delete snapshot.siteSetupReadiness;
   return snapshot;
+}
+
+function isOperational(key: ModuleKey): key is OperationalModuleKey {
+  return (OPERATIONAL_MODULE_KEYS as readonly string[]).includes(key);
+}
+
+function workspaceCode(value: unknown): string {
+  const code = clipped(value, 64) ?? "";
+  // Do not substitute DB primary keys for missing human-facing record codes.
+  return /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/iu.test(code)
+    ? ""
+    : code;
 }
 
 async function summarise(
@@ -272,6 +350,8 @@ async function summarise(
   scope: PortfolioSiteScope | null,
   organisationId: string,
   now: string,
+  timeZone: string,
+  membershipId?: string,
 ): Promise<ModuleSummary> {
   try {
     if (!(await currentMemberHasGrantPermission(config.permission))) {
@@ -290,10 +370,16 @@ async function summarise(
           .eq("organisation_id", organisationId),
         effectiveScope,
       );
-    const dueCutoff = config.dateOnly ? now.slice(0, 10) : now;
+    const today = zonedCivilDate(now, timeZone);
+    const dueCutoff = config.dateOnly
+      ? `${today.year}-${String(today.month).padStart(2, "0")}-${String(today.day).padStart(2, "0")}`
+      : now;
     const overdue =
       config.due && config.statuses.open
-        ? { column: config.due, statuses: config.statuses.open }
+        ? {
+            column: config.due,
+            statuses: config.overdueStatuses ?? config.statuses.open,
+          }
         : null;
     const columns = ["id", "status", config.title, config.code, config.due]
       .filter(Boolean)
@@ -303,51 +389,68 @@ async function summarise(
       .order("id")
       .limit(ITEM_LIMIT);
 
-    const [total, statusCounts, overdueCount, overdueRows, recent, result] =
-      await Promise.all([
-        select("id", true),
-        Promise.all(
-          Object.entries(config.statuses).map(
-            async ([label, statuses]) =>
-              [label, await select("id", true).in("status", statuses)] as const,
-          ),
+    const [
+      total,
+      statusCounts,
+      overdueCount,
+      overdueRows,
+      recent,
+      result,
+      ops,
+    ] = await Promise.all([
+      select("id", true),
+      Promise.all(
+        Object.entries(config.statuses).map(
+          async ([label, statuses]) =>
+            [label, await select("id", true).in("status", statuses)] as const,
         ),
-        overdue
-          ? select("id", true)
-              .in("status", overdue.statuses)
-              .lt(overdue.column, dueCutoff)
-          : null,
-        overdue
-          ? select(columns)
-              .in("status", overdue.statuses)
-              .lt(overdue.column, dueCutoff)
-              .order(overdue.column)
-              .order("id")
-              .limit(ITEM_LIMIT)
-          : null,
-        notable,
-        key === "maturity"
-          ? maturityOfficialResultsForSite(supabase, effectiveScope)
-              .eq("organisation_id", organisationId)
-              .order("published_at", { ascending: false })
-              .limit(1)
-              .maybeSingle()
-          : null,
-      ]);
-    const counts: Record<string, number> = {};
+      ),
+      overdue
+        ? select("id", true)
+            .in("status", overdue.statuses)
+            .lt(overdue.column, dueCutoff)
+        : null,
+      overdue
+        ? select(columns)
+            .in("status", overdue.statuses)
+            .lt(overdue.column, dueCutoff)
+            .order(overdue.column)
+            .order("id")
+            .limit(ITEM_LIMIT)
+        : null,
+      notable,
+      key === "maturity"
+        ? maturityOfficialResultsForSite(supabase, effectiveScope)
+            .eq("organisation_id", organisationId)
+            .order("published_at", { ascending: false })
+            .limit(1)
+            .maybeSingle()
+        : null,
+      isOperational(key)
+        ? loadWorkspaceModuleOps({
+            supabase,
+            key,
+            scope: effectiveScope,
+            organisationId,
+            ...(membershipId ? { membershipId } : {}),
+            now,
+            timeZone,
+          }).catch(() => "unavailable" as const)
+        : undefined,
+    ]);
+    const counts: Record<string, number | "unavailable"> = {};
     const addCount = (
       label: string,
       entry: { count: number | null; error: unknown },
     ) => {
-      if (entry.error || entry.count === null)
-        throw new Error("Count unavailable");
-      counts[label] = entry.count;
+      counts[label] =
+        entry.error || entry.count === null ? "unavailable" : entry.count;
     };
     addCount("total", total);
     for (const [label, entry] of statusCounts) addCount(label, entry);
     if (overdueCount) addCount("overdue", overdueCount);
-    if (overdueRows?.error || recent.error || result?.error)
-      return { unavailable: true };
+    if (total.error?.code === "42501") return { permitted: false };
+    const notableUnavailable = Boolean(overdueRows?.error || recent.error);
 
     // Dynamic column names above come only from fixed server-owned module descriptors.
     const rows = [
@@ -360,9 +463,7 @@ async function summarise(
     const notableItems = [...distinct.values()]
       .slice(0, ITEM_LIMIT)
       .map((row) => ({
-        code:
-          clipped(config.code ? (row[config.code] ?? row.id) : row.id, 64) ??
-          "",
+        code: config.code ? workspaceCode(row[config.code]) : "",
         title: clipped(row[config.title], 80),
         status: clipped(row.status, 32),
         dueDate: config.due ? clipped(row[config.due], 40) : null,
@@ -371,8 +472,9 @@ async function summarise(
       permitted: true,
       ...(config.organisationLevel ? { scope: "organisation-level" } : {}),
       counts,
-      notableItems,
-      ...(result
+      ...(!notableUnavailable ? { notableItems } : {}),
+      ...(ops !== undefined ? { ops } : {}),
+      ...(result && !result.error
         ? {
             latestOfficialResult: result.data
               ? {
@@ -423,65 +525,111 @@ export async function loadLeanAiWorkspaceKnowledge({
   site,
   organisationId,
   membershipId,
+  question,
 }: {
   supabase: SupabaseClient<Database>;
   site: ActiveSiteContext;
   organisationId: string;
   membershipId?: string;
+  question?: string;
 }): Promise<WorkspaceKnowledgeSnapshot> {
   const generatedAt = new Date().toISOString();
   const active = site.sites.find((entry) => entry.id === site.activeSiteId);
-  const scope =
+  const [scope, timeZone] = await Promise.all([
     site.mode !== "site" || active
-      ? await resolveActiveSiteScope(supabase, site, organisationId).catch(
-          () => null,
-        )
-      : null;
-  const [modules, usage, formOptions, siteSetupReadiness] = await Promise.all([
-    Promise.all(
-      (Object.keys(MODULES) as ModuleKey[]).map(
-        async (key) =>
-          [
-            key,
-            await summarise(
-              supabase,
-              MODULES[key],
+      ? resolveActiveSiteScope(supabase, site, organisationId).catch(() => null)
+      : null,
+    resolveAnalyticsTimeZoneFallback(),
+  ]);
+  const [modules, usage, formOptions, siteSetupReadiness, schedules] =
+    await Promise.all([
+      Promise.all(
+        (Object.keys(MODULES) as ModuleKey[]).map(
+          async (key) =>
+            [
               key,
+              await summarise(
+                supabase,
+                MODULES[key],
+                key,
+                scope,
+                organisationId,
+                generatedAt,
+                timeZone,
+                membershipId,
+              ),
+            ] as const,
+        ),
+      ),
+      loadUsage(supabase),
+      loadWorkspaceFormOptions({
+        supabase,
+        site,
+        organisationId,
+        membershipId,
+        scope,
+      }),
+      loadLeanAiSiteSetupReadiness({
+        supabase,
+        site,
+        organisationId,
+        ...(membershipId ? { membershipId } : {}),
+        scope,
+      }).catch(() => ({ unavailable: true as const })),
+      scope
+        ? (async () => {
+            const permitted = await Promise.all(
+              SCHEDULE_MODULES.map(async (key) =>
+                (await currentMemberHasGrantPermission(
+                  MODULES[key].permission,
+                ).catch(() => false))
+                  ? key
+                  : null,
+              ),
+            );
+            const requested = permitted.filter((key) => key !== null);
+            if (!requested.length) return null;
+            return loadWorkspaceOperationalSchedules({
+              supabase,
               scope,
               organisationId,
-              generatedAt,
-            ),
-          ] as const,
-      ),
-    ),
-    loadUsage(supabase),
-    loadWorkspaceFormOptions({
-      supabase,
-      site,
-      organisationId,
-      membershipId,
-      scope,
-    }),
-    loadLeanAiSiteSetupReadiness({
-      supabase,
-      site,
-      organisationId,
-      ...(membershipId ? { membershipId } : {}),
-      scope,
-    }).catch(() => ({ unavailable: true as const })),
-  ]);
-  return bound({
-    scope: {
-      mode: site.mode,
-      activeSiteName: site.mode === "site" ? clipped(active?.name, 80) : null,
-      accessibleSiteNames: site.sites
-        .slice(0, 10)
-        .map((entry) => entry.name.slice(0, 80)),
-      generatedAt,
+              now: generatedAt,
+              modules: requested,
+            });
+          })().catch(
+            () => ({ fiveS: "unavailable", gemba: "unavailable" }) as const,
+          )
+        : null,
+    ]);
+  const summaries = Object.fromEntries(
+    modules,
+  ) as WorkspaceKnowledgeSnapshot["modules"];
+  for (const key of SCHEDULE_MODULES) {
+    const summary = summaries[key];
+    if (schedules && summary && "permitted" in summary && summary.permitted) {
+      summary.ops = {
+        ...(summary.ops && typeof summary.ops === "object"
+          ? summary.ops
+          : { due: { hasDueDates: false } }),
+        schedules: schedules[key],
+      };
+    }
+  }
+  return boundWorkspaceKnowledge(
+    {
+      scope: {
+        mode: site.mode,
+        activeSiteName: site.mode === "site" ? clipped(active?.name, 80) : null,
+        accessibleSiteNames: site.sites
+          .slice(0, 10)
+          .map((entry) => entry.name.slice(0, 80)),
+        generatedAt,
+      },
+      modules: summaries,
+      usage,
+      formOptions,
+      siteSetupReadiness: compactSiteSetup(siteSetupReadiness),
     },
-    modules: Object.fromEntries(modules),
-    usage,
-    formOptions,
-    siteSetupReadiness: compactSiteSetup(siteSetupReadiness),
-  });
+    question,
+  );
 }

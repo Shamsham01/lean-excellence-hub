@@ -9,6 +9,7 @@ import { mapActionMutationError } from "@/lib/actions/errors";
 import { callActionRpc } from "@/lib/actions/supabase-untyped";
 import { loadWorkspaceFormOptions } from "@/modules/leanai-context/workspace/form-options";
 import { validateWorkspaceRecordProposal } from "@/modules/leanai-context/workspace/form-grounding";
+import { issueWorkspaceRecordLinkToken } from "@/modules/leanai-context/workspace/workspace-record-link-token";
 import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 import {
   parseWorkspaceRecordProposal,
@@ -55,6 +56,7 @@ type Created = {
   href: string;
   warning?: string;
   alreadyCreated?: true;
+  workspaceRecordLinkToken?: string;
 };
 
 export type ApplyWorkspaceProposalResult =
@@ -489,9 +491,14 @@ export async function applyValidatedWorkspaceProposal({
             : {}),
         };
       }
+      const workspaceRecordLinkToken = issueWorkspaceRecordLinkToken(binding, {
+        kind: "suggestion",
+        id: draftId,
+      });
       const result: Created = {
         ok: true,
         recordType: "suggestion",
+        ...(workspaceRecordLinkToken ? { workspaceRecordLinkToken } : {}),
         id: draftId,
         label,
         href: `/platform/suggestions/${draftId}`,
@@ -534,9 +541,14 @@ export async function applyValidatedWorkspaceProposal({
         warning = `Assignee could not be applied: ${mapActionMutationError(assignError)} The action was created; open it to finish setup.`;
       }
     }
+    const workspaceRecordLinkToken = issueWorkspaceRecordLinkToken(binding, {
+      kind: "action",
+      id: actionId,
+    });
     const result: Created = {
       ok: true,
       recordType: "action",
+      ...(workspaceRecordLinkToken ? { workspaceRecordLinkToken } : {}),
       id: actionId,
       label: a.title,
       href: `/platform/actions/${actionId}`,

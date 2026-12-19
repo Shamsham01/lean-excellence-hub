@@ -31,6 +31,8 @@ export class FakeAIProvider implements AIProvider {
     }
 
     if (input.structuredOutputFormat?.name === "coach_workspace_envelope") {
+      const operational = fakeWorkspaceOperationalResponse(lastUser);
+      if (operational) return operational;
       const interactive = fakeWorkspaceInteractiveResponse(lastUser);
       if (interactive) return interactive;
       const scope = extractWorkspaceScope(lastUser);
@@ -492,6 +494,99 @@ function extractUserRequest(lastUser: string): string {
   const marker = "User request:";
   const index = lastUser.lastIndexOf(marker);
   return index >= 0 ? lastUser.slice(index + marker.length) : lastUser;
+}
+
+// CI reads the same bounded workspace snapshot that a real provider sees.
+function fakeWorkspaceOperationalResponse(
+  user: string,
+): CreateResponseResult | null {
+  const request = extractUserRequest(user).trim();
+  const asksSuggestion = /how many overdue suggestions do I have\?/i.test(
+    request,
+  );
+  const asksActions =
+    /^how many overdue actions are there, and how many are mine\?$/i.test(
+      request,
+    );
+  const asksPhoto = /^I want to upload a picture[.!]?$/i.test(request);
+  if (!asksSuggestion && !asksActions && !asksPhoto) return null;
+  const scope = extractWorkspaceScope(user);
+  if (!scope) return null;
+
+  const [, data] = user.split("\n", 2);
+  if (!data) return null;
+  const { workspaceKnowledge } = JSON.parse(data) as {
+    workspaceKnowledge?: {
+      modules?: {
+        suggestions?: {
+          ops?: {
+            byStatus?: { submitted?: unknown; under_review?: unknown };
+            mine?: { mineAwaitingReview?: unknown; reviewSlaOverdue?: unknown };
+          };
+        };
+        actions?: {
+          ops?: { due?: { overdue?: unknown }; mine?: { overdue?: unknown } };
+        };
+      };
+    };
+  };
+  let message: string;
+  let permissionNote = "";
+  let nextLabel = "";
+  let nextRoute = "";
+  if (asksPhoto) {
+    message =
+      "I can’t upload a photo from chat. Authors can attach evidence while a suggestion is a draft, not after submission.";
+    permissionNote = "I can’t upload a photo from chat.";
+    nextLabel = "Open Suggestions";
+    nextRoute = "/platform/suggestions";
+  } else if (asksSuggestion) {
+    const ops = workspaceKnowledge?.modules?.suggestions?.ops;
+    const { reviewSlaOverdue, mineAwaitingReview } = ops?.mine ?? {};
+    if (
+      typeof reviewSlaOverdue !== "number" ||
+      typeof mineAwaitingReview !== "number"
+    ) {
+      message = "The snapshot does not provide an overdue count.";
+    } else {
+      const submitted = ops?.byStatus && (ops.byStatus.submitted ?? 0);
+      const underReview = ops?.byStatus && (ops.byStatus.under_review ?? 0);
+      message =
+        `Suggestions don’t have due dates. Past your programme review target: ${reviewSlaOverdue}. Your suggestions awaiting review: ${mineAwaitingReview}.` +
+        (typeof submitted === "number" && typeof underReview === "number"
+          ? ` Site statuses: ${submitted} submitted, ${underReview} under review.`
+          : "");
+    }
+  } else {
+    const ops = workspaceKnowledge?.modules?.actions?.ops;
+    const siteOverdue = ops?.due?.overdue;
+    const myOverdue = ops?.mine?.overdue;
+    message =
+      typeof siteOverdue === "number" && typeof myOverdue === "number"
+        ? `Site overdue actions: ${siteOverdue}. Your overdue assigned actions: ${myOverdue}.`
+        : "The snapshot does not provide an overdue count.";
+  }
+  message = `Scope: ${scope}. ${message}`;
+  return {
+    outputText: message,
+    parsedJson: {
+      message,
+      permission_note: permissionNote,
+      next_step_label: nextLabel,
+      next_step_route: nextRoute,
+      follow_up_prompts: [],
+      proposal: null,
+      question_card: null,
+      record_proposal: null,
+    },
+    toolCalls: [],
+    usage: {
+      inputTokens: 40,
+      outputTokens: 90,
+      cachedInputTokens: 0,
+      reasoningTokens: 0,
+    },
+  };
 }
 
 type FakeOption = { id: string; name: string };

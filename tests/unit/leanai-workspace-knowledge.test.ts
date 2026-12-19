@@ -2,9 +2,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  boundWorkspaceKnowledge,
   loadLeanAiWorkspaceKnowledge,
   WORKSPACE_KNOWLEDGE_CAP,
   WORKSPACE_SITE_SETUP_CAP,
+  WORKSPACE_OPS_CAP,
+  type WorkspaceKnowledgeSnapshot,
 } from "@/modules/leanai-context/workspace/knowledge-snapshot";
 import { WORKSPACE_FORM_OPTIONS_CAP } from "@/modules/leanai-context/workspace/form-options";
 import { groundWorkspaceQuestionCard } from "@/modules/leanai-context/workspace/form-grounding";
@@ -14,6 +17,9 @@ import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 import type { Database } from "@/platform/supabase/database.types";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/modules/platform-analytics/org-time-zone", () => ({
+  resolveAnalyticsTimeZoneFallback: vi.fn(async () => "Europe/London"),
+}));
 vi.mock("@/modules/leanai-context/workspace/site-setup-readiness", () => ({
   loadLeanAiSiteSetupReadiness: vi.fn(async () => ({ unavailable: true })),
 }));
@@ -42,6 +48,7 @@ function site(mode: ActiveSiteContext["mode"]): ActiveSiteContext {
 function action(id: string, site_unit_id: string, title = id): Row {
   return {
     id,
+    action_number: id,
     site_unit_id,
     title,
     organisation_id: "org",
@@ -333,6 +340,97 @@ describe("workspace knowledge snapshot", () => {
       assignees: [{ membershipId: "me", displayName: "Me" }],
     });
     expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("keeps the asked SLA and both protected context blocks over the shared ops cap", () => {
+    const siteSetupReadiness = {
+      mode: "all" as const,
+      explanation: "Choose a site.",
+    };
+    const formOptions = {
+      actions: { site: null, assignees: [], priorities: ["normal" as const] },
+    };
+    const huge = {
+      permitted: true as const,
+      counts: { total: 4 },
+      notableItems: [
+        { code: "CASE-1", title: "Delay", status: "active", dueDate: null },
+      ],
+      ops: {
+        byStatus: Object.fromEntries(
+          Array.from({ length: 180 }, (_, i) => [`status_${i}`, 1]),
+        ),
+        due: { hasDueDates: true, overdue: 1 },
+      },
+    };
+    const snapshot: WorkspaceKnowledgeSnapshot = {
+      scope: {
+        mode: "all",
+        activeSiteName: null,
+        accessibleSiteNames: [],
+        generatedAt: "",
+      },
+      modules: {
+        projects: huge,
+        suggestions: {
+          permitted: true,
+          counts: { total: 3 },
+          ops: {
+            byStatus: { submitted: 2, under_review: 1 },
+            mine: { total: 2, mineAwaitingReview: 2, reviewSlaOverdue: 1 },
+            due: { hasDueDates: false },
+            reviewSla: { overdue: 1, dueSoon: 0, noReviewTarget: 0 },
+          },
+        },
+      },
+      usage: { unavailable: true },
+      siteSetupReadiness,
+      formOptions,
+    };
+    const result = boundWorkspaceKnowledge(
+      snapshot,
+      "How many overdue suggestions do I have?",
+    );
+    expect(result.truncated).toBe(true);
+    expect(result.siteSetupReadiness).toEqual(siteSetupReadiness);
+    expect(result.formOptions).toEqual(formOptions);
+    expect(result.modules.projects).not.toHaveProperty("notableItems");
+    expect(result.modules.projects).not.toHaveProperty("ops.byStatus");
+    expect(result.modules.suggestions).toHaveProperty(
+      "ops.mine.reviewSlaOverdue",
+      1,
+    );
+    expect(result.modules.suggestions).toHaveProperty(
+      "ops.byStatus.submitted",
+      2,
+    );
+    const ops = Object.fromEntries(
+      Object.entries(result.modules).map(([key, value]) => [
+        key,
+        "ops" in value ? value.ops : undefined,
+      ]),
+    );
+    expect(JSON.stringify(ops).length).toBeLessThanOrEqual(WORKSPACE_OPS_CAP);
+    expect(JSON.stringify(result).length).toBeLessThanOrEqual(
+      WORKSPACE_KNOWLEDGE_CAP,
+    );
+  });
+
+  it("removes row IDs instead of substituting them for missing display codes", async () => {
+    const id = "672ef239-b6a0-4e6e-b20c-2d0bf02d7706";
+    const { load } = setup({
+      actions: [
+        {
+          ...action(id, "site-a", "Investigate downtime"),
+          action_number: null,
+        },
+      ],
+    });
+    const result = await load("site");
+    expect(result.modules.actions).toMatchObject({
+      notableItems: [{ code: "", title: "Investigate downtime" }],
+    });
+    expect(JSON.stringify(result)).not.toContain(id);
   });
 
   it("keeps the exact next-step route and caps serialized site readiness", async () => {
