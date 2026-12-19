@@ -41,6 +41,7 @@ import type {
   LeanAiAssistantChatMessage,
   LeanAiAssistantView,
 } from "@/modules/leanai-context/assistant/types";
+import { distinctWorkspacePermissionNote } from "@/modules/leanai-context/workspace/permission-note";
 import type { SiteSetupReadiness } from "@/modules/leanai-context/workspace/site-setup-readiness-types";
 
 type WorkspaceMessage = LeanAiAssistantChatMessage & {
@@ -109,6 +110,7 @@ export function LeanAiWorkspace({
   > | null>(null);
   const pending = useRef(false);
   const generation = useRef(0);
+  const recordLinkTokens = useRef<string[]>([]);
   const sessionId = useRef<string | null>(null);
   const boundary = useRef<string | null>(null);
   const tail = useRef<HTMLDivElement>(null);
@@ -127,6 +129,7 @@ export function LeanAiWorkspace({
     if (refreshing.current) return;
     refreshing.current = true;
     generation.current++;
+    recordLinkTokens.current = [];
     setMessages([]);
     setSending(false);
     setError(null);
@@ -195,6 +198,7 @@ export function LeanAiWorkspace({
 
   function newConversation() {
     generation.current++;
+    recordLinkTokens.current = [];
     pending.current = false;
     sessionId.current = null;
     boundary.current = new Date().toISOString();
@@ -258,6 +262,9 @@ export function LeanAiWorkspace({
         idempotencyKey: turn.id,
         conversationStartedAt: turn.startedAt,
         webSearchRequested: webAllowed && turn.webSearchRequested,
+        ...(recordLinkTokens.current.length
+          ? { workspaceRecordLinkTokens: recordLinkTokens.current }
+          : {}),
         ...(turn.workspaceAnswers?.length
           ? { workspaceAnswers: turn.workspaceAnswers }
           : {}),
@@ -279,7 +286,10 @@ export function LeanAiWorkspace({
       }
       sessionId.current = result.sessionId;
       const replyId = `${turn.id}-answer`;
-      const permissionNote = result.envelope.permission_note;
+      const permissionNote = distinctWorkspacePermissionNote(
+        result.envelope.message,
+        result.envelope.permission_note,
+      );
       setMessages((rows) => [
         ...rows,
         {
@@ -446,6 +456,16 @@ export function LeanAiWorkspace({
             },
           ]);
           throw new Error(result.message);
+        }
+        if (
+          "workspaceRecordLinkToken" in result &&
+          typeof result.workspaceRecordLinkToken === "string"
+        ) {
+          const token = result.workspaceRecordLinkToken;
+          recordLinkTokens.current = [
+            token,
+            ...recordLinkTokens.current.filter((recent) => recent !== token),
+          ].slice(0, 4);
         }
         const recordStatus = {
           suggestion: ["Suggestion submitted", "Open suggestion"],

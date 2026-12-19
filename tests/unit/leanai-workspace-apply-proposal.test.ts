@@ -8,6 +8,7 @@ import {
   prepareWorkspaceUnitProposal,
   type ApplyWorkspaceProposalInput,
 } from "@/app/(platform)/platform/leanai/assistant/apply-proposal";
+import { readWorkspaceRecordLinkToken } from "@/modules/leanai-context/workspace/workspace-record-link-token";
 import type { WorkspaceFormOptions } from "@/modules/leanai-context/workspace/form-options";
 import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 import type { WorkspaceRecordProposal } from "@/platform/ai/workspace-interactive";
@@ -290,6 +291,46 @@ describe("applying a workspace proposal", () => {
       "create_suggestion_draft",
       "submit_suggestion",
     ]);
+  });
+
+  it("issues a read-link receipt only after a successful approval, bound to this workspace session", async () => {
+    const id = randomUUID();
+    const { run, rpc, args } = runner(suggestion);
+    rpc
+      .mockResolvedValueOnce({ data: id, error: null })
+      .mockResolvedValueOnce({ data: null, error: { code: "unknown" } })
+      .mockResolvedValueOnce({ data: null, error: null });
+    const first = await run();
+    expect(first).not.toHaveProperty("workspaceRecordLinkToken");
+    if (first.ok || !first.draftRetryToken || !first.draftSuggestionId)
+      throw new Error("expected a signed draft retry");
+    const applied = await run({
+      draftSuggestionId: first.draftSuggestionId,
+      draftRetryToken: first.draftRetryToken,
+    });
+    if (!applied.ok) throw new Error("expected successful submit");
+    const binding = {
+      organisationId,
+      membershipId,
+      siteUnitId,
+      siteMode: site.mode,
+      sessionId: args().input.sessionId,
+    };
+    expect(
+      readWorkspaceRecordLinkToken(binding, applied.workspaceRecordLinkToken),
+    ).toEqual({
+      kind: "suggestion",
+      id,
+    });
+    expect(
+      readWorkspaceRecordLinkToken(
+        {
+          ...binding,
+          sessionId: randomUUID(),
+        },
+        applied.workspaceRecordLinkToken,
+      ),
+    ).toBeNull();
   });
 
   it("sets site, due date and a stable Action idempotency key, then reports partial assignment success", async () => {

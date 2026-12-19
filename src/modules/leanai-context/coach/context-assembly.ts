@@ -25,7 +25,7 @@ export const COACH_EXPLAIN_CONTEXT_CONTRACT_VERSION = "coach-explain-v1";
 export const COACH_ASSISTANT_CONTEXT_CONTRACT_VERSION =
   "leanai-page-context-v1";
 export const WORKSPACE_ASSISTANT_CONTEXT_CONTRACT_VERSION =
-  "leanai-workspace-context-v3";
+  "leanai-workspace-context-v4";
 
 export type WorkspaceOptionAnswer = {
   fieldKey: string;
@@ -109,6 +109,7 @@ export type CoachExplainContext = {
     facts: string[];
     recommendedPath: string;
   };
+  workspaceReplyRoutes?: Array<{ label: string; route: string }>;
   workspaceAnswers?: WorkspaceOptionAnswer[];
   workspaceKnowledge?: WorkspaceKnowledgeSnapshot;
   workspaceProductKnowledge?: ReturnType<
@@ -131,6 +132,7 @@ export function assembleCoachExplainContext(input: {
   multiSiteIntent?: string | null;
   siteNames?: string[];
   trial?: OrganisationTrial | null;
+  workspaceReplyRoutes?: Array<{ label: string; route: string }>;
   workspaceAnswers?: WorkspaceOptionAnswer[];
   workspaceKnowledge?: WorkspaceKnowledgeSnapshot;
   workspaceProductKnowledge?: ReturnType<
@@ -227,6 +229,9 @@ export function assembleCoachExplainContext(input: {
     },
     trial: input.trial?.active ? input.trial : { active: false },
     ...(input.page ? { page: input.page } : {}),
+    ...(input.workspaceReplyRoutes
+      ? { workspaceReplyRoutes: input.workspaceReplyRoutes }
+      : {}),
     ...(input.workspaceAnswers?.length
       ? { workspaceAnswers: input.workspaceAnswers }
       : {}),

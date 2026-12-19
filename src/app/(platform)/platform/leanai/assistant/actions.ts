@@ -41,6 +41,11 @@ import {
 } from "@/modules/leanai-context/workspace/form-grounding";
 import type { WorkspaceFormOptions } from "@/modules/leanai-context/workspace/form-options";
 import { loadLeanAiWorkspaceKnowledge } from "@/modules/leanai-context/workspace/knowledge-snapshot";
+import { distinctWorkspacePermissionNote } from "@/modules/leanai-context/workspace/permission-note";
+import {
+  loadWorkspaceReplyRoutes,
+  polishWorkspaceReplyLink,
+} from "@/modules/leanai-context/workspace/workspace-reply-links";
 import { loadLeanAiContextualSnapshot } from "@/modules/leanai-context/queries";
 import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { COMMON_UNIT_TYPES } from "@/modules/organisation/unit-types";
@@ -441,6 +446,7 @@ export async function sendLeanAiAssistantMessageAction(input: {
   webSearchRequested?: boolean;
   expectedWorkspaceScope?: WorkspaceExpectedScope;
   workspaceAnswers?: unknown;
+  workspaceRecordLinkTokens?: unknown;
 }): Promise<AssistantChatResult> {
   const message = input.message.trim();
   if (!message) {
@@ -607,9 +613,18 @@ export async function sendLeanAiAssistantMessageAction(input: {
             site: site.context,
             organisationId: view.organisationId,
             membershipId: view.membershipId,
+            question: message,
           })
         : undefined,
     ]);
+    const readiness = workspaceKnowledge?.siteSetupReadiness;
+    const next =
+      readiness && "mode" in readiness && readiness.mode === "site"
+        ? readiness.nextPrerequisite
+        : null;
+    const workspaceReplyRoutes = dedicatedWorkspace
+      ? await loadWorkspaceReplyRoutes(next)
+      : undefined;
     const identity = parseAssistantRoute(input.pathname, input.search);
     const recommendation = syntheticWorkspaceRecommendation(view);
     const { context, provenanceHash } = assembleCoachExplainContext({
@@ -626,6 +641,7 @@ export async function sendLeanAiAssistantMessageAction(input: {
         : COACH_ASSISTANT_CONTEXT_CONTRACT_VERSION,
       trial,
       ...(workspaceKnowledge ? { workspaceKnowledge } : {}),
+      ...(workspaceReplyRoutes ? { workspaceReplyRoutes } : {}),
       ...(dedicatedWorkspace
         ? {
             workspaceProductKnowledge: selectWorkspaceProductKnowledge(message),
@@ -660,6 +676,22 @@ export async function sendLeanAiAssistantMessageAction(input: {
     let envelope = result.envelope;
     let recordApproval: WorkspaceRecordApproval | undefined;
     if (dedicatedWorkspace) {
+      const originalNextStep = envelope.suggested_next_step;
+      envelope = await polishWorkspaceReplyLink({
+        supabase,
+        envelope,
+        userMessage: message,
+        routes: workspaceReplyRoutes ?? [],
+        recordLinkTokens: input.workspaceRecordLinkTokens,
+        scopeName: view.site.activeSiteName,
+        binding: {
+          organisationId: view.organisationId,
+          membershipId: view.membershipId,
+          sessionId: resolved.sessionId,
+          siteMode: site.context.mode,
+          siteUnitId,
+        },
+      });
       const { question_card, record_proposal, ...rest } = envelope;
       envelope = { ...rest };
       const notes: string[] = [];
@@ -675,15 +707,10 @@ export async function sendLeanAiAssistantMessageAction(input: {
       }
       // The model explains the next step, but its concierge CTA uses the
       // server's exact route/label and applicable destination permission.
-      const readiness = workspaceKnowledge?.siteSetupReadiness;
-      const next =
-        readiness && "mode" in readiness && readiness.mode === "site"
-          ? readiness.nextPrerequisite
-          : null;
       if (
         message ===
           "Check the setup order for my current site. What is the next prerequisite I should complete and why?" ||
-        (next && envelope.suggested_next_step?.route === next.route)
+        (next && originalNextStep?.route === next.route)
       ) {
         envelope.suggested_next_step =
           next &&
@@ -761,6 +788,10 @@ export async function sendLeanAiAssistantMessageAction(input: {
       }
       if (notes.length)
         envelope.message = [envelope.message, ...notes].join("\n\n");
+      envelope.permission_note = distinctWorkspacePermissionNote(
+        envelope.message,
+        envelope.permission_note,
+      );
     }
 
     return {

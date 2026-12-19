@@ -229,6 +229,7 @@ describe("LeanAI Workspace", () => {
       id: "action-1",
       label: "Inspect guards",
       href: "/platform/actions/action-1",
+      workspaceRecordLinkToken: "signed-record-receipt",
     });
     mount();
     fireEvent.change(screen.getByRole("textbox", { name: "Ask LeanAI" }), {
@@ -259,6 +260,29 @@ describe("LeanAI Workspace", () => {
       approvalToken: "approval-signature",
     });
     expect(screen.getByText("Created", { exact: true })).toBeVisible();
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        message: "I cannot edit that action from chat.",
+        permission_note: "I cannot edit that action from chat!",
+      },
+    });
+    await ask("Can I edit it?");
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        sessionId: "session-1",
+        workspaceRecordLinkTokens: ["signed-record-receipt"],
+      }),
+    );
+    expect(
+      screen.getAllByText(/I cannot edit that action from chat/),
+    ).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
+    await ask("Can I edit it?");
+    expect(send.mock.lastCall?.[0]).not.toHaveProperty(
+      "workspaceRecordLinkTokens",
+    );
   });
 
   it("shows the missing prerequisite of the active site without using organisation readiness", () => {
