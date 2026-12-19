@@ -30,6 +30,10 @@ import {
   currentMemberHasPermission,
   currentMemberHasScopedPermission,
 } from "@/modules/platform-shell/permissions";
+import { listSkillsStarterPacks } from "@/modules/skills/templates/catalogue";
+import { listTrainingStarterPacks } from "@/modules/training/templates/catalogue";
+
+import { loadWorkspaceInviteAccess } from "./setup-invite-access";
 import type { Database } from "@/platform/supabase/database.types";
 
 import type {
@@ -394,7 +398,15 @@ export async function loadLeanAiSiteSetupReadiness({
           ].map((permission) => currentMemberHasPermission(permission)),
         ),
       );
-      return step({ ...PEOPLE, ...link }, result);
+      const canInvite =
+        "count" in result &&
+        result.count === 0 &&
+        (
+          await routePermission(
+            async () => (await loadWorkspaceInviteAccess(site)).length > 0,
+          )
+        ).canOpenRoute !== false;
+      return step({ ...PEOPLE, ...link }, result, canInvite);
     })();
 
     const suggestionCatalogRead = () =>
@@ -499,7 +511,8 @@ export async function loadLeanAiSiteSetupReadiness({
             },
             combinedResult(results, true),
             missingIndex >= 0 &&
-              target.route === SUGGESTIONS.route &&
+              (target.route === SUGGESTIONS.route ||
+                target.route === FOUNDATIONS.route) &&
               link.canOpenRoute !== false,
           );
         })()
@@ -657,6 +670,15 @@ export async function loadLeanAiSiteSetupReadiness({
     const skillTrainingChecks = [
       entitled("skills") && {
         noun: "skills",
+        hasStarter: () =>
+          countRows(
+            count("skill_setup_bundles")
+              .in(
+                "template_key",
+                listSkillsStarterPacks().map(({ key }) => key),
+              )
+              .in("status", ["draft", "published"]),
+          ),
         probe: guarded(
           () => scoped(SKILLS_PERMISSIONS.read),
           () => countRows(count("skills").eq("status", "active")),
@@ -678,6 +700,15 @@ export async function loadLeanAiSiteSetupReadiness({
       },
       entitled("training") && {
         noun: "courses",
+        hasStarter: () =>
+          countRows(
+            count("training_setup_bundles")
+              .in(
+                "template_key",
+                listTrainingStarterPacks().map(({ key }) => key),
+              )
+              .in("status", ["draft", "published"]),
+          ),
         probe: guarded(
           () => scoped(TRAINING_PERMISSIONS.read),
           () =>
@@ -711,11 +742,36 @@ export async function loadLeanAiSiteSetupReadiness({
             Promise.all(skillTrainingChecks.map(({ probe }) => probe)),
             Promise.all(skillTrainingChecks.map((entry) => entry.requirements)),
           ]);
-          const target = skillTrainingChecks[0]!;
+          const target =
+            skillTrainingChecks[
+              catalogues.findIndex(
+                (result) => "count" in result && result.count === 0,
+              )
+            ] ?? skillTrainingChecks[0]!;
           const visibility = combinedResult(
             [...catalogues, ...requirements],
             false,
           );
+          const canApply =
+            "count" in visibility &&
+            (
+              await routePermission(() =>
+                anyAllowed(
+                  ...skillTrainingChecks.map(async (check, index) => {
+                    const result = catalogues[index];
+                    if (
+                      !result ||
+                      !("count" in result) ||
+                      result.count !== 0 ||
+                      !(await check.canOpen())
+                    )
+                      return false;
+                    const starter = await check.hasStarter();
+                    return "count" in starter && starter.count === 0;
+                  }),
+                ),
+              )
+            ).canOpenRoute !== false;
           return step(
             {
               ...SKILLS_TRAINING,
@@ -731,8 +787,9 @@ export async function loadLeanAiSiteSetupReadiness({
               ...(await routePermission(target.canOpen)),
             },
             "count" in visibility
-              ? combinedResult(catalogues, false)
+              ? combinedResult(catalogues, true)
               : visibility,
+            canApply,
           );
         })()
       : null;

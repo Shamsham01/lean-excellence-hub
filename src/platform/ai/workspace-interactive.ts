@@ -26,6 +26,10 @@ export const WORKSPACE_QUESTION_FIELDS = [
   "setup_review_target_days",
   "setup_threshold",
   "setup_areas",
+  "setup_invite_email",
+  "setup_invite_name",
+  "setup_invite_access",
+  "setup_skills_pack",
   "intent",
   "other",
 ] as const;
@@ -80,11 +84,26 @@ export type WorkspaceUnitProposal = {
   why: string;
 };
 
+export const WORKSPACE_SETUP_6B_TYPES = [
+  "people_invitation.send",
+  "maturity_quick_start.publish",
+  "skills_quick_start.publish",
+  "training_quick_start.publish",
+] as const;
+export type WorkspaceSetup6BType = (typeof WORKSPACE_SETUP_6B_TYPES)[number];
+
+export function isWorkspaceSetup6BType(
+  type: WorkspaceSetupType,
+): type is WorkspaceSetup6BType {
+  return WORKSPACE_SETUP_6B_TYPES.some((candidate) => candidate === type);
+}
+
 export const WORKSPACE_SETUP_TYPES = [
   "suggestion_categories.create",
   "suggestion_programme.publish",
   "five_s_quick_start.publish",
   "gemba_quick_start.publish",
+  ...WORKSPACE_SETUP_6B_TYPES,
 ] as const;
 export type WorkspaceSetupType = (typeof WORKSPACE_SETUP_TYPES)[number];
 
@@ -94,6 +113,10 @@ export type WorkspaceSetupDraft = {
   review_target_days: number | null;
   threshold_percent: number | null;
   areas: "all_site_areas" | string[] | null;
+  email?: string | null;
+  display_name?: string | null;
+  access?: string | null;
+  pack?: string | null;
 };
 
 export type WorkspaceSetupProposal = {
@@ -246,6 +269,10 @@ export function parseWorkspaceQuestionCard(
         "setup_review_target_days",
         "setup_threshold",
         "setup_areas",
+        "setup_invite_email",
+        "setup_invite_name",
+        "setup_invite_access",
+        "setup_skills_pack",
       ].some((key) => key === field)
     )
       continue;
@@ -269,6 +296,8 @@ const SETUP_KEYS = [
   "threshold_percent",
   "areas",
 ];
+
+const SETUP_6B_KEYS = ["email", "display_name", "access", "pack"] as const;
 
 function setupName(value: unknown, limit: number) {
   const text = plainText(value, limit);
@@ -301,7 +330,14 @@ function parseWorkspaceSetup(
   value: unknown,
 ): WorkspaceSetupDraft | undefined {
   const draft = record(value);
-  if (!draft || !exactKeys(draft, SETUP_KEYS)) return undefined;
+  if (
+    !draft ||
+    !exactKeys(draft, [
+      ...SETUP_KEYS,
+      ...SETUP_6B_KEYS.filter((key) => Object.hasOwn(draft, key)),
+    ])
+  )
+    return undefined;
   const setup: WorkspaceSetupDraft = {
     names: null,
     name: null,
@@ -309,6 +345,58 @@ function parseWorkspaceSetup(
     threshold_percent: null,
     areas: null,
   };
+  const newer = { email: null, display_name: null, access: null, pack: null };
+  if (isWorkspaceSetup6BType(type)) {
+    if (SETUP_KEYS.some((key) => draft[key] !== null)) return undefined;
+    const used =
+      type === "people_invitation.send"
+        ? ["email", "display_name", "access"]
+        : type === "maturity_quick_start.publish"
+          ? []
+          : ["pack"];
+    if (
+      SETUP_6B_KEYS.some(
+        (key) =>
+          !used.includes(key) &&
+          Object.hasOwn(draft, key) &&
+          draft[key] !== null,
+      )
+    )
+      return undefined;
+    if (type === "people_invitation.send") {
+      const email =
+        typeof draft.email === "string" ? draft.email.trim().toLowerCase() : "";
+      const access = setupName(draft.access, 120);
+      const displayName =
+        draft.display_name == null ? null : setupName(draft.display_name, 120);
+      if (
+        !email ||
+        email.length > 254 ||
+        !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/u.test(email) ||
+        /[\p{Cc}\p{Cf}]/u.test(email) ||
+        !access ||
+        displayName === undefined
+      )
+        return undefined;
+      return { ...setup, ...newer, email, display_name: displayName, access };
+    }
+    const pack = draft.pack ?? null;
+    const allowed =
+      type === "skills_quick_start.publish"
+        ? ["leh-general-manufacturing-skills", "leh-food-production-skills"]
+        : type === "training_quick_start.publish"
+          ? ["leh-manufacturing-training-starter"]
+          : [];
+    if (pack !== null && (typeof pack !== "string" || !allowed.includes(pack)))
+      return undefined;
+    return { ...setup, ...newer, pack };
+  }
+  if (
+    SETUP_6B_KEYS.some(
+      (key) => Object.hasOwn(draft, key) && draft[key] !== null,
+    )
+  )
+    return undefined;
   if (type === "suggestion_categories.create") {
     if (SETUP_KEYS.some((key) => key !== "names" && draft[key] !== null))
       return undefined;

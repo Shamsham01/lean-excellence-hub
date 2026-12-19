@@ -45,6 +45,10 @@ const NAV_PERMISSIONS = [
     ]),
     "suggestions.review",
     "suggestions.manage",
+    "skills.catalog.manage",
+    "skills.requirements.manage",
+    "training.catalog.manage",
+    "training.curriculum.manage",
   ]),
 ];
 const GRANT_PERMISSIONS = NAVIGATION.map(({ permission }) => permission);
@@ -62,6 +66,35 @@ export async function loadWorkspaceReplyRoutes(
       prefetchMemberPermissions(NAV_PERMISSIONS),
       prefetchMemberGrantPermissions(GRANT_PERMISSIONS),
     ]);
+    const catalogueSetup = [
+      {
+        module: "skills",
+        route: "/platform/skills/setup",
+        label: "Open Skills setup",
+        permissions: ["skills.catalog.manage", "skills.requirements.manage"],
+      },
+      {
+        module: "training",
+        route: "/platform/training/setup",
+        label: "Open Training setup",
+        permissions: ["training.catalog.manage", "training.curriculum.manage"],
+      },
+    ] as const;
+    await Promise.allSettled(
+      catalogueSetup.map(async ({ module, route, label, permissions }) => {
+        if (
+          organisationHasModuleEntitlement(entitlements, module) &&
+          (
+            await Promise.all(
+              permissions.map((permission) =>
+                currentMemberHasPermission(permission),
+              ),
+            )
+          ).every(Boolean)
+        )
+          routes.push({ route, label });
+      }),
+    );
     await Promise.allSettled(
       NAVIGATION.map(async (item) => {
         if (

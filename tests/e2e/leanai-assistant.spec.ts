@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 
 import { expect, test, type Page } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
@@ -1347,4 +1348,181 @@ test("LeanAI publishes starter setup in chat only after explicit approval", asyn
       await noLongerOutstanding(label);
     });
   }
+});
+
+test("LeanAI Step 6B creates starters and a site invitation only on approval", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
+  test.setTimeout(240_000);
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const orgId = fixture.organisationId;
+  const email = `leanai-6b-${randomUUID()}@example.test`;
+  const rpc = async (name: string, args: Record<string, unknown>) => {
+    const result = await owner.rpc(name, args);
+    if (result.error) throw result.error;
+    return result.data;
+  };
+  await rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  const siteName = "Deserts Deluxe 6B E2E";
+  const siteId = await rpc("create_organisation_unit", {
+    target_organisation_id: orgId,
+    target_parent_unit_id: null,
+    unit_code: "deserts-deluxe-6b",
+    unit_name: siteName,
+    unit_type: "site",
+  });
+  for (const name of ["Packing", "Oven"]) {
+    await rpc("create_organisation_unit", {
+      target_organisation_id: orgId,
+      target_parent_unit_id: siteId,
+      unit_code: `deserts-6b-${name.toLowerCase()}`,
+      unit_name: name,
+      unit_type: "area",
+    });
+  }
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  await selectPlatformActiveSite(page, siteName);
+  const workspace = page.getByTestId("leanai-workspace");
+  const scope = workspace.getByTestId("leanai-workspace-scope");
+  await expect(scope).toHaveText(siteName);
+  const approve = workspace.getByRole("button", { name: "Approve & Create" });
+  async function ask(kind: string) {
+    await workspace
+      .getByRole("textbox", { name: "Ask LeanAI" })
+      .fill(`leanai-e2e-6b ${kind}`);
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(approve).toBeEnabled({ timeout: 45_000 });
+  }
+  async function records(table: string) {
+    const result = await owner
+      .from(table)
+      .select("*")
+      .eq("organisation_id", orgId);
+    if (result.error) throw result.error;
+    return result.data;
+  }
+  async function complete(
+    title: string | RegExp,
+    link: string,
+    href: string | RegExp,
+  ) {
+    await approve.click();
+    const region = workspace.getByRole("region", { name: title, exact: true });
+    await expect(region).toBeVisible({ timeout: 40_000 });
+    await expect(region.getByRole("link", { name: link })).toHaveAttribute(
+      "href",
+      href,
+    );
+  }
+  async function reload() {
+    await page.reload();
+    await expect(scope).toHaveText(siteName);
+  }
+
+  await test.step("Publish the canonical maturity framework on approval", async () => {
+    await ask("maturity");
+    expect(await records("maturity_models")).toEqual([]);
+    await complete(
+      "Maturity framework published",
+      "Open Maturity framework",
+      /^\/platform\/maturity\/models\/[a-f0-9-]+$/,
+    );
+    const models = await records("maturity_models");
+    expect(models).toHaveLength(1);
+    expect(models[0].display_name).toBe("LEH Operational Excellence Standard");
+    expect(await records("maturity_model_versions")).toEqual([
+      expect.objectContaining({ model_id: models[0].id, status: "published" }),
+    ]);
+    await reload();
+  });
+  await test.step("Publish the Skills catalogue on approval", async () => {
+    await ask("skills");
+    expect(await records("skill_setup_bundles")).toEqual([]);
+    expect(await records("skills")).toEqual([]);
+    await complete(
+      "Skills starter published",
+      "Open Skills setup draft",
+      /^\/platform\/skills\/setup\/drafts\/[a-f0-9-]+$/,
+    );
+    expect(await records("skill_setup_bundles")).toEqual([
+      expect.objectContaining({
+        status: "published",
+        template_key: "leh-general-manufacturing-skills",
+      }),
+    ]);
+    const skills = await records("skills");
+    expect(skills.length).toBeGreaterThan(0);
+    expect(skills.every(({ status }) => status === "active")).toBe(true);
+    await reload();
+  });
+  await test.step("Publish Training after Skills on approval", async () => {
+    await ask("training");
+    expect(await records("training_setup_bundles")).toEqual([]);
+    expect(await records("training_course_versions")).toEqual([]);
+    await complete(
+      "Training starter published",
+      "Open Training setup draft",
+      /^\/platform\/training\/setup\/drafts\/[a-f0-9-]+$/,
+    );
+    expect(await records("training_setup_bundles")).toEqual([
+      expect.objectContaining({
+        status: "published",
+        template_key: "leh-manufacturing-training-starter",
+      }),
+    ]);
+    const versions = await records("training_course_versions");
+    expect(versions.length).toBeGreaterThan(0);
+    expect(versions.every(({ status }) => status === "published")).toBe(true);
+    await reload();
+  });
+  await test.step("Issue exactly one invitation with only site-scoped grants", async () => {
+    const byEmail = async () => {
+      const result = await owner
+        .from("organisation_invitations")
+        .select("id,status")
+        .eq("organisation_id", orgId)
+        .eq("canonical_recipient", email);
+      if (result.error) throw result.error;
+      return result.data;
+    };
+    await ask(`people ${email}`);
+    expect(await byEmail()).toEqual([]);
+    await complete(
+      /^Invitation (sent|created)$/,
+      "Open people settings",
+      "/platform/settings/people",
+    );
+    const invitations = await byEmail();
+    expect(invitations).toEqual([
+      expect.objectContaining({ status: "pending" }),
+    ]);
+    const result = await owner
+      .from("organisation_invitation_grants")
+      .select("scope_type,scope_unit_id")
+      .eq("organisation_id", orgId)
+      .eq("invitation_id", invitations[0]!.id);
+    if (result.error) throw result.error;
+    expect(result.data).toEqual(
+      Array.from({ length: 2 }, () => ({
+        scope_type: "unit_subtree",
+        scope_unit_id: siteId,
+      })),
+    );
+    expect(await page.content()).not.toContain("/invitations/");
+    expect(await workspace.innerText()).not.toContain("/invitations/");
+  });
 });

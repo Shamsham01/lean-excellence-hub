@@ -486,6 +486,27 @@ describe("LeanAI Workspace", () => {
       "Open Gemba definition",
       "/platform/gemba/definitions/abc",
     ],
+    [
+      "maturity_quick_start.publish",
+      "maturity_framework",
+      "Maturity framework published",
+      "Open Maturity framework",
+      "/platform/maturity/models/abc",
+    ],
+    [
+      "skills_quick_start.publish",
+      "skills_bundle",
+      "Skills starter published",
+      "Open Skills setup draft",
+      "/platform/skills/setup/drafts/abc",
+    ],
+    [
+      "training_quick_start.publish",
+      "training_bundle",
+      "Training starter published",
+      "Open Training setup draft",
+      "/platform/training/setup/drafts/abc",
+    ],
   ])(
     "renders the setup approval result for %s",
     async (type, recordType, title, label, href) => {
@@ -553,6 +574,71 @@ describe("LeanAI Workspace", () => {
           setupRetryToken: "signed-setup-retry",
         }),
       );
+    },
+  );
+
+  it.each([false, true])(
+    "distinguishes invitation creation from delivery failure: %s",
+    async (deliveryFailed) => {
+      send.mockResolvedValueOnce({
+        ...reply,
+        envelope: {
+          ...reply.envelope,
+          proposal: null,
+          record_proposal: {
+            type: "people_invitation.send",
+            suggestion: null,
+            action: null,
+            unit: null,
+            setup: {
+              email: "operator@example.test",
+              display_name: null,
+              access: "operator",
+              pack: null,
+              names: null,
+              name: null,
+              review_target_days: null,
+              threshold_percent: null,
+              areas: null,
+            },
+            why: "Invite a colleague.",
+          },
+        },
+        recordApproval: {
+          turnId: "invite-turn",
+          proposalKey: "invite-key",
+          token: "signed-grants",
+          preview: {
+            title: "Review invitation",
+            target: "People",
+            changes: [{ label: "Email", value: "operator@example.test" }],
+          },
+        },
+      });
+      apply.mockResolvedValueOnce({
+        ok: true,
+        recordType: "people_invitation",
+        href: "/platform/settings/people",
+        ...(deliveryFailed
+          ? {
+              warning:
+                "The invitation was created but the email could not be sent. Reissue it from People settings.",
+            }
+          : {}),
+      });
+      const { container } = mount();
+      await ask("Invite a colleague", "Review invitation");
+      expect(apply).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Approve & Create" }));
+      const result = within(
+        await screen.findByRole("region", {
+          name: deliveryFailed ? "Invitation created" : "Invitation sent",
+        }),
+      );
+      expect(
+        result.getByRole("link", { name: "Open people settings" }),
+      ).toHaveAttribute("href", "/platform/settings/people");
+      expect(container.innerHTML).not.toContain("/invitations/");
     },
   );
 

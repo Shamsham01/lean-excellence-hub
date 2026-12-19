@@ -27,7 +27,13 @@ vi.mock("@/modules/platform-shell/permissions", () => ({
 }));
 vi.mock("@/modules/billing/load-current-entitlements", () => ({
   loadCurrentOrganisationEntitlements: vi.fn(async () => ({
-    modules: { actions: true, suggestions: true, projects: false },
+    modules: {
+      actions: true,
+      suggestions: true,
+      projects: false,
+      skills: true,
+      training: true,
+    },
   })),
 }));
 
@@ -108,6 +114,24 @@ describe("LeanAI workspace next-step routes", () => {
       label: setup.routeLabel,
       route: setup.route,
     });
+  });
+
+  it("only links catalogue mapping setup when both manage permissions are present", async () => {
+    mocks.hasPermission.mockImplementation(async (key) =>
+      [
+        "skills.catalog.manage",
+        "skills.requirements.manage",
+        "training.catalog.manage",
+      ].includes(key),
+    );
+    const result = await loadWorkspaceReplyRoutes();
+    expect(result).toContainEqual({
+      route: "/platform/skills/setup",
+      label: "Open Skills setup",
+    });
+    expect(
+      result.some(({ route }) => route === "/platform/training/setup"),
+    ).toBe(false);
   });
 
   it("rejects invented routes and normalizes the label on an exact route match", async () => {

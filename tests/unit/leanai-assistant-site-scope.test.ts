@@ -420,7 +420,7 @@ describe("dedicated workspace action", () => {
           webSearchEnabled: expected,
           provenanceHash: expect.stringMatching(/^[a-f0-9]{64}$/),
           context: expect.objectContaining({
-            contractVersion: "leanai-workspace-context-v5",
+            contractVersion: "leanai-workspace-context-v6",
             workspaceKnowledge: expect.objectContaining({
               scope: expect.anything(),
             }),
@@ -569,6 +569,59 @@ describe("dedicated workspace action", () => {
         }),
       }),
     );
+  });
+
+  it("rejects invitation approvals during a read-only trial before reading the session", async () => {
+    const mocks = await setup(false);
+    const { loadCurrentOrganisationTrial } =
+      await import("@/modules/trial/load");
+    vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+      active: true,
+      daysLeft: 0,
+      expiresAt: "2026-12-18T00:00:00Z",
+      leanAiCreditCap: 0,
+      nextStep: null,
+      planCode: "trial",
+      readOnly: true,
+      setup: [],
+      siteLimit: 1,
+      status: "expired",
+    });
+    const result = await mocks.applyLeanAiProposalAction({
+      proposal: {
+        type: "people_invitation.send",
+        suggestion: null,
+        action: null,
+        unit: null,
+        setup: {
+          names: null,
+          name: null,
+          review_target_days: null,
+          threshold_percent: null,
+          areas: null,
+          email: "operator@example.test",
+          display_name: null,
+          access: "operator",
+          pack: null,
+        },
+        why: "Invite a colleague.",
+      },
+      sessionId: "c74eb5fe-39ed-447d-9645-68dd0964f568",
+      turnId: "5e51b962-50ad-44ed-98cb-a6bebf51539a",
+      proposalKey: "43feaced-839e-4ca7-982e-b8f6f36e275a",
+      approvalToken: "untrusted",
+      expectedWorkspaceScope: {
+        organisationId: "org-a",
+        membershipId: "mem-a",
+        siteMode: "site",
+        siteUnitId: "site-current",
+      },
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      message: "This trial workspace is read-only.",
+    });
+    expect(rpc).not.toHaveBeenCalled();
   });
 
   it("rejects stale approval scope before even reading the old session", async () => {

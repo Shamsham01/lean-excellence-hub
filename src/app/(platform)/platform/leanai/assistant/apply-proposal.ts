@@ -62,7 +62,11 @@ export type Created = {
     | "suggestion_categories"
     | "suggestion_programme"
     | "five_s_standard"
-    | "gemba_definition";
+    | "gemba_definition"
+    | "people_invitation"
+    | "maturity_framework"
+    | "skills_bundle"
+    | "training_bundle";
   id: string;
   label: string;
   href: string;
@@ -380,7 +384,8 @@ export async function applyValidatedWorkspaceProposal({
       !retry ||
       retry.expiresAt !== expiresAt ||
       !id.success ||
-      proposal.type === "suggestion_categories.create"
+      proposal.type === "suggestion_categories.create" ||
+      proposal.type === "people_invitation.send"
     )
       return {
         ok: false,

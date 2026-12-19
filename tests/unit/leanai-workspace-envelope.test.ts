@@ -381,6 +381,74 @@ describe("typed setup proposals", () => {
     expect(parseWorkspaceRecordProposal(envelope(type, setup))).toBeUndefined();
   });
 
+  it.each([
+    [
+      "people_invitation.send",
+      { email: "  Person@EXAMPLE.TEST ", access: "operator" },
+    ],
+    ["maturity_quick_start.publish", {}],
+    ["skills_quick_start.publish", { pack: "leh-food-production-skills" }],
+    [
+      "training_quick_start.publish",
+      { pack: "leh-manufacturing-training-starter" },
+    ],
+  ] as const)("parses Step 6B %s", (type, fields) => {
+    const schema =
+      COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA.properties.record_proposal.anyOf[1];
+    expect(schema.properties.type.enum).toContain(type);
+    expect(schema.properties.setup.anyOf[1].required).toEqual(
+      expect.arrayContaining(["email", "display_name", "access", "pack"]),
+    );
+    const parsed = parseWorkspaceRecordProposal(envelope(type, fields));
+    expect(parsed?.type).toBe(type);
+    if (type === "people_invitation.send")
+      expect(parsed?.setup).toMatchObject({
+        email: "person@example.test",
+        access: "operator",
+        display_name: null,
+      });
+  });
+
+  it.each([
+    ["people_invitation.send", { email: "a@example", access: "operator" }],
+    ["people_invitation.send", { email: "a@example.test", access: "<role>" }],
+    [
+      "people_invitation.send",
+      { email: "a@example.test", access: "operator", role_id: id },
+    ],
+    [
+      "people_invitation.send",
+      { email: "a@example.test", access: "operator", display_name: id },
+    ],
+    ["maturity_quick_start.publish", { pack: "unexpected" }],
+    ["skills_quick_start.publish", { pack: "unknown" }],
+    ["training_quick_start.publish", { pack: "leh-food-production-skills" }],
+    ["suggestion_categories.create", { names: ["Safety"], access: "operator" }],
+  ] as const)("rejects invalid Step 6B keys for %s", (type, fields) => {
+    expect(
+      parseWorkspaceRecordProposal(envelope(type, fields)),
+    ).toBeUndefined();
+  });
+
+  it("normalises new null keys out of existing signed setup proposals", () => {
+    const legacy = envelope("suggestion_categories.create", {
+      names: ["Safety"],
+    });
+    const expanded = {
+      ...legacy,
+      setup: {
+        ...legacy.setup,
+        email: null,
+        display_name: null,
+        access: null,
+        pack: null,
+      },
+    };
+    expect(JSON.stringify(parseWorkspaceRecordProposal(expanded))).toBe(
+      JSON.stringify(parseWorkspaceRecordProposal(legacy)),
+    );
+  });
+
   it("rejects mixed payloads and preserves legacy null or omitted setup fields", () => {
     const input = envelope("suggestion_categories.create", {
       names: ["Safety"],

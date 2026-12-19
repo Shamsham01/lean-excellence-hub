@@ -15,17 +15,26 @@ import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 import type { WorkspaceRecordProposal } from "@/platform/ai/workspace-interactive";
 import type { Database } from "@/platform/supabase/database.types";
 
-const { loadOptions, revalidate, hasScopedPermission, prepareSetup } =
-  vi.hoisted(() => ({
-    loadOptions: vi.fn(),
-    prepareSetup: vi.fn(),
-    revalidate: vi.fn(),
-    hasScopedPermission: vi.fn(),
-  }));
+const {
+  loadOptions,
+  revalidate,
+  hasScopedPermission,
+  prepareSetup,
+  dispatchInvitation,
+} = vi.hoisted(() => ({
+  loadOptions: vi.fn(),
+  dispatchInvitation: vi.fn(),
+  prepareSetup: vi.fn(),
+  revalidate: vi.fn(),
+  hasScopedPermission: vi.fn(),
+}));
 vi.mock("@/app/(platform)/platform/leanai/assistant/setup-proposal", () => ({
   prepareWorkspaceSetupProposal: prepareSetup,
 }));
 vi.mock("server-only", () => ({}));
+vi.mock("@/modules/identity/schedule-invitation-email", () => ({
+  scheduleAndDispatchOrganisationInvitationEmail: dispatchInvitation,
+}));
 vi.mock("@/modules/platform-shell/permissions", () => ({
   currentMemberHasScopedPermission: hasScopedPermission,
 }));
@@ -767,5 +776,205 @@ describe("approval-only workspace setup", () => {
         ([name]) => name === "create_suggestion_programme_draft",
       ),
     ).toHaveLength(1);
+  });
+});
+
+describe("Step 6B write approvals", () => {
+  const setup = {
+    names: null,
+    name: null,
+    review_target_days: null,
+    threshold_percent: null,
+    areas: null,
+    email: null,
+    display_name: null,
+    access: null,
+    pack: null,
+  };
+
+  it.each([true, false])(
+    "dispatches a site invitation once and exposes no secret (delivery %s)",
+    async (sent) => {
+      const email = "operator@example.test";
+      const plan = {
+        type: "people_invitation.send",
+        email,
+        displayName: "Test Operator",
+        grants: [
+          {
+            roleVersionId: randomUUID(),
+            scopeType: "unit_subtree",
+            scopeUnitId: siteUnitId,
+          },
+        ],
+        accessLabel: "Operator access at this site",
+      } as const;
+      const r = runner(
+        {
+          type: plan.type,
+          why: "Set up the site",
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: {
+            ...setup,
+            email,
+            display_name: plan.displayName,
+            access: "operator",
+          },
+        },
+        { setupPlan: { ...plan, grants: [...plan.grants] } },
+      );
+      prepareSetup.mockResolvedValueOnce({ ok: true, plan });
+      const id = randomUUID();
+      r.rpc.mockResolvedValueOnce({ data: id, error: null });
+      dispatchInvitation.mockReset().mockResolvedValueOnce({
+        ok: true,
+        emailDispatched: sent,
+        deliveryError: "/invitations/do-not-expose",
+      });
+      const created = await r.run();
+      expect(created).toMatchObject({
+        ok: true,
+        recordType: "people_invitation",
+        id,
+        href: "/platform/settings/people",
+        ...(sent
+          ? {}
+          : {
+              warning: expect.stringContaining("the email could not be sent"),
+            }),
+      });
+      expect(r.rpc).toHaveBeenCalledWith(
+        "issue_organisation_member_invitation_grants",
+        expect.objectContaining({
+          invitation_canonical_recipient: email,
+          offered_grants: [
+            {
+              role_version_id: plan.grants[0].roleVersionId,
+              scope_type: "unit_subtree",
+              scope_unit_id: siteUnitId,
+            },
+          ],
+        }),
+      );
+      const rawToken = dispatchInvitation.mock.calls[0]?.[0]?.invitationToken;
+      const digest = r.rpc.mock.calls[0]?.[1]?.invitation_token_digest;
+      expect(rawToken).toBeTruthy();
+      expect(digest).toBeTruthy();
+      const replay = await r.run();
+      expect(replay).toMatchObject({ ok: true, alreadyCreated: true });
+      for (const result of [created, replay]) {
+        expect(JSON.stringify(result)).not.toContain(rawToken);
+        expect(JSON.stringify(result)).not.toContain(digest);
+        expect(JSON.stringify(result)).not.toContain("/invitations/");
+      }
+      expect(dispatchInvitation).toHaveBeenCalledTimes(1);
+      expect(r.rpc).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([
+    [
+      "skills_quick_start.publish",
+      "leh-general-manufacturing-skills",
+      "create_skill_setup_draft",
+      "publish_skill_setup_bundle",
+      "skills_bundle",
+    ],
+    [
+      "training_quick_start.publish",
+      "leh-manufacturing-training-starter",
+      "create_training_setup_draft",
+      "publish_training_setup_bundle",
+      "training_bundle",
+    ],
+  ] as const)(
+    "publishes and retries the same bundle for %s",
+    async (type, packKey, create, publish, recordType) => {
+      const plan = { type, packKey, idempotencyKey: randomUUID() };
+      const r = runner(
+        {
+          type,
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: { ...setup, pack: packKey },
+          why: "Set up catalogues",
+        },
+        { setupPlan: plan },
+      );
+      const id = randomUUID();
+      prepareSetup.mockResolvedValue({
+        ok: true,
+        plan,
+        definition: { title: "Starter" },
+      });
+      r.rpc
+        .mockResolvedValueOnce({ data: id, error: null })
+        .mockResolvedValueOnce({
+          data: null,
+          error: { message: "interrupted" },
+        })
+        .mockResolvedValueOnce({ data: true, error: null });
+      const failure = await r.run();
+      if (failure.ok || !failure.setupRetryToken)
+        throw Error("Expected retry token");
+      await expect(
+        r.run({ setupRetryToken: failure.setupRetryToken }),
+      ).resolves.toMatchObject({ ok: true, id, recordType });
+      expect(r.rpc.mock.calls).toEqual([
+        [
+          create,
+          {
+            target_definition: { title: "Starter" },
+            target_idempotency_key: plan.idempotencyKey,
+          },
+        ],
+        [publish, { target_bundle_id: id }],
+        [publish, { target_bundle_id: id }],
+      ]);
+    },
+  );
+
+  it("creates and publishes only the canonical maturity starter on approval", async () => {
+    const plan = { type: "maturity_quick_start.publish" } as const;
+    const r = runner(
+      {
+        type: plan.type,
+        suggestion: null,
+        action: null,
+        unit: null,
+        setup,
+        why: "Set up maturity",
+      },
+      { setupPlan: plan },
+    );
+    const id = randomUUID();
+    const version = randomUUID();
+    prepareSetup.mockResolvedValueOnce({ ok: true, plan });
+    r.from.mockImplementation(() => ({
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      single: vi.fn().mockResolvedValue({ data: { id: version }, error: null }),
+    }));
+    r.rpc
+      .mockResolvedValueOnce({ data: id, error: null })
+      .mockResolvedValueOnce({ data: true, error: null });
+    await expect(r.run()).resolves.toMatchObject({
+      ok: true,
+      id,
+      recordType: "maturity_framework",
+    });
+    expect(r.rpc).toHaveBeenNthCalledWith(
+      1,
+      "create_maturity_model_draft_from_definition",
+      expect.objectContaining({
+        target_declared_template_key: "leh-operational-excellence-standard",
+      }),
+    );
+    expect(r.rpc).toHaveBeenNthCalledWith(2, "publish_maturity_model_version", {
+      target_model_version_id: version,
+    });
   });
 });

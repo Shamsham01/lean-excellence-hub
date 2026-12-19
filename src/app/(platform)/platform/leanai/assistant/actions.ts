@@ -38,10 +38,13 @@ import { selectWorkspaceProductKnowledge } from "@/modules/leanai-context/produc
 import {
   groundWorkspaceQuestionCard,
   workspaceSetupAreaOptions,
+  workspaceSetupInviteOptions,
+  workspaceSetupSkillsPackOptions,
   validateWorkspaceRecordProposal,
 } from "@/modules/leanai-context/workspace/form-grounding";
 import type { WorkspaceFormOptions } from "@/modules/leanai-context/workspace/form-options";
 import { loadWorkspaceSetupAreas } from "@/modules/leanai-context/workspace/setup-areas";
+import { loadWorkspaceInviteAccess } from "@/modules/leanai-context/workspace/setup-invite-access";
 import { loadLeanAiWorkspaceKnowledge } from "@/modules/leanai-context/workspace/knowledge-snapshot";
 import { distinctWorkspacePermissionNote } from "@/modules/leanai-context/workspace/permission-note";
 import {
@@ -339,6 +342,7 @@ function workspaceOptionAnswers(
   input: unknown,
   formOptions: WorkspaceFormOptions | undefined,
   setupAreas: string[] = [],
+  inviteOptions: Array<{ value: string; label: string }> = [],
 ): WorkspaceOptionAnswer[] {
   if (!Array.isArray(input)) return [];
   const suggestions = formOptions?.suggestions;
@@ -372,6 +376,8 @@ function workspaceOptionAnswers(
     name: label,
   }));
   optionMap.setup_areas = workspaceSetupAreaOptions(setupAreas);
+  optionMap.setup_invite_access = workspaceSetupInviteOptions(inviteOptions);
+  optionMap.setup_skills_pack = workspaceSetupSkillsPackOptions();
   const result: WorkspaceOptionAnswer[] = [];
   for (const item of input.slice(0, 3)) {
     if (
@@ -646,6 +652,27 @@ export async function sendLeanAiAssistantMessageAction(input: {
       )
     )
       await getSetupAreaNames();
+    let inviteAccessOptions:
+      Array<{ value: string; label: string }> | undefined;
+    const getInviteAccessOptions = async () => {
+      if (inviteAccessOptions !== undefined) return inviteAccessOptions;
+      try {
+        inviteAccessOptions = (
+          await loadWorkspaceInviteAccess(site.context)
+        ).map(({ value, label }) => ({ value, label }));
+      } catch {
+        inviteAccessOptions = [];
+      }
+      return inviteAccessOptions;
+    };
+    if (
+      dedicatedWorkspace &&
+      Array.isArray(input.workspaceAnswers) &&
+      input.workspaceAnswers.some(
+        (answer) => answer?.fieldKey === "setup_invite_access",
+      )
+    )
+      await getInviteAccessOptions();
     const readiness = workspaceKnowledge?.siteSetupReadiness;
     const next =
       readiness && "mode" in readiness && readiness.mode === "site"
@@ -678,6 +705,7 @@ export async function sendLeanAiAssistantMessageAction(input: {
               input.workspaceAnswers,
               workspaceKnowledge?.formOptions,
               setupAreaNames,
+              inviteAccessOptions,
             ),
           }
         : {}),
@@ -734,6 +762,11 @@ export async function sendLeanAiAssistantMessageAction(input: {
             ({ field_key }) => field_key === "setup_areas",
           )
             ? await getSetupAreaNames()
+            : undefined,
+          question_card.questions.some(
+            ({ field_key }) => field_key === "setup_invite_access",
+          )
+            ? await getInviteAccessOptions()
             : undefined,
         );
         if (grounded.card) envelope.question_card = grounded.card;
@@ -797,15 +830,20 @@ export async function sendLeanAiAssistantMessageAction(input: {
           if (!valid.ok) {
             notes.push(valid.message);
             if ("href" in valid && typeof valid.href === "string") {
-              const label =
-                valid.href === "/platform/5s/standards"
-                  ? "Open 5S standards"
-                  : valid.href === "/platform/gemba/definitions"
-                    ? "Open Gemba definitions"
-                    : valid.href === "/platform/settings/structure"
-                      ? "Open organisation structure"
-                      : "Open Suggestion programmes";
-              envelope.suggested_next_step = { label, route: valid.href };
+              const labels: Record<string, string> = {
+                "/platform/5s/standards": "Open 5S standards",
+                "/platform/gemba/definitions": "Open Gemba definitions",
+                "/platform/settings/structure": "Open organisation structure",
+                "/platform/suggestions/programmes":
+                  "Open Suggestion programmes",
+                "/platform/settings/people": "Open people settings",
+                "/platform/maturity/models": "Open Maturity frameworks",
+                "/platform/skills/setup": "Open Skills setup",
+                "/platform/training/setup": "Open Training setup",
+              };
+              const label = labels[valid.href];
+              if (label)
+                envelope.suggested_next_step = { label, route: valid.href };
             }
           } else {
             if ("notice" in valid && valid.notice) notes.push(valid.notice);

@@ -16,6 +16,7 @@ import { toSuggestionCatalogErrorMessage } from "@/modules/suggestions/customer-
 import type { SetupWorkspaceRecordProposal } from "@/platform/ai/workspace-interactive";
 import type { Json } from "@/platform/supabase/database.types";
 
+import { applyWorkspaceSetup6B } from "./apply-setup-6b";
 import type { ApplyWorkspaceProposalResult, Created } from "./apply-proposal";
 import {
   prepareWorkspaceSetupProposal,
@@ -76,6 +77,23 @@ export async function applyWorkspaceSetup({
   const plan = prepared.plan;
   if (plan.type !== approvedPlan.type)
     return { ok: false, message: "The setup changed. Request a new proposal." };
+
+  if (
+    plan.type === "people_invitation.send" ||
+    plan.type === "maturity_quick_start.publish" ||
+    plan.type === "skills_quick_start.publish" ||
+    plan.type === "training_quick_start.publish"
+  ) {
+    return applyWorkspaceSetup6B({
+      supabase,
+      organisationId,
+      plan,
+      definition: prepared.definition,
+      retryRecordId,
+      rememberDraft,
+      signRetry,
+    });
+  }
 
   if (
     plan.type === "suggestion_categories.create" &&

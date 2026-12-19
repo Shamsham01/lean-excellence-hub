@@ -115,6 +115,10 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
           strictObject({
             names: nullable({ type: "array", items: TEXT }),
             name: NULLABLE_TEXT,
+            email: NULLABLE_TEXT,
+            display_name: NULLABLE_TEXT,
+            access: NULLABLE_TEXT,
+            pack: NULLABLE_TEXT,
             review_target_days: { type: ["integer", "null"] },
             threshold_percent: { type: ["number", "null"] },
             areas: nullable({
