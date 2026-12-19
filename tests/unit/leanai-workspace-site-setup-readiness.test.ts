@@ -5,11 +5,17 @@ import { loadLeanAiSiteSetupReadiness } from "@/modules/leanai-context/workspace
 import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 import type { Database } from "@/platform/supabase/database.types";
 
-const { scoped, grant, permission, entitlements } = vi.hoisted(() => ({
-  scoped: vi.fn<(key: string, unitId?: string | null) => Promise<boolean>>(),
-  grant: vi.fn<(key: string) => Promise<boolean>>(),
-  permission: vi.fn<(key: string) => Promise<boolean>>(),
-  entitlements: vi.fn<() => Promise<{ modules: Record<string, boolean> }>>(),
+const { scoped, grant, permission, entitlements, inviteOffers } = vi.hoisted(
+  () => ({
+    inviteOffers: vi.fn(),
+    scoped: vi.fn<(key: string, unitId?: string | null) => Promise<boolean>>(),
+    grant: vi.fn<(key: string) => Promise<boolean>>(),
+    permission: vi.fn<(key: string) => Promise<boolean>>(),
+    entitlements: vi.fn<() => Promise<{ modules: Record<string, boolean> }>>(),
+  }),
+);
+vi.mock("@/modules/leanai-context/workspace/setup-invite-access", () => ({
+  loadWorkspaceInviteAccess: inviteOffers,
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/modules/platform-shell/permissions", () => ({
@@ -175,6 +181,7 @@ function setup({
 describe("LeanAI per-site setup readiness", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    inviteOffers.mockResolvedValue([]);
     grant.mockResolvedValue(true);
     scoped.mockResolvedValue(true);
     permission.mockResolvedValue(true);
@@ -189,6 +196,68 @@ describe("LeanAI per-site setup readiness", () => {
         skills: true,
         training: true,
       },
+    });
+  });
+
+  it("offers eligible invitations, Maturity and the remaining starter catalogue", async () => {
+    inviteOffers.mockResolvedValue([{ value: "operator" }]);
+    const load = async (draft: boolean) => {
+      const result = await setup({
+        rows: {
+          maturity_model_versions: [],
+          skills: [orgRow({ status: "active" })],
+          training_setup_bundles: draft
+            ? [
+                orgRow({
+                  status: "draft",
+                  template_key: "leh-manufacturing-training-starter",
+                }),
+              ]
+            : [],
+        },
+      }).load();
+      if (!("mode" in result) || result.mode !== "site")
+        throw new Error("Expected site");
+      return Object.fromEntries(result.steps.map((step) => [step.key, step]));
+    };
+    expect(await load(false)).toMatchObject({
+      site_people: { status: "missing", canApplyInChat: true },
+      org_ci_foundations: { status: "missing", canApplyInChat: true },
+      site_skills_training: {
+        status: "missing",
+        canApplyInChat: true,
+        route: "/platform/training/setup",
+      },
+      site_maturity_assessment: { canApplyInChat: false },
+    });
+    expect((await load(true)).site_skills_training).toMatchObject({
+      status: "missing",
+      canApplyInChat: false,
+    });
+  });
+
+  it("keeps a saved Skills draft incomplete while offering missing Training", async () => {
+    const result = await setup({
+      rows: {
+        skills: [orgRow({ status: "draft" })],
+        skill_setup_bundles: [
+          orgRow({
+            status: "draft",
+            template_key: "leh-general-manufacturing-skills",
+          }),
+        ],
+        training_course_versions: [],
+      },
+    }).load();
+    if (!("mode" in result) || result.mode !== "site")
+      throw new Error("Expected site");
+    expect(
+      result.steps.find((step) => step.key === "site_skills_training"),
+    ).toMatchObject({
+      status: "missing",
+      canApplyInChat: true,
+      route: "/platform/training/setup",
+      why: expect.stringContaining("skills: existing starter, review in setup"),
     });
   });
 
@@ -214,7 +283,7 @@ describe("LeanAI per-site setup readiness", () => {
       site_five_s: true,
       site_gemba: true,
       site_people: false,
-      site_skills_training: false,
+      site_skills_training: true,
       site_maturity_assessment: false,
     });
     permission.mockResolvedValue(false);
@@ -340,6 +409,7 @@ describe("LeanAI per-site setup readiness", () => {
         ],
         maturity_assessments: [orgRow({ site_unit_id: null, unit_id: childA })],
         skills: [orgRow({ status: "active" })],
+        training_course_versions: [orgRow({ status: "published" })],
         skill_requirements: [orgRow({ organisational_unit_id: childA })],
         training_requirements: [orgRow({ organisational_unit_id: null })],
       },
@@ -358,7 +428,7 @@ describe("LeanAI per-site setup readiness", () => {
     expect(readiness.steps[4]?.route).toBe("/platform/5s/standards");
     expect(readiness.steps[5]?.route).toBe("/platform/gemba/definitions");
     expect(readiness.steps[7]).toMatchObject({
-      count: 1,
+      count: 2,
       why: expect.stringContaining("Site requirements: skills: 1; courses: 0"),
     });
     expect(from).not.toHaveBeenCalledWith("organisation_unit_closure");

@@ -490,8 +490,25 @@ export function LeanAiWorkspace({
             "Gemba walk definition published",
             "Open Gemba definition",
           ],
+          people_invitation: ["Invitation sent", "Open people settings"],
+          maturity_framework: [
+            "Maturity framework published",
+            "Open Maturity framework",
+          ],
+          skills_bundle: [
+            "Skills starter draft saved",
+            "Open Skills setup draft",
+          ],
+          training_bundle: [
+            "Training starter published",
+            "Open Training setup draft",
+          ],
         } as const;
-        const [title, linkLabel] = recordStatus[result.recordType];
+        const [statusTitle, linkLabel] = recordStatus[result.recordType];
+        const title =
+          result.recordType === "people_invitation" && result.warning
+            ? "Invitation created"
+            : statusTitle;
         const description =
           result.recordType === "unit"
             ? [result.label, result.warning].filter(Boolean).join(". ")

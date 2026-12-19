@@ -601,6 +601,10 @@ function fakeWorkspaceInteractiveResponse(
     "Paper labels tear during packing.",
   );
   const actionAnswers = request.includes("Inspect the packing label printer");
+  const setup6b =
+    /^leanai-e2e-6b (maturity|skills|training|people)(?: (leanai-6b-[a-f0-9-]+@example\.test))?$/.exec(
+      request,
+    );
   const asksSetupStarter = request.startsWith("leanai-e2e-starter ");
   const asksSiteSetup = request.includes(
     "Check the setup order for my current site. What is the next prerequisite I should complete and why?",
@@ -615,6 +619,7 @@ function fakeWorkspaceInteractiveResponse(
     !asksSiteSetup &&
     !siteSetupAnswers &&
     !asksSetupStarter &&
+    !setup6b &&
     !request.includes("Foundation Safety, Foundation Quality")
   )
     return null;
@@ -648,6 +653,23 @@ function fakeWorkspaceInteractiveResponse(
     setup.nextPrerequisite.canApplyInChat === true;
   if ((asksSiteSetup || siteSetupAnswers) && !isBlankSetupFixture) return null;
   const setupActions = workspaceKnowledge?.setupActionsInChat ?? [];
+  const fixture6b = {
+    maturity: ["org_ci_foundations", "maturity_quick_start.publish"],
+    skills: ["site_skills_training", "skills_quick_start.draft"],
+    training: ["site_skills_training", "training_quick_start.publish"],
+    people: ["site_people", "people_invitation.send"],
+  } as const;
+  const kind6b = setup6b?.[1] as keyof typeof fixture6b | undefined;
+  const target6b = kind6b ? fixture6b[kind6b] : undefined;
+  if (
+    setup6b &&
+    (!target6b ||
+      setup?.mode !== "site" ||
+      setup.siteName !== "Deserts Deluxe 6B E2E" ||
+      !setupActions.includes(target6b[0]) ||
+      (kind6b === "people" && !setup6b[2]))
+  )
+    return null;
   const starterAnswers =
     request.includes("My answers:") &&
     request.includes("Foundation Safety, Foundation Quality");
@@ -685,7 +707,27 @@ function fakeWorkspaceInteractiveResponse(
   let questionCard = null;
   let recordProposal = null;
   let message = "The fixture did not make the required site options available.";
-  if (isStarter) {
+  if (setup6b && target6b) {
+    message = "Review the setup before approving.";
+    recordProposal = {
+      type: target6b[1],
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: {
+        names: null,
+        name: null,
+        review_target_days: null,
+        threshold_percent: null,
+        areas: null,
+        email: kind6b === "people" ? setup6b[2] : null,
+        display_name: kind6b === "people" ? "Trial Operator" : null,
+        access: kind6b === "people" ? "operator" : null,
+        pack: null,
+      },
+      why: "Prepare the approved setup for this fixture.",
+    };
+  } else if (isStarter) {
     if (starterKind === "categories" && !starterAnswers) {
       message = "Which organisation-wide category names should we start with?";
       questionCard = {
@@ -720,6 +762,10 @@ function fakeWorkspaceInteractiveResponse(
             starterKind === "programme" ? "E2E Improvement Suggestions" : null,
           review_target_days: starterKind === "programme" ? 10 : null,
           threshold_percent: starterKind === "5s" ? 85 : null,
+          email: null,
+          display_name: null,
+          access: null,
+          pack: null,
           areas:
             starterKind === "5s" || starterKind === "gemba"
               ? "all_site_areas"

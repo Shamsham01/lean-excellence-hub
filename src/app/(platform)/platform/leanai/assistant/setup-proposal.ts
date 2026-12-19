@@ -19,9 +19,15 @@ import {
 } from "@/modules/platform-shell/permissions";
 import { resolveSuggestionCatalogCreateCode } from "@/modules/suggestions/catalog-code";
 import type { WorkspaceRecordProposal } from "@/platform/ai/workspace-interactive";
-import type { Database } from "@/platform/supabase/database.types";
+import type { Database, Json } from "@/platform/supabase/database.types";
+
+import {
+  prepareWorkspaceSetupProposal6B,
+  type SetupPlan6B,
+} from "./setup-proposal-6b";
 
 export type SetupPlan =
+  | SetupPlan6B
   | {
       type: "suggestion_categories.create";
       entries: { name: string; code: string }[];
@@ -98,6 +104,7 @@ export async function prepareWorkspaceSetupProposal({
         changes: { label: string; value: string }[];
       };
       notice?: string;
+      definition?: Json;
     }
 > {
   try {
@@ -106,6 +113,23 @@ export async function prepareWorkspaceSetupProposal({
     if (!siteId || !selected)
       return fail("Choose a specific site before setting this up in chat.");
     if (approvedPlan && approvedPlan.type !== proposal.type) return changed();
+    if (
+      proposal.type === "people_invitation.send" ||
+      proposal.type === "maturity_quick_start.publish" ||
+      proposal.type === "skills_quick_start.draft" ||
+      proposal.type === "training_quick_start.publish"
+    ) {
+      return await prepareWorkspaceSetupProposal6B({
+        supabase,
+        organisationId,
+        site,
+        proposal,
+        ...(organisationName ? { organisationName } : {}),
+        ...(approvedPlan ? { approvedPlan: approvedPlan as SetupPlan6B } : {}),
+        ...(retryRecordId ? { retryRecordId } : {}),
+      });
+    }
+
     const moduleCode =
       proposal.type === "five_s_quick_start.publish"
         ? "five_s"

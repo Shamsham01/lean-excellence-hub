@@ -39,10 +39,26 @@ export function workspaceSetupAreaOptions(
     : [];
 }
 
+export function workspaceSetupInviteOptions(
+  options: readonly { value: string; label: string }[] = [],
+) {
+  return options
+    .slice(0, 6)
+    .map(({ value, label }) => ({ id: value, name: label }));
+}
+
+export function workspaceSetupSkillsPackOptions() {
+  return [
+    { id: "leh-general-manufacturing-skills", name: "General manufacturing" },
+    { id: "leh-food-production-skills", name: "Food production" },
+  ];
+}
+
 export function groundWorkspaceQuestionCard(
   card: WorkspaceQuestionCard | undefined,
   formOptions: WorkspaceFormOptions | undefined,
   setupAreaNames?: readonly string[],
+  inviteOptions?: readonly { value: string; label: string }[],
 ): { card?: WorkspaceQuestionCard; messages: string[] } {
   const suggestions = formOptions?.suggestions;
   const actions = formOptions?.actions;
@@ -104,6 +120,17 @@ export function groundWorkspaceQuestionCard(
       });
       continue;
     }
+    if (field === "setup_invite_access" || field === "setup_skills_pack") {
+      const options = (
+        field === "setup_invite_access"
+          ? workspaceSetupInviteOptions(inviteOptions)
+          : workspaceSetupSkillsPackOptions()
+      ).map(({ id, name }) => ({ value: id, label: name }));
+      if (options.length)
+        questions.push({ ...question, prompt, options, allow_custom: false });
+      else messages.push("No delegatable access is available for this site.");
+      continue;
+    }
     if (field === "setup_areas") {
       const options = workspaceSetupAreaOptions(setupAreaNames).map(
         ({ id, name }) => ({ label: name, value: id }),
@@ -121,6 +148,8 @@ export function groundWorkspaceQuestionCard(
       field === "setup_category_names" ||
       field === "setup_programme_name" ||
       field === "setup_review_target_days" ||
+      field === "setup_invite_email" ||
+      field === "setup_invite_name" ||
       field === "setup_threshold"
     ) {
       questions.push({ ...question, prompt, options: [], allow_custom: true });
