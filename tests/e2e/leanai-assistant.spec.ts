@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+
 import { expect, test, type Page } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 
@@ -693,15 +695,6 @@ test("LeanAI workspace answers site questions and creates Suggestions and Action
   });
   if (category.error) throw category.error;
 
-  const { url, serviceRoleKey } = resolveSupabaseEnv();
-  if (!url || !serviceRoleKey)
-    throw new Error(
-      "A local Supabase service client is required for fixture timestamps.",
-    );
-  expect(["localhost", "127.0.0.1", "[::1]"]).toContain(new URL(url).hostname);
-  const admin = createClient(url, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
   const day = 86_400_000;
   const ago = (days: number) => new Date(Date.now() - days * day).toISOString();
   const seedSuggestion = async (
@@ -722,17 +715,40 @@ test("LeanAI workspace answers site questions and creates Suggestions and Action
     });
     if (submitted.error) throw submitted.error;
     if (state === "under_review") {
-      // Move only the historical fixture into the past; real new approvals
-      // still use the regular submit RPC and today's timestamp.
-      const old = await admin
-        .from("improvement_suggestions")
-        .update({ status: state, submitted_at: ago(10) })
-        .eq("organisation_id", fixture.organisationId)
-        .eq("id", draft.data)
-        .select("status")
-        .single();
-      if (old.error) throw old.error;
-      expect(old.data.status).toBe(state);
+      // Backdate only this fixture in the disposable local database.
+      // The service role intentionally has no table UPDATE grant here.
+      const updatedStatus = execFileSync(
+        "docker",
+        [
+          "exec",
+          "-i",
+          "supabase_db_lean-excellence-hub",
+          "psql",
+          "-U",
+          "postgres",
+          "-d",
+          "postgres",
+          "-Atq",
+          "-v",
+          "ON_ERROR_STOP=1",
+          "-v",
+          `fixture_org=${fixture.organisationId}`,
+          "-v",
+          `fixture_suggestion=${draft.data}`,
+        ],
+        {
+          encoding: "utf8",
+          input: `
+            update public.improvement_suggestions
+            set status = 'under_review', submitted_at = now() - interval '10 days'
+            where organisation_id = :'fixture_org'::uuid
+              and id = :'fixture_suggestion'::uuid
+              and status = 'submitted'
+            returning status;
+          `,
+        },
+      ).trim();
+      expect(updatedStatus).toBe(state);
     }
   };
   await seedSuggestion("Old label review", "under_review");
