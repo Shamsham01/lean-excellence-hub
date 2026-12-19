@@ -81,7 +81,7 @@ export async function applyWorkspaceSetup({
   if (
     plan.type === "people_invitation.send" ||
     plan.type === "maturity_quick_start.publish" ||
-    plan.type === "skills_quick_start.publish" ||
+    plan.type === "skills_quick_start.draft" ||
     plan.type === "training_quick_start.publish"
   ) {
     return applyWorkspaceSetup6B({

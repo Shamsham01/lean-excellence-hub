@@ -1449,24 +1449,28 @@ test("LeanAI Step 6B creates starters and a site invitation only on approval", a
     ]);
     await reload();
   });
-  await test.step("Publish the Skills catalogue on approval", async () => {
+  await test.step("Save the Skills starter as a draft on approval", async () => {
     await ask("skills");
     expect(await records("skill_setup_bundles")).toEqual([]);
     expect(await records("skills")).toEqual([]);
     await complete(
-      "Skills starter published",
+      "Skills starter draft saved",
       "Open Skills setup draft",
       /^\/platform\/skills\/setup\/drafts\/[a-f0-9-]+$/,
     );
     expect(await records("skill_setup_bundles")).toEqual([
       expect.objectContaining({
-        status: "published",
+        status: "draft",
         template_key: "leh-general-manufacturing-skills",
       }),
     ]);
     const skills = await records("skills");
     expect(skills.length).toBeGreaterThan(0);
-    expect(skills.every(({ status }) => status === "active")).toBe(true);
+    expect(skills.every(({ status }) => status === "draft")).toBe(true);
+    await expect(
+      workspace.getByText(/Publishing requires at least one role requirement/),
+    ).toBeVisible();
+    expect(await records("skill_requirements")).toEqual([]);
     await reload();
   });
   await test.step("Publish Training after Skills on approval", async () => {

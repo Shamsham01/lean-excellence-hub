@@ -874,14 +874,50 @@ describe("Step 6B write approvals", () => {
     },
   );
 
+  it("saves Skills as a draft once without calling publish", async () => {
+    const plan = {
+      type: "skills_quick_start.draft" as const,
+      packKey: "leh-general-manufacturing-skills",
+      idempotencyKey: randomUUID(),
+    };
+    const r = runner(
+      {
+        type: plan.type,
+        suggestion: null,
+        action: null,
+        unit: null,
+        setup: { ...setup, pack: plan.packKey },
+        why: "Set up Skills",
+      },
+      { setupPlan: plan },
+    );
+    const id = randomUUID();
+    const definition = { title: "Starter", requirements: [] };
+    prepareSetup.mockResolvedValue({ ok: true, plan, definition });
+    r.rpc.mockResolvedValueOnce({ data: id, error: null });
+    const created = await r.run();
+    expect(created).toMatchObject({
+      ok: true,
+      id,
+      recordType: "skills_bundle",
+      href: `/platform/skills/setup/drafts/${id}`,
+      warning: expect.stringContaining(
+        "Publishing requires at least one role requirement",
+      ),
+    });
+    expect(await r.run()).toMatchObject({ ok: true, alreadyCreated: true });
+    expect(r.rpc.mock.calls).toEqual([
+      [
+        "create_skill_setup_draft",
+        {
+          target_definition: definition,
+          target_idempotency_key: plan.idempotencyKey,
+        },
+      ],
+    ]);
+  });
+
   it.each([
-    [
-      "skills_quick_start.publish",
-      "leh-general-manufacturing-skills",
-      "create_skill_setup_draft",
-      "publish_skill_setup_bundle",
-      "skills_bundle",
-    ],
     [
       "training_quick_start.publish",
       "leh-manufacturing-training-starter",

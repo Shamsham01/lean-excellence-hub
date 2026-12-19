@@ -87,7 +87,7 @@ export type WorkspaceUnitProposal = {
 export const WORKSPACE_SETUP_6B_TYPES = [
   "people_invitation.send",
   "maturity_quick_start.publish",
-  "skills_quick_start.publish",
+  "skills_quick_start.draft",
   "training_quick_start.publish",
 ] as const;
 export type WorkspaceSetup6BType = (typeof WORKSPACE_SETUP_6B_TYPES)[number];
@@ -382,7 +382,7 @@ function parseWorkspaceSetup(
     }
     const pack = draft.pack ?? null;
     const allowed =
-      type === "skills_quick_start.publish"
+      type === "skills_quick_start.draft"
         ? ["leh-general-manufacturing-skills", "leh-food-production-skills"]
         : type === "training_quick_start.publish"
           ? ["leh-manufacturing-training-starter"]

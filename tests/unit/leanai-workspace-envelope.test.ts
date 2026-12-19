@@ -387,7 +387,7 @@ describe("typed setup proposals", () => {
       { email: "  Person@EXAMPLE.TEST ", access: "operator" },
     ],
     ["maturity_quick_start.publish", {}],
-    ["skills_quick_start.publish", { pack: "leh-food-production-skills" }],
+    ["skills_quick_start.draft", { pack: "leh-food-production-skills" }],
     [
       "training_quick_start.publish",
       { pack: "leh-manufacturing-training-starter" },
@@ -421,7 +421,7 @@ describe("typed setup proposals", () => {
       { email: "a@example.test", access: "operator", display_name: id },
     ],
     ["maturity_quick_start.publish", { pack: "unexpected" }],
-    ["skills_quick_start.publish", { pack: "unknown" }],
+    ["skills_quick_start.draft", { pack: "unknown" }],
     ["training_quick_start.publish", { pack: "leh-food-production-skills" }],
     ["suggestion_categories.create", { names: ["Safety"], access: "operator" }],
   ] as const)("rejects invalid Step 6B keys for %s", (type, fields) => {

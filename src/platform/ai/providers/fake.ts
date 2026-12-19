@@ -655,7 +655,7 @@ function fakeWorkspaceInteractiveResponse(
   const setupActions = workspaceKnowledge?.setupActionsInChat ?? [];
   const fixture6b = {
     maturity: ["org_ci_foundations", "maturity_quick_start.publish"],
-    skills: ["site_skills_training", "skills_quick_start.publish"],
+    skills: ["site_skills_training", "skills_quick_start.draft"],
     training: ["site_skills_training", "training_quick_start.publish"],
     people: ["site_people", "people_invitation.send"],
   } as const;

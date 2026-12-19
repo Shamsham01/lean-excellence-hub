@@ -742,36 +742,42 @@ export async function loadLeanAiSiteSetupReadiness({
             Promise.all(skillTrainingChecks.map(({ probe }) => probe)),
             Promise.all(skillTrainingChecks.map((entry) => entry.requirements)),
           ]);
-          const target =
-            skillTrainingChecks[
-              catalogues.findIndex(
-                (result) => "count" in result && result.count === 0,
-              )
-            ] ?? skillTrainingChecks[0]!;
           const visibility = combinedResult(
             [...catalogues, ...requirements],
             false,
           );
-          const canApply =
-            "count" in visibility &&
-            (
-              await routePermission(() =>
-                anyAllowed(
-                  ...skillTrainingChecks.map(async (check, index) => {
-                    const result = catalogues[index];
-                    if (
-                      !result ||
-                      !("count" in result) ||
-                      result.count !== 0 ||
-                      !(await check.canOpen())
-                    )
-                      return false;
-                    const starter = await check.hasStarter();
-                    return "count" in starter && starter.count === 0;
-                  }),
-                ),
+          const starters = await Promise.all(
+            skillTrainingChecks.map(async (check, index) => {
+              const result = catalogues[index];
+              if (
+                !("count" in visibility) ||
+                !result ||
+                !("count" in result) ||
+                result.count !== 0
               )
-            ).canOpenRoute !== false;
+                return null;
+              return guarded(check.canOpen, check.hasStarter);
+            }),
+          );
+          const eligibleIndex = starters.findIndex(
+            (starter) => starter && "count" in starter && starter.count === 0,
+          );
+          const target =
+            skillTrainingChecks[
+              eligibleIndex >= 0
+                ? eligibleIndex
+                : catalogues.findIndex(
+                    (result) => "count" in result && result.count === 0,
+                  )
+            ] ?? skillTrainingChecks[0]!;
+          const canApply = eligibleIndex >= 0;
+          const existingStarters = starters.flatMap((starter, index) =>
+            starter && "count" in starter && starter.count > 0
+              ? [
+                  `${skillTrainingChecks[index]!.noun}: existing starter, review in setup`,
+                ]
+              : [],
+          );
           return step(
             {
               ...SKILLS_TRAINING,
@@ -783,7 +789,7 @@ export async function loadLeanAiSiteSetupReadiness({
                   : target.noun === "skills"
                     ? "Skills"
                     : "Training",
-              why: `Organisation catalogue: ${skillTrainingChecks.map(({ noun }, index) => `${noun}: ${countText(catalogues[index]!)}`).join("; ")}. Site requirements: ${skillTrainingChecks.map(({ noun }, index) => `${noun}: ${countText(requirements[index]!)}`).join("; ")}.`,
+              why: `Organisation catalogue: ${skillTrainingChecks.map(({ noun }, index) => `${noun}: ${countText(catalogues[index]!)}`).join("; ")}. Site requirements: ${skillTrainingChecks.map(({ noun }, index) => `${noun}: ${countText(requirements[index]!)}`).join("; ")}.${existingStarters.length ? ` ${existingStarters.join("; ")}.` : ""}`,
               ...(await routePermission(target.canOpen)),
             },
             "count" in visibility

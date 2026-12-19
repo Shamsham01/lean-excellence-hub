@@ -496,7 +496,7 @@ export function LeanAiWorkspace({
             "Open Maturity framework",
           ],
           skills_bundle: [
-            "Skills starter published",
+            "Skills starter draft saved",
             "Open Skills setup draft",
           ],
           training_bundle: [

@@ -144,7 +144,7 @@ export async function applyWorkspaceSetup6B({
             ) as unknown as Json,
           })
         : await supabase.rpc(
-            plan.type === "skills_quick_start.publish"
+            plan.type === "skills_quick_start.draft"
               ? "create_skill_setup_draft"
               : "create_training_setup_draft",
             {
@@ -161,7 +161,7 @@ export async function applyWorkspaceSetup6B({
       return {
         ok: false,
         message:
-          plan.type === "skills_quick_start.publish"
+          plan.type === "skills_quick_start.draft"
             ? toSkillsAuthoringError(drafted.error, fallback)
             : plan.type === "training_quick_start.publish"
               ? toTrainingCatalogErrorMessage(drafted.error, fallback)
@@ -170,6 +170,22 @@ export async function applyWorkspaceSetup6B({
     }
     recordId = drafted.data;
     rememberDraft(recordId);
+  }
+
+  // The existing Skills publish RPC requires at least one mapped role
+  // requirement. Chat deliberately does not create mappings.
+  if (plan.type === "skills_quick_start.draft") {
+    const href = `/platform/skills/setup/drafts/${recordId}`;
+    refresh(href);
+    return {
+      ok: true,
+      recordType: "skills_bundle",
+      id: recordId,
+      label: "Skills starter",
+      href,
+      warning:
+        "Saved as a draft. Publishing requires at least one role requirement. Review this draft; map roles in a new Skills setup draft before publishing.",
+    };
   }
 
   const failedDraft = () => {
@@ -184,7 +200,7 @@ export async function applyWorkspaceSetup6B({
 
   let href: string;
   let label: string;
-  let recordType: "maturity_framework" | "skills_bundle" | "training_bundle";
+  let recordType: "maturity_framework" | "training_bundle";
   try {
     if (plan.type === "maturity_quick_start.publish") {
       const version = await supabase
@@ -204,15 +220,13 @@ export async function applyWorkspaceSetup6B({
       label = "LEH Operational Excellence Standard";
       recordType = "maturity_framework";
     } else {
-      const skills = plan.type === "skills_quick_start.publish";
-      const published = await supabase.rpc(
-        skills ? "publish_skill_setup_bundle" : "publish_training_setup_bundle",
-        { target_bundle_id: recordId },
-      );
+      const published = await supabase.rpc("publish_training_setup_bundle", {
+        target_bundle_id: recordId,
+      });
       if (published.error || published.data !== true) return failedDraft();
-      href = `/platform/${skills ? "skills" : "training"}/setup/drafts/${recordId}`;
-      label = skills ? "Skills starter" : "Training starter";
-      recordType = skills ? "skills_bundle" : "training_bundle";
+      href = `/platform/training/setup/drafts/${recordId}`;
+      label = "Training starter";
+      recordType = "training_bundle";
     }
   } catch {
     return failedDraft();

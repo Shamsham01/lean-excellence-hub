@@ -236,6 +236,31 @@ describe("LeanAI per-site setup readiness", () => {
     });
   });
 
+  it("keeps a saved Skills draft incomplete while offering missing Training", async () => {
+    const result = await setup({
+      rows: {
+        skills: [orgRow({ status: "draft" })],
+        skill_setup_bundles: [
+          orgRow({
+            status: "draft",
+            template_key: "leh-general-manufacturing-skills",
+          }),
+        ],
+        training_course_versions: [],
+      },
+    }).load();
+    if (!("mode" in result) || result.mode !== "site")
+      throw new Error("Expected site");
+    expect(
+      result.steps.find((step) => step.key === "site_skills_training"),
+    ).toMatchObject({
+      status: "missing",
+      canApplyInChat: true,
+      route: "/platform/training/setup",
+      why: expect.stringContaining("skills: existing starter, review in setup"),
+    });
+  });
+
   it("enables only missing, permitted setup writes and requires active child areas for 5S and Gemba", async () => {
     const handle = setup({
       rows: {

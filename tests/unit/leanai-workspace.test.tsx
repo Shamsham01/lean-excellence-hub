@@ -494,9 +494,9 @@ describe("LeanAI Workspace", () => {
       "/platform/maturity/models/abc",
     ],
     [
-      "skills_quick_start.publish",
+      "skills_quick_start.draft",
       "skills_bundle",
-      "Skills starter published",
+      "Skills starter draft saved",
       "Open Skills setup draft",
       "/platform/skills/setup/drafts/abc",
     ],
@@ -541,26 +541,35 @@ describe("LeanAI Workspace", () => {
           },
         },
       });
-      apply
-        .mockResolvedValueOnce({
+      const skillsDraft = type === "skills_quick_start.draft";
+      if (!skillsDraft) {
+        apply.mockResolvedValueOnce({
           ok: false,
           message: "The draft was created but could not be published",
           setupRetryToken: "signed-setup-retry",
-        })
-        .mockResolvedValueOnce({
-          ok: true,
-          recordType,
-          href,
-          label: "Starter",
         });
+      }
+      apply.mockResolvedValueOnce({
+        ok: true,
+        recordType,
+        href,
+        label: "Starter",
+        ...(skillsDraft
+          ? { warning: "Publishing requires at least one role requirement." }
+          : {}),
+      });
       mount();
       await ask("Set up the starter", "Review starter");
       expect(apply).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole("button", { name: "Approve & Create" }));
-      expect(await screen.findByRole("alert")).toHaveTextContent(
-        "The draft was created but could not be published",
-      );
-      fireEvent.click(screen.getByRole("button", { name: "Approve & Create" }));
+      if (!skillsDraft) {
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+          "The draft was created but could not be published",
+        );
+        fireEvent.click(
+          screen.getByRole("button", { name: "Approve & Create" }),
+        );
+      }
       const created = within(
         await screen.findByRole("region", { name: title }),
       );
@@ -568,12 +577,21 @@ describe("LeanAI Workspace", () => {
         "href",
         href,
       );
-      expect(apply).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          approvalToken: "setup-plan",
-          setupRetryToken: "signed-setup-retry",
-        }),
-      );
+      if (skillsDraft) {
+        expect(
+          created.getByText(
+            "Publishing requires at least one role requirement.",
+          ),
+        ).toBeVisible();
+        expect(apply).toHaveBeenCalledTimes(1);
+      } else {
+        expect(apply).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            approvalToken: "setup-plan",
+            setupRetryToken: "signed-setup-retry",
+          }),
+        );
+      }
     },
   );
 

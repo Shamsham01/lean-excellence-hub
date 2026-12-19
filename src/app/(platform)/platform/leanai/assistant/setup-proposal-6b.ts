@@ -29,7 +29,7 @@ export type SetupPlan6B =
     }
   | { type: "maturity_quick_start.publish" }
   | {
-      type: "skills_quick_start.publish";
+      type: "skills_quick_start.draft";
       packKey: string;
       idempotencyKey: string;
     }
@@ -169,7 +169,7 @@ export async function prepareWorkspaceSetupProposal6B({
   const moduleCode =
     proposal.type === "maturity_quick_start.publish"
       ? "maturity"
-      : proposal.type === "skills_quick_start.publish"
+      : proposal.type === "skills_quick_start.draft"
         ? "skills"
         : proposal.type === "training_quick_start.publish"
           ? "training"
@@ -245,11 +245,11 @@ export async function prepareWorkspaceSetupProposal6B({
     );
   }
   if (
-    proposal.type !== "skills_quick_start.publish" &&
+    proposal.type !== "skills_quick_start.draft" &&
     proposal.type !== "training_quick_start.publish"
   )
     return changed();
-  const skills = proposal.type === "skills_quick_start.publish";
+  const skills = proposal.type === "skills_quick_start.draft";
   const href = skills ? "/platform/skills/setup" : "/platform/training/setup";
   const packKey =
     proposal.setup.pack ??
@@ -311,8 +311,16 @@ export async function prepareWorkspaceSetupProposal6B({
         ["Starter", name],
         [skills ? "Skills" : "Courses", String(count)],
         ["Scope", "Organisation catalogue"],
-        ["Role requirements", "None yet; map roles later in setup"],
-        ["Result", "Created and published"],
+        [
+          "Role requirements",
+          skills
+            ? "At least one required before publishing; map in setup"
+            : "None yet; map roles later in setup",
+        ],
+        [
+          "Result",
+          skills ? "Saved as a draft; not published" : "Created and published",
+        ],
       ],
       definition,
     );

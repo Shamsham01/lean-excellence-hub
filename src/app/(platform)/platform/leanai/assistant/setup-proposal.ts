@@ -116,7 +116,7 @@ export async function prepareWorkspaceSetupProposal({
     if (
       proposal.type === "people_invitation.send" ||
       proposal.type === "maturity_quick_start.publish" ||
-      proposal.type === "skills_quick_start.publish" ||
+      proposal.type === "skills_quick_start.draft" ||
       proposal.type === "training_quick_start.publish"
     ) {
       return await prepareWorkspaceSetupProposal6B({

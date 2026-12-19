@@ -188,7 +188,7 @@ describe("Step 6B setup preflight", () => {
   });
   it.each([
     [
-      "skills_quick_start.publish",
+      "skills_quick_start.draft",
       "leh-general-manufacturing-skills",
       "skill_setup_bundles",
     ],
@@ -206,11 +206,18 @@ describe("Step 6B setup preflight", () => {
         ok: true,
         plan: { packKey, idempotencyKey: expect.any(String) },
         definition:
-          type === "skills_quick_start.publish"
+          type === "skills_quick_start.draft"
             ? { requirements: [] }
             : { curriculum: { requirements: [] } },
       });
       if (!first.ok) throw Error(first.message);
+      expect(first.preview.changes).toContainEqual({
+        label: "Result",
+        value:
+          type === "skills_quick_start.draft"
+            ? "Saved as a draft; not published"
+            : "Created and published",
+      });
       await expect(
         prepareWorkspaceSetupProposal({ ...input, approvedPlan: first.plan }),
       ).resolves.toMatchObject({
