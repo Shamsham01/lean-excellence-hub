@@ -31,9 +31,15 @@ export class FakeAIProvider implements AIProvider {
     }
 
     if (input.structuredOutputFormat?.name === "coach_workspace_envelope") {
-      const operational = fakeWorkspaceOperationalResponse(lastUser);
+      const operational = fakeWorkspaceOperationalResponse(
+        lastUser,
+        Boolean(input.attachments?.length),
+      );
       if (operational) return operational;
-      const interactive = fakeWorkspaceInteractiveResponse(lastUser);
+      const interactive = fakeWorkspaceInteractiveResponse(
+        lastUser,
+        input.attachments,
+      );
       if (interactive) return interactive;
       const scope = extractWorkspaceScope(lastUser);
       if (
@@ -46,6 +52,15 @@ export class FakeAIProvider implements AIProvider {
         "Public web research is off for this turn",
       );
       if (researchOff && isExplicitExternalResearchRequest(lastUser)) {
+        if (input.attachments?.length) {
+          return this.coachJson(
+            "Public web research is off for this turn because it includes attachments.",
+            "",
+            [],
+            "",
+            "",
+          );
+        }
         return this.coachJson(
           "Public web research is off. Turn on Web search to research this question.",
           "",
@@ -499,6 +514,7 @@ function extractUserRequest(lastUser: string): string {
 // CI reads the same bounded workspace snapshot that a real provider sees.
 function fakeWorkspaceOperationalResponse(
   user: string,
+  hasAttachments: boolean,
 ): CreateResponseResult | null {
   const request = extractUserRequest(user).trim();
   const asksSuggestion = /how many overdue suggestions do I have\?/i.test(
@@ -508,7 +524,8 @@ function fakeWorkspaceOperationalResponse(
     /^how many overdue actions are there, and how many are mine\?$/i.test(
       request,
     );
-  const asksPhoto = /^I want to upload a picture[.!]?$/i.test(request);
+  const asksPhoto =
+    !hasAttachments && /^I want to upload a picture[.!]?$/i.test(request);
   if (!asksSuggestion && !asksActions && !asksPhoto) return null;
   const scope = extractWorkspaceScope(user);
   if (!scope) return null;
@@ -593,8 +610,12 @@ type FakeOption = { id: string; name: string };
 
 function fakeWorkspaceInteractiveResponse(
   user: string,
+  attachments: CreateResponseInput["attachments"],
 ): CreateResponseResult | null {
   const request = extractUserRequest(user).trim();
+  const attachMode = /^leanai-e2e-attach (describe|suggestion)$/.exec(
+    request,
+  )?.[1];
   const asksSuggestion = request.includes("leanai-e2e-suggestion");
   const asksAction = request.includes("leanai-e2e-action");
   const suggestionAnswers = request.includes(
@@ -612,6 +633,7 @@ function fakeWorkspaceInteractiveResponse(
   const siteSetupAnswers =
     request.includes("My answers:") && request.includes("Packing, Oven");
   if (
+    !attachMode &&
     !asksSuggestion &&
     !asksAction &&
     !suggestionAnswers &&
@@ -707,7 +729,51 @@ function fakeWorkspaceInteractiveResponse(
   let questionCard = null;
   let recordProposal = null;
   let message = "The fixture did not make the required site options available.";
-  if (setup6b && target6b) {
+  if (attachMode) {
+    const received = attachments?.map((file) => {
+      if (file.kind === "image") return `${file.name} (image)`;
+      if (file.name.toLowerCase().endsWith(".csv")) {
+        const rowText = file.excerpt.replace(
+          /"(?:[^"]|"")*"(?=,|\r|\n|$)/gu,
+          '"…"',
+        );
+        const rows = rowText.trimEnd()
+          ? rowText.trimEnd().split(/\r\n|\r|\n/u).length
+          : 0;
+        return `${file.name} (text, ${rows} rows${file.truncated ? ", excerpt" : ""})`;
+      }
+      return `${file.name} (text)`;
+    });
+    message =
+      `Scope: ${extractWorkspaceScope(user) ?? "All sites"}. ` +
+      (received?.length
+        ? `Attachments received: ${received.join(", ")}.`
+        : "No attachments received.");
+    if (
+      received?.length &&
+      attachMode === "suggestion" &&
+      suggestions?.canSubmit &&
+      programme &&
+      category
+    ) {
+      message += " Review the suggestion, then click Approve & Create.";
+      recordProposal = {
+        type: "suggestion.create",
+        suggestion: {
+          programme_version_id: programme.id,
+          category_id: category.id,
+          title: "Improve packing label durability",
+          problem_or_opportunity: "Paper labels tear during packing.",
+          proposed_idea: "Try durable labels on one shift.",
+          expected_benefit_summary: null,
+        },
+        action: null,
+        unit: null,
+        setup: null,
+        why: "Try a small change first.",
+      };
+    }
+  } else if (setup6b && target6b) {
     message = "Review the setup before approving.";
     recordProposal = {
       type: target6b[1],

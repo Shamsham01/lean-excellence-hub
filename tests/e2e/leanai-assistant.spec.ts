@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 import { expect, test, type Page } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
@@ -1528,5 +1529,244 @@ test("LeanAI Step 6B creates starters and a site invitation only on approval", a
     );
     expect(await page.content()).not.toContain("/invitations/");
     expect(await workspace.innerText()).not.toContain("/invitations/");
+  });
+});
+
+test("LeanAI Step 7 analyses temporary shop-floor attachments and only creates an approved suggestion", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
+  test.setTimeout(180_000);
+  const databaseUrl = new URL(
+    process.env.NEXT_PUBLIC_SUPABASE_URL ?? "http://127.0.0.1:54321",
+  );
+  expect(["localhost", "127.0.0.1", "[::1]"]).toContain(databaseUrl.hostname);
+
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const settings = await owner.rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: true,
+  });
+  if (settings.error) throw settings.error;
+  const programme = await owner.rpc("create_suggestion_programme_draft", {
+    target_code: "leanai-packing-ideas",
+    target_name: "LeanAI packing ideas",
+  });
+  if (programme.error) throw programme.error;
+  const version = await owner
+    .from("suggestion_programme_versions")
+    .select("id")
+    .eq("programme_id", programme.data)
+    .eq("version_number", 1)
+    .single();
+  if (version.error) throw version.error;
+  const published = await owner.rpc("publish_suggestion_programme_version", {
+    target_programme_version_id: version.data.id,
+  });
+  if (published.error) throw published.error;
+  const category = await owner.rpc("create_suggestion_category", {
+    target_code: "leanai-packing-safety",
+    target_name: "LeanAI packing safety",
+  });
+  if (category.error) throw category.error;
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  const workspace = page.getByTestId("leanai-workspace");
+  const scope = workspace.getByTestId("leanai-workspace-scope");
+  if ((await scope.textContent())?.trim() !== fixture.siteName) {
+    await selectPlatformActiveSite(page, fixture.siteName);
+  }
+  await expect(scope).toHaveText(fixture.siteName);
+  const files = workspace.locator('input[type="file"]');
+  const textbox = workspace.getByRole("textbox", { name: "Ask LeanAI" });
+  const send = workspace.getByRole("button", { name: "Send", exact: true });
+  const messages = workspace
+    .getByRole("list", { name: "Messages" })
+    .getByRole("listitem");
+  const endpoint = "/api/leanai/workspace-turn";
+  const png = "tests/fixtures/maturity-evidence/sample.png";
+  const csvMarker = "private-row-step-seven-24";
+  const queryLocalFixture = (input: string) =>
+    execFileSync(
+      "docker",
+      [
+        "exec",
+        "-i",
+        "supabase_db_lean-excellence-hub",
+        "psql",
+        "-U",
+        "postgres",
+        "-d",
+        "postgres",
+        "-Atq",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-v",
+        `fixture_org=${fixture.organisationId}`,
+      ],
+      {
+        encoding: "utf8",
+        input,
+      },
+    ).trim();
+  const getRuns = () =>
+    Number(
+      queryLocalFixture(
+        "select count(*) from public.ai_runs where organisation_id = :'fixture_org'::uuid;",
+      ),
+    );
+  const countSuggestions = async () => {
+    const result = await owner
+      .from("improvement_suggestions")
+      .select("id", { count: "exact", head: true })
+      .eq("organisation_id", fixture.organisationId);
+    if (result.error || result.count == null) {
+      throw result.error ?? new Error("No suggestion count");
+    }
+    return result.count;
+  };
+
+  await test.step("Accept the PNG and CSV in the workspace multipart turn", async () => {
+    await files.setInputFiles([
+      { name: "sample.png", mimeType: "image/png", buffer: readFileSync(png) },
+      {
+        name: "defects.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from(`defect,count\n${csvMarker},12\n`),
+      },
+    ]);
+    await textbox.fill("leanai-e2e-attach describe");
+    const response = page.waitForResponse(
+      (reply) =>
+        reply.url().endsWith(endpoint) && reply.request().method() === "POST",
+    );
+    await send.click();
+    expect((await response).ok()).toBe(true);
+    await expect(
+      workspace.getByText(
+        /Attachments received:.*sample\.(png|jpe?g) \(image\).*defects\.csv \(text/,
+      ),
+    ).toBeVisible({ timeout: 45_000 });
+    const storedUser = queryLocalFixture(`
+      select content from public.ai_messages
+      where organisation_id = :'fixture_org'::uuid and role = 'user'
+      order by created_at desc limit 1;
+    `);
+    expect(storedUser).toMatch(
+      /^leanai-e2e-attach describe\n+\[Attached:.*defects\.csv.*\]$/,
+    );
+    expect(storedUser).not.toContain(csvMarker);
+    expect(storedUser).not.toContain("base64,");
+    const storedAssistant = queryLocalFixture(`
+      select content from public.ai_messages
+      where organisation_id = :'fixture_org'::uuid
+        and role = 'assistant' and structured_payload is null
+      order by created_at desc limit 1;
+    `);
+    expect(storedAssistant).toBe(
+      "Attachments were reviewed for that turn. The analysis is not saved.",
+    );
+    await expect(messages).toHaveCount(2);
+    await expect(
+      workspace.getByText(/\[Attached:.*defects\.csv/),
+    ).toBeVisible();
+    await expect(workspace.getByText(csvMarker, { exact: false })).toHaveCount(
+      0,
+    );
+  });
+
+  await test.step("Draft from a photo and write the suggestion only after approval", async () => {
+    const before = await countSuggestions();
+    await files.setInputFiles(png);
+    await textbox.fill("leanai-e2e-attach suggestion");
+    await send.click();
+    const approve = workspace.getByRole("button", { name: "Approve & Create" });
+    await expect(approve).toBeEnabled({ timeout: 45_000 });
+    await expect(
+      workspace.getByText(/Nothing is saved until you click Approve & Create/),
+    ).toBeVisible();
+    expect(await countSuggestions()).toBe(before);
+    await approve.click();
+    const link = workspace
+      .getByRole("region", { name: "Suggestion submitted" })
+      .getByRole("link", { name: "Open suggestion" });
+    await expect(link).toHaveAttribute(
+      "href",
+      /\/platform\/suggestions\/[0-9a-f-]+$/i,
+      { timeout: 30_000 },
+    );
+    expect(await countSuggestions()).toBe(before + 1);
+    const href = await link.getAttribute("href");
+    const saved = await owner
+      .from("improvement_suggestions")
+      .select("title, programme_version_id, category_id, submitted_at")
+      .eq("id", href!.split("/").at(-1))
+      .single();
+    if (saved.error) throw saved.error;
+    expect(saved.data).toMatchObject({
+      title: "Improve packing label durability",
+      programme_version_id: version.data.id,
+      category_id: category.data,
+      submitted_at: expect.any(String),
+    });
+  });
+
+  await test.step("Reject unsupported and oversized files without a run or assistant reply", async () => {
+    const before = getRuns();
+    const beforeMessages = await messages.count();
+    await files.setInputFiles({
+      name: "report.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from("%PDF-1.4"),
+    });
+    await expect(
+      workspace.getByText(/not supported|unsupported/i),
+    ).toBeVisible();
+    await files.setInputFiles({
+      name: "huge.png",
+      mimeType: "image/png",
+      // Deliberately undecodable, so the original cannot be resized.
+      buffer: Buffer.alloc(1_600_000),
+    });
+    await expect(
+      workspace.getByText(/1\.5\s*M[Bb]|too large|file size/i),
+    ).toBeVisible();
+    // Exercise backend limits directly too; client validation is not the trust boundary.
+    const result = await page.evaluate(
+      async ({ endpoint, oversized }) => {
+        const form = new FormData();
+        form.append(
+          "payload",
+          JSON.stringify({
+            pathname: "/platform/leanai",
+            message: "leanai-e2e-attach describe",
+          }),
+        );
+        form.append(
+          "files",
+          new File([new Uint8Array(oversized)], "huge.png", {
+            type: "image/png",
+          }),
+        );
+        const response = await fetch(endpoint, { method: "POST", body: form });
+        return response.json();
+      },
+      { endpoint, oversized: 1_600_000 },
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/1\.5\s*M[Bb]|too large|file size/i),
+    });
+    await expect(messages).toHaveCount(beforeMessages);
+    expect(getRuns()).toBe(before);
   });
 });

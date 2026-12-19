@@ -150,6 +150,69 @@ describe("LeanAI Workspace", () => {
   });
   afterEach(cleanup);
 
+  it("sends attachment-only turns over multipart and retries the same files and key", async () => {
+    const fetchTurn = vi
+      .fn()
+      .mockResolvedValueOnce({
+        json: async () => ({ ok: false, message: "Try again." }),
+      })
+      .mockResolvedValueOnce({ json: async () => reply });
+    vi.stubGlobal("fetch", fetchTurn);
+    try {
+      mount();
+      const file = new File(["item,count\nB,4"], "defects.csv", {
+        type: "text/csv",
+      });
+      fireEvent.change(screen.getByTestId("leanai-workspace-attachments"), {
+        target: { files: [file] },
+      });
+      const submit = screen.getByRole("button", { name: "Send" });
+      await waitFor(() => expect(submit).toBeEnabled());
+      fireEvent.click(submit);
+      await screen.findByText("Try again.");
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await screen.findByText("Draft area name");
+      expect(send).not.toHaveBeenCalled();
+      const keys = fetchTurn.mock.calls.map(([path, init]) => {
+        expect(path).toBe("/api/leanai/workspace-turn");
+        expect(init.body.get("files")).toMatchObject({
+          name: "defects.csv",
+          size: file.size,
+        });
+        const payload = JSON.parse(init.body.get("payload"));
+        expect(payload.message).toBe("");
+        return payload.idempotencyKey;
+      });
+      expect(keys).toHaveLength(2);
+      expect(keys[0]).toBe(keys[1]);
+      expect(
+        screen.getByText("[Attached: defects.csv (CSV, 1 KB)]"),
+      ).toBeVisible();
+      expect(screen.queryByRole("list", { name: "Attached files" })).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("rejects unsupported attachments and lets the user remove a file", async () => {
+    mount();
+    const input = screen.getByTestId("leanai-workspace-attachments");
+    fireEvent.change(input, {
+      target: { files: [new File(["x"], "work.pdf")] },
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "work.pdf is not supported.",
+    );
+    fireEvent.change(input, {
+      target: { files: [new File(["x"], "work.txt")] },
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Remove work.txt" }),
+    );
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("sends a readable answer while keeping selected identifiers in structured data", async () => {
     send.mockResolvedValueOnce({
       ...reply,

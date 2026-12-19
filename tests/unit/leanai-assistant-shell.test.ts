@@ -92,7 +92,7 @@ describe("LeanAI assistant platform shell integration", () => {
 
   it("keeps organisation and site switching on a server-owned session key", () => {
     const actions = read(
-      "src/app/(platform)/platform/leanai/assistant/actions.ts",
+      "src/app/(platform)/platform/leanai/assistant/assistant-service.ts",
     );
     expect(actions).toContain("LEANAI_ASSISTANT_MODULE_KEY");
     expect(actions).toContain("LEANAI_ASSISTANT_INTERVENTION_KEY");

@@ -23,6 +23,10 @@ export async function failAiRunBestEffort(
         ? error.message.slice(0, 500)
         : "Lean AI encountered an error.";
 
+  // Never settle a provider error containing a data URL (even if truncated).
+  if (error instanceof Error && /data:[^;\s]+;base64,/i.test(error.message))
+    finalOutput = "Lean AI encountered an error.";
+
   const providerCallTimedOut =
     error instanceof AiProviderError &&
     error.diagnostics.providerCallTimedOut === true;

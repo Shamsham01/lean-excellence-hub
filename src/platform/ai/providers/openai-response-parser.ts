@@ -62,6 +62,7 @@ export type ParseOpenAiResponseContext = {
   model: string;
   maxOutputTokens: number;
   formatName?: string;
+  suppressDiagnostics?: boolean;
 };
 
 function baseDiagnostics(
@@ -180,10 +181,19 @@ export function parseStructuredOpenAiResponse(
   | "externalSources"
   | "webSearch"
 > {
+  const fail: typeof throwProviderError = context.suppressDiagnostics
+    ? (
+        code: ConstructorParameters<typeof AiProviderError>[0],
+        message: string,
+        diagnostics: AiProviderDiagnostics,
+      ): never => {
+        throw new AiProviderError(code, message, diagnostics);
+      }
+    : throwProviderError;
   const diagnostics = baseDiagnostics(response, context);
 
   if (response.error) {
-    throwProviderError(
+    fail(
       AI_PROVIDER_ERROR_CODES.RESPONSE_API_ERROR,
       response.error.message ??
         "Lean AI encountered a provider error. Please retry.",
@@ -199,7 +209,7 @@ export function parseStructuredOpenAiResponse(
       incompleteReason === "max_output_tokens" ||
       incompleteReason === "max_tokens";
 
-    throwProviderError(
+    fail(
       isMaxOutput
         ? AI_PROVIDER_ERROR_CODES.RESPONSE_INCOMPLETE_MAX_OUTPUT
         : AI_PROVIDER_ERROR_CODES.RESPONSE_CONTRACT_ERROR,
@@ -236,7 +246,7 @@ export function parseStructuredOpenAiResponse(
 
   const rawOutput = response.output_text?.trim();
   if (!rawOutput) {
-    throwProviderError(
+    fail(
       AI_PROVIDER_ERROR_CODES.RESPONSE_CONTRACT_ERROR,
       STRUCTURED_CONTRACT_USER_MESSAGE,
       diagnostics,
@@ -248,7 +258,7 @@ export function parseStructuredOpenAiResponse(
     try {
       parsedJson = JSON.parse(rawOutput) as Record<string, unknown>;
     } catch {
-      throwProviderError(
+      fail(
         AI_PROVIDER_ERROR_CODES.RESPONSE_PARSE_ERROR,
         STRUCTURED_CONTRACT_USER_MESSAGE,
         diagnostics,
@@ -257,7 +267,7 @@ export function parseStructuredOpenAiResponse(
     const outputText =
       typeof parsedJson.message === "string" ? parsedJson.message.trim() : "";
     if (!outputText) {
-      throwProviderError(
+      fail(
         AI_PROVIDER_ERROR_CODES.RESPONSE_CONTRACT_ERROR,
         STRUCTURED_CONTRACT_USER_MESSAGE,
         diagnostics,
@@ -278,7 +288,7 @@ export function parseStructuredOpenAiResponse(
   try {
     transport = JSON.parse(rawOutput) as OpenAiFacilitatorEnvelopeTransport;
   } catch {
-    throwProviderError(
+    fail(
       AI_PROVIDER_ERROR_CODES.RESPONSE_PARSE_ERROR,
       STRUCTURED_CONTRACT_USER_MESSAGE,
       diagnostics,
@@ -289,7 +299,7 @@ export function parseStructuredOpenAiResponse(
   try {
     structuredOutput = normalizeTransportEnvelope(transport);
   } catch {
-    throwProviderError(
+    fail(
       AI_PROVIDER_ERROR_CODES.RESPONSE_NORMALIZATION_ERROR,
       STRUCTURED_CONTRACT_USER_MESSAGE,
       diagnostics,
@@ -298,7 +308,7 @@ export function parseStructuredOpenAiResponse(
 
   const outputText = structuredOutput.message?.trim();
   if (!outputText) {
-    throwProviderError(
+    fail(
       AI_PROVIDER_ERROR_CODES.RESPONSE_CONTRACT_ERROR,
       STRUCTURED_CONTRACT_USER_MESSAGE,
       diagnostics,
