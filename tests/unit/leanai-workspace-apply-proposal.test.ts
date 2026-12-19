@@ -8,16 +8,22 @@ import {
   prepareWorkspaceUnitProposal,
   type ApplyWorkspaceProposalInput,
 } from "@/app/(platform)/platform/leanai/assistant/apply-proposal";
+import type { SetupPlan } from "@/app/(platform)/platform/leanai/assistant/setup-proposal";
 import { readWorkspaceRecordLinkToken } from "@/modules/leanai-context/workspace/workspace-record-link-token";
 import type { WorkspaceFormOptions } from "@/modules/leanai-context/workspace/form-options";
 import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 import type { WorkspaceRecordProposal } from "@/platform/ai/workspace-interactive";
 import type { Database } from "@/platform/supabase/database.types";
 
-const { loadOptions, revalidate, hasScopedPermission } = vi.hoisted(() => ({
-  loadOptions: vi.fn(),
-  revalidate: vi.fn(),
-  hasScopedPermission: vi.fn(),
+const { loadOptions, revalidate, hasScopedPermission, prepareSetup } =
+  vi.hoisted(() => ({
+    loadOptions: vi.fn(),
+    prepareSetup: vi.fn(),
+    revalidate: vi.fn(),
+    hasScopedPermission: vi.fn(),
+  }));
+vi.mock("@/app/(platform)/platform/leanai/assistant/setup-proposal", () => ({
+  prepareWorkspaceSetupProposal: prepareSetup,
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/modules/platform-shell/permissions", () => ({
@@ -74,7 +80,12 @@ function runner(
   {
     activeSite = site,
     unitCodes,
-  }: { activeSite?: ActiveSiteContext; unitCodes?: string[] } = {},
+    setupPlan,
+  }: {
+    activeSite?: ActiveSiteContext;
+    unitCodes?: string[];
+    setupPlan?: SetupPlan;
+  } = {},
 ) {
   const scope = {
     organisationId,
@@ -93,7 +104,10 @@ function runner(
       turnId,
       sessionId,
     },
-    unitCodes ? { unitCodes } : undefined,
+    {
+      ...(unitCodes ? { unitCodes } : {}),
+      ...(setupPlan ? { setupPlan } : {}),
+    },
   );
   expect(approvalToken).toBeTruthy();
   const rpc = vi.fn();
@@ -564,5 +578,194 @@ describe("applying a site structure proposal", () => {
       "Oven",
       "Oven",
     ]);
+  });
+});
+
+describe("approval-only workspace setup", () => {
+  const area = randomUUID();
+  const record = randomUUID();
+  const version = randomUUID();
+  const draft = {
+    names: null,
+    name: null,
+    review_target_days: null,
+    threshold_percent: null,
+    areas: null,
+  };
+  const cases = [
+    {
+      plan: {
+        type: "suggestion_categories.create",
+        entries: [{ name: "Safety", code: "safety" }],
+      },
+      setup: { ...draft, names: ["Safety"] },
+      create: "create_suggestion_category",
+      result: "suggestion_categories",
+    },
+    {
+      plan: {
+        type: "suggestion_programme.publish",
+        name: "Ideas",
+        code: "ideas",
+        reviewTargetDays: 7,
+      },
+      setup: { ...draft, name: "Ideas", review_target_days: 7 },
+      create: "create_suggestion_programme_draft",
+      publish: "publish_suggestion_programme_version",
+      publishArg: "target_programme_version_id",
+      result: "suggestion_programme",
+    },
+    {
+      plan: {
+        type: "five_s_quick_start.publish",
+        unitIds: [area],
+        threshold: 80,
+      },
+      setup: { ...draft, areas: "all_site_areas" },
+      create: "create_five_s_standard_draft_from_definition",
+      publish: "publish_five_s_standard_version",
+      publishArg: "target_standard_version_id",
+      result: "five_s_standard",
+    },
+    {
+      plan: {
+        type: "gemba_quick_start.publish",
+        unitIds: [area],
+        threshold: null,
+      },
+      setup: { ...draft, areas: "all_site_areas" },
+      create: "create_gemba_definition_draft_from_definition",
+      publish: "publish_gemba_definition_version",
+      publishArg: "target_definition_version_id",
+      result: "gemba_definition",
+    },
+  ] satisfies {
+    plan: SetupPlan;
+    setup: Extract<
+      WorkspaceRecordProposal,
+      { type: SetupPlan["type"] }
+    >["setup"];
+    create: string;
+    publish?: string;
+    publishArg?: string;
+    result: string;
+  }[];
+  function setupRunner(testCase: (typeof cases)[number]) {
+    const proposal = {
+      type: testCase.plan.type,
+      setup: testCase.setup,
+      action: null,
+      suggestion: null,
+      unit: null,
+      why: "Setup foundations",
+    } satisfies WorkspaceRecordProposal;
+    const r = runner(proposal, { setupPlan: testCase.plan });
+    prepareSetup
+      .mockReset()
+      .mockResolvedValue({ ok: true, plan: testCase.plan });
+    r.from.mockImplementation((table: string) => {
+      const output = {
+        data: table.endsWith("_applicable_units")
+          ? [{ unit_id: area }]
+          : {
+              id: version,
+              applicable_unit_id: null,
+              target_threshold_percent: 80,
+            },
+        error: null,
+      };
+      const q = {
+        select: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockReturnThis(),
+        update: vi.fn().mockReturnThis(),
+        single: vi.fn().mockResolvedValue(output),
+        then: (resolve: (value: typeof output) => unknown) =>
+          Promise.resolve(output).then(resolve),
+      };
+      return q;
+    });
+    return r;
+  }
+
+  it.each(cases)(
+    "creates $result using signed inputs, then replays without writes",
+    async (testCase) => {
+      const r = setupRunner(testCase);
+      r.rpc.mockResolvedValue({ data: record, error: null });
+      await expect(r.run()).resolves.toMatchObject({
+        ok: true,
+        recordType: testCase.result,
+        id: record,
+      });
+      expect(prepareSetup).toHaveBeenCalledWith(
+        expect.objectContaining({ approvedPlan: testCase.plan }),
+      );
+      expect(r.rpc).toHaveBeenCalledWith(
+        testCase.create,
+        "unitIds" in testCase.plan
+          ? expect.objectContaining({ target_unit_ids: [area] })
+          : expect.any(Object),
+      );
+      if (testCase.publish && testCase.publishArg)
+        expect(r.rpc).toHaveBeenCalledWith(testCase.publish, {
+          [testCase.publishArg]: version,
+        });
+      const writeCount = r.rpc.mock.calls.length;
+      await expect(r.run()).resolves.toMatchObject({
+        ok: true,
+        alreadyCreated: true,
+      });
+      expect(r.rpc).toHaveBeenCalledTimes(writeCount);
+    },
+  );
+
+  it("rejects tampered or expired setup approvals before any reads or writes", async () => {
+    vi.useFakeTimers();
+    const r = setupRunner(cases[2]!);
+    const [expiry, payload, sig] = r.args().input.approvalToken.split(".");
+    await expect(
+      r.run({ approvalToken: `${expiry}.${payload}x.${sig}` }),
+    ).resolves.toMatchObject({ ok: false });
+    vi.setSystemTime(Number(expiry) + 1);
+    await expect(r.run()).resolves.toMatchObject({ ok: false });
+    expect(prepareSetup).not.toHaveBeenCalled();
+    expect(r.rpc).not.toHaveBeenCalled();
+  });
+
+  it("retries the same saved draft after a publish failure and rejects modified tokens", async () => {
+    const r = setupRunner(cases[1]!);
+    r.rpc
+      .mockResolvedValueOnce({ data: record, error: null })
+      .mockResolvedValueOnce({
+        data: null,
+        error: { message: "Publish interrupted" },
+      });
+    const failure = await r.run();
+    expect(failure).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/draft was created/),
+      setupRetryToken: expect.any(String),
+    });
+    if (failure.ok || !failure.setupRetryToken)
+      throw new Error("Expected a signed retry");
+    const [expiry, payload, sig] = failure.setupRetryToken.split(".");
+    await expect(
+      r.run({ setupRetryToken: `${expiry}.${payload}x.${sig}` }),
+    ).resolves.toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/does not match/),
+    });
+    r.rpc.mockResolvedValueOnce({ data: null, error: null });
+    await expect(
+      r.run({ setupRetryToken: failure.setupRetryToken }),
+    ).resolves.toMatchObject({ ok: true, id: record });
+    expect(prepareSetup).toHaveBeenLastCalledWith(
+      expect.objectContaining({ retryRecordId: record }),
+    );
+    expect(
+      r.rpc.mock.calls.filter(
+        ([name]) => name === "create_suggestion_programme_draft",
+      ),
+    ).toHaveLength(1);
   });
 });

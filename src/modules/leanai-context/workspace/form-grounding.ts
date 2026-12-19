@@ -9,9 +9,40 @@ import type { WorkspaceFormOptions } from "./form-options";
 
 const uuidInText = /\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b/gi;
 
+export function workspaceSetupAreaOptions(
+  names: readonly string[] = [],
+): Array<{ id: string; name: string }> {
+  const clean = names.filter(
+    (name) =>
+      name.trim() === name &&
+      name.length > 0 &&
+      name.length <= 80 &&
+      !/[<>]|\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b/iu.test(name) &&
+      !["all_site_areas", "all areas at this site"].includes(
+        name.toLowerCase(),
+      ),
+  );
+  const normalise = (name: string) => name.normalize("NFKC").toLowerCase();
+  const counts = new Map<string, number>();
+  for (const name of clean) {
+    const key = normalise(name);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return names.length
+    ? [
+        { id: "all_site_areas", name: "All areas at this site" },
+        ...clean
+          .filter((name) => counts.get(normalise(name)) === 1)
+          .slice(0, 5)
+          .map((name) => ({ id: name, name })),
+      ]
+    : [];
+}
+
 export function groundWorkspaceQuestionCard(
   card: WorkspaceQuestionCard | undefined,
   formOptions: WorkspaceFormOptions | undefined,
+  setupAreaNames?: readonly string[],
 ): { card?: WorkspaceQuestionCard; messages: string[] } {
   const suggestions = formOptions?.suggestions;
   const actions = formOptions?.actions;
@@ -73,7 +104,25 @@ export function groundWorkspaceQuestionCard(
       });
       continue;
     }
-    if (field === "unit_name") {
+    if (field === "setup_areas") {
+      const options = workspaceSetupAreaOptions(setupAreaNames).map(
+        ({ id, name }) => ({ label: name, value: id }),
+      );
+      if (options.length)
+        questions.push({ ...question, prompt, options, allow_custom: false });
+      else
+        messages.push(
+          "Set up active areas at this site before choosing where the starter applies.",
+        );
+      continue;
+    }
+    if (
+      field === "unit_name" ||
+      field === "setup_category_names" ||
+      field === "setup_programme_name" ||
+      field === "setup_review_target_days" ||
+      field === "setup_threshold"
+    ) {
       questions.push({ ...question, prompt, options: [], allow_custom: true });
       continue;
     }
@@ -115,7 +164,10 @@ type Preview =
   | { ok: false; message: string };
 
 export function validateWorkspaceRecordProposal(
-  proposal: Exclude<WorkspaceRecordProposal, { type: "unit.create" }>,
+  proposal: Extract<
+    WorkspaceRecordProposal,
+    { type: "suggestion.create" | "action.create" }
+  >,
   formOptions: WorkspaceFormOptions | undefined,
 ): Preview {
   const row = (label: string, value: string | null | undefined) => ({

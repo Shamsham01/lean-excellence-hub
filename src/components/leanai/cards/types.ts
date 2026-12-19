@@ -64,6 +64,7 @@ export type LeanAiProposal = CardIdentity &
       draftSuggestionId?: string;
       draftRetryToken?: string;
       unitRetryToken?: string;
+      setupRetryToken?: string;
     };
   };
 

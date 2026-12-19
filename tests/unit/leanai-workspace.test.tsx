@@ -457,6 +457,105 @@ describe("LeanAI Workspace", () => {
     );
   });
 
+  it.each([
+    [
+      "suggestion_categories.create",
+      "suggestion_categories",
+      "Suggestion categories created",
+      "Open Suggestion programmes",
+      "/platform/suggestions/programmes",
+    ],
+    [
+      "suggestion_programme.publish",
+      "suggestion_programme",
+      "Suggestion programme published",
+      "Open Suggestion programmes",
+      "/platform/suggestions/programmes",
+    ],
+    [
+      "five_s_quick_start.publish",
+      "five_s_standard",
+      "5S standard published",
+      "Open 5S standard",
+      "/platform/5s/standards/abc",
+    ],
+    [
+      "gemba_quick_start.publish",
+      "gemba_definition",
+      "Gemba walk definition published",
+      "Open Gemba definition",
+      "/platform/gemba/definitions/abc",
+    ],
+  ])(
+    "renders the setup approval result for %s",
+    async (type, recordType, title, label, href) => {
+      send.mockResolvedValueOnce({
+        ...reply,
+        envelope: {
+          ...reply.envelope,
+          proposal: null,
+          record_proposal: {
+            type,
+            suggestion: null,
+            action: null,
+            unit: null,
+            setup: {
+              names: null,
+              name: null,
+              review_target_days: null,
+              threshold_percent: null,
+              areas: null,
+            },
+            why: "Set up the site.",
+          },
+        },
+        recordApproval: {
+          turnId: "setup-turn",
+          proposalKey: "setup-key",
+          token: "setup-plan",
+          preview: {
+            title: "Review starter",
+            target: "Setup",
+            changes: [{ label: "Scope", value: "Bodmin Bakery" }],
+          },
+        },
+      });
+      apply
+        .mockResolvedValueOnce({
+          ok: false,
+          message: "The draft was created but could not be published",
+          setupRetryToken: "signed-setup-retry",
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          recordType,
+          href,
+          label: "Starter",
+        });
+      mount();
+      await ask("Set up the starter", "Review starter");
+      expect(apply).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Approve & Create" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "The draft was created but could not be published",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Approve & Create" }));
+      const created = within(
+        await screen.findByRole("region", { name: title }),
+      );
+      expect(created.getByRole("link", { name: label })).toHaveAttribute(
+        "href",
+        href,
+      );
+      expect(apply).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          approvalToken: "setup-plan",
+          setupRetryToken: "signed-setup-retry",
+        }),
+      );
+    },
+  );
+
   it("uses the existing assistant action with scope and renders inline reply cards", async () => {
     mount();
     await ask("Draft my area description");

@@ -331,6 +331,23 @@ export async function loadLeanAiSiteSetupReadiness({
 
     // People setup is a core administration feature, independent from the
     // optional People HR product module. Use the same read RPC as the directory.
+    const hasSetupAreas = async () => {
+      const result = await structure;
+      return result.status === "ready" && (result.count ?? 0) > 0;
+    };
+    const canManageSuggestionSetup = () =>
+      currentMemberHasPermission(SUGGESTIONS_PERMISSIONS.programmesManage);
+    const canManageSiteSetup = async (permission: string) =>
+      (await hasSetupAreas()) &&
+      (
+        await routePermission(() =>
+          anyAllowed(
+            currentMemberHasPermission(permission),
+            scoped(permission),
+          ),
+        )
+      ).canOpenRoute !== false;
+
     const people = (async () => {
       const result = await guarded(
         () => scoped(PEOPLE_PERMISSIONS.capabilityRead),
@@ -471,15 +488,19 @@ export async function loadLeanAiSiteSetupReadiness({
             (result) => "count" in result && result.count === 0,
           );
           const target = foundationChecks[missingIndex] ?? foundationChecks[0]!;
+          const link = await routePermission(target.canOpen);
           return step(
             {
               ...FOUNDATIONS,
               route: target.route,
               routeLabel: target.routeLabel,
               why: `Organisation-wide: ${foundationChecks.map(({ label }, index) => `${label}: ${countText(results[index]!)}`).join("; ")}.`,
-              ...(await routePermission(target.canOpen)),
+              ...link,
             },
             combinedResult(results, true),
+            missingIndex >= 0 &&
+              target.route === SUGGESTIONS.route &&
+              link.canOpenRoute !== false,
           );
         })()
       : null;
@@ -504,16 +525,13 @@ export async function loadLeanAiSiteSetupReadiness({
               ),
             ),
           );
+          const link = await routePermission(canManageSuggestionSetup);
           return step(
-            {
-              ...SUGGESTIONS,
-              ...(await routePermission(() =>
-                currentMemberHasPermission(
-                  SUGGESTIONS_PERMISSIONS.programmesManage,
-                ),
-              )),
-            },
+            { ...SUGGESTIONS, ...link },
             result,
+            "count" in result &&
+              result.count === 0 &&
+              link.canOpenRoute !== false,
           );
         })()
       : null;
@@ -551,6 +569,9 @@ export async function loadLeanAiSiteSetupReadiness({
               )),
             },
             result,
+            "count" in result &&
+              result.count === 0 &&
+              (await canManageSiteSetup(FIVE_S_PERMISSIONS.standardsManage)),
           );
         })()
       : null;
@@ -588,6 +609,9 @@ export async function loadLeanAiSiteSetupReadiness({
               )),
             },
             result,
+            "count" in result &&
+              result.count === 0 &&
+              (await canManageSiteSetup(GEMBA_PERMISSIONS.definitionsManage)),
           );
         })()
       : null;

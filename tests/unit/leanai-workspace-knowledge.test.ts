@@ -12,6 +12,7 @@ import {
 import { WORKSPACE_FORM_OPTIONS_CAP } from "@/modules/leanai-context/workspace/form-options";
 import { groundWorkspaceQuestionCard } from "@/modules/leanai-context/workspace/form-grounding";
 import { loadLeanAiSiteSetupReadiness } from "@/modules/leanai-context/workspace/site-setup-readiness";
+import { loadWorkspaceSetupAreas } from "@/modules/leanai-context/workspace/setup-areas";
 import type { SiteSetupStep } from "@/modules/leanai-context/workspace/site-setup-readiness-types";
 import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 import type { Database } from "@/platform/supabase/database.types";
@@ -342,6 +343,107 @@ describe("workspace knowledge snapshot", () => {
     expect(rpc).not.toHaveBeenCalled();
   });
 
+  it("grounds setup areas to server names and makes the other setup answers free text", () => {
+    const result = groundWorkspaceQuestionCard(
+      {
+        questions: [
+          {
+            id: "areas",
+            prompt: "Where?",
+            field_key: "setup_areas",
+            allow_custom: true,
+            options: [{ label: "Other site", value: "Other site" }],
+          },
+          {
+            id: "threshold",
+            prompt: "What threshold?",
+            field_key: "setup_threshold",
+            allow_custom: false,
+            options: [{ label: "80", value: "80" }],
+          },
+        ],
+      },
+      undefined,
+      ["Packing", "Mixing", "Mixing", "33333333-3333-4333-8333-333333333333"],
+    );
+    expect(result.card?.questions).toMatchObject([
+      {
+        field_key: "setup_areas",
+        allow_custom: false,
+        options: [
+          { label: "All areas at this site", value: "all_site_areas" },
+          { label: "Packing", value: "Packing" },
+        ],
+      },
+      { field_key: "setup_threshold", allow_custom: true, options: [] },
+    ]);
+  });
+
+  it("reads only active descendants of the server-selected site as setup areas", async () => {
+    const { from } = setup({
+      organisation_units: [
+        {
+          id: "site-a",
+          name: "Site A",
+          status: "active",
+          organisation_id: "org",
+        },
+        {
+          id: "child-a",
+          name: "Packing",
+          status: "active",
+          organisation_id: "org",
+        },
+        {
+          id: "archive",
+          name: "Archive",
+          status: "archived",
+          organisation_id: "org",
+        },
+        {
+          id: "site-b",
+          name: "Site B",
+          status: "active",
+          organisation_id: "org",
+        },
+        {
+          id: "foreign",
+          name: "Other org",
+          status: "active",
+          organisation_id: "other",
+        },
+      ],
+    });
+    const db = { from } as unknown as SupabaseClient<Database>;
+    expect(
+      await loadWorkspaceSetupAreas(db, site("site"), "org", {
+        unitIds: ["site-a", "child-a", "archive", "foreign"],
+      }),
+    ).toEqual([{ id: "child-a", name: "Packing" }]);
+    expect(await loadWorkspaceSetupAreas(db, site("all"), "org")).toEqual([]);
+    await expect(
+      loadWorkspaceSetupAreas(db, site("site"), "org", { unitIds: ["site-b"] }),
+    ).rejects.toThrow(/scope/);
+  });
+
+  it("drops setup-action keys when readiness exceeds its budget", () => {
+    const bounded = boundWorkspaceKnowledge({
+      scope: {
+        mode: "site",
+        activeSiteName: "Site A",
+        accessibleSiteNames: [],
+        generatedAt: "",
+      },
+      modules: {},
+      usage: { restricted: "restricted to LeanAI administrators" },
+      siteSetupReadiness: { mode: "all", explanation: "X".repeat(1900) },
+      setupActionsInChat: ["site_suggestions", "site_gemba"],
+    });
+    expect(bounded).toMatchObject({ truncated: true });
+    expect(bounded.siteSetupReadiness).toBeUndefined();
+    expect(bounded.setupActionsInChat).toBeUndefined();
+  });
+
   it("keeps the asked SLA and both protected context blocks over the shared ops cap", () => {
     const siteSetupReadiness = {
       mode: "all" as const,
@@ -449,11 +551,11 @@ describe("workspace knowledge snapshot", () => {
       order: i + 1,
       scope: key === "org_ci_foundations" ? "organisation" : "site",
       label: i === 0 ? "Site structure" : key,
-      status: "missing",
+      status: i === 5 ? "ready" : "missing",
       why: "Long explanation. ".repeat(120),
       route: "/platform/settings/structure",
       routeLabel: "Open organisation structure",
-      canApplyInChat: i === 0,
+      canApplyInChat: [0, 3, 4, 5].includes(i),
     }));
     vi.mocked(loadLeanAiSiteSetupReadiness).mockResolvedValueOnce({
       mode: "site",
@@ -473,6 +575,11 @@ describe("workspace knowledge snapshot", () => {
         canApplyInChat: true,
       },
     });
+    expect(result.setupActionsInChat).toEqual([
+      "site_structure",
+      "site_suggestions",
+      "site_five_s",
+    ]);
     expect(
       JSON.stringify(result.siteSetupReadiness).length,
     ).toBeLessThanOrEqual(WORKSPACE_SITE_SETUP_CAP);

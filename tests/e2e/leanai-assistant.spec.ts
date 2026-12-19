@@ -4,6 +4,12 @@ import { expect, test, type Page } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 
 import {
+  buildMaturityQuickStartDefinition,
+  LEH_OPERATIONAL_EXCELLENCE_STANDARD_KEY,
+  requireCanonicalMaturityTemplate,
+} from "../../src/modules/maturity/templates";
+
+import {
   ensureLeanAiAssistantOpen,
   loginAndSelectOrganisation,
   provisionLeanAiContextE2eUser,
@@ -1097,4 +1103,248 @@ test("LeanAI guides blank site setup and creates areas only after approval", asy
   await expect(
     readiness.getByText(/Next prerequisite: Site structure/i),
   ).toHaveCount(0);
+});
+
+test("LeanAI publishes starter setup in chat only after explicit approval", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
+  test.setTimeout(240_000);
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const orgId = fixture.organisationId;
+  const rpc = async (name: string, args: Record<string, unknown> = {}) => {
+    const { data, error } = await owner.rpc(name, args);
+    if (error) throw error;
+    return data;
+  };
+  await rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  await rpc("ensure_problem_solving_methods_provisioned");
+  // Put categories first among missing CI foundations; the other module
+  // foundations are deliberately outside the chat approval test.
+  await rpc("create_ci_project_methodology_draft", {
+    target_code: "starter-setup-ci",
+    target_name: "Starter setup CI",
+  });
+  const maturityKey = LEH_OPERATIONAL_EXCELLENCE_STANDARD_KEY;
+  const modelId = await rpc("create_maturity_model_draft_from_definition", {
+    target_declared_template_key: maturityKey,
+    target_definition: buildMaturityQuickStartDefinition(
+      requireCanonicalMaturityTemplate(maturityKey),
+    ),
+  });
+  const maturityVersion = await owner
+    .from("maturity_model_versions")
+    .select("id")
+    .eq("model_id", modelId)
+    .single();
+  if (maturityVersion.error) throw maturityVersion.error;
+  await rpc("publish_maturity_model_version", {
+    target_model_version_id: maturityVersion.data.id,
+  });
+
+  const siteName = "Deserts Deluxe E2E";
+  const siteId = await rpc("create_organisation_unit", {
+    target_organisation_id: orgId,
+    target_parent_unit_id: null,
+    unit_code: "deserts-deluxe-e2e",
+    unit_name: siteName,
+    unit_type: "site",
+  });
+  const areaIds: string[] = [];
+  for (const name of ["Packing", "Oven"]) {
+    areaIds.push(
+      await rpc("create_organisation_unit", {
+        target_organisation_id: orgId,
+        target_parent_unit_id: siteId,
+        unit_code: `de-starter-${name.toLowerCase()}`,
+        unit_name: name,
+        unit_type: "area",
+      }),
+    );
+  }
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  await selectPlatformActiveSite(page, siteName);
+
+  const workspace = page.getByTestId("leanai-workspace");
+  const readiness = workspace.getByRole("region", {
+    name: `Site setup readiness · ${siteName}`,
+  });
+  const approve = workspace.getByRole("button", { name: "Approve & Create" });
+  const reload = async () => {
+    await page.reload();
+    await expect(workspace.getByTestId("leanai-workspace-scope")).toHaveText(
+      siteName,
+    );
+    await expect(readiness).toBeVisible();
+  };
+  const ask = async (kind: string) => {
+    await workspace
+      .getByRole("textbox", { name: "Ask LeanAI" })
+      .fill(`leanai-e2e-starter ${kind}`);
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+  };
+  const records = async (
+    table: string,
+    nameColumn: string,
+    names: string[],
+  ) => {
+    const { data, error } = await owner
+      .from(table)
+      .select("*")
+      .eq("organisation_id", orgId)
+      .in(nameColumn, names);
+    if (error) throw error;
+    return data;
+  };
+  const approveSetup = async (
+    title: string,
+    link: string,
+    href: string | RegExp,
+  ) => {
+    await expect(approve).toBeEnabled({ timeout: 45_000 });
+    await approve.click();
+    const result = workspace.getByRole("region", { name: title, exact: true });
+    await expect(result).toBeVisible({ timeout: 30_000 });
+    await expect(result.getByRole("link", { name: link })).toHaveAttribute(
+      "href",
+      href,
+    );
+  };
+  const noLongerOutstanding = async (label: string) => {
+    await reload();
+    // The readiness card only lists outstanding steps.
+    await expect(readiness.getByText(label, { exact: true })).toHaveCount(0);
+  };
+
+  await test.step("Create only the approved organisation-wide categories", async () => {
+    await expect(
+      readiness.getByText("CI foundations (organisation)", { exact: true }),
+    ).toBeVisible();
+    await ask("categories");
+    await workspace
+      .getByLabel("Your answer")
+      .fill("Foundation Safety, Foundation Quality");
+    await workspace.getByRole("button", { name: "Send answers" }).click();
+    await expect(approve).toBeEnabled({ timeout: 45_000 });
+    const names = ["Foundation Quality", "Foundation Safety"];
+    expect(await records("suggestion_categories", "name", names)).toEqual([]);
+    await approveSetup(
+      "Suggestion categories created",
+      "Open Suggestion programmes",
+      "/platform/suggestions/programmes",
+    );
+    const rows = await records("suggestion_categories", "name", names);
+    expect(rows.map(({ name, status }) => [name, status]).sort()).toEqual(
+      names.map((name) => [name, "active"]),
+    );
+    await noLongerOutstanding("CI foundations (organisation)");
+  });
+
+  await test.step("Publish the approved organisation-wide programme", async () => {
+    const names = ["E2E Improvement Suggestions"];
+    await expect(
+      readiness.getByText("Suggestion programme (site)", { exact: true }),
+    ).toBeVisible();
+    await ask("programme");
+    await expect(approve).toBeEnabled({ timeout: 45_000 });
+    expect(await records("suggestion_programmes", "name", names)).toEqual([]);
+    await approveSetup(
+      "Suggestion programme published",
+      "Open Suggestion programmes",
+      "/platform/suggestions/programmes",
+    );
+    const rows = await records("suggestion_programmes", "name", names);
+    expect(rows).toHaveLength(1);
+    const version = await owner
+      .from("suggestion_programme_versions")
+      .select("lifecycle, review_target_days, applicable_unit_id")
+      .eq("programme_id", rows[0].id)
+      .single();
+    if (version.error) throw version.error;
+    expect(version.data).toEqual({
+      lifecycle: "published",
+      review_target_days: 10,
+      applicable_unit_id: null,
+    });
+    await noLongerOutstanding("Suggestion programme (site)");
+  });
+
+  for (const starter of [
+    {
+      kind: "5s",
+      readinessLabel: "5S standards",
+      name: "LEH Workplace 5S Standard",
+      table: "five_s_standards",
+      versions: "five_s_standard_versions",
+      applicable: "five_s_standard_applicable_units",
+      parent: "standard_id",
+      statusTitle: "5S standard published",
+      link: "Open 5S standard",
+      path: "/platform/5s/standards/",
+    },
+    {
+      kind: "gemba",
+      readinessLabel: "Gemba definitions",
+      name: "LEH Operational Gemba Walk",
+      table: "gemba_definitions",
+      versions: "gemba_definition_versions",
+      applicable: "gemba_definition_applicable_units",
+      parent: "definition_id",
+      statusTitle: "Gemba walk definition published",
+      link: "Open Gemba definition",
+      path: "/platform/gemba/definitions/",
+    },
+  ]) {
+    await test.step(`Publish ${starter.kind} only for the approved site areas`, async () => {
+      const label = `${starter.readinessLabel} (site)`;
+      await expect(readiness.getByText(label, { exact: true })).toBeVisible();
+      await ask(starter.kind);
+      await expect(approve).toBeEnabled({ timeout: 45_000 });
+      expect(
+        await records(starter.table, "display_name", [starter.name]),
+      ).toEqual([]);
+      await approveSetup(
+        starter.statusTitle,
+        starter.link,
+        new RegExp(`^${starter.path}[a-f0-9-]+$`),
+      );
+      const rows = await records(starter.table, "display_name", [starter.name]);
+      expect(rows).toHaveLength(1);
+      const version = await owner
+        .from(starter.versions)
+        .select("*")
+        .eq(starter.parent, rows[0].id)
+        .single();
+      if (version.error) throw version.error;
+      expect(version.data.status).toBe("published");
+      if (starter.kind === "5s") {
+        expect(version.data).toMatchObject({ target_threshold_percent: 85 });
+      }
+      const links = await owner
+        .from(starter.applicable)
+        .select("unit_id")
+        .eq(starter.parent, rows[0].id);
+      if (links.error) throw links.error;
+      expect(links.data.map(({ unit_id }) => unit_id).sort()).toEqual(
+        [...areaIds].sort(),
+      );
+      await expect(
+        workspace.getByRole("link", { name: starter.link, exact: true }),
+      ).toHaveAttribute("href", `${starter.path}${rows[0].id}`);
+      await noLongerOutstanding(label);
+    });
+  }
 });

@@ -13,10 +13,14 @@ import { issueWorkspaceRecordLinkToken } from "@/modules/leanai-context/workspac
 import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 import {
   parseWorkspaceRecordProposal,
+  isWorkspaceSetupProposal,
   type WorkspaceRecordProposal,
 } from "@/platform/ai/workspace-interactive";
 import type { Database } from "@/platform/supabase/database.types";
 import { validateOrganisationUnitCode } from "@/modules/organisation-setup/unit-code";
+
+import { applyWorkspaceSetup } from "./apply-setup";
+import type { SetupPlan } from "./setup-proposal";
 
 import { createWorkspaceUnits } from "./unit-proposal";
 
@@ -46,11 +50,19 @@ export type ApplyWorkspaceProposalInput = {
   draftSuggestionId?: string;
   draftRetryToken?: string;
   unitRetryToken?: string;
+  setupRetryToken?: string;
 };
 
-type Created = {
+export type Created = {
   ok: true;
-  recordType: "suggestion" | "action" | "unit";
+  recordType:
+    | "suggestion"
+    | "action"
+    | "unit"
+    | "suggestion_categories"
+    | "suggestion_programme"
+    | "five_s_standard"
+    | "gemba_definition";
   id: string;
   label: string;
   href: string;
@@ -68,6 +80,7 @@ export type ApplyWorkspaceProposalResult =
       draftSuggestionId?: string;
       draftRetryToken?: string;
       unitRetryToken?: string;
+      setupRetryToken?: string;
     };
 
 function digest(
@@ -101,7 +114,7 @@ function digest(
 
 export function signWorkspaceApproval(
   binding: WorkspaceApprovalBinding,
-  options?: { unitCodes: string[] },
+  options?: { unitCodes?: string[]; setupPlan?: SetupPlan },
 ): string | null {
   const proposal = parseWorkspaceRecordProposal(binding.proposal);
   if (!proposal) return null;
@@ -117,6 +130,15 @@ export function signWorkspaceApproval(
       expiresAt,
       "codes",
       options.unitCodes,
+    );
+  }
+  if (isWorkspaceSetupProposal(proposal)) {
+    if (options?.setupPlan?.type !== proposal.type) return null;
+    return signPayloadToken(
+      { ...binding, proposal },
+      expiresAt,
+      `setup/${proposal.type}/plan`,
+      options.setupPlan,
     );
   }
   const signature = digest({ ...binding, proposal }, expiresAt);
@@ -156,11 +178,11 @@ function areApprovedCodes(value: unknown, count: number): value is string[] {
   );
 }
 
-function signUnitToken(
+function signPayloadToken(
   binding: WorkspaceApprovalBinding,
   expiresAt: number,
-  purpose: "codes" | "completed",
-  values: string[],
+  purpose: string,
+  values: unknown,
 ) {
   const payload = Buffer.from(JSON.stringify(values), "utf8").toString(
     "base64url",
@@ -169,19 +191,21 @@ function signUnitToken(
     binding,
     expiresAt,
     undefined,
-    `unit/${purpose}/${payload}`,
+    `${purpose}/${payload}`,
   );
   return signature ? `${expiresAt}.${payload}.${signature}` : null;
 }
 
-function readUnitToken(
+function readPayloadToken(
   binding: WorkspaceApprovalBinding,
   token: unknown,
-  purpose: "codes" | "completed",
+  purpose: string,
+  maxPayloadLength = 600,
 ) {
   if (
     typeof token !== "string" ||
-    !/^\d{13}\.[a-zA-Z0-9_-]{1,600}\.[a-f\d]{64}$/.test(token)
+    token.length > maxPayloadLength + 79 ||
+    !/^\d{13}\.[a-zA-Z0-9_-]+\.[a-f\d]{64}$/.test(token)
   )
     return null;
   const [expiry, payload, signature] = token.split(".");
@@ -191,7 +215,7 @@ function readUnitToken(
     binding,
     expiresAt,
     undefined,
-    `unit/${purpose}/${payload}`,
+    `${purpose}/${payload}`,
   );
   if (
     !expected ||
@@ -211,7 +235,20 @@ function readUnitToken(
   }
 }
 
+const signUnitToken = (
+  binding: WorkspaceApprovalBinding,
+  expiry: number,
+  purpose: "codes" | "completed",
+  values: string[],
+) => signPayloadToken(binding, expiry, `unit/${purpose}`, values);
+const readUnitToken = (
+  binding: WorkspaceApprovalBinding,
+  token: unknown,
+  purpose: "codes" | "completed",
+) => readPayloadToken(binding, token, `unit/${purpose}`);
+
 type Receipt =
+  | { expiresAt: number; setupDraftId: string; result?: never; draftId?: never }
   | { expiresAt: number; draftId: string; result?: never }
   | { expiresAt: number; result: Created; draftId?: never; unitIds?: string[] }
   | { expiresAt: number; unitIds: string[]; draftId?: never; result?: never };
@@ -290,8 +327,20 @@ export async function applyValidatedWorkspaceProposal({
     proposal.type === "unit.create"
       ? readUnitToken(binding, input.approvalToken, "codes")
       : null;
-  const expiresAt =
-    proposal.type === "unit.create"
+  const setupPurpose = isWorkspaceSetupProposal(proposal)
+    ? `setup/${proposal.type}`
+    : null;
+  const setupToken = setupPurpose
+    ? readPayloadToken(
+        binding,
+        input.approvalToken,
+        `${setupPurpose}/plan`,
+        64_000,
+      )
+    : null;
+  const expiresAt = setupPurpose
+    ? setupToken?.expiresAt
+    : proposal.type === "unit.create"
       ? unitToken?.expiresAt
       : verifyToken(binding, input.approvalToken);
   if (!expiresAt)
@@ -315,6 +364,29 @@ export async function applyValidatedWorkspaceProposal({
         message: "This retry does not match the saved suggestion draft.",
       };
     }
+  }
+
+  let signedSetupDraftId: string | undefined;
+  if (input.setupRetryToken !== undefined) {
+    const retry = setupPurpose
+      ? readPayloadToken(
+          binding,
+          input.setupRetryToken,
+          `${setupPurpose}/draft`,
+        )
+      : null;
+    const id = uuid.safeParse(retry?.values);
+    if (
+      !retry ||
+      retry.expiresAt !== expiresAt ||
+      !id.success ||
+      proposal.type === "suggestion_categories.create"
+    )
+      return {
+        ok: false,
+        message: "This retry does not match the saved setup draft.",
+      };
+    signedSetupDraftId = id.data;
   }
 
   let completedIds: string[] = [];
@@ -350,6 +422,45 @@ export async function applyValidatedWorkspaceProposal({
     return { ok: false, message: "This proposal is still being saved." };
   inFlight.add(key);
   try {
+    if (isWorkspaceSetupProposal(proposal)) {
+      const plan = setupToken?.values as SetupPlan | undefined;
+      if (plan?.type !== proposal.type)
+        return {
+          ok: false,
+          message: "This setup proposal is invalid. Request a new proposal.",
+        };
+      const receipt = receipts.get(key);
+      if (receipt?.result && receipt.expiresAt > Date.now())
+        return { ...receipt.result, alreadyCreated: true };
+      const rememberedDraft =
+        receipt && "setupDraftId" in receipt && receipt.expiresAt > Date.now()
+          ? receipt.setupDraftId
+          : undefined;
+      if (
+        rememberedDraft &&
+        signedSetupDraftId &&
+        rememberedDraft !== signedSetupDraftId
+      )
+        return {
+          ok: false,
+          message: "This retry does not match the saved setup draft.",
+        };
+      const rememberDraft = (id: string) =>
+        remember(key, { expiresAt, setupDraftId: id });
+      const applied = await applyWorkspaceSetup({
+        supabase,
+        site,
+        organisationId,
+        proposal,
+        approvedPlan: plan,
+        retryRecordId: rememberedDraft ?? signedSetupDraftId,
+        rememberDraft,
+        signRetry: (id) =>
+          signPayloadToken(binding, expiresAt, `${setupPurpose}/draft`, id),
+      });
+      if (applied.ok) remember(key, { expiresAt, result: applied });
+      return applied;
+    }
     if (proposal.type === "unit.create") {
       if (!areApprovedCodes(unitToken?.values, proposal.unit.units.length))
         return {

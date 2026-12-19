@@ -192,6 +192,74 @@ describe("LeanAI per-site setup readiness", () => {
     });
   });
 
+  it("enables only missing, permitted setup writes and requires active child areas for 5S and Gemba", async () => {
+    const handle = setup({
+      rows: {
+        organisation_units: [unit(siteA, "site"), unit(childA, "department")],
+        organisation_unit_closure: [closure(siteA, childA)],
+        suggestion_categories: [],
+      },
+    });
+    const flags = async (load = handle.load) => {
+      const result = await load();
+      if (!("mode" in result) || result.mode !== "site")
+        throw new Error("Expected site");
+      return Object.fromEntries(
+        result.steps.map(({ key, canApplyInChat }) => [key, canApplyInChat]),
+      );
+    };
+    expect(await flags()).toMatchObject({
+      org_ci_foundations: true,
+      site_suggestions: true,
+      site_five_s: true,
+      site_gemba: true,
+      site_people: false,
+      site_skills_training: false,
+      site_maturity_assessment: false,
+    });
+    permission.mockResolvedValue(false);
+    scoped.mockImplementation(
+      async (key, unitId) =>
+        key !== "gemba.definitions.manage" &&
+        (key !== "five_s.standards.manage" || unitId === siteA),
+    );
+    expect(await flags()).toMatchObject({
+      org_ci_foundations: false,
+      site_suggestions: false,
+      site_five_s: true,
+      site_gemba: false,
+    });
+    expect(await flags(setup().load)).toMatchObject({
+      site_five_s: false,
+      site_gemba: false,
+    });
+    permission.mockResolvedValue(true);
+    expect(
+      await flags(
+        setup({
+          rows: {
+            organisation_units: [
+              unit(siteA, "site"),
+              unit(childA, "department"),
+            ],
+            organisation_unit_closure: [closure(siteA, childA)],
+          },
+          errors: {
+            suggestion_categories: "42501",
+            suggestion_programme_versions: "42501",
+            five_s_standards: "42501",
+            gemba_definitions: "50000",
+          },
+        }).load,
+      ),
+    ).toMatchObject({
+      org_ci_foundations: false,
+      site_suggestions: false,
+      site_five_s: false,
+      site_gemba: false,
+    });
+  });
+
   it("reports the blank site's missing setup in order despite organisation and site B data", async () => {
     const { load, rpc, filters } = setup();
     const readiness = await load();

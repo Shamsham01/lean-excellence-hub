@@ -204,6 +204,7 @@ export type WorkspaceKnowledgeSnapshot = {
   usage: Usage;
   formOptions?: WorkspaceFormOptions;
   siteSetupReadiness?: SiteSetupPromptSummary;
+  setupActionsInChat?: SiteSetupStep["key"][];
   truncated?: true;
 };
 
@@ -267,12 +268,20 @@ export function boundWorkspaceKnowledge(
 ): WorkspaceKnowledgeSnapshot {
   const fits = () => JSON.stringify(snapshot).length <= WORKSPACE_KNOWLEDGE_CAP;
   const readiness = snapshot.siteSetupReadiness;
+  const dropSetup = () => {
+    delete snapshot.siteSetupReadiness;
+    delete snapshot.setupActionsInChat;
+  };
+  if (!readiness && snapshot.setupActionsInChat) {
+    delete snapshot.setupActionsInChat;
+    snapshot.truncated = true;
+  }
   const setupFits = () =>
     JSON.stringify(readiness).length <= WORKSPACE_SITE_SETUP_CAP;
   if (readiness && !setupFits()) {
     snapshot.truncated = true;
     shortenSetupWhys(readiness);
-    if (!setupFits()) delete snapshot.siteSetupReadiness;
+    if (!setupFits()) dropSetup();
   }
 
   const keys = (Object.keys(MODULES) as ModuleKey[]).reverse();
@@ -326,8 +335,7 @@ export function boundWorkspaceKnowledge(
     delete snapshot.modules[key];
     if (fits()) return snapshot;
   }
-  if (snapshot.siteSetupReadiness && !fits())
-    delete snapshot.siteSetupReadiness;
+  if (snapshot.siteSetupReadiness && !fits()) dropSetup();
   return snapshot;
 }
 
@@ -629,6 +637,16 @@ export async function loadLeanAiWorkspaceKnowledge({
       usage,
       formOptions,
       siteSetupReadiness: compactSiteSetup(siteSetupReadiness),
+      ...("mode" in siteSetupReadiness && siteSetupReadiness.mode === "site"
+        ? {
+            setupActionsInChat: siteSetupReadiness.steps
+              .filter(
+                ({ status, canApplyInChat }) =>
+                  status === "missing" && canApplyInChat,
+              )
+              .map(({ key }) => key),
+          }
+        : {}),
     },
     question,
   );
