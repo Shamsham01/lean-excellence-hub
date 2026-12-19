@@ -265,4 +265,139 @@ describe("workspace structured envelope", () => {
       ],
     });
   });
+
+  it("preserves empty setup questions for server-side grounding", () => {
+    const card = parseWorkspaceQuestionCard({
+      questions: [
+        {
+          ...question,
+          field_key: "setup_areas",
+          options: [],
+          allow_custom: false,
+        },
+        {
+          ...question,
+          id: "q2",
+          field_key: "setup_threshold",
+          options: [],
+          allow_custom: false,
+        },
+      ],
+    });
+    const result = groundWorkspaceQuestionCard(card, undefined, ["Packing"]);
+    expect(result.card?.questions).toMatchObject([
+      {
+        field_key: "setup_areas",
+        options: [
+          { label: "All areas at this site", value: "all_site_areas" },
+          { label: "Packing", value: "Packing" },
+        ],
+        allow_custom: false,
+      },
+      { field_key: "setup_threshold", options: [], allow_custom: true },
+    ]);
+  });
+});
+
+describe("typed setup proposals", () => {
+  const emptySetup = {
+    names: null,
+    name: null,
+    review_target_days: null,
+    threshold_percent: null,
+    areas: null,
+  };
+  const envelope = (type: string, setup: Record<string, unknown>) => ({
+    type,
+    suggestion: null,
+    action: null,
+    unit: null,
+    setup: { ...emptySetup, ...setup },
+    why: "Prepare a starter",
+  });
+
+  it.each([
+    ["suggestion_categories.create", { names: ["Safety", "Quality"] }],
+    [
+      "suggestion_programme.publish",
+      { name: "Improvement ideas", review_target_days: 15 },
+    ],
+    [
+      "five_s_quick_start.publish",
+      { areas: "all_site_areas", threshold_percent: 80.25 },
+    ],
+    ["gemba_quick_start.publish", { areas: ["Packing", "Oven"] }],
+    ["gemba_quick_start.publish", {}],
+  ] as const)(
+    "round-trips %s through the strict workspace envelope parser",
+    (type, setup) => {
+      const input = envelope(type, setup);
+      const schema =
+        COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA.properties.record_proposal
+          .anyOf[1];
+      expect(schema.required).toContain("setup");
+      expect(schema.properties.type.enum).toContain(type);
+      expect(
+        parseCoachEnvelope(
+          { message: "Review starter", record_proposal: input },
+          { workspaceDrafts: true },
+        ).record_proposal,
+      ).toEqual(input);
+    },
+  );
+
+  it.each([
+    ["suggestion_categories.create", { names: ["Cost", "ＣＯＳＴ"] }],
+    ["suggestion_categories.create", { names: ["<Cost>"] }],
+    ["suggestion_categories.create", { names: ["Cost", id] }],
+    ["suggestion_categories.create", { names: ["a", "b", "c", "d", "e", "f"] }],
+    ["suggestion_categories.create", { names: ["x".repeat(121)] }],
+    ["suggestion_categories.create", { names: ["Cost"], name: "Unexpected" }],
+    ["suggestion_programme.publish", { name: "Ideas", review_target_days: 0 }],
+    [
+      "suggestion_programme.publish",
+      { name: "Ideas", review_target_days: 366 },
+    ],
+    [
+      "suggestion_programme.publish",
+      { name: "Ideas", review_target_days: 1.5 },
+    ],
+    [
+      "suggestion_programme.publish",
+      { name: "Ideas", programme_version_id: id },
+    ],
+    [
+      "five_s_quick_start.publish",
+      { areas: ["Packing"], threshold_percent: 90.123 },
+    ],
+    ["five_s_quick_start.publish", { threshold_percent: 101 }],
+    ["five_s_quick_start.publish", { areas: [] }],
+    [
+      "five_s_quick_start.publish",
+      { areas: Array.from({ length: 21 }, (_, i) => String(i)) },
+    ],
+    ["gemba_quick_start.publish", { threshold_percent: 80 }],
+  ] as const)("rejects invalid %s fields", (type, setup) => {
+    expect(parseWorkspaceRecordProposal(envelope(type, setup))).toBeUndefined();
+  });
+
+  it("rejects mixed payloads and preserves legacy null or omitted setup fields", () => {
+    const input = envelope("suggestion_categories.create", {
+      names: ["Safety"],
+    });
+    expect(
+      parseWorkspaceRecordProposal({ ...input, action: action.action }),
+    ).toBeUndefined();
+    expect(
+      parseWorkspaceRecordProposal({ ...input, setup: null }),
+    ).toBeUndefined();
+    expect(
+      parseWorkspaceRecordProposal({ ...action, setup: input.setup }),
+    ).toBeUndefined();
+    for (const legacy of [proposal, action, unit]) {
+      expect(parseWorkspaceRecordProposal({ ...legacy, setup: null })).toEqual(
+        parseWorkspaceRecordProposal(legacy),
+      );
+    }
+  });
 });

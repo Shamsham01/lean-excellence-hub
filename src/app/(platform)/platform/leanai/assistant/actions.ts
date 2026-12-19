@@ -37,9 +37,11 @@ import type { LeanAiInterventionCandidate } from "@/modules/leanai-context/inter
 import { selectWorkspaceProductKnowledge } from "@/modules/leanai-context/product-knowledge/workspace-selector";
 import {
   groundWorkspaceQuestionCard,
+  workspaceSetupAreaOptions,
   validateWorkspaceRecordProposal,
 } from "@/modules/leanai-context/workspace/form-grounding";
 import type { WorkspaceFormOptions } from "@/modules/leanai-context/workspace/form-options";
+import { loadWorkspaceSetupAreas } from "@/modules/leanai-context/workspace/setup-areas";
 import { loadLeanAiWorkspaceKnowledge } from "@/modules/leanai-context/workspace/knowledge-snapshot";
 import { distinctWorkspacePermissionNote } from "@/modules/leanai-context/workspace/permission-note";
 import {
@@ -50,6 +52,7 @@ import { loadLeanAiContextualSnapshot } from "@/modules/leanai-context/queries";
 import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { COMMON_UNIT_TYPES } from "@/modules/organisation/unit-types";
 import { runCoachAiTurn } from "@/platform/ai/coach-orchestrator";
+import { isWorkspaceSetupProposal } from "@/platform/ai/workspace-interactive";
 import type { CoachEnvelope } from "@/platform/ai/types";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
@@ -58,6 +61,7 @@ import {
   prepareWorkspaceUnitProposal,
   signWorkspaceApproval,
 } from "./apply-proposal";
+import { prepareWorkspaceSetupProposal } from "./setup-proposal";
 
 /** The active site is server-owned (cookie), never supplied by the browser. */
 async function loadActiveAssistantSiteUnitId(): Promise<string | null> {
@@ -334,6 +338,7 @@ export type WorkspaceRecordApproval = {
 function workspaceOptionAnswers(
   input: unknown,
   formOptions: WorkspaceFormOptions | undefined,
+  setupAreas: string[] = [],
 ): WorkspaceOptionAnswer[] {
   if (!Array.isArray(input)) return [];
   const suggestions = formOptions?.suggestions;
@@ -366,6 +371,7 @@ function workspaceOptionAnswers(
     id: value,
     name: label,
   }));
+  optionMap.setup_areas = workspaceSetupAreaOptions(setupAreas);
   const result: WorkspaceOptionAnswer[] = [];
   for (const item of input.slice(0, 3)) {
     if (
@@ -617,6 +623,29 @@ export async function sendLeanAiAssistantMessageAction(input: {
           })
         : undefined,
     ]);
+    let setupAreaNames: string[] | undefined;
+    const getSetupAreaNames = async () => {
+      if (setupAreaNames !== undefined) return setupAreaNames;
+      try {
+        const areas = await loadWorkspaceSetupAreas(
+          supabase,
+          site.context,
+          view.organisationId,
+        );
+        setupAreaNames = areas.map(({ name }) => name);
+      } catch {
+        setupAreaNames = [];
+      }
+      return setupAreaNames;
+    };
+    if (
+      dedicatedWorkspace &&
+      Array.isArray(input.workspaceAnswers) &&
+      input.workspaceAnswers.some(
+        (answer) => answer?.fieldKey === "setup_areas",
+      )
+    )
+      await getSetupAreaNames();
     const readiness = workspaceKnowledge?.siteSetupReadiness;
     const next =
       readiness && "mode" in readiness && readiness.mode === "site"
@@ -648,6 +677,7 @@ export async function sendLeanAiAssistantMessageAction(input: {
             workspaceAnswers: workspaceOptionAnswers(
               input.workspaceAnswers,
               workspaceKnowledge?.formOptions,
+              setupAreaNames,
             ),
           }
         : {}),
@@ -700,6 +730,11 @@ export async function sendLeanAiAssistantMessageAction(input: {
         const grounded = groundWorkspaceQuestionCard(
           question_card,
           formOptions,
+          question_card.questions.some(
+            ({ field_key }) => field_key === "setup_areas",
+          )
+            ? await getSetupAreaNames()
+            : undefined,
         );
         if (grounded.card) envelope.question_card = grounded.card;
         else envelope.follow_up_prompts = [];
@@ -725,8 +760,15 @@ export async function sendLeanAiAssistantMessageAction(input: {
             "This trial workspace is read-only. The record cannot be created here.",
           );
         } else {
-          const valid =
-            record_proposal.type === "unit.create"
+          const valid = isWorkspaceSetupProposal(record_proposal)
+            ? await prepareWorkspaceSetupProposal({
+                supabase,
+                site: site.context,
+                organisationId: view.organisationId,
+                organisationName: view.organisation.name,
+                proposal: record_proposal,
+              })
+            : record_proposal.type === "unit.create"
               ? await prepareWorkspaceUnitProposal({
                   supabase,
                   site: site.context,
@@ -754,7 +796,19 @@ export async function sendLeanAiAssistantMessageAction(input: {
                 })();
           if (!valid.ok) {
             notes.push(valid.message);
+            if ("href" in valid && typeof valid.href === "string") {
+              const label =
+                valid.href === "/platform/5s/standards"
+                  ? "Open 5S standards"
+                  : valid.href === "/platform/gemba/definitions"
+                    ? "Open Gemba definitions"
+                    : valid.href === "/platform/settings/structure"
+                      ? "Open organisation structure"
+                      : "Open Suggestion programmes";
+              envelope.suggested_next_step = { label, route: valid.href };
+            }
           } else {
+            if ("notice" in valid && valid.notice) notes.push(valid.notice);
             const turnId = result.assistantMessageId;
             const proposalKey = workspaceProposalKey(turnId);
             const token = signWorkspaceApproval(
@@ -768,7 +822,11 @@ export async function sendLeanAiAssistantMessageAction(input: {
                 siteUnitId,
                 siteMode: site.context.mode,
               },
-              valid.codes ? { unitCodes: valid.codes } : undefined,
+              "plan" in valid
+                ? { setupPlan: valid.plan }
+                : "codes" in valid && valid.codes
+                  ? { unitCodes: valid.codes }
+                  : undefined,
             );
             if (token) {
               envelope.record_proposal = record_proposal;
@@ -826,6 +884,7 @@ export async function applyLeanAiProposalAction(input: {
   draftSuggestionId?: string;
   draftRetryToken?: string;
   unitRetryToken?: string;
+  setupRetryToken?: string;
   expectedWorkspaceScope: WorkspaceExpectedScope;
 }) {
   try {

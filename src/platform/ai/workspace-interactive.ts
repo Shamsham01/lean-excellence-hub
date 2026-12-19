@@ -21,6 +21,11 @@ export const WORKSPACE_QUESTION_FIELDS = [
   "assignee_membership_id",
   "unit_name",
   "unit_type",
+  "setup_category_names",
+  "setup_programme_name",
+  "setup_review_target_days",
+  "setup_threshold",
+  "setup_areas",
   "intent",
   "other",
 ] as const;
@@ -71,16 +76,51 @@ export type WorkspaceUnitProposal = {
   suggestion: null;
   action: null;
   unit: WorkspaceUnitDraft;
+  setup?: null;
   why: string;
 };
 
+export const WORKSPACE_SETUP_TYPES = [
+  "suggestion_categories.create",
+  "suggestion_programme.publish",
+  "five_s_quick_start.publish",
+  "gemba_quick_start.publish",
+] as const;
+export type WorkspaceSetupType = (typeof WORKSPACE_SETUP_TYPES)[number];
+
+export type WorkspaceSetupDraft = {
+  names: string[] | null;
+  name: string | null;
+  review_target_days: number | null;
+  threshold_percent: number | null;
+  areas: "all_site_areas" | string[] | null;
+};
+
+export type WorkspaceSetupProposal = {
+  type: WorkspaceSetupType;
+  suggestion: null;
+  action: null;
+  unit: null;
+  setup: WorkspaceSetupDraft;
+  why: string;
+};
+export type SetupWorkspaceRecordProposal = WorkspaceSetupProposal;
+
+export function isWorkspaceSetupProposal(
+  proposal: WorkspaceRecordProposal,
+): proposal is WorkspaceSetupProposal {
+  return WORKSPACE_SETUP_TYPES.some((type) => type === proposal.type);
+}
+
 export type WorkspaceRecordProposal =
+  | WorkspaceSetupProposal
   | WorkspaceUnitProposal
   | {
       type: "suggestion.create";
       suggestion: WorkspaceSuggestionDraft;
       action: null;
       unit: null;
+      setup?: null;
       why: string;
     }
   | {
@@ -88,6 +128,7 @@ export type WorkspaceRecordProposal =
       suggestion: null;
       action: WorkspaceActionDraft;
       unit: null;
+      setup?: null;
       why: string;
     };
 
@@ -200,6 +241,11 @@ export function parseWorkspaceQuestionCard(
         "priority",
         "assignee_membership_id",
         "unit_type",
+        "setup_category_names",
+        "setup_programme_name",
+        "setup_review_target_days",
+        "setup_threshold",
+        "setup_areas",
       ].some((key) => key === field)
     )
       continue;
@@ -216,17 +262,146 @@ export function parseWorkspaceQuestionCard(
   return questions.length ? { questions } : undefined;
 }
 
+const SETUP_KEYS = [
+  "names",
+  "name",
+  "review_target_days",
+  "threshold_percent",
+  "areas",
+];
+
+function setupName(value: unknown, limit: number) {
+  const text = plainText(value, limit);
+  if (!text) return undefined;
+  const identity = text.normalize("NFKC");
+  return /[<>]/u.test(identity) ||
+    /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/iu.test(identity)
+    ? undefined
+    : text;
+}
+
+function setupNames(value: unknown, count: number, limit: number) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > count)
+    return undefined;
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const valueItem of value) {
+    const name = setupName(valueItem, limit);
+    if (!name) return undefined;
+    const key = name.normalize("NFKC").toLowerCase();
+    if (seen.has(key)) return undefined;
+    seen.add(key);
+    names.push(name);
+  }
+  return names;
+}
+
+function parseWorkspaceSetup(
+  type: WorkspaceSetupType,
+  value: unknown,
+): WorkspaceSetupDraft | undefined {
+  const draft = record(value);
+  if (!draft || !exactKeys(draft, SETUP_KEYS)) return undefined;
+  const setup: WorkspaceSetupDraft = {
+    names: null,
+    name: null,
+    review_target_days: null,
+    threshold_percent: null,
+    areas: null,
+  };
+  if (type === "suggestion_categories.create") {
+    if (SETUP_KEYS.some((key) => key !== "names" && draft[key] !== null))
+      return undefined;
+    const names = setupNames(draft.names, 5, 120);
+    return names ? { ...setup, names } : undefined;
+  }
+  if (type === "suggestion_programme.publish") {
+    if (
+      draft.names !== null ||
+      draft.threshold_percent !== null ||
+      draft.areas !== null
+    )
+      return undefined;
+    const name = setupName(draft.name, 160);
+    const days = draft.review_target_days;
+    if (
+      !name ||
+      (days !== null &&
+        (typeof days !== "number" ||
+          !Number.isInteger(days) ||
+          days < 1 ||
+          days > 365))
+    )
+      return undefined;
+    return { ...setup, name, review_target_days: days };
+  }
+  if (
+    draft.names !== null ||
+    draft.name !== null ||
+    draft.review_target_days !== null
+  )
+    return undefined;
+  const threshold = draft.threshold_percent;
+  if (
+    threshold !== null &&
+    (type !== "five_s_quick_start.publish" ||
+      typeof threshold !== "number" ||
+      !Number.isFinite(threshold) ||
+      threshold < 0 ||
+      threshold > 100 ||
+      Number(threshold.toFixed(2)) !== threshold)
+  )
+    return undefined;
+  const areas =
+    draft.areas === null || draft.areas === "all_site_areas"
+      ? draft.areas
+      : setupNames(draft.areas, 20, 80);
+  if (areas === undefined) return undefined;
+  return { ...setup, threshold_percent: threshold, areas };
+}
+
 export function parseWorkspaceRecordProposal(
   value: unknown,
 ): WorkspaceRecordProposal | undefined {
   const proposal = record(value);
   if (
     !proposal ||
-    !exactKeys(proposal, ["type", "suggestion", "action", "unit", "why"])
+    !exactKeys(proposal, [
+      "type",
+      "suggestion",
+      "action",
+      "unit",
+      "why",
+      ...(Object.hasOwn(proposal, "setup") ? ["setup"] : []),
+    ])
   )
     return undefined;
   const why = plainText(proposal.why, 600);
   if (!why) return undefined;
+  const setupType = WORKSPACE_SETUP_TYPES.find(
+    (type) => type === proposal.type,
+  );
+  if (setupType) {
+    if (
+      proposal.suggestion !== null ||
+      proposal.action !== null ||
+      proposal.unit !== null
+    )
+      return undefined;
+    const setup = parseWorkspaceSetup(setupType, proposal.setup);
+    return setup
+      ? {
+          type: setupType,
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup,
+          why,
+        }
+      : undefined;
+  }
+  if (Object.hasOwn(proposal, "setup") && proposal.setup !== null)
+    return undefined;
   if (proposal.type === "unit.create") {
     if (proposal.suggestion !== null || proposal.action !== null)
       return undefined;

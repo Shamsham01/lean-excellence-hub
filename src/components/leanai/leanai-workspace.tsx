@@ -423,6 +423,9 @@ export function LeanAiWorkspace({
           ...(approval.unitRetryToken
             ? { unitRetryToken: approval.unitRetryToken }
             : {}),
+          ...(approval.setupRetryToken
+            ? { setupRetryToken: approval.setupRetryToken }
+            : {}),
           expectedWorkspaceScope: {
             organisationId: view.organisationId,
             membershipId: view.membershipId,
@@ -452,6 +455,9 @@ export function LeanAiWorkspace({
                 ...("unitRetryToken" in result && result.unitRetryToken
                   ? { unitRetryToken: result.unitRetryToken }
                   : {}),
+                ...("setupRetryToken" in result && result.setupRetryToken
+                  ? { setupRetryToken: result.setupRetryToken }
+                  : {}),
               },
             },
           ]);
@@ -471,6 +477,19 @@ export function LeanAiWorkspace({
           suggestion: ["Suggestion submitted", "Open suggestion"],
           action: ["Action created", "Open action"],
           unit: ["Areas created", "Open organisation structure"],
+          suggestion_categories: [
+            "Suggestion categories created",
+            "Open Suggestion programmes",
+          ],
+          suggestion_programme: [
+            "Suggestion programme published",
+            "Open Suggestion programmes",
+          ],
+          five_s_standard: ["5S standard published", "Open 5S standard"],
+          gemba_definition: [
+            "Gemba walk definition published",
+            "Open Gemba definition",
+          ],
         } as const;
         const [title, linkLabel] = recordStatus[result.recordType];
         const description =

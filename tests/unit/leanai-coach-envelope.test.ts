@@ -112,6 +112,40 @@ describe("parseCoachEnvelope", () => {
     }
   });
 
+  it("keeps a typed setup proposal only on the dedicated workspace envelope", () => {
+    const record_proposal = {
+      type: "five_s_quick_start.publish",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: {
+        names: null,
+        name: null,
+        review_target_days: null,
+        threshold_percent: 85,
+        areas: ["Packing"],
+      },
+      why: "Start with the canonical standard.",
+    };
+    const input = { message: "Review this starter.", record_proposal };
+    expect(parseCoachEnvelope(input).record_proposal).toBeUndefined();
+    expect(
+      parseCoachEnvelope(input, { workspaceDrafts: true }).record_proposal,
+    ).toEqual(record_proposal);
+    expect(
+      parseCoachEnvelope(
+        {
+          ...input,
+          record_proposal: {
+            ...record_proposal,
+            setup: { ...record_proposal.setup, unit_ids: ["model-id"] },
+          },
+        },
+        { workspaceDrafts: true },
+      ).record_proposal,
+    ).toBeUndefined();
+  });
+
   it("falls back to a safe empty envelope", () => {
     expect(fallbackCoachEnvelope("").message).toMatch(/could not complete/i);
   });

@@ -594,13 +594,14 @@ type FakeOption = { id: string; name: string };
 function fakeWorkspaceInteractiveResponse(
   user: string,
 ): CreateResponseResult | null {
-  const request = extractUserRequest(user);
+  const request = extractUserRequest(user).trim();
   const asksSuggestion = request.includes("leanai-e2e-suggestion");
   const asksAction = request.includes("leanai-e2e-action");
   const suggestionAnswers = request.includes(
     "Paper labels tear during packing.",
   );
   const actionAnswers = request.includes("Inspect the packing label printer");
+  const asksSetupStarter = request.startsWith("leanai-e2e-starter ");
   const asksSiteSetup = request.includes(
     "Check the setup order for my current site. What is the next prerequisite I should complete and why?",
   );
@@ -612,7 +613,9 @@ function fakeWorkspaceInteractiveResponse(
     !suggestionAnswers &&
     !actionAnswers &&
     !asksSiteSetup &&
-    !siteSetupAnswers
+    !siteSetupAnswers &&
+    !asksSetupStarter &&
+    !request.includes("Foundation Safety, Foundation Quality")
   )
     return null;
   const [marker, data] = user.split("\n", 2);
@@ -621,6 +624,7 @@ function fakeWorkspaceInteractiveResponse(
   const { workspaceKnowledge, workspaceAnswers } = JSON.parse(data) as {
     workspaceAnswers?: Array<{ fieldKey: string; value: string }>;
     workspaceKnowledge?: {
+      setupActionsInChat?: string[];
       siteSetupReadiness?: {
         mode?: string;
         siteName?: string;
@@ -643,6 +647,26 @@ function fakeWorkspaceInteractiveResponse(
     setup.nextPrerequisite?.key === "site_structure" &&
     setup.nextPrerequisite.canApplyInChat === true;
   if ((asksSiteSetup || siteSetupAnswers) && !isBlankSetupFixture) return null;
+  const setupActions = workspaceKnowledge?.setupActionsInChat ?? [];
+  const starterAnswers =
+    request.includes("My answers:") &&
+    request.includes("Foundation Safety, Foundation Quality");
+  const starterKind = starterAnswers
+    ? "categories"
+    : request.slice("leanai-e2e-starter ".length).trim();
+  const starterStep = {
+    categories: "org_ci_foundations",
+    programme: "site_suggestions",
+    "5s": "site_five_s",
+    gemba: "site_gemba",
+  }[starterKind];
+  const isStarter =
+    (asksSetupStarter || starterAnswers) &&
+    setup?.mode === "site" &&
+    setup.siteName === "Deserts Deluxe E2E" &&
+    starterStep &&
+    setupActions.includes(starterStep);
+  if ((asksSetupStarter || starterAnswers) && !isStarter) return null;
 
   const suggestions = workspaceKnowledge?.formOptions?.suggestions;
   const priorities = workspaceKnowledge?.formOptions?.actions?.priorities;
@@ -661,7 +685,50 @@ function fakeWorkspaceInteractiveResponse(
   let questionCard = null;
   let recordProposal = null;
   let message = "The fixture did not make the required site options available.";
-  if (asksSiteSetup && isBlankSetupFixture) {
+  if (isStarter) {
+    if (starterKind === "categories" && !starterAnswers) {
+      message = "Which organisation-wide category names should we start with?";
+      questionCard = {
+        questions: [
+          {
+            id: "q1",
+            prompt: "Which category names, separated by commas?",
+            field_key: "setup_category_names",
+            options: [],
+            allow_custom: true,
+          },
+        ],
+      };
+    } else {
+      message = "Review the starter setup before approving.";
+      recordProposal = {
+        type: {
+          categories: "suggestion_categories.create",
+          programme: "suggestion_programme.publish",
+          "5s": "five_s_quick_start.publish",
+          gemba: "gemba_quick_start.publish",
+        }[starterKind],
+        suggestion: null,
+        action: null,
+        unit: null,
+        setup: {
+          names:
+            starterKind === "categories"
+              ? ["Foundation Safety", "Foundation Quality"]
+              : null,
+          name:
+            starterKind === "programme" ? "E2E Improvement Suggestions" : null,
+          review_target_days: starterKind === "programme" ? 10 : null,
+          threshold_percent: starterKind === "5s" ? 85 : null,
+          areas:
+            starterKind === "5s" || starterKind === "gemba"
+              ? "all_site_areas"
+              : null,
+        },
+        why: "Start from the agreed site setup.",
+      };
+    }
+  } else if (asksSiteSetup && isBlankSetupFixture) {
     message =
       "Site structure comes first: people, standards, and schedules need a place to attach.";
     questionCard = {
@@ -705,6 +772,7 @@ function fakeWorkspaceInteractiveResponse(
           { name: "Oven", unit_type: "area" },
         ],
       },
+      setup: null,
       why: "Create these areas so people and work can be assigned.",
     };
   } else if (
@@ -767,6 +835,7 @@ function fakeWorkspaceInteractiveResponse(
       },
       action: null,
       unit: null,
+      setup: null,
       why: "Try a small change first.",
     };
   } else if (asksAction && priorities?.includes("high")) {
@@ -811,6 +880,7 @@ function fakeWorkspaceInteractiveResponse(
         assignee_membership_id: null,
       },
       unit: null,
+      setup: null,
       why: "Check the printer before the next trial.",
     };
   }

@@ -25,7 +25,7 @@ export const COACH_EXPLAIN_CONTEXT_CONTRACT_VERSION = "coach-explain-v1";
 export const COACH_ASSISTANT_CONTEXT_CONTRACT_VERSION =
   "leanai-page-context-v1";
 export const WORKSPACE_ASSISTANT_CONTEXT_CONTRACT_VERSION =
-  "leanai-workspace-context-v4";
+  "leanai-workspace-context-v5";
 
 export type WorkspaceOptionAnswer = {
   fieldKey: string;

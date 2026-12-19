@@ -420,7 +420,7 @@ describe("dedicated workspace action", () => {
           webSearchEnabled: expected,
           provenanceHash: expect.stringMatching(/^[a-f0-9]{64}$/),
           context: expect.objectContaining({
-            contractVersion: "leanai-workspace-context-v4",
+            contractVersion: "leanai-workspace-context-v5",
             workspaceKnowledge: expect.objectContaining({
               scope: expect.anything(),
             }),

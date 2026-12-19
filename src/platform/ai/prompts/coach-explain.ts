@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   WORKSPACE_ACTION_PRIORITIES,
   WORKSPACE_QUESTION_FIELDS,
+  WORKSPACE_SETUP_TYPES,
   WORKSPACE_UNIT_TYPES,
 } from "@/platform/ai/workspace-interactive";
 
@@ -72,7 +73,12 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
       strictObject({
         type: {
           type: "string",
-          enum: ["suggestion.create", "action.create", "unit.create"],
+          enum: [
+            "suggestion.create",
+            "action.create",
+            "unit.create",
+            ...WORKSPACE_SETUP_TYPES,
+          ],
         },
         suggestion: nullable(
           strictObject({
@@ -103,6 +109,20 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
               }),
             },
             parent: { type: "string", enum: ["active_site"] },
+          }),
+        ),
+        setup: nullable(
+          strictObject({
+            names: nullable({ type: "array", items: TEXT }),
+            name: NULLABLE_TEXT,
+            review_target_days: { type: ["integer", "null"] },
+            threshold_percent: { type: ["number", "null"] },
+            areas: nullable({
+              anyOf: [
+                { type: "string", enum: ["all_site_areas"] },
+                { type: "array", items: TEXT },
+              ],
+            }),
           }),
         ),
         why: TEXT,
