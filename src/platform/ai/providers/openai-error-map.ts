@@ -200,10 +200,18 @@ export function mapOpenAiSdkError(
     model: string;
     reasoningEffort?: string;
     maxOutputTokens?: number;
+    suppressDiagnostics?: boolean;
   },
 ): AiProviderError {
   if (error instanceof AiProviderError) return error;
 
+  const map = context.suppressDiagnostics
+    ? (
+        code: AiProviderErrorCode,
+        message: string,
+        diagnostics: AiProviderDiagnostics,
+      ) => new AiProviderError(code, message, diagnostics)
+    : mapped;
   const model = context.model;
   const base: AiProviderDiagnostics = diagnosticsFor(model, {
     ...(context.reasoningEffort
@@ -215,7 +223,7 @@ export function mapOpenAiSdkError(
   });
 
   if (error instanceof OpenAI.APIConnectionTimeoutError) {
-    return mapped(
+    return map(
       AI_PROVIDER_ERROR_CODES.RESPONSE_TIMEOUT,
       "LeanAI timed out before the provider finished. Please retry with a narrower request.",
       { ...base, providerCallTimedOut: true },
@@ -223,7 +231,7 @@ export function mapOpenAiSdkError(
   }
 
   if (error instanceof OpenAI.APIConnectionError) {
-    return mapped(
+    return map(
       AI_PROVIDER_ERROR_CODES.RESPONSE_TEMPORARY,
       "LeanAI's provider is temporarily unavailable. Please retry.",
       base,
@@ -255,7 +263,7 @@ export function mapOpenAiSdkError(
     const paramText = (error.param ?? body.param ?? "").toLowerCase();
 
     if (error.status === 404) {
-      return mapped(
+      return map(
         AI_PROVIDER_ERROR_CODES.RESPONSE_MODEL_UNAVAILABLE,
         modelUnavailableUserMessage(model),
         diagnosed,
@@ -263,7 +271,7 @@ export function mapOpenAiSdkError(
     }
 
     if (error.status === 403) {
-      return mapped(
+      return map(
         AI_PROVIDER_ERROR_CODES.RESPONSE_MODEL_ACCESS_DENIED,
         `The OpenAI API project cannot use ${model}. Enable that model for the project, or choose another supported model in the server settings. LeanAI did not switch models.`,
         diagnosed,
@@ -271,7 +279,7 @@ export function mapOpenAiSdkError(
     }
 
     if (error.status === 401) {
-      return mapped(
+      return map(
         AI_PROVIDER_ERROR_CODES.RESPONSE_API_ERROR,
         "LeanAI could not authenticate to the model provider. An administrator needs to check the server credential. No model was substituted.",
         diagnosed,
@@ -284,7 +292,7 @@ export function mapOpenAiSdkError(
         providerCode,
       );
       if (error.status === 402 || classification.quota) {
-        return mapped(
+        return map(
           AI_PROVIDER_ERROR_CODES.RESPONSE_PROVIDER_QUOTA_EXHAUSTED,
           PROVIDER_QUOTA_EXHAUSTED_USER_MESSAGE,
           diagnosed,
@@ -297,7 +305,7 @@ export function mapOpenAiSdkError(
           ? { loggedFailureCategory: "429_unclassified" }
           : {}),
       };
-      return mapped(
+      return map(
         AI_PROVIDER_ERROR_CODES.RESPONSE_RATE_LIMITED,
         PROVIDER_RATE_LIMIT_USER_MESSAGE,
         rateLimited,
@@ -305,7 +313,7 @@ export function mapOpenAiSdkError(
     }
 
     if (error.status !== undefined && error.status >= 500) {
-      return mapped(
+      return map(
         AI_PROVIDER_ERROR_CODES.RESPONSE_TEMPORARY,
         "LeanAI's provider is temporarily unavailable. Please retry.",
         diagnosed,
@@ -323,7 +331,7 @@ export function mapOpenAiSdkError(
         text.includes("response_format");
 
       if (reasoningRejected) {
-        return mapped(
+        return map(
           AI_PROVIDER_ERROR_CODES.RESPONSE_UNSUPPORTED_PARAMETER,
           `The reasoning effort is not supported by ${model}. GPT-6.1 Sol accepts low or higher, not none. Update AI_MODEL_REASONING or leave it unset. LeanAI did not switch models.`,
           diagnosed,
@@ -331,21 +339,21 @@ export function mapOpenAiSdkError(
       }
 
       if (structuredRejected) {
-        return mapped(
+        return map(
           AI_PROVIDER_ERROR_CODES.RESPONSE_UNSUPPORTED_PARAMETER,
           `The configured model rejected LeanAI's strict structured response. The JSON contract was not relaxed. Confirm that ${model} can use structured outputs on this API project.`,
           diagnosed,
         );
       }
 
-      return mapped(
+      return map(
         AI_PROVIDER_ERROR_CODES.RESPONSE_UNSUPPORTED_PARAMETER,
         "LeanAI's provider rejected the request configuration. Check the model id and reasoning settings. No model was substituted.",
         diagnosed,
       );
     }
 
-    return mapped(
+    return map(
       AI_PROVIDER_ERROR_CODES.RESPONSE_API_ERROR,
       "LeanAI encountered a provider error. Please retry or contact an administrator.",
       diagnosed,
@@ -353,14 +361,14 @@ export function mapOpenAiSdkError(
   }
 
   if (error instanceof Error && /timeout|timed out/i.test(error.message)) {
-    return mapped(
+    return map(
       AI_PROVIDER_ERROR_CODES.RESPONSE_TIMEOUT,
       "LeanAI timed out before the provider finished. Please retry with a narrower request.",
       { ...base, providerCallTimedOut: true },
     );
   }
 
-  return mapped(
+  return map(
     AI_PROVIDER_ERROR_CODES.RESPONSE_API_ERROR,
     "LeanAI encountered a provider error. Please retry or contact an administrator.",
     base,

@@ -17,6 +17,20 @@ describe("failAiRunBestEffort", () => {
     rpcMock.mockResolvedValue({ error: null });
   });
 
+  it("never settles data URL errors, even when the prefix straddles the output cap", async () => {
+    await failAiRunBestEffort(
+      { rpc: rpcMock } as never,
+      "run-redacted",
+      new Error(`${"x".repeat(492)} data:image/png;base64,dGVzdA==`),
+    );
+    expect(rpcMock).toHaveBeenCalledWith(
+      "fail_ai_run",
+      expect.objectContaining({
+        target_final_output: "Lean AI encountered an error.",
+      }),
+    );
+  });
+
   it("settles wall-clock deadline aborts as timeout even without provider_request_id", async () => {
     const supabase = {
       from: vi.fn(() => ({

@@ -1,3 +1,4 @@
+import type { WorkspaceAttachment } from "@/modules/leanai-context/workspace/attachments";
 import type {
   WorkspaceQuestionCard,
   WorkspaceRecordProposal,
@@ -165,6 +166,7 @@ export type CreateResponseInput = {
   model: string;
   systemPrompt: string;
   messages: Array<{ role: "user" | "assistant"; content: string }>;
+  attachments?: WorkspaceAttachment[];
   tools: Array<Record<string, unknown>>;
   maxOutputTokens: number;
   timeoutMs: number;

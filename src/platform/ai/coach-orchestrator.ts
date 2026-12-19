@@ -50,6 +50,10 @@ import {
   buildWorkspaceAssistantSystemPrompt,
 } from "@/platform/ai/prompts/workspace-assistant";
 import { resolveAIProvider } from "@/platform/ai/registry";
+import {
+  attachmentSummary,
+  type WorkspaceAttachment,
+} from "@/modules/leanai-context/workspace/attachments";
 import type { CoachEnvelope } from "@/platform/ai/types";
 import type { CoachExplainContext } from "@/modules/leanai-context/coach/context-assembly";
 import { wrapUntrustedCoachData } from "@/modules/leanai-context/coach/context-assembly";
@@ -83,6 +87,7 @@ export type RunCoachAiTurnInput = {
   sessionId: string;
   task: CoachAiTask;
   userMessage: string;
+  attachments?: WorkspaceAttachment[];
   idempotencyKey: string;
   conversationHistory: Array<{ role: "user" | "assistant"; content: string }>;
   context: CoachExplainContext;
@@ -110,6 +115,8 @@ export async function runCoachAiTurn(
 
   const allowedClass = selectCoachTaskModelClass(input.task);
   const isWorkspace = input.task === "workspace_assistant";
+  const attachments =
+    isWorkspace && input.attachments?.length ? input.attachments : undefined;
   const isAssistantTurn = isWorkspace || input.task === "setup_conversation";
   const classCeiling = isAssistantTurn ? "standard" : "economy";
   assertModelClassNotEscalated(allowedClass, classCeiling);
@@ -138,11 +145,13 @@ export async function runCoachAiTurn(
   const deadline = createAiRunDeadline(wallClockMs);
   const webSearchEnabled =
     isAssistantTurn &&
+    !attachments &&
     input.webSearchEnabled === true &&
     input.context.capabilities.webSearchEnabled === true;
-  const tools = isAssistantTurn
-    ? workspaceAssistantTools(webSearchEnabled)
-    : [];
+  const tools =
+    isAssistantTurn && !attachments
+      ? workspaceAssistantTools(webSearchEnabled)
+      : [];
   const workspaceDrafts = isAssistantTurn && input.workspaceDrafts === true;
   const schema = workspaceDrafts
     ? COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA
@@ -150,6 +159,7 @@ export async function runCoachAiTurn(
   const systemPrompt = isWorkspace
     ? buildWorkspaceAssistantSystemPrompt({
         webSearchEnabled,
+        ...(attachments ? { hasAttachments: true } : {}),
         webSearchAllowedByOrganisation:
           input.context.capabilities.webSearchEnabled,
         workspaceDrafts,
@@ -169,7 +179,11 @@ export async function runCoachAiTurn(
       target_ai_session_id: input.sessionId,
       // Live aggregates are prompt inputs, not transcript content. Store the
       // user request only; provenance still fingerprints the complete context.
-      target_user_message: isWorkspace ? input.userMessage : userMessage,
+      target_user_message: attachments
+        ? `${input.userMessage}\n\n${attachmentSummary(attachments)}`
+        : isWorkspace
+          ? input.userMessage
+          : userMessage,
       target_idempotency_key: input.idempotencyKey,
       target_provider: provider.name,
       target_model: model,
@@ -235,6 +249,7 @@ export async function runCoachAiTurn(
             model,
             systemPrompt,
             messages,
+            ...(attachments ? { attachments } : {}),
             tools,
             maxOutputTokens: prepared.maxOutputTokens,
             timeoutMs,
@@ -286,7 +301,7 @@ export async function runCoachAiTurn(
     totalUsage.cachedInputTokens += response.usage.cachedInputTokens;
     totalUsage.reasoningTokens += response.usage.reasoningTokens;
 
-    if (response.toolCalls.length > 0) {
+    if (!attachments && response.toolCalls.length > 0) {
       const operationalCalls = response.toolCalls.filter((toolCall) =>
         isOperationalRetrievalTool(toolCall.name),
       );
@@ -461,12 +476,18 @@ export async function runCoachAiTurn(
     const { data: assistantMessageId, error: finishError } =
       await input.supabase.rpc("finish_ai_run", {
         target_ai_run_id: runId,
-        target_assistant_content: envelope.message,
-        target_structured_payload: structuredPayload,
+        // A reply could quote arbitrary file fragments. The live envelope is
+        // returned below but is not durable or replayed into future turns.
+        target_assistant_content: attachments
+          ? "Attachments were reviewed for that turn. The analysis is not saved."
+          : envelope.message,
+        target_structured_payload: attachments ? null : structuredPayload,
         target_manifest_version: input.context.contractVersion,
         target_manifest_json: manifest,
         target_manifest_hash: hashJson(manifest),
-        target_provider_request_id: providerRequestId ?? null,
+        target_provider_request_id: attachments
+          ? null
+          : (providerRequestId ?? null),
         target_tool_calls: toolCallRecords,
         target_source_references: [],
         target_proposals: [],
@@ -492,8 +513,13 @@ export async function runCoachAiTurn(
       usedWebSearch: webSearchUsed,
     };
   } catch (error) {
-    await failAiRunBestEffort(input.supabase, runId, error);
-    throw error;
+    // Attachment-related errors may quote decoded content, not just data URLs.
+    // Do not keep the original error as a cause or surface it to the route.
+    const safeError = attachments
+      ? new Error("LeanAI could not analyse the attachments. Please try again.")
+      : error;
+    await failAiRunBestEffort(input.supabase, runId, safeError);
+    throw safeError;
   }
 }
 

@@ -192,6 +192,20 @@ describe("LeanAI workspace next-step routes", () => {
     },
   );
 
+  it("keeps attachment analysis and the authorized suggestion link", async () => {
+    const { rpc, polish } = prepare();
+    rpc.mockResolvedValue({ data: { id: suggestionId }, error: null });
+    const message = "The workbench photo shows a torn label.";
+    const result = await polish({
+      hasAttachments: true,
+      envelope: { ...envelope, message },
+    });
+    expect(result.message).toBe(message);
+    expect(result.suggested_next_step?.route).toBe(
+      `/platform/suggestions/${suggestionId}`,
+    );
+  });
+
   it("uses the allowed list route if the record is unreadable or the caller only supplies an ID", async () => {
     const { rpc, polish } = prepare();
     rpc.mockResolvedValue({ error: { code: "42501" }, data: null });

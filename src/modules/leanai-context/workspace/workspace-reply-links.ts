@@ -246,6 +246,7 @@ export async function polishWorkspaceReplyLink({
   recordLinkTokens,
   binding,
   scopeName,
+  hasAttachments = false,
 }: {
   supabase: SupabaseClient<Database>;
   envelope: CoachEnvelope;
@@ -254,6 +255,7 @@ export async function polishWorkspaceReplyLink({
   recordLinkTokens: unknown;
   binding: WorkspaceRecordLinkBinding;
   scopeName?: string | null;
+  hasAttachments?: boolean;
 }): Promise<CoachEnvelope> {
   const next =
     routes.find(({ route }) => route === envelope.suggested_next_step?.route) ??
@@ -286,7 +288,7 @@ export async function polishWorkspaceReplyLink({
   )
     return polished;
   const detail = record ? await readLinkedRecord(supabase, record) : null;
-  if (intent.photo && kind === "suggestion") {
+  if (intent.photo && kind === "suggestion" && !hasAttachments) {
     polished = suggestionPhotoResponse(polished, detail, binding, scopeName);
   }
   return {

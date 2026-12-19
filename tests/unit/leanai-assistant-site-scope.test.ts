@@ -385,6 +385,51 @@ describe("dedicated workspace action", () => {
     };
   }
 
+  it("passes validated attachments only to dedicated turns and turns web search off", async () => {
+    const { runCoachAiTurn } = await setup(true);
+    const { sendLeanAiAssistantMessage } =
+      await import("@/app/(platform)/platform/leanai/assistant/assistant-service");
+    const attachments = [
+      {
+        kind: "text" as const,
+        name: "defects.csv",
+        mimeType: "text/plain",
+        sizeBytes: 7,
+        excerpt: "a,b\n1,2",
+        truncated: false,
+      },
+    ];
+    expect(
+      await sendLeanAiAssistantMessage(
+        {
+          pathname: "/platform/leanai",
+          message: "",
+          webSearchRequested: true,
+        },
+        attachments,
+      ),
+    ).toMatchObject({ ok: true });
+    expect(runCoachAiTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        task: "workspace_assistant",
+        userMessage: "Please review the attached files.",
+        attachments,
+        webSearchEnabled: false,
+        context: expect.objectContaining({
+          capabilities: expect.objectContaining({ webSearchEnabled: false }),
+        }),
+      }),
+    );
+    vi.mocked(runCoachAiTurn).mockClear();
+    expect(
+      await sendLeanAiAssistantMessage(
+        { pathname: "/platform/actions", message: "Review" },
+        attachments,
+      ),
+    ).toMatchObject({ ok: false, reason: "permission_denied" });
+    expect(runCoachAiTurn).not.toHaveBeenCalled();
+  });
+
   it.each([
     [false, false, false],
     [false, true, false],

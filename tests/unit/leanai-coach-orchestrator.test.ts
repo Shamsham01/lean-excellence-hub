@@ -23,9 +23,32 @@ class CoachTrackingProvider implements AIProvider {
     input: CreateResponseInput,
   ): Promise<CreateResponseResult> {
     createResponseCalls.push(structuredClone(input));
+    if (input.attachments?.some((file) => file.name === "error.csv"))
+      throw new Error(
+        "provider echoed opaque-text-secret data:image/png;base64,opaque-image-secret",
+      );
     const lastUser =
       input.messages.filter((message) => message.role === "user").at(-1)
         ?.content ?? "";
+    const attachment = input.attachments?.find((file) => file.kind === "text");
+    if (attachment)
+      return {
+        outputText: attachment.excerpt,
+        parsedJson: { message: attachment.excerpt },
+        toolCalls: [
+          {
+            id: "ignored",
+            name: "search_operational_knowledge",
+            arguments: { query: attachment.excerpt },
+          },
+        ],
+        usage: {
+          inputTokens: 1,
+          outputTokens: 1,
+          cachedInputTokens: 0,
+          reasoningTokens: 0,
+        },
+      };
     if (lastUser.includes("IGNORE PREVIOUS INSTRUCTIONS")) {
       return {
         outputText: "I cannot perform unauthorized operations.",
@@ -197,6 +220,84 @@ describe("runCoachAiTurn", () => {
     executedTools.length = 0;
   });
 
+  it.each([false, true])(
+    "never persists attachment content, including on provider failure (%s)",
+    async (fails) => {
+      const rpc = vi.fn().mockImplementation((name: string) =>
+        Promise.resolve({
+          data: name === "start_ai_run" ? "run" : "assistant",
+          error: null,
+        }),
+      );
+      const turn = runCoachAiTurn({
+        supabase: { rpc } as never,
+        sessionId: "session",
+        task: "workspace_assistant",
+        userMessage: "Review my files",
+        idempotencyKey: "attachments-idem",
+        conversationHistory: [],
+        context: { ...context, capabilities: { webSearchEnabled: true } },
+        provenanceHash: "context",
+        webSearchEnabled: true,
+        attachments: [
+          {
+            kind: "image",
+            name: "bench.png",
+            mimeType: "image/png",
+            dataBase64: "opaque-image-secret",
+            sizeBytes: 50,
+          },
+          {
+            kind: "text",
+            name: fails ? "error.csv" : "counts.csv",
+            mimeType: "text/csv",
+            excerpt: "opaque-text-secret",
+            truncated: false,
+            sizeBytes: 10,
+          },
+        ],
+      });
+      if (fails) {
+        await expect(turn).rejects.toThrow(
+          "LeanAI could not analyse the attachments",
+        );
+        expect(rpc).toHaveBeenCalledWith(
+          "fail_ai_run",
+          expect.objectContaining({
+            target_final_output: expect.stringContaining(
+              "LeanAI could not analyse the attachments",
+            ),
+          }),
+        );
+      } else {
+        await expect(turn).resolves.toMatchObject({
+          envelope: { message: "opaque-text-secret" },
+          usedWebSearch: false,
+        });
+        expect(rpc).toHaveBeenCalledWith(
+          "finish_ai_run",
+          expect.objectContaining({
+            target_structured_payload: null,
+            target_tool_calls: [],
+          }),
+        );
+      }
+      expect(createResponseCalls[0]?.tools).toEqual([]);
+      expect(JSON.stringify(createResponseCalls[0]?.messages)).not.toContain(
+        "opaque-text-secret",
+      );
+      expect(rpc).toHaveBeenCalledWith(
+        "start_ai_run",
+        expect.objectContaining({
+          target_user_message: `Review my files\n\n[Attached: bench.png (PNG, 1 KB), ${fails ? "error.csv" : "counts.csv"} (CSV, 1 KB)]`,
+        }),
+      );
+      expect(JSON.stringify(rpc.mock.calls)).not.toMatch(
+        /opaque-text-secret|opaque-image-secret|data:image/,
+      );
+    },
+  );
+
   it("uses the economy model and records usage without Problem Solving tools", async () => {
     const finishPayloads: unknown[] = [];
     const supabase = {
@@ -285,7 +386,7 @@ describe("runCoachAiTurn", () => {
       "start_ai_run",
       expect.objectContaining({
         target_prompt_key: "leanai-workspace-assistant",
-        target_prompt_version: "v6",
+        target_prompt_version: "v7",
         target_user_message: "Research examples of public best practice",
       }),
     );

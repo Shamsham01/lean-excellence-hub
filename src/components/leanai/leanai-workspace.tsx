@@ -10,10 +10,12 @@ import {
   MapPin,
   Plus,
   Sparkles,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
+  type AssistantChatResult,
   applyLeanAiProposalAction,
   getLeanAiWorkspaceScopeAction,
   sendLeanAiAssistantMessageAction,
@@ -44,8 +46,20 @@ import type {
 import { distinctWorkspacePermissionNote } from "@/modules/leanai-context/workspace/permission-note";
 import type { SiteSetupReadiness } from "@/modules/leanai-context/workspace/site-setup-readiness-types";
 
+import {
+  attachmentSummary,
+  WORKSPACE_ATTACHMENT_ACCEPT,
+  WORKSPACE_ATTACHMENT_MAX_COUNT,
+  WORKSPACE_ATTACHMENT_MAX_TOTAL_BYTES,
+} from "@/modules/leanai-context/workspace/attachments";
+import {
+  prepareWorkspaceFile,
+  workspaceFileMetadata,
+} from "./workspace-attachment-client";
+
 type WorkspaceMessage = LeanAiAssistantChatMessage & {
   cards?: LeanAiAdaptiveCard[];
+  attachmentSummary?: string;
   usedWebSearch?: boolean;
 };
 type Turn = {
@@ -55,8 +69,35 @@ type Turn = {
   startedAt: string;
   webSearchRequested: boolean;
   workspaceAnswers?: WorkspaceOptionAnswer[];
+  files?: readonly File[];
 };
 const WORKSPACE_PATH = "/platform/leanai";
+
+async function sendAttachmentTurn(
+  payload: Parameters<typeof sendLeanAiAssistantMessageAction>[0],
+  files: readonly File[],
+): Promise<AssistantChatResult> {
+  const body = new FormData();
+  body.append("payload", JSON.stringify(payload));
+  for (const file of files) body.append("files", file);
+  const response = await fetch("/api/leanai/workspace-turn", {
+    method: "POST",
+    body,
+    credentials: "same-origin",
+  });
+  try {
+    const result = await response.json();
+    if (result && typeof result.ok === "boolean") return result;
+  } catch {
+    // Do not surface arbitrary upstream response bodies.
+  }
+  throw new Error(
+    response.status === 413
+      ? "These attachments exceed the upload limit."
+      : "The attachment request did not complete. Try again.",
+  );
+}
+
 const starters = [
   {
     label: "Check site setup order",
@@ -95,6 +136,11 @@ export function LeanAiWorkspace({
 }) {
   const [messages, setMessages] = useState<WorkspaceMessage[]>([]);
   const [draft, setDraft] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [preparingFiles, setPreparingFiles] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const preparingRef = useRef(false);
   const [mode, setMode] = useState("Workspace assistant");
   const [sending, setSending] = useState(false);
   const [webSearchRequested, setWebSearchRequested] = useState(false);
@@ -134,6 +180,10 @@ export function LeanAiWorkspace({
     setSending(false);
     setError(null);
     setDraft("");
+    setFiles([]);
+    setFileError(null);
+    setPreparingFiles(false);
+    preparingRef.current = false;
     setTweak(null);
     setWebSearchRequested(false);
     setScopeRefresh(message);
@@ -206,9 +256,57 @@ export function LeanAiWorkspace({
     setSending(false);
     setError(null);
     setDraft("");
+    setFiles([]);
+    setFileError(null);
+    setPreparingFiles(false);
+    preparingRef.current = false;
     setTweak(null);
     setMode("Workspace assistant");
     setWebSearchRequested(false);
+  }
+
+  async function addFiles(selected: File[]) {
+    if (
+      !selected.length ||
+      !canSend ||
+      pending.current ||
+      preparingRef.current ||
+      error
+    )
+      return;
+    if (files.length + selected.length > WORKSPACE_ATTACHMENT_MAX_COUNT) {
+      setFileError("Attach up to 3 files per turn.");
+      return;
+    }
+    const current = generation.current;
+    preparingRef.current = true;
+    setPreparingFiles(true);
+    setFileError(null);
+    try {
+      const next = [
+        ...files,
+        ...(await Promise.all(selected.map(prepareWorkspaceFile))),
+      ];
+      if (
+        next.reduce((total, file) => total + file.size, 0) >
+        WORKSPACE_ATTACHMENT_MAX_TOTAL_BYTES
+      ) {
+        throw new Error("Attachments must be 4 MB or less in total.");
+      }
+      if (current === generation.current) setFiles(next);
+    } catch (cause) {
+      if (current === generation.current)
+        setFileError(
+          cause instanceof Error
+            ? cause.message
+            : "These files could not be attached.",
+        );
+    } finally {
+      if (current === generation.current) {
+        preparingRef.current = false;
+        setPreparingFiles(false);
+      }
+    }
   }
 
   async function send(
@@ -216,6 +314,7 @@ export function LeanAiWorkspace({
     retry?: Turn,
     visibleText?: string,
     workspaceAnswers?: WorkspaceOptionAnswer[],
+    attachments?: readonly File[],
   ): Promise<void> {
     if (
       !canSend ||
@@ -226,16 +325,22 @@ export function LeanAiWorkspace({
       throw new Error("Finish the current reply first.");
     }
     const trimmed = text.trim();
-    if (!trimmed || trimmed.length > LEANAI_COMPOSER_MAX_LENGTH) {
+    const turnFiles = retry?.files ?? attachments;
+    if (
+      (!trimmed && !turnFiles?.length) ||
+      trimmed.length > LEANAI_COMPOSER_MAX_LENGTH
+    ) {
       throw new Error("Enter a message within the character limit.");
     }
     const turn = retry ?? {
       id: crypto.randomUUID(),
       text: trimmed,
-      visibleText: visibleText ?? trimmed,
+      visibleText:
+        (visibleText ?? trimmed) || "Please review the attached files.",
       startedAt: boundary.current ?? new Date().toISOString(),
       webSearchRequested: webAllowed && webSearchRequested,
       ...(workspaceAnswers ? { workspaceAnswers } : {}),
+      ...(turnFiles?.length ? { files: [...turnFiles] } : {}),
     };
     boundary.current = turn.startedAt;
     const current = generation.current;
@@ -249,13 +354,20 @@ export function LeanAiWorkspace({
           id: turn.id,
           role: "user",
           content: turn.visibleText,
+          ...(turn.files?.length
+            ? {
+                attachmentSummary: attachmentSummary(
+                  turn.files.map(workspaceFileMetadata),
+                ),
+              }
+            : {}),
           createdAt: turn.startedAt,
           source: "deterministic",
         },
       ]);
     }
     try {
-      const result = await sendLeanAiAssistantMessageAction({
+      const payload: Parameters<typeof sendLeanAiAssistantMessageAction>[0] = {
         pathname: WORKSPACE_PATH,
         message: turn.text,
         sessionId: sessionId.current,
@@ -274,7 +386,10 @@ export function LeanAiWorkspace({
           siteUnitId,
           siteMode: view.site.mode,
         },
-      });
+      };
+      const result = turn.files?.length
+        ? await sendAttachmentTurn(payload, turn.files)
+        : await sendLeanAiAssistantMessageAction(payload);
       await scopeCheck.current;
       if (generation.current !== current) return;
       if (!result.ok) {
@@ -283,6 +398,10 @@ export function LeanAiWorkspace({
           return;
         }
         throw new Error(result.message);
+      }
+      if (turn.files?.length) {
+        setFiles([]);
+        setFileError(null);
       }
       sessionId.current = result.sessionId;
       const replyId = `${turn.id}-answer`;
@@ -697,6 +816,11 @@ export function LeanAiWorkspace({
                     <p className="max-w-[92%] rounded-2xl rounded-br-md bg-primary/10 px-4 py-3 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap">
                       <span className="sr-only">You: </span>
                       {entry.content}
+                      {entry.attachmentSummary && (
+                        <span className="mt-1 block text-xs text-muted-foreground">
+                          {entry.attachmentSummary}
+                        </span>
+                      )}
                     </p>
                   ) : (
                     <div className="space-y-3">
@@ -756,6 +880,34 @@ export function LeanAiWorkspace({
       <div
         className="sticky bottom-0 z-10 shrink-0 border-t border-border/70 bg-card px-4 py-3 sm:px-7"
         ref={composer}
+        onPaste={(event) => {
+          if (
+            !canSend ||
+            sending ||
+            preparingFiles ||
+            error ||
+            event.clipboardData.getData("text/plain")
+          )
+            return;
+          const images = Array.from(event.clipboardData.files).filter((file) =>
+            file.type.startsWith("image/"),
+          );
+          if (images.length) {
+            event.preventDefault();
+            void addFiles(images);
+          }
+        }}
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes("Files"))
+            event.preventDefault();
+        }}
+        onDrop={(event) => {
+          const dropped = Array.from(event.dataTransfer.files);
+          if (dropped.length) {
+            event.preventDefault();
+            void addFiles(dropped);
+          }
+        }}
       >
         <div className="mx-auto w-full max-w-[44.5rem]">
           {scopeRefresh && (
@@ -798,7 +950,8 @@ export function LeanAiWorkspace({
                 variant="ghost"
                 size="sm"
                 onClick={() => {
-                  setDraft(error.turn.visibleText);
+                  setDraft(error.turn.text ? error.turn.visibleText : "");
+                  if (error.turn.files?.length) setFiles([...error.turn.files]);
                   setMessages((rows) =>
                     rows.filter((row) => row.id !== error.turn.id),
                   );
@@ -820,12 +973,76 @@ export function LeanAiWorkspace({
               </Button>
             </p>
           )}
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            hidden
+            data-testid="leanai-workspace-attachments"
+            accept={WORKSPACE_ATTACHMENT_ACCEPT}
+            disabled={!canSend || sending || preparingFiles || !!error}
+            onChange={(event) => {
+              const selected = Array.from(event.currentTarget.files ?? []);
+              event.currentTarget.value = "";
+              void addFiles(selected);
+            }}
+          />
+          {files.length > 0 && (
+            <ul
+              aria-label="Attached files"
+              className="mb-2 flex flex-wrap gap-2"
+            >
+              {files.map((file, index) => {
+                const metadata = workspaceFileMetadata(file);
+                return (
+                  <li
+                    key={index}
+                    className="inline-flex max-w-full min-w-0 items-center gap-2 rounded-full border border-border px-3 py-1 text-xs"
+                  >
+                    <span className="truncate">
+                      {attachmentSummary([metadata]).slice(
+                        "[Attached: ".length,
+                        -1,
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      className="shrink-0 rounded-full p-1 hover:bg-muted focus-visible:outline-2"
+                      aria-label={`Remove ${metadata.name}`}
+                      disabled={
+                        !canSend || sending || preparingFiles || !!error
+                      }
+                      onClick={() => {
+                        setFiles((current) =>
+                          current.filter((_, position) => position !== index),
+                        );
+                        setFileError(null);
+                      }}
+                    >
+                      <X className="size-3.5" aria-hidden />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {fileError && (
+            <p className="mb-2 text-sm text-destructive" role="alert">
+              {fileError}
+            </p>
+          )}
+          {preparingFiles && (
+            <p className="mb-2 text-sm text-muted-foreground" role="status">
+              Preparing attachments…
+            </p>
+          )}
           <LeanAiComposer
             value={draft}
             onChange={setDraft}
-            disabled={!canSend || Boolean(error)}
+            disabled={!canSend || Boolean(error) || preparingFiles}
             sending={sending}
-            showAttachment={false}
+            onAttach={() => fileInput.current?.click()}
+            allowEmptySubmit={files.length > 0}
             placeholder={
               tweak
                 ? "What should LeanAI change?"
@@ -855,7 +1072,9 @@ export function LeanAiWorkspace({
                   : note;
               setDraft("");
               setTweak(null);
-              void send(message, undefined, note).catch(() => {});
+              void send(message, undefined, note, undefined, files).catch(
+                () => {},
+              );
             }}
           />
         </div>

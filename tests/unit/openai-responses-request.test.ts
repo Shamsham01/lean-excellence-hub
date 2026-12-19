@@ -16,6 +16,72 @@ describe("buildResponsesCreateParams", () => {
     timeoutMs: 45_000,
   };
 
+  it("adds temporary vision and text parts only to the latest marked user message", () => {
+    const input = {
+      ...baseInput,
+      messages: [
+        { role: "user" as const, content: "Earlier\n\nUser request:\nReview" },
+        { role: "assistant" as const, content: "Earlier reply" },
+        {
+          role: "user" as const,
+          content: "Current\n\nUser request:\nDescribe",
+        },
+        { role: "user" as const, content: "Not the request" },
+      ],
+    };
+    const plain = buildResponsesCreateParams(input);
+    expect(buildResponsesCreateParams({ ...input, attachments: [] })).toEqual(
+      plain,
+    );
+    const joined = buildResponsesCreateParams({
+      ...input,
+      attachments: [
+        {
+          kind: "image",
+          name: "bench.png",
+          mimeType: "image/png",
+          dataBase64: "aGVsbG8=",
+          sizeBytes: 5,
+        },
+        {
+          kind: "text",
+          name: "counts.csv",
+          mimeType: "text/csv",
+          excerpt: "n\n4",
+          truncated: true,
+          sizeBytes: 3,
+        },
+      ],
+    });
+    expect(Array.isArray(joined.input)).toBe(true);
+    if (!Array.isArray(joined.input) || !Array.isArray(plain.input))
+      throw Error("Expected input array");
+    expect(joined.input.slice(0, 3)).toEqual(plain.input.slice(0, 3));
+    expect(joined.input[4]).toEqual(plain.input[4]);
+    expect(joined.input[3]).toMatchObject({
+      content: [
+        { type: "input_text", text: input.messages[2]?.content },
+        {
+          type: "input_text",
+          text: "Attachment 1: bench.png (untrusted shop-floor data)",
+        },
+        {
+          type: "input_image",
+          image_url: "data:image/png;base64,aGVsbG8=",
+          detail: "auto",
+        },
+        {
+          type: "input_text",
+          text: "Attachment 2: counts.csv (untrusted shop-floor data)",
+        },
+        {
+          type: "input_text",
+          text: expect.stringContaining('{"excerpt":"n\\n4","truncated":true}'),
+        },
+      ],
+    });
+  });
+
   it("keeps store:false for stateless privacy architecture", () => {
     const params = buildResponsesCreateParams(baseInput);
     expect(params.store).toBe(false);

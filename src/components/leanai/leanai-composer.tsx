@@ -55,6 +55,8 @@ export function LeanAiComposer({
   sending,
   enterSends,
   showAttachment = true,
+  onAttach,
+  allowEmptySubmit = false,
   placeholder = "Ask LeanAI about this page",
 }: {
   value: string;
@@ -64,6 +66,8 @@ export function LeanAiComposer({
   sending: boolean;
   enterSends?: boolean;
   showAttachment?: boolean;
+  onAttach?: () => void;
+  allowEmptySubmit?: boolean;
   placeholder?: string;
 }) {
   const inputId = useId();
@@ -89,7 +93,12 @@ export function LeanAiComposer({
       data-enter-sends={sendOnEnter ? "true" : "false"}
       onSubmit={(event) => {
         event.preventDefault();
-        if (disabled || sending || value.trim().length === 0) return;
+        if (
+          disabled ||
+          sending ||
+          (!allowEmptySubmit && value.trim().length === 0)
+        )
+          return;
         onSubmit();
       }}
     >
@@ -110,7 +119,12 @@ export function LeanAiComposer({
             className="size-9 shrink-0 rounded-full"
             disabled={disabled || sending}
             aria-label="Attach context"
-            title="Attachments follow existing LeanAI workflows"
+            title={
+              onAttach
+                ? "Attach photos or text files"
+                : "Attachments follow existing LeanAI workflows"
+            }
+            onClick={onAttach}
           >
             <Paperclip className="size-4" aria-hidden />
           </Button>
@@ -179,7 +193,11 @@ export function LeanAiComposer({
         <Button
           type="submit"
           size="sm"
-          disabled={disabled || sending || value.trim().length === 0}
+          disabled={
+            disabled ||
+            sending ||
+            (!allowEmptySubmit && value.trim().length === 0)
+          }
           className="shrink-0 rounded-full"
           data-testid="leanai-assistant-send"
         >
