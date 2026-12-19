@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type FileChooser, type Page } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 
 import {
@@ -1586,7 +1586,20 @@ test("LeanAI Step 7 analyses temporary shop-floor attachments and only creates a
     await selectPlatformActiveSite(page, fixture.siteName);
   }
   await expect(scope).toHaveText(fixture.siteName);
-  const files = workspace.locator('input[type="file"]');
+  const paperclip = workspace.getByRole("button", { name: "Attach context" });
+  const attached = workspace.getByRole("list", { name: "Attached files" });
+  async function chooseFiles(input: Parameters<FileChooser["setFiles"]>[0]) {
+    // The actual picker proves the React handler is live, unlike injecting
+    // files into an SSR input before its change handler is hydrated.
+    let chooser: FileChooser | undefined;
+    await expect(async () => {
+      [chooser] = await Promise.all([
+        page.waitForEvent("filechooser", { timeout: 2_000 }),
+        paperclip.click({ timeout: 2_000 }),
+      ]);
+    }).toPass({ timeout: 15_000 });
+    await chooser!.setFiles(input);
+  }
   const textbox = workspace.getByRole("textbox", { name: "Ask LeanAI" });
   const send = workspace.getByRole("button", { name: "Send", exact: true });
   const messages = workspace
@@ -1636,7 +1649,7 @@ test("LeanAI Step 7 analyses temporary shop-floor attachments and only creates a
   };
 
   await test.step("Accept the PNG and CSV in the workspace multipart turn", async () => {
-    await files.setInputFiles([
+    await chooseFiles([
       { name: "sample.png", mimeType: "image/png", buffer: readFileSync(png) },
       {
         name: "defects.csv",
@@ -1644,13 +1657,19 @@ test("LeanAI Step 7 analyses temporary shop-floor attachments and only creates a
         buffer: Buffer.from(`defect,count\n${csvMarker},12\n`),
       },
     ]);
+    await expect(attached.getByText(/sample\.(png|jpe?g)/)).toBeVisible();
+    await expect(attached.getByText("defects.csv")).toBeVisible();
     await textbox.fill("leanai-e2e-attach describe");
-    const response = page.waitForResponse(
-      (reply) =>
-        reply.url().endsWith(endpoint) && reply.request().method() === "POST",
-    );
-    await send.click();
-    expect((await response).ok()).toBe(true);
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (reply) =>
+          new URL(reply.url()).pathname === endpoint &&
+          reply.request().method() === "POST",
+        { timeout: 50_000 },
+      ),
+      send.click(),
+    ]);
+    expect(response.status()).toBe(200);
     await expect(
       workspace.getByText(
         /Attachments received:.*sample\.(png|jpe?g) \(image\).*defects\.csv \(text/,
@@ -1686,7 +1705,8 @@ test("LeanAI Step 7 analyses temporary shop-floor attachments and only creates a
 
   await test.step("Draft from a photo and write the suggestion only after approval", async () => {
     const before = await countSuggestions();
-    await files.setInputFiles(png);
+    await chooseFiles(png);
+    await expect(attached.getByText(/sample\.(png|jpe?g)/)).toBeVisible();
     await textbox.fill("leanai-e2e-attach suggestion");
     await send.click();
     const approve = workspace.getByRole("button", { name: "Approve & Create" });
@@ -1723,7 +1743,7 @@ test("LeanAI Step 7 analyses temporary shop-floor attachments and only creates a
   await test.step("Reject unsupported and oversized files without a run or assistant reply", async () => {
     const before = getRuns();
     const beforeMessages = await messages.count();
-    await files.setInputFiles({
+    await chooseFiles({
       name: "report.pdf",
       mimeType: "application/pdf",
       buffer: Buffer.from("%PDF-1.4"),
@@ -1731,7 +1751,7 @@ test("LeanAI Step 7 analyses temporary shop-floor attachments and only creates a
     await expect(
       workspace.getByText(/not supported|unsupported/i),
     ).toBeVisible();
-    await files.setInputFiles({
+    await chooseFiles({
       name: "huge.png",
       mimeType: "image/png",
       // Deliberately undecodable, so the original cannot be resized.
