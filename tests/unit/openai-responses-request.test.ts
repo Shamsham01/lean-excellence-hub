@@ -100,7 +100,7 @@ describe("buildResponsesCreateParams", () => {
     expect(withSearch.store).toBe(false);
     expect(withSearch).not.toHaveProperty("previous_response_id");
     expect(withSearch.include).toEqual(["web_search_call.action.sources"]);
-    expect(withSearch.max_tool_calls).toBe(2);
+    expect(withSearch).toHaveProperty("max_tool_calls", 2);
     expect(withSearch.tools).toEqual([{ type: "web_search" }]);
 
     const withoutSearch = buildResponsesCreateParams(baseInput);

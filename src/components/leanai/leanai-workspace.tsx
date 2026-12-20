@@ -137,7 +137,7 @@ export function LeanAiWorkspace({
   view: LeanAiAssistantView;
   siteUnitId: string | null;
   siteSetupReadiness: SiteSetupReadiness;
-  usageStatus?: LeanAiAllowanceStatus;
+  usageStatus?: LeanAiAllowanceStatus | undefined;
 }) {
   const [messages, setMessages] = useState<WorkspaceMessage[]>([]);
   const [draft, setDraft] = useState("");
