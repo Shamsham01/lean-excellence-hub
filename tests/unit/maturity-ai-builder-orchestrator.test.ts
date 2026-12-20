@@ -113,6 +113,8 @@ beforeEach(() => {
   providerOverride = null;
   rpc.mockReset();
   rpc.mockImplementation(async (fn: string) => {
+    if (fn === "claim_ai_run_execution")
+      return { data: "claimed", error: null };
     if (fn === "start_ai_run") return { data: "run-1", error: null };
     if (fn === "finish_ai_run") return { data: "msg-1", error: null };
     return { data: null, error: null };
@@ -145,7 +147,7 @@ describe("runMaturityBuilderTurn", () => {
     expect(call?.tools).toEqual([]);
     expect(call?.model).toBe("gpt-6-luna");
     expect(call?.reasoningEffort).toBe("medium");
-    expect(call?.maxOutputTokens).toBe(9000);
+    expect(call?.maxOutputTokens).toBe(8192);
     expect(call?.maxRetries).toBe(0);
     expect(call?.structuredOutputFormat?.name).toBe(
       MATURITY_FRAMEWORK_BUILDER_FORMAT_NAME,

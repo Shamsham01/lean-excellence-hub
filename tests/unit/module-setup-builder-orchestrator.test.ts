@@ -45,6 +45,8 @@ beforeEach(() => {
   providerCalls.length = 0;
   rpc.mockReset();
   rpc.mockImplementation(async (fn: string) => {
+    if (fn === "claim_ai_run_execution")
+      return { data: "claimed", error: null };
     if (fn === "start_ai_run") return { data: "run-setup", error: null };
     if (fn === "finish_ai_run") return { data: "msg-setup", error: null };
     return { data: null, error: null };

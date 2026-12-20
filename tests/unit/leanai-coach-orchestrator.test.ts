@@ -220,12 +220,44 @@ describe("runCoachAiTurn", () => {
     executedTools.length = 0;
   });
 
+  it.each(["completed", "in_progress", "failed"])(
+    "does not dispatch or settle an existing %s run a second time",
+    async (state) => {
+      const rpc = vi.fn(async (name: string) => ({
+        data: name === "start_ai_run" ? "existing-run" : state,
+        error: null,
+      }));
+      await expect(
+        runCoachAiTurn({
+          supabase: { rpc } as never,
+          sessionId: "session",
+          task: "workspace_assistant",
+          userMessage: "Review my actions",
+          idempotencyKey: "same-key",
+          conversationHistory: [],
+          context,
+          provenanceHash: "context",
+        }),
+      ).rejects.toThrow();
+      expect(createResponseCalls).toHaveLength(0);
+      expect(rpc.mock.calls.map(([name]) => name)).toEqual([
+        "start_ai_run",
+        "claim_ai_run_execution",
+      ]);
+    },
+  );
+
   it.each([false, true])(
     "never persists attachment content, including on provider failure (%s)",
     async (fails) => {
       const rpc = vi.fn().mockImplementation((name: string) =>
         Promise.resolve({
-          data: name === "start_ai_run" ? "run" : "assistant",
+          data:
+            name === "claim_ai_run_execution"
+              ? "claimed"
+              : name === "start_ai_run"
+                ? "run"
+                : "assistant",
           error: null,
         }),
       );
@@ -302,6 +334,8 @@ describe("runCoachAiTurn", () => {
     const finishPayloads: unknown[] = [];
     const supabase = {
       rpc: vi.fn().mockImplementation((name: string, args: unknown) => {
+        if (name === "claim_ai_run_execution")
+          return Promise.resolve({ data: "claimed", error: null });
         if (name === "start_ai_run") {
           return Promise.resolve({ data: "coach-run-1", error: null });
         }
@@ -346,7 +380,12 @@ describe("runCoachAiTurn", () => {
 
   it("runs dedicated workspace Q&A with its own bounded prompt and preserves read-only settlement", async () => {
     const rpc = vi.fn(async (name: string) => ({
-      data: name === "start_ai_run" ? "workspace-run" : "workspace-message",
+      data:
+        name === "claim_ai_run_execution"
+          ? "claimed"
+          : name === "start_ai_run"
+            ? "workspace-run"
+            : "workspace-message",
       error: null,
     }));
     const result = await runCoachAiTurn({
@@ -409,6 +448,8 @@ describe("runCoachAiTurn", () => {
     }> = [];
     const supabase = {
       rpc: vi.fn().mockImplementation((name: string, args: unknown) => {
+        if (name === "claim_ai_run_execution")
+          return Promise.resolve({ data: "claimed", error: null });
         if (name === "start_ai_run") {
           return Promise.resolve({ data: "coach-run-2", error: null });
         }
@@ -441,6 +482,8 @@ describe("runCoachAiTurn", () => {
   it("completes a follow-up turn when prior assistant history is replayed", async () => {
     const supabase = {
       rpc: vi.fn().mockImplementation((name: string) => {
+        if (name === "claim_ai_run_execution")
+          return Promise.resolve({ data: "claimed", error: null });
         if (name === "start_ai_run") {
           return Promise.resolve({ data: "coach-run-follow-up", error: null });
         }
@@ -493,6 +536,8 @@ describe("runCoachAiTurn", () => {
   it("does not silently escalate ordinary Explain to standard or deep", async () => {
     const supabase = {
       rpc: vi.fn().mockImplementation((name: string) => {
+        if (name === "claim_ai_run_execution")
+          return Promise.resolve({ data: "claimed", error: null });
         if (name === "start_ai_run") {
           return Promise.resolve({ data: "coach-run-explain", error: null });
         }
@@ -522,6 +567,8 @@ describe("runCoachAiTurn", () => {
   it("uses economy (Luna) routing for workspace assistant setup_conversation", async () => {
     const supabase = {
       rpc: vi.fn().mockImplementation((name: string) => {
+        if (name === "claim_ai_run_execution")
+          return Promise.resolve({ data: "claimed", error: null });
         if (name === "start_ai_run") {
           return Promise.resolve({ data: "coach-run-assistant", error: null });
         }
@@ -562,6 +609,8 @@ describe("runCoachAiTurn", () => {
     }> = [];
     const supabase = {
       rpc: vi.fn().mockImplementation((name: string, args: unknown) => {
+        if (name === "claim_ai_run_execution")
+          return Promise.resolve({ data: "claimed", error: null });
         if (name === "start_ai_run") {
           return Promise.resolve({ data: "coach-run-internal", error: null });
         }
@@ -617,6 +666,8 @@ describe("runCoachAiTurn", () => {
     }> = [];
     const supabase = {
       rpc: vi.fn().mockImplementation((name: string, args: unknown) => {
+        if (name === "claim_ai_run_execution")
+          return Promise.resolve({ data: "claimed", error: null });
         if (name === "start_ai_run") {
           return Promise.resolve({ data: "coach-run-web-off", error: null });
         }
@@ -661,6 +712,8 @@ describe("runCoachAiTurn", () => {
     }> = [];
     const supabase = {
       rpc: vi.fn().mockImplementation((name: string, args: unknown) => {
+        if (name === "claim_ai_run_execution")
+          return Promise.resolve({ data: "claimed", error: null });
         if (name === "start_ai_run") {
           return Promise.resolve({ data: "coach-run-web-on", error: null });
         }
@@ -712,6 +765,8 @@ describe("runCoachAiTurn", () => {
   it("ignores a browser-claimed webSearchEnabled flag for Coach Explain", async () => {
     const supabase = {
       rpc: vi.fn().mockImplementation((name: string) => {
+        if (name === "claim_ai_run_execution")
+          return Promise.resolve({ data: "claimed", error: null });
         if (name === "start_ai_run") {
           return Promise.resolve({
             data: "coach-run-explain-web",

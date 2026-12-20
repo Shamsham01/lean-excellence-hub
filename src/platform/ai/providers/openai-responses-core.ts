@@ -9,7 +9,10 @@ import {
   parseStructuredOpenAiResponse,
   type OpenAiResponseSnapshot,
 } from "@/platform/ai/providers/openai-response-parser";
-import { AiProviderError } from "@/platform/ai/providers/errors";
+import {
+  AI_PROVIDER_ERROR_CODES,
+  AiProviderError,
+} from "@/platform/ai/providers/errors";
 import type {
   AIProvider,
   CreateResponseInput,
@@ -62,6 +65,45 @@ export function buildResponsesCreateParams(
         schema: facilitatorEnvelopeJsonSchema,
         strict: true as const,
       };
+
+  // The credit reservation prices a bounded request before dispatch. UTF-8
+  // bytes are a conservative estimate for text tokens; reserve the remaining
+  // input budget for image tokens, hosted search results and protocol overhead.
+  const textBytes = Buffer.byteLength(
+    JSON.stringify({
+      system: input.systemPrompt,
+      messages: input.messages,
+      tools: input.tools,
+      schema: structuredFormat,
+      attachments: input.attachments?.map((attachment) =>
+        attachment.kind === "text"
+          ? attachment
+          : {
+              kind: attachment.kind,
+              name: attachment.name,
+              mimeType: attachment.mimeType,
+            },
+      ),
+    }),
+  );
+  if (textBytes > (input.nonCoach ? 60_000 : 96_000)) {
+    throw new AiProviderError(
+      AI_PROVIDER_ERROR_CODES.RESPONSE_UNSUPPORTED_PARAMETER,
+      "LeanAI cannot process this much context in one request. Try a narrower question.",
+      { provider: "openai", model: input.model },
+    );
+  }
+
+  if (
+    input.nonCoach &&
+    (input.attachments?.length || providerToolsIncludeWebSearch(input.tools))
+  ) {
+    throw new AiProviderError(
+      AI_PROVIDER_ERROR_CODES.RESPONSE_UNSUPPORTED_PARAMETER,
+      "This LeanAI workflow does not support attachments or hosted web search.",
+      { provider: "openai", model: input.model },
+    );
+  }
 
   const marker = "\n\nUser request:\n";
   let attachmentMessageIndex = -1;
@@ -118,12 +160,15 @@ ${JSON.stringify({ excerpt: attachment.excerpt, truncated: attachment.truncated 
     ],
     tools: input.tools as unknown as OpenAI.Responses.Tool[],
     ...(input.toolChoice ? { tool_choice: input.toolChoice } : {}),
-    max_output_tokens: input.maxOutputTokens,
+    max_output_tokens: Math.min(
+      input.nonCoach ? 8_192 : 16_000,
+      input.maxOutputTokens,
+    ),
     ...(input.reasoningEffort
       ? { reasoning: { effort: input.reasoningEffort } }
       : {}),
     ...(providerToolsIncludeWebSearch(input.tools)
-      ? { include: [WEB_SEARCH_SOURCES_INCLUDE] }
+      ? { include: [WEB_SEARCH_SOURCES_INCLUDE], max_tool_calls: 2 }
       : {}),
     // Application-managed context is replayed on every request with store:false.
     // Do not send previous_response_id; retained provider responses conflict with

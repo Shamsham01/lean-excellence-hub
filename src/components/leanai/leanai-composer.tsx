@@ -53,6 +53,7 @@ export function LeanAiComposer({
   onSubmit,
   disabled,
   sending,
+  submitDisabled = false,
   enterSends,
   showAttachment = true,
   onAttach,
@@ -64,6 +65,7 @@ export function LeanAiComposer({
   onSubmit: () => void;
   disabled: boolean;
   sending: boolean;
+  submitDisabled?: boolean;
   enterSends?: boolean;
   showAttachment?: boolean;
   onAttach?: () => void;
@@ -95,6 +97,7 @@ export function LeanAiComposer({
         event.preventDefault();
         if (
           disabled ||
+          submitDisabled ||
           sending ||
           (!allowEmptySubmit && value.trim().length === 0)
         )
@@ -117,7 +120,7 @@ export function LeanAiComposer({
             size="sm"
             variant="ghost"
             className="size-9 shrink-0 rounded-full"
-            disabled={disabled || sending}
+            disabled={disabled || submitDisabled || sending}
             aria-label="Attach context"
             title={
               onAttach
@@ -195,6 +198,7 @@ export function LeanAiComposer({
           size="sm"
           disabled={
             disabled ||
+            submitDisabled ||
             sending ||
             (!allowEmptySubmit && value.trim().length === 0)
           }

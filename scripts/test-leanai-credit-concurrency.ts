@@ -138,6 +138,7 @@ function runAsyncPsqlFile(
 async function main() {
   const userId = randomUUID();
   const sessionId = randomUUID();
+  const otherSessionId = randomUUID();
   const userEmail = `cc-${randomUUID().slice(0, 8)}@example.test`;
   const orgCode = `cc-${randomUUID().slice(0, 8)}`;
   const stripeCustomerId = `cus_cc_${randomUUID().slice(0, 8)}`;
@@ -147,7 +148,7 @@ async function main() {
     [
       `insert into auth.users (id,email,email_confirmed_at,created_at,updated_at,raw_app_meta_data,raw_user_meta_data,is_sso_user,is_anonymous)
 values ('${userId}','${userEmail}',now(),now(),now(),'{"provider":"email"}','{}',false,false);`,
-      `insert into auth.sessions (id,user_id,created_at,updated_at) values ('${sessionId}','${userId}',now(),now()) on conflict do nothing;`,
+      `insert into auth.sessions (id,user_id,created_at,updated_at) values ('${sessionId}','${userId}',now(),now()), ('${otherSessionId}','${userId}',now(),now()) on conflict do nothing;`,
     ],
     "auth",
   );
@@ -162,8 +163,8 @@ values ('${userId}','${userEmail}',now(),now(),now(),'{"provider":"email"}','{}'
   runPsqlStatements(
     [
       `select public.apply_organisation_subscription_snapshot('${organisationId}'::uuid,'fake','${stripeCustomerId}','${stripeSubscriptionId}','professional','monthly',1,'p','active','active',now(),now()+interval '30 days',false,timestamptz '2026-11-08 16:00:00+00');`,
-      `insert into public.organisation_ai_settings (organisation_id,ai_enabled,credit_policy_enforced) values ('${organisationId}'::uuid,true,true)
-on conflict (organisation_id) do update set credit_policy_enforced=true, ai_enabled=true;`,
+      `insert into public.organisation_ai_settings (organisation_id,ai_enabled,credit_policy_enforced) values ('${organisationId}'::uuid,true,false)
+on conflict (organisation_id) do update set credit_policy_enforced=false, ai_enabled=true;`,
       `update private.identity_controls set status='active', enrolment_status='complete', enrolment_completed_at=now() where user_id='${userId}'::uuid;`,
       `select private.ensure_organisation_ai_credit_period('${organisationId}'::uuid);`,
     ],
@@ -171,7 +172,7 @@ on conflict (organisation_id) do update set credit_policy_enforced=true, ai_enab
   );
 
   const upperRows = runPsqlQuery<{ upper: string }>(
-    `select private.leanai_ai_run_reserve_upper_bound('${organisationId}'::uuid,'fake','fake-model','concurrent probe')::text as upper;`,
+    `select private.leanai_ai_run_reserve_upper_bound('${organisationId}'::uuid,'fake','gpt-6-luna','concurrent probe')::text as upper;`,
     "upper bound",
   );
   const reserveUpper = upperRows[0]?.upper;
@@ -181,17 +182,20 @@ on conflict (organisation_id) do update set credit_policy_enforced=true, ai_enab
 
   runPsqlStatements(
     [
-      `update public.organisation_ai_credit_periods set allowance_credits = ${reserveUpper}::bigint where organisation_id='${organisationId}'::uuid;`,
+      `update public.organisation_ai_credit_periods set consumed_credits = allowance_credits - ${reserveUpper}::bigint where organisation_id='${organisationId}'::uuid;`,
     ],
     "tight allowance",
   );
 
+  // Separate conversations so the organisation-wide budget, not the one-run
+  // constraint on a single conversation, decides which start succeeds.
   const coachOut = runPsqlScript(
     [
       `select set_config('request.jwt.claims','{"sub":"${userId}","role":"authenticated","session_id":"${sessionId}","email":"${userEmail}"}',true);`,
       `set local role authenticated;`,
       `select public.switch_organisation('${organisationId}'::uuid);`,
       `select public.create_ai_coach_session('onboarding','structure_first',null,'Explain','coach-session-v1');`,
+      `select public.create_ai_coach_session('onboarding','structure_next',null,'Explain','coach-session-v1');`,
     ],
     "coach",
     true,
@@ -199,17 +203,23 @@ on conflict (organisation_id) do update set credit_policy_enforced=true, ai_enab
   const coachMatch = coachOut.match(
     /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,
   );
-  const aiSessionId = coachMatch?.at(-1);
-  if (!aiSessionId) throw new Error(`coach session missing (${coachOut})`);
+  const [coachA, coachB] = coachMatch?.slice(-2) ?? [];
+  if (!coachA || !coachB || coachA === coachB) {
+    throw new Error("expected two distinct coach sessions");
+  }
 
-  const startSqlPath = (key: string) => {
+  const startSqlPath = (
+    key: string,
+    aiSessionId: string,
+    authSessionId: string,
+  ) => {
     const dir = mkdtempSync(join(tmpdir(), "leanai-cc-start-"));
     const file = join(dir, `start-${key}.sql`);
     writeFileSync(
       file,
       `
 begin;
-select set_config('request.jwt.claims','{"sub":"${userId}","role":"authenticated","session_id":"${sessionId}","email":"${userEmail}"}',true);
+select set_config('request.jwt.claims','{"sub":"${userId}","role":"authenticated","session_id":"${authSessionId}","email":"${userEmail}"}',true);
 set local role authenticated;
 select public.switch_organisation('${organisationId}'::uuid);
 select public.start_ai_run(
@@ -217,7 +227,7 @@ select public.start_ai_run(
   'concurrent ${key}',
   '${key}',
   'fake',
-  'fake-model',
+  'gpt-6-luna',
   'coach',
   '1',
   'hash-${key}'
@@ -229,15 +239,18 @@ commit;
     return { dir, file };
   };
 
-  const startA = startSqlPath("cc-a");
-  const startB = startSqlPath("cc-b");
+  const startA = startSqlPath("cc-a", coachA, sessionId);
+  const startB = startSqlPath("cc-b", coachB, otherSessionId);
   try {
     const [a, b] = await Promise.all([
       runAsyncPsqlFile(startA.file),
       runAsyncPsqlFile(startB.file),
     ]);
     const winners = [a, b].filter((r) => r.ok).length;
-    if (winners !== 1) {
+    if (
+      winners !== 1 ||
+      ![a, b].some((r) => !r.ok && r.detail === "rejected")
+    ) {
       throw new Error(
         `expected 1 concurrent start_ai_run, got ${winners} (${JSON.stringify({ a, b })})`,
       );

@@ -614,6 +614,7 @@ test("LeanAI workspace follows site selection and resets web search between scop
   expect(["localhost", "127.0.0.1", "[::1]"]).toContain(databaseUrl.hostname);
   const secondarySite = "LeanAI secondary site";
   const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
     secondarySiteName: secondarySite,
     uniqueOwner: true,
   });
@@ -664,6 +665,7 @@ test("LeanAI workspace answers site questions and creates Suggestions and Action
   );
   expect(["localhost", "127.0.0.1", "[::1]"]).toContain(databaseUrl.hostname);
   const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
     uniqueOwner: true,
   });
   const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
@@ -1001,6 +1003,7 @@ test("LeanAI guides blank site setup and creates areas only after approval", asy
   // The provisioned local fixture has no paid site limit. Give it its own
   // third site: both of the fixture's default sites already have children.
   const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
     uniqueOwner: true,
   });
   const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
@@ -1113,6 +1116,7 @@ test("LeanAI publishes starter setup in chat only after explicit approval", asyn
   test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
   test.setTimeout(240_000);
   const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
     uniqueOwner: true,
   });
   const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
@@ -1357,6 +1361,7 @@ test("LeanAI Step 6B creates starters and a site invitation only on approval", a
   test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
   test.setTimeout(240_000);
   const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
     uniqueOwner: true,
   });
   const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
@@ -1543,6 +1548,7 @@ test("LeanAI Step 7 analyses temporary shop-floor attachments and only creates a
   expect(["localhost", "127.0.0.1", "[::1]"]).toContain(databaseUrl.hostname);
 
   const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
     uniqueOwner: true,
   });
   const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);

@@ -1,3 +1,4 @@
+import { ensureLocalFakeAiSubscription } from "../../../scripts/demo-seed/fake-subscription";
 import { randomUUID } from "node:crypto";
 import { execSync } from "node:child_process";
 
@@ -88,6 +89,11 @@ export async function provisionLeanAiContextE2eUser(): Promise<LeanAiContextE2eU
   if (orgB.error) {
     throw orgB.error;
   }
+
+  if (!orgA.data || !orgB.data)
+    throw new Error("Fixture organisations missing");
+  await ensureLocalFakeAiSubscription(admin, url, orgA.data);
+  await ensureLocalFakeAiSubscription(admin, url, orgB.data);
 
   return user;
 }

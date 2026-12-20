@@ -153,7 +153,7 @@ select lives_ok(
     0,
     0
   ) $$,
-  'policy off settle records actual and releases'
+  'policy flag off still settles actual cost'
 );
 
 select ok(
@@ -201,8 +201,8 @@ select lives_ok(
 select is(
   (select status from public.organisation_ai_credit_reservations
    where ai_run_id = 'b2d02000-0000-4000-8000-000000000003'::uuid),
-  'released',
-  'missing snapshot releases hold'
+  'settled',
+  'missing snapshot consumes reserved upper bound'
 );
 
 select finish();

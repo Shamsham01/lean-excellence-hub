@@ -169,6 +169,8 @@ export type CreateResponseInput = {
   attachments?: WorkspaceAttachment[];
   tools: Array<Record<string, unknown>>;
   maxOutputTokens: number;
+  /** Non-coach requests have tighter reserved input/output limits and no hosted search. */
+  nonCoach?: true;
   timeoutMs: number;
   /**
    * Overrides the SDK default of 2. Problem Solving passes 0 so a timed-out

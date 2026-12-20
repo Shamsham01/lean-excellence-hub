@@ -499,7 +499,7 @@ describe("runAiTurn stateless tool continuation", () => {
 
     expect(createResponseCalls[0]?.model).toBe("gpt-6.1-terra");
     expect(createResponseCalls[0]?.reasoningEffort).toBe("high");
-    expect(createResponseCalls[0]?.maxOutputTokens).toBe(14_000);
+    expect(createResponseCalls[0]?.maxOutputTokens).toBe(8_192);
     const toolNames = (createResponseCalls[0]?.tools ?? []).map(
       (tool) => (tool as { name?: string }).name,
     );

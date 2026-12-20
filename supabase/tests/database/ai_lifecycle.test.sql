@@ -30,6 +30,15 @@ values (
   )
 );
 
+-- AI admission requires an entitled subscription, even in disposable fixtures.
+select public.apply_organisation_subscription_snapshot(
+  id, 'fake', 'cus_' || id, 'sub_' || id, 'professional', 'monthly', 10,
+  'price_fake', 'active', 'active', statement_timestamp(),
+  statement_timestamp() + interval '30 days', false, statement_timestamp()
+)
+from ai_lifecycle_ids;
+
+
 insert into auth.sessions (id, user_id, created_at, updated_at)
 values (
   'a1410000-0000-0000-0000-000000000001',

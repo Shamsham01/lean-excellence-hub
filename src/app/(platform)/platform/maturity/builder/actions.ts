@@ -1,5 +1,6 @@
 "use server";
 
+import { leanAiCostCapDenial } from "@/modules/billing/leanai-cost-cap-denial";
 import { randomUUID } from "node:crypto";
 
 import { revalidatePath } from "next/cache";
@@ -362,6 +363,8 @@ export async function sendMaturityBuilderMessageAction(input: {
       conversation: updated,
     };
   } catch (error) {
+    const capDenial = leanAiCostCapDenial(error);
+    if (capDenial) return { ...capDenial, conversation: null };
     const rawMessage =
       error !== null &&
       typeof error === "object" &&

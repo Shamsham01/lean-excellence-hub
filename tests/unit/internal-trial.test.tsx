@@ -16,7 +16,7 @@ const trial: ActiveOrganisationTrial = {
   active: true,
   daysLeft: 12,
   expiresAt: "2026-12-20T00:00:00.000Z",
-  leanAiCreditCap: 30000,
+  leanAiCreditCap: 5000,
   nextStep: {
     done: false,
     key: "areas",
@@ -67,7 +67,7 @@ describe("trial guidance", () => {
     expect(facts.join("\n")).toContain(
       "Next setup step from recorded data: Areas and structure.",
     );
-    expect(facts.join("\n")).toContain("30000");
+    expect(facts.join("\n")).toContain("£5");
     expect(trialGuidanceFacts({ active: false })).toEqual([]);
   });
 
@@ -92,6 +92,7 @@ describe("trial access banner", () => {
     expect(view.getByTestId("trial-access-banner")).toHaveTextContent(
       "12 days left",
     );
+    expect(view.getByTestId("trial-access-banner")).toHaveTextContent("£5");
   });
 
   it("shows the read-only state after expiry", () => {

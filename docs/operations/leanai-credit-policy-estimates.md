@@ -1,12 +1,12 @@
-# LeanAI credit policy estimates (Nov 2026)
+# LeanAI cost-cap policy (Dec 2026)
 
-Status: **candidate policy defaults — not customer-promised quotas, not verified profitability**
+Status: **approved pre-launch allowances; provider rates and FX are planning estimates, not verified profitability**
 
 ## Employees vs billed sites (founder t116u)
 
 - LEH bills **number of sites** in the subscription, not headcount. **Unlimited employees/memberships per site** on every plan — no seat cap, no per-user fee, no plan band by employee count.
 - Headcounts below (120, 500, 1,000) appear **only** in illustrative cost scenarios. They are **not** product limits and must not drive onboarding, invites, or enforcement.
-- LeanAI candidate credits are a **pooled organisation allowance** scaled by subscribed **site quantity**, never a per-user or per-employee cap.
+- LeanAI cost credits are a **pooled organisation allowance** scaled by subscribed **site quantity**, never a per-user or per-employee cap.
 
 ## Evidence boundaries
 
@@ -28,23 +28,27 @@ Repeat the same logic for **120-** or **500-employee** scenario sites when model
 
 Uncapped high adoption on Essentials (£499/site) can exceed subscription revenue — **internal safeguards required before hard enforcement**.
 
-## Candidate configurable budgets (pending activation)
+## Enforced monthly allowances
 
-| Plan | Illustrative internal provider budget / site / month | Candidate **cost-credit** budget / site / month |
+| Plan | Allowance per site per monthly period | Internal cost credits |
 | --- | ---: | ---: |
+| Internal Free Trial (one site) | £5 | 5,000 |
 | Essentials | £30 | 30,000 |
-| Professional / Founder | £120 | 120,000 |
+| Professional | £60 | 60,000 |
+| Founder / Enterprise | £60 | 60,000 |
+| No subscription / expired trial / non-operational subscription | £0 | 0 |
 
 **Unit:** 1 cost credit = **1000 micro-GBP** (£0.001) of customer budget at settlement (`LEANAI_CREDIT_MICRO_GBP_PER_CREDIT` in app code and `private.leanai_micro_gbp_per_credit()` in SQL).  
-`30,000` credits × £0.001 = **£30** illustrative Essentials budget (not tokens).
+`30,000` credits × £0.001 = **£30** Essentials budget (not tokens).
 
-Pooled organisation allowance scales by **subscribed site quantity**. `LEH_AI_CREDIT_POLICY_ENFORCED` remains **false** in application code until usage review and verified rate cards.
+Pooled organisation allowance scales by **subscribed site quantity**. The 30-day internal trial is limited to £5 for its one site. Annual subscriptions still reset on a monthly allowance period. Only operational subscription states (including entitled grace periods) or an unexpired provisioned internal trial qualify. Admission is always enforced; there is no organisation toggle to turn it off.
 
-## Settlement principles (design — implementation partial)
+## Settlement principles
 
 - Reserve maximum admission cost, settle actual usage, idempotent retries.
 - Do **not** double-count reasoning inside output or cached inside input when costing.
-- LEH-caused failures should refund customer credits while retaining provider-cost ledger rows.
+- Count actual token and web-search usage, including overruns. Where billed usage is unknown (missing usage, invalid rate snapshot, or failed run after provider dispatch), consume the reservation. Release the reservation when the provider was never dispatched.
+- This cap is expressed using planning rates and FX, not a guarantee about the provider’s invoice. Any unforeseen overrun is counted and reduces future headroom.
 - No automatic top-ups, overage invoices, or storage egress billing to customers.
 
 ## Next verification steps

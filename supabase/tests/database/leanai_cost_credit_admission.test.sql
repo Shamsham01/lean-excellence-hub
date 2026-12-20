@@ -64,7 +64,7 @@ select ok(
   'reserve upper bound uses configured maxima not single token'
 );
 
-select throws_ok(
+select lives_ok(
   $$
     select private.leanai_ai_run_reserve_upper_bound(
       (select id from cost_ids where key = 'organisation'),
@@ -73,9 +73,7 @@ select throws_ok(
       'hello'
     );
   $$,
-  '22023',
-  'leanai provider rate card is unknown or not enforceable; cannot reserve cost credits',
-  'enforced org fails closed on unknown rate at reserve'
+  'unknown or non-enforceable card gets conservative fallback'
 );
 
 reset role;

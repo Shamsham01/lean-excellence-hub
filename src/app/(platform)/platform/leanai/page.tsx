@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 
+import { leanAiAllowanceStatus } from "@/modules/billing/leanai-credit-policy";
 import { LeanAiWorkspace } from "@/components/leanai/leanai-workspace";
 import { resolveLeanAiConversationPermission } from "@/modules/leanai-context/assistant/access";
 import { loadLeanAiAssistantView } from "@/modules/leanai-context/assistant/load";
@@ -29,12 +30,24 @@ export default async function LeanAiWorkspacePage() {
   ) {
     notFound();
   }
-  const siteSetupReadiness = await loadLeanAiSiteSetupReadiness({
-    supabase,
-    site: site.context,
-    organisationId: view.organisationId,
-    membershipId: view.membershipId,
-  });
+  const [siteSetupReadiness, { data: creditRows, error: creditError }] =
+    await Promise.all([
+      loadLeanAiSiteSetupReadiness({
+        supabase,
+        site: site.context,
+        organisationId: view.organisationId,
+        membershipId: view.membershipId,
+      }),
+      supabase.rpc("get_organisation_ai_credit_period_summary"),
+    ]);
+  const creditSummary = !creditError ? creditRows?.[0] : undefined;
+  // Only send the threshold state, not balances or ledger details.
+  const usageStatus = creditSummary
+    ? leanAiAllowanceStatus(
+        creditSummary.allowance_credits,
+        creditSummary.consumed_credits,
+      )
+    : undefined;
   const siteUnitId =
     site.context.mode === "site" ? site.context.activeSiteId : null;
   return (
@@ -46,6 +59,7 @@ export default async function LeanAiWorkspacePage() {
         siteUnitId,
       ])}
       view={view}
+      usageStatus={usageStatus}
       siteUnitId={siteUnitId}
       siteSetupReadiness={siteSetupReadiness}
     />

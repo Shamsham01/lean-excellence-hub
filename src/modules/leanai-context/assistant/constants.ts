@@ -74,3 +74,6 @@ export function isAssistantUuid(
 ): value is string {
   return Boolean(value && UUID_PATTERN.test(value));
 }
+
+export const LEANAI_TERMINAL_ATTEMPT_MESSAGE =
+  "That LeanAI attempt did not finish. Send again to start a fresh request.";
