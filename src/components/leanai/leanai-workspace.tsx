@@ -626,6 +626,11 @@ export function LeanAiWorkspace({
           ].slice(0, 4);
         }
         const recordStatus = {
+          problem_solving_case: [
+            "Problem Solving case draft created",
+            "Open Problem Solving case",
+          ],
+          project: ["CI Project draft created", "Open CI Project"],
           suggestion: ["Suggestion submitted", "Open suggestion"],
           action: ["Action created", "Open action"],
           unit: ["Areas created", "Open organisation structure"],

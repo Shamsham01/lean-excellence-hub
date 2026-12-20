@@ -5,6 +5,8 @@ import type {
   WorkspaceRecordProposal,
 } from "@/platform/ai/workspace-interactive";
 
+import { WORKSPACE_DRAFT_QUESTION_FIELDS } from "@/platform/ai/workspace-interactive";
+
 import type { WorkspaceFormOptions } from "./form-options";
 
 const uuidInText = /\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b/gi;
@@ -54,6 +56,45 @@ export function workspaceSetupSkillsPackOptions() {
   ];
 }
 
+export function workspaceDraftOptionMap(
+  formOptions: WorkspaceFormOptions | undefined,
+): Record<
+  (typeof WORKSPACE_DRAFT_QUESTION_FIELDS)[number],
+  { id: string; name: string }[]
+> {
+  const ps = formOptions?.problemSolving;
+  const project = formOptions?.projects;
+  const a = ps && !("unavailable" in ps) ? ps : undefined;
+  const b = project && !("unavailable" in project) ? project : undefined;
+  const enums = (values: readonly string[] = []) =>
+    values.map((id) => ({
+      id,
+      name: id.charAt(0).toUpperCase() + id.slice(1),
+    }));
+  const owners = (
+    values: { membershipId: string; displayName: string }[] = [],
+  ) => values.map((o) => ({ id: o.membershipId, name: o.displayName }));
+  return {
+    problem_solving_unit_id: a?.units ?? [],
+    problem_solving_owner_membership_id: owners(a?.owners),
+    problem_solving_method_version_id:
+      a?.methods.map((m) => ({
+        id: m.methodVersionId,
+        name: m.name + " v" + m.versionNumber,
+      })) ?? [],
+    problem_solving_priority: enums(a?.priorities),
+    problem_solving_severity: enums(a?.severities),
+    project_unit_id: b?.units ?? [],
+    project_owner_membership_id: owners(b?.owners),
+    project_methodology_version_id:
+      b?.methodologies.map((m) => ({
+        id: m.methodologyVersionId,
+        name: m.label,
+      })) ?? [],
+    project_priority: enums(b?.priorities),
+  };
+}
+
 export function groundWorkspaceQuestionCard(
   card: WorkspaceQuestionCard | undefined,
   formOptions: WorkspaceFormOptions | undefined,
@@ -68,6 +109,33 @@ export function groundWorkspaceQuestionCard(
     const field = question.field_key;
     let allowed: Map<string | null, string> | undefined;
     let emptyMessage: string | undefined;
+    const draftFields = workspaceDraftOptionMap(formOptions);
+    if (field && Object.hasOwn(draftFields, field)) {
+      const allowedOptions = draftFields[field as keyof typeof draftFields];
+      const selected = question.options.flatMap(({ value }) =>
+        allowedOptions.filter((o) => o.id === value),
+      );
+      const ordered = [
+        ...new Map(
+          [...selected, ...allowedOptions].map((o) => [o.id, o]),
+        ).values(),
+      ];
+      const options = ordered
+        .slice(0, 6)
+        .map(({ id, name }) => ({
+          value: id,
+          label: name.replace(uuidInText, "").trim(),
+        }))
+        .filter((o) => o.label);
+      const prompt = question.prompt.replace(uuidInText, "").trim();
+      if (options.length && prompt)
+        questions.push({ ...question, prompt, options, allow_custom: false });
+      else
+        messages.push(
+          "No permitted options are available for this draft field. Choose a specific site or check your permissions and configuration.",
+        );
+      continue;
+    }
     if (field === "programme_version_id" || field === "category_id") {
       const published =
         suggestions && !("unavailable" in suggestions) && suggestions.canSubmit

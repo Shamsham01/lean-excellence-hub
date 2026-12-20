@@ -11,6 +11,13 @@ import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 import { currentMemberHasGrantPermission } from "@/modules/platform-shell/permissions";
 import type { Database } from "@/platform/supabase/database.types";
 
+import {
+  loadRecordDraftOptions,
+  type ProblemSolvingDraftOptions,
+  type ProjectDraftOptions,
+  type DraftUnavailable,
+} from "./record-draft-options";
+
 export const WORKSPACE_FORM_OPTIONS_CAP = 2000;
 import {
   WORKSPACE_ACTION_PRIORITIES,
@@ -35,6 +42,8 @@ type ActionOptions = {
 export type WorkspaceFormOptions = {
   suggestions?: SuggestionOptions | Unavailable;
   actions?: ActionOptions | Unavailable;
+  problemSolving?: ProblemSolvingDraftOptions | DraftUnavailable;
+  projects?: ProjectDraftOptions | DraftUnavailable;
   truncated?: true;
 };
 
@@ -158,19 +167,30 @@ async function loadActions({
 export async function loadWorkspaceFormOptions(
   input: Inputs,
 ): Promise<WorkspaceFormOptions> {
-  const [suggestions, actions] = await Promise.all([
+  const [suggestions, actions, problemSolving, projects] = await Promise.all([
     loadSuggestions(input).catch(() => unavailable),
     loadActions(input).catch(() => unavailable),
+    loadRecordDraftOptions(input, "problem_solving").catch(() => unavailable),
+    loadRecordDraftOptions(input, "projects").catch(() => unavailable),
   ]);
   const options: WorkspaceFormOptions = {
     ...(suggestions ? { suggestions } : {}),
     ...(actions ? { actions } : {}),
+    problemSolving,
+    projects,
   };
   if (JSON.stringify(options).length <= WORKSPACE_FORM_OPTIONS_CAP)
     return options;
   options.truncated = true;
   const fits = () =>
     JSON.stringify(options).length <= WORKSPACE_FORM_OPTIONS_CAP;
+  for (const block of [problemSolving, projects]) {
+    if ("unavailable" in block) continue;
+    const catalogue = "methods" in block ? block.methods : block.methodologies;
+    while (!fits() && block.owners.length > 1) block.owners.pop();
+    while (!fits() && block.units.length > 1) block.units.pop();
+    while (!fits() && catalogue.length > 1) catalogue.pop();
+  }
   if (actions && !("unavailable" in actions)) {
     while (!fits() && actions.assignees.length > (input.membershipId ? 1 : 0))
       actions.assignees.pop();
@@ -180,6 +200,11 @@ export async function loadWorkspaceFormOptions(
       suggestions.categories.pop();
     while (!fits() && suggestions.programmes.length > 1)
       suggestions.programmes.pop();
+  }
+  // Keep at least one option per available catalogue when possible. If not,
+  // omit the least relevant catalogue block rather than exceed the hard cap.
+  for (const key of ["projects", "problemSolving"] as const) {
+    if (!fits()) delete options[key];
   }
   return options;
 }

@@ -616,6 +616,14 @@ function fakeWorkspaceInteractiveResponse(
   const attachMode = /^leanai-e2e-attach (describe|suggestion)$/.exec(
     request,
   )?.[1];
+  const draftKind =
+    /^leanai-e2e-step8 (case|project)$/.exec(request)?.[1] ??
+    (request.includes("My answers:") && request.includes("Step 8 case priority")
+      ? "case"
+      : request.includes("My answers:") &&
+          request.includes("Step 8 project priority")
+        ? "project"
+        : undefined);
   const asksSuggestion = request.includes("leanai-e2e-suggestion");
   const asksAction = request.includes("leanai-e2e-action");
   const suggestionAnswers = request.includes(
@@ -633,6 +641,7 @@ function fakeWorkspaceInteractiveResponse(
   const siteSetupAnswers =
     request.includes("My answers:") && request.includes("Packing, Oven");
   if (
+    !draftKind &&
     !attachMode &&
     !asksSuggestion &&
     !asksAction &&
@@ -664,6 +673,18 @@ function fakeWorkspaceInteractiveResponse(
           canSubmit?: boolean;
         };
         actions?: { priorities?: string[] };
+        problemSolving?: {
+          canCreate?: boolean;
+          units?: FakeOption[];
+          owners?: { membershipId: string; displayName: string }[];
+          priorities?: string[];
+        };
+        projects?: {
+          canCreate?: boolean;
+          units?: FakeOption[];
+          owners?: { membershipId: string; displayName: string }[];
+          priorities?: string[];
+        };
       };
     };
   };
@@ -729,7 +750,81 @@ function fakeWorkspaceInteractiveResponse(
   let questionCard = null;
   let recordProposal = null;
   let message = "The fixture did not make the required site options available.";
-  if (attachMode) {
+  if (draftKind) {
+    const options =
+      draftKind === "case"
+        ? workspaceKnowledge?.formOptions?.problemSolving
+        : workspaceKnowledge?.formOptions?.projects;
+    const field =
+      draftKind === "case" ? "problem_solving_priority" : "project_priority";
+    if (options?.canCreate && options.priorities?.includes("high")) {
+      if (
+        workspaceAnswers?.some(
+          (a) => a.fieldKey === field && a.value === "high",
+        )
+      ) {
+        const common = {
+          title:
+            draftKind === "case"
+              ? "Step 8 packing defect"
+              : "Step 8 reduce packing rework",
+          owner_membership_id: null,
+          problem_statement: "Packing defects cause rework.",
+          priority: "high",
+        };
+        message = "Review the draft, then click Approve & Create.";
+        recordProposal = {
+          type:
+            draftKind === "case"
+              ? "problem_solving_case.create"
+              : "project.create",
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: null,
+          problem_solving_case:
+            draftKind === "case"
+              ? {
+                  ...common,
+                  organisation_unit_id: null,
+                  severity: "major",
+                  method_version_id: null,
+                }
+              : null,
+          project:
+            draftKind === "project"
+              ? {
+                  ...common,
+                  unit_id: null,
+                  objective: "Reduce rework",
+                  expected_impact_summary: null,
+                  methodology_version_id: null,
+                }
+              : null,
+          why: "Review a targeted improvement.",
+        };
+      } else {
+        message = "Which priority should the draft have?";
+        questionCard = {
+          questions: [
+            {
+              id: "q1",
+              prompt:
+                draftKind === "case"
+                  ? "Step 8 case priority"
+                  : "Step 8 project priority",
+              field_key: field,
+              options: options.priorities.map((value) => ({
+                value,
+                label: value,
+              })),
+              allow_custom: false,
+            },
+          ],
+        };
+      }
+    }
+  } else if (attachMode) {
     const received = attachments?.map((file) => {
       if (file.kind === "image") return `${file.name} (image)`;
       if (file.name.toLowerCase().endsWith(".csv")) {
@@ -1006,7 +1101,9 @@ function fakeWorkspaceInteractiveResponse(
       follow_up_prompts: ["Which area needs help?"],
       proposal: null,
       question_card: questionCard,
-      record_proposal: recordProposal,
+      record_proposal: recordProposal
+        ? { problem_solving_case: null, project: null, ...recordProposal }
+        : null,
     },
     toolCalls: [],
     usage: {

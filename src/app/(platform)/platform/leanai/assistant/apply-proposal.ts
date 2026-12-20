@@ -14,6 +14,7 @@ import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 import {
   parseWorkspaceRecordProposal,
   isWorkspaceSetupProposal,
+  isWorkspaceDraftProposal,
   type WorkspaceRecordProposal,
 } from "@/platform/ai/workspace-interactive";
 import type { Database } from "@/platform/supabase/database.types";
@@ -22,6 +23,7 @@ import { validateOrganisationUnitCode } from "@/modules/organisation-setup/unit-
 import { applyWorkspaceSetup } from "./apply-setup";
 import type { SetupPlan } from "./setup-proposal";
 
+import { prepareWorkspaceDraftProposal } from "./record-draft-proposal";
 import { createWorkspaceUnits } from "./unit-proposal";
 
 export { prepareWorkspaceUnitProposal } from "./unit-proposal";
@@ -56,6 +58,8 @@ export type ApplyWorkspaceProposalInput = {
 export type Created = {
   ok: true;
   recordType:
+    | "problem_solving_case"
+    | "project"
     | "suggestion"
     | "action"
     | "unit"
@@ -538,6 +542,134 @@ export async function applyValidatedWorkspaceProposal({
       };
       remember(key, { expiresAt, result, unitIds: outcome.completedIds });
       refreshStructure();
+      return result;
+    }
+
+    if (isWorkspaceDraftProposal(proposal)) {
+      const receipt = receipts.get(key);
+      if (receipt?.result && receipt.expiresAt > Date.now())
+        return { ...receipt.result, alreadyCreated: true };
+      const prepared = await prepareWorkspaceDraftProposal({
+        supabase,
+        site,
+        organisationId,
+        membershipId,
+        proposal,
+      });
+      if (!prepared.ok) return { ok: false, message: prepared.message };
+      const resolved = prepared.proposal;
+      if (resolved.type === "problem_solving_case.create") {
+        const c = resolved.problem_solving_case;
+        const { data: id, error } = await callActionRpc<string>(
+          supabase,
+          "create_problem_solving_case_draft",
+          {
+            target_title: c.title,
+            target_organisation_unit_id: c.organisation_unit_id,
+            target_owner_membership_id: c.owner_membership_id,
+            ...(c.problem_statement
+              ? { target_problem_statement: c.problem_statement }
+              : {}),
+            ...(c.priority ? { target_priority: c.priority } : {}),
+            ...(c.severity ? { target_severity: c.severity } : {}),
+            ...(c.method_version_id
+              ? { target_method_version_id: c.method_version_id }
+              : {}),
+          },
+        );
+        if (error || !uuid.safeParse(id).success || !id)
+          return {
+            ok: false,
+            message:
+              "The Problem Solving case draft could not be created. Check your permissions and current options.",
+          };
+        const result: Created = {
+          ok: true,
+          recordType: "problem_solving_case",
+          id,
+          label: c.title,
+          href: `/platform/problem-solving/${id}`,
+        };
+        remember(key, { expiresAt, result });
+        refreshRecord("problem-solving", id);
+        revalidatePath("/platform/leanai");
+        return result;
+      }
+      const p = resolved.project;
+      const { data: id, error } = await callActionRpc<string>(
+        supabase,
+        "create_improvement_project",
+        {
+          target_title: p.title,
+          target_unit_id: p.unit_id,
+          ...(p.problem_statement
+            ? { target_problem_statement: p.problem_statement }
+            : {}),
+          ...(p.objective ? { target_objective: p.objective } : {}),
+          ...(p.expected_impact_summary
+            ? { target_expected_impact_summary: p.expected_impact_summary }
+            : {}),
+        },
+      );
+      if (error || !uuid.safeParse(id).success || !id)
+        return {
+          ok: false,
+          message:
+            "The CI Project draft could not be created. Check your permissions and current options.",
+        };
+      const result: Created = {
+        ok: true,
+        recordType: "project",
+        id,
+        label: p.title,
+        href: `/platform/projects/${id}`,
+        warning:
+          "The draft was created. Open it to verify the charter and owner.",
+      };
+      // Remember the created ID before any subsequent RPC. Never repeat creation on partial failure.
+      remember(key, { expiresAt, result });
+      const failed: string[] = [];
+      if (p.priority || p.methodology_version_id) {
+        try {
+          const { error } = await callActionRpc(
+            supabase,
+            "update_ci_project_draft",
+            {
+              target_project_id: id,
+              ...(p.priority ? { target_priority: p.priority } : {}),
+              ...(p.methodology_version_id
+                ? { target_methodology_version_id: p.methodology_version_id }
+                : {}),
+            },
+          );
+          if (error) failed.push("charter fields");
+        } catch {
+          failed.push("charter fields");
+        }
+      }
+      try {
+        const { error } = await callActionRpc(
+          supabase,
+          "assign_ci_project_team_member",
+          {
+            target_project_id: id,
+            target_membership_id: p.owner_membership_id,
+            target_team_role: "owner",
+          },
+        );
+        if (error) failed.push("owner assignment");
+      } catch {
+        failed.push("owner assignment");
+      }
+      if (failed.length)
+        result.warning =
+          "Draft created, but " +
+          failed.join(" and ") +
+          " could not be saved. Open the draft to finish setup.";
+      else delete result.warning;
+      remember(key, { expiresAt, result });
+      refreshRecord("projects", id);
+      revalidatePath("/platform/leanai");
       return result;
     }
 

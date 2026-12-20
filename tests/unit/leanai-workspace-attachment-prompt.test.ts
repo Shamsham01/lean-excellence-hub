@@ -50,7 +50,7 @@ const input = (
 
 describe("Step 7 attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v7");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v8");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,

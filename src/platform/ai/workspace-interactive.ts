@@ -1,4 +1,14 @@
 import {
+  PRIORITIES,
+  SEVERITIES,
+  type ProblemSolvingPriority,
+  type ProblemSolvingSeverity,
+} from "@/lib/problem-solving/status";
+import {
+  PROJECT_PRIORITIES,
+  type ProjectPriority,
+} from "@/lib/projects/status";
+import {
   COMMON_UNIT_TYPES,
   type CommonUnitTypeValue,
 } from "@/modules/organisation/unit-types";
@@ -7,7 +17,20 @@ export const WORKSPACE_UNIT_TYPES = COMMON_UNIT_TYPES.map(({ value }) => value);
 export const WORKSPACE_UNIT_NAME_CAP = 80;
 export const WORKSPACE_UNIT_BATCH_CAP = 5;
 
+export const WORKSPACE_DRAFT_QUESTION_FIELDS = [
+  "problem_solving_unit_id",
+  "problem_solving_owner_membership_id",
+  "problem_solving_method_version_id",
+  "problem_solving_priority",
+  "problem_solving_severity",
+  "project_unit_id",
+  "project_owner_membership_id",
+  "project_methodology_version_id",
+  "project_priority",
+] as const;
+
 export const WORKSPACE_QUESTION_FIELDS = [
+  ...WORKSPACE_DRAFT_QUESTION_FIELDS,
   "programme_version_id",
   "category_id",
   "problem_or_opportunity",
@@ -135,7 +158,56 @@ export function isWorkspaceSetupProposal(
   return WORKSPACE_SETUP_TYPES.some((type) => type === proposal.type);
 }
 
+export type WorkspaceDraftProposal =
+  | {
+      type: "problem_solving_case.create";
+      suggestion: null;
+      action: null;
+      unit: null;
+      setup: null;
+      project: null;
+      why: string;
+      problem_solving_case: {
+        title: string;
+        organisation_unit_id: string | null;
+        owner_membership_id: string | null;
+        problem_statement: string | null;
+        priority: ProblemSolvingPriority | null;
+        severity: ProblemSolvingSeverity | null;
+        method_version_id: string | null;
+      };
+    }
+  | {
+      type: "project.create";
+      suggestion: null;
+      action: null;
+      unit: null;
+      setup: null;
+      problem_solving_case: null;
+      why: string;
+      project: {
+        title: string;
+        unit_id: string | null;
+        owner_membership_id: string | null;
+        problem_statement: string | null;
+        objective: string | null;
+        expected_impact_summary: string | null;
+        priority: ProjectPriority | null;
+        methodology_version_id: string | null;
+      };
+    };
+
+export function isWorkspaceDraftProposal(
+  proposal: WorkspaceRecordProposal,
+): proposal is WorkspaceDraftProposal {
+  return (
+    proposal.type === "problem_solving_case.create" ||
+    proposal.type === "project.create"
+  );
+}
+
 export type WorkspaceRecordProposal =
+  | WorkspaceDraftProposal
   | WorkspaceSetupProposal
   | WorkspaceUnitProposal
   | {
@@ -259,6 +331,7 @@ export function parseWorkspaceQuestionCard(
       !options.length &&
       !question.allow_custom &&
       ![
+        ...WORKSPACE_DRAFT_QUESTION_FIELDS,
         "programme_version_id",
         "category_id",
         "priority",
@@ -461,11 +534,145 @@ export function parseWorkspaceRecordProposal(
       "unit",
       "why",
       ...(Object.hasOwn(proposal, "setup") ? ["setup"] : []),
+      ...(Object.hasOwn(proposal, "problem_solving_case")
+        ? ["problem_solving_case"]
+        : []),
+      ...(Object.hasOwn(proposal, "project") ? ["project"] : []),
     ])
   )
     return undefined;
   const why = plainText(proposal.why, 600);
   if (!why) return undefined;
+  if (
+    proposal.type === "problem_solving_case.create" ||
+    proposal.type === "project.create"
+  ) {
+    if (
+      proposal.suggestion !== null ||
+      proposal.action !== null ||
+      proposal.unit !== null ||
+      proposal.setup !== null
+    )
+      return undefined;
+    const shared = {
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      why,
+    };
+    const nullableId = (v: unknown) => (v === null ? null : uuid(v));
+    const narrative = (v: unknown) => (v === null ? null : setupName(v, 500));
+    if (proposal.type === "problem_solving_case.create") {
+      const d = record(proposal.problem_solving_case);
+      if (
+        proposal.project !== null ||
+        !d ||
+        !exactKeys(d, [
+          "title",
+          "organisation_unit_id",
+          "owner_membership_id",
+          "problem_statement",
+          "priority",
+          "severity",
+          "method_version_id",
+        ])
+      )
+        return undefined;
+      const title = setupName(d.title, 120),
+        organisation_unit_id = nullableId(d.organisation_unit_id),
+        owner_membership_id = nullableId(d.owner_membership_id),
+        problem_statement = narrative(d.problem_statement),
+        method_version_id = nullableId(d.method_version_id);
+      const priority =
+        d.priority === null ? null : PRIORITIES.find((p) => p === d.priority);
+      const severity =
+        d.severity === null ? null : SEVERITIES.find((p) => p === d.severity);
+      if (
+        !title ||
+        organisation_unit_id === undefined ||
+        owner_membership_id === undefined ||
+        problem_statement === undefined ||
+        priority === undefined ||
+        severity === undefined ||
+        method_version_id === undefined
+      )
+        return undefined;
+      return {
+        ...shared,
+        type: proposal.type,
+        project: null,
+        problem_solving_case: {
+          title,
+          organisation_unit_id,
+          owner_membership_id,
+          problem_statement,
+          priority,
+          severity,
+          method_version_id,
+        },
+      };
+    }
+    const d = record(proposal.project);
+    if (
+      proposal.problem_solving_case !== null ||
+      !d ||
+      !exactKeys(d, [
+        "title",
+        "unit_id",
+        "owner_membership_id",
+        "problem_statement",
+        "objective",
+        "expected_impact_summary",
+        "priority",
+        "methodology_version_id",
+      ])
+    )
+      return undefined;
+    const title = setupName(d.title, 120),
+      unit_id = nullableId(d.unit_id),
+      owner_membership_id = nullableId(d.owner_membership_id),
+      problem_statement = narrative(d.problem_statement),
+      objective = narrative(d.objective),
+      expected_impact_summary = narrative(d.expected_impact_summary),
+      methodology_version_id = nullableId(d.methodology_version_id);
+    const priority =
+      d.priority === null
+        ? null
+        : PROJECT_PRIORITIES.find((p) => p === d.priority);
+    if (
+      !title ||
+      unit_id === undefined ||
+      owner_membership_id === undefined ||
+      problem_statement === undefined ||
+      objective === undefined ||
+      expected_impact_summary === undefined ||
+      priority === undefined ||
+      methodology_version_id === undefined
+    )
+      return undefined;
+    return {
+      ...shared,
+      type: proposal.type,
+      problem_solving_case: null,
+      project: {
+        title,
+        unit_id,
+        owner_membership_id,
+        problem_statement,
+        objective,
+        expected_impact_summary,
+        priority,
+        methodology_version_id,
+      },
+    };
+  }
+  if (
+    (Object.hasOwn(proposal, "problem_solving_case") &&
+      proposal.problem_solving_case !== null) ||
+    (Object.hasOwn(proposal, "project") && proposal.project !== null)
+  )
+    return undefined;
   const setupType = WORKSPACE_SETUP_TYPES.find(
     (type) => type === proposal.type,
   );

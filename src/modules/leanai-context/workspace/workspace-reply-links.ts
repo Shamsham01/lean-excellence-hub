@@ -43,6 +43,8 @@ const NAV_PERMISSIONS = [
       ...(viewPermission ? [viewPermission] : []),
       ...(alternatePermissions ?? []),
     ]),
+    "problem_solving.create",
+    "projects.manage",
     "suggestions.review",
     "suggestions.manage",
     "skills.catalog.manage",
@@ -66,6 +68,25 @@ export async function loadWorkspaceReplyRoutes(
       prefetchMemberPermissions(NAV_PERMISSIONS),
       prefetchMemberGrantPermissions(GRANT_PERMISSIONS),
     ]);
+    if (
+      organisationHasModuleEntitlement(entitlements, "problem_solving") &&
+      (await currentMemberHasPermission("problem_solving.create"))
+    )
+      routes.push({
+        route: "/platform/problem-solving/new",
+        label: "Open new Problem Solving case",
+      });
+    if (
+      organisationHasModuleEntitlement(entitlements, "projects") &&
+      (await currentMemberHasPermission("projects.manage"))
+    )
+      routes.push(
+        { route: "/platform/projects/new", label: "Open new CI Project" },
+        {
+          route: "/platform/projects/methodologies",
+          label: "Open CI methodologies",
+        },
+      );
     const catalogueSetup = [
       {
         module: "skills",
