@@ -1,3 +1,5 @@
+import { PRIORITIES, SEVERITIES } from "@/lib/problem-solving/status";
+import { PROJECT_PRIORITIES } from "@/lib/projects/status";
 import { createHash } from "node:crypto";
 import {
   WORKSPACE_ACTION_PRIORITIES,
@@ -77,6 +79,8 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             "suggestion.create",
             "action.create",
             "unit.create",
+            "problem_solving_case.create",
+            "project.create",
             ...WORKSPACE_SETUP_TYPES,
           ],
         },
@@ -109,6 +113,29 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
               }),
             },
             parent: { type: "string", enum: ["active_site"] },
+          }),
+        ),
+        problem_solving_case: nullable(
+          strictObject({
+            title: TEXT,
+            organisation_unit_id: NULLABLE_TEXT,
+            owner_membership_id: NULLABLE_TEXT,
+            problem_statement: NULLABLE_TEXT,
+            priority: nullable({ type: "string", enum: PRIORITIES }),
+            severity: nullable({ type: "string", enum: SEVERITIES }),
+            method_version_id: NULLABLE_TEXT,
+          }),
+        ),
+        project: nullable(
+          strictObject({
+            title: TEXT,
+            unit_id: NULLABLE_TEXT,
+            owner_membership_id: NULLABLE_TEXT,
+            problem_statement: NULLABLE_TEXT,
+            objective: NULLABLE_TEXT,
+            expected_impact_summary: NULLABLE_TEXT,
+            priority: nullable({ type: "string", enum: PROJECT_PRIORITIES }),
+            methodology_version_id: NULLABLE_TEXT,
           }),
         ),
         setup: nullable(

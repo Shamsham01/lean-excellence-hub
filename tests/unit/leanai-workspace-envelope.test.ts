@@ -469,3 +469,139 @@ describe("typed setup proposals", () => {
     }
   });
 });
+
+describe("Step 8 draft envelopes", () => {
+  const base = {
+    suggestion: null,
+    action: null,
+    unit: null,
+    setup: null,
+    why: "Improve flow",
+  };
+  const ps = {
+    ...base,
+    type: "problem_solving_case.create",
+    project: null,
+    problem_solving_case: {
+      title: "Defective seals",
+      organisation_unit_id: id,
+      owner_membership_id: null,
+      problem_statement: "Seal failure",
+      priority: "medium",
+      severity: "major",
+      method_version_id: null,
+    },
+  };
+  const pr = {
+    ...base,
+    type: "project.create",
+    problem_solving_case: null,
+    project: {
+      title: "Reduce defects",
+      unit_id: null,
+      owner_membership_id: id,
+      problem_statement: null,
+      objective: "Improve quality",
+      expected_impact_summary: null,
+      priority: "normal",
+      methodology_version_id: null,
+    },
+  };
+  it("parses drafts and retains legacy proposal token shapes", () => {
+    expect(parseWorkspaceRecordProposal(ps)).toEqual(ps);
+    expect(parseWorkspaceRecordProposal(pr)).toEqual(pr);
+    expect(
+      parseWorkspaceRecordProposal({
+        ...proposal,
+        problem_solving_case: null,
+        project: null,
+      }),
+    ).toEqual(parseWorkspaceRecordProposal(proposal));
+  });
+  it("rejects incorrect keys, foreign payloads, enums and non-plain text", () => {
+    expect(
+      parseWorkspaceRecordProposal({ ...ps, extra: true }),
+    ).toBeUndefined();
+    expect(
+      parseWorkspaceRecordProposal({ ...ps, project: pr.project }),
+    ).toBeUndefined();
+    expect(
+      parseWorkspaceRecordProposal({
+        ...ps,
+        problem_solving_case: {
+          ...ps.problem_solving_case,
+          priority: "normal",
+        },
+      }),
+    ).toBeUndefined();
+    expect(
+      parseWorkspaceRecordProposal({
+        ...ps,
+        problem_solving_case: { ...ps.problem_solving_case, title: "<bad>" },
+      }),
+    ).toBeUndefined();
+    expect(
+      parseWorkspaceRecordProposal({
+        ...pr,
+        project: { ...pr.project, unit_id: "invented" },
+      }),
+    ).toBeUndefined();
+    expect(
+      parseWorkspaceRecordProposal({
+        ...pr,
+        project: { ...pr.project, objective: "x".repeat(501) },
+      }),
+    ).toBeUndefined();
+  });
+  it("grounds every new field with live labels and forbids custom IDs", () => {
+    const options = {
+      problemSolving: {
+        canCreate: true as const,
+        units: [{ id, name: "Site" }],
+        owners: [{ membershipId: id, displayName: "Me" }],
+        methods: [{ methodVersionId: id, name: "A3", versionNumber: 1 }],
+        priorities: ["medium" as const],
+        severities: ["major" as const],
+      },
+      projects: {
+        canCreate: true as const,
+        units: [{ id, name: "Site" }],
+        owners: [{ membershipId: id, displayName: "Me" }],
+        methodologies: [{ methodologyVersionId: id, label: "DMAIC v1" }],
+        priorities: ["normal" as const],
+      },
+    };
+    const fields = [
+      "problem_solving_unit_id",
+      "problem_solving_owner_membership_id",
+      "problem_solving_method_version_id",
+      "problem_solving_priority",
+      "problem_solving_severity",
+      "project_unit_id",
+      "project_owner_membership_id",
+      "project_methodology_version_id",
+      "project_priority",
+    ] as const;
+    for (const field of fields) {
+      const question = {
+        id: "q",
+        prompt: "Choose",
+        field_key: field,
+        options: [{ label: "Fake", value: "fabricated" }],
+        allow_custom: true,
+      };
+      const grounded = groundWorkspaceQuestionCard(
+        { questions: [question] },
+        options,
+      );
+      expect(grounded.card?.questions[0]?.allow_custom).toBe(false);
+      expect(grounded.card?.questions[0]?.options).not.toContainEqual({
+        label: "Fake",
+        value: "fabricated",
+      });
+      expect(
+        groundWorkspaceQuestionCard({ questions: [question] }, {}).card,
+      ).toBeUndefined();
+    }
+  });
+});

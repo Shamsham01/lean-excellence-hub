@@ -16,12 +16,14 @@ import type { WorkspaceRecordProposal } from "@/platform/ai/workspace-interactiv
 import type { Database } from "@/platform/supabase/database.types";
 
 const {
+  draftOptions,
   loadOptions,
   revalidate,
   hasScopedPermission,
   prepareSetup,
   dispatchInvitation,
 } = vi.hoisted(() => ({
+  draftOptions: vi.fn(),
   loadOptions: vi.fn(),
   dispatchInvitation: vi.fn(),
   prepareSetup: vi.fn(),
@@ -30,6 +32,9 @@ const {
 }));
 vi.mock("@/app/(platform)/platform/leanai/assistant/setup-proposal", () => ({
   prepareWorkspaceSetupProposal: prepareSetup,
+}));
+vi.mock("@/modules/leanai-context/workspace/record-draft-options", () => ({
+  loadRecordDraftOptions: draftOptions,
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/modules/identity/schedule-invitation-email", () => ({
@@ -1012,5 +1017,143 @@ describe("Step 6B write approvals", () => {
     expect(r.rpc).toHaveBeenNthCalledWith(2, "publish_maturity_model_version", {
       target_model_version_id: version,
     });
+  });
+});
+
+describe("Step 8 draft approval", () => {
+  const common = {
+    suggestion: null,
+    action: null,
+    unit: null,
+    setup: null,
+    why: "Improve flow",
+  } as const;
+  const caseProposal = {
+    ...common,
+    type: "problem_solving_case.create",
+    project: null,
+    problem_solving_case: {
+      title: "Packing defect",
+      organisation_unit_id: null,
+      owner_membership_id: null,
+      problem_statement: "Labels tear",
+      priority: "medium",
+      severity: "major",
+      method_version_id: null,
+    },
+  } as const;
+  const projectProposal = {
+    ...common,
+    type: "project.create",
+    problem_solving_case: null,
+    project: {
+      title: "Reduce rework",
+      unit_id: null,
+      owner_membership_id: null,
+      problem_statement: "Labels tear",
+      objective: "Reduce rework",
+      expected_impact_summary: null,
+      priority: "high",
+      methodology_version_id: null,
+    },
+  } as const;
+  const options = {
+    canCreate: true,
+    units: [{ id: siteUnitId, name: "Bodmin" }],
+    owners: [{ membershipId, displayName: "Me" }],
+    methods: [],
+    methodologies: [],
+    priorities: ["high", "medium"],
+    severities: ["major"],
+  };
+  beforeEach(() => draftOptions.mockReset().mockResolvedValue(options));
+  it("creates a case once, with concrete site and acting owner; no activation", async () => {
+    const { run, rpc } = runner(caseProposal);
+    const id = randomUUID();
+    rpc.mockResolvedValue({ data: id, error: null });
+    expect(await run()).toMatchObject({
+      ok: true,
+      recordType: "problem_solving_case",
+      href: "/platform/problem-solving/" + id,
+    });
+    expect(rpc).toHaveBeenCalledExactlyOnceWith(
+      "create_problem_solving_case_draft",
+      {
+        target_title: "Packing defect",
+        target_organisation_unit_id: siteUnitId,
+        target_owner_membership_id: membershipId,
+        target_problem_statement: "Labels tear",
+        target_priority: "medium",
+        target_severity: "major",
+      },
+    );
+    expect(await run()).toMatchObject({ alreadyCreated: true, id });
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+  it("returns the created project and warning on failed charter update; repeated approval never creates again", async () => {
+    const { run, rpc } = runner(projectProposal);
+    const id = randomUUID();
+    rpc
+      .mockResolvedValueOnce({ data: id, error: null })
+      .mockResolvedValueOnce({ data: null, error: { message: "failed" } })
+      .mockResolvedValueOnce({ data: null, error: null });
+    expect(await run()).toMatchObject({
+      ok: true,
+      id,
+      recordType: "project",
+      href: "/platform/projects/" + id,
+      warning: expect.stringContaining("charter fields"),
+    });
+    expect(rpc.mock.calls).toEqual([
+      [
+        "create_improvement_project",
+        {
+          target_title: "Reduce rework",
+          target_unit_id: siteUnitId,
+          target_problem_statement: "Labels tear",
+          target_objective: "Reduce rework",
+        },
+      ],
+      [
+        "update_ci_project_draft",
+        { target_project_id: id, target_priority: "high" },
+      ],
+      [
+        "assign_ci_project_team_member",
+        {
+          target_project_id: id,
+          target_membership_id: membershipId,
+          target_team_role: "owner",
+        },
+      ],
+    ]);
+    expect(await run()).toMatchObject({ alreadyCreated: true, id });
+    expect(rpc).toHaveBeenCalledTimes(3);
+  });
+  it("rejects an unavailable, ungrounded or All sites draft before writing", async () => {
+    const denied = runner(caseProposal);
+    draftOptions.mockResolvedValueOnce({
+      unavailable: true,
+      reason: "No permission",
+    });
+    expect(await denied.run()).toMatchObject({
+      ok: false,
+      message: "No permission",
+    });
+    expect(denied.rpc).not.toHaveBeenCalled();
+    const wrong = runner({
+      ...projectProposal,
+      project: { ...projectProposal.project, unit_id: other },
+    });
+    expect(await wrong.run()).toMatchObject({ ok: false });
+    expect(wrong.rpc).not.toHaveBeenCalled();
+    const all = runner(projectProposal, {
+      activeSite: { ...site, mode: "all", activeSiteId: null },
+    });
+    expect(await all.run()).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("specific site"),
+    });
+    expect(all.rpc).not.toHaveBeenCalled();
   });
 });

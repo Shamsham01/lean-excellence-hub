@@ -800,6 +800,101 @@ describe("LeanAI Workspace", () => {
     },
   );
 
+  it.each([
+    [
+      "problem_solving_case",
+      "Problem Solving case draft created",
+      "Open Problem Solving case",
+      "/platform/problem-solving/case-1",
+    ],
+    [
+      "project",
+      "CI Project draft created",
+      "Open CI Project",
+      "/platform/projects/project-1",
+    ],
+  ])(
+    "opens the created %s draft after approval",
+    async (recordType, status, link, href) => {
+      const common = {
+        suggestion: null,
+        action: null,
+        unit: null,
+        setup: null,
+        why: "Improve flow",
+      };
+      const proposal =
+        recordType === "project"
+          ? {
+              ...common,
+              type: "project.create",
+              problem_solving_case: null,
+              project: {
+                title: "Draft",
+                unit_id: null,
+                owner_membership_id: null,
+                problem_statement: null,
+                objective: null,
+                expected_impact_summary: null,
+                priority: null,
+                methodology_version_id: null,
+              },
+            }
+          : {
+              ...common,
+              type: "problem_solving_case.create",
+              project: null,
+              problem_solving_case: {
+                title: "Draft",
+                organisation_unit_id: null,
+                owner_membership_id: null,
+                problem_statement: null,
+                priority: null,
+                severity: null,
+                method_version_id: null,
+              },
+            };
+      send.mockResolvedValueOnce({
+        ...reply,
+        envelope: {
+          ...reply.envelope,
+          proposal: null,
+          record_proposal: proposal,
+        },
+        recordApproval: {
+          turnId: "turn",
+          proposalKey: "key",
+          token: "signed",
+          preview: {
+            title: "Review draft",
+            target: "Draft",
+            changes: [{ label: "Title", value: "Draft" }],
+          },
+        },
+      });
+      apply.mockResolvedValueOnce({
+        ok: true,
+        recordType,
+        href,
+        id: "draft",
+        label: "Draft",
+        warning: "Draft created; check the fields.",
+      });
+      mount();
+      await ask("Create a draft", "Review draft");
+      expect(apply).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Approve & Create" }));
+      expect(await screen.findByRole("link", { name: link })).toHaveAttribute(
+        "href",
+        href,
+      );
+      expect(screen.getByText(status, { exact: true })).toBeVisible();
+      expect(
+        screen.getByText("Draft created; check the fields."),
+      ).toBeVisible();
+    },
+  );
+
   it("uses the existing assistant action with scope and renders inline reply cards", async () => {
     mount();
     await ask("Draft my area description");

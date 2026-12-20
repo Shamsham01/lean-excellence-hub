@@ -1796,3 +1796,118 @@ test("LeanAI Step 7 analyses temporary shop-floor attachments and only creates a
     expect(getRuns()).toBe(before);
   });
 });
+
+test("LeanAI creates Problem Solving and CI Project drafts only on approval", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires local Supabase");
+  test.setTimeout(180_000);
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const settings = await owner.rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  if (settings.error) throw settings.error;
+  const membership = await owner.rpc("list_my_eligible_organisations");
+  if (membership.error) throw membership.error;
+  const memberId = (
+    membership.data as Array<{ organisation_id: string; membership_id: string }>
+  ).find((m) => m.organisation_id === fixture.organisationId)?.membership_id;
+  expect(memberId).toBeTruthy();
+  const site = await owner
+    .from("organisation_units")
+    .select("id")
+    .eq("organisation_id", fixture.organisationId)
+    .eq("name", fixture.siteName)
+    .eq("unit_type", "site")
+    .single();
+  if (site.error) throw site.error;
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  const workspace = page.getByTestId("leanai-workspace");
+  const scope = workspace.getByTestId("leanai-workspace-scope");
+  if ((await scope.textContent())?.trim() !== fixture.siteName)
+    await selectPlatformActiveSite(page, fixture.siteName);
+  await expect(scope).toHaveText(fixture.siteName);
+  const ask = async (message: string) => {
+    await workspace.getByRole("textbox", { name: "Ask LeanAI" }).fill(message);
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+  };
+  for (const kind of ["case", "project"] as const) {
+    await ask("leanai-e2e-step8 " + kind);
+    await workspace
+      .getByRole("button", { name: "High", exact: true })
+      .click({ timeout: 45000 });
+    const approve = workspace.getByRole("button", { name: "Approve & Create" });
+    await expect(approve).toBeEnabled({ timeout: 45000 });
+    const table = kind === "case" ? "problem_solving_cases" : "ci_projects";
+    const title =
+      kind === "case"
+        ? "Step 8 packing defect"
+        : "Step 8 reduce packing rework";
+    const before = await owner
+      .from(table)
+      .select("id", { count: "exact", head: true })
+      .eq("organisation_id", fixture.organisationId)
+      .eq("title", title);
+    expect(before.error).toBeNull();
+    expect(before.count).toBe(0);
+    await approve.click();
+    const label =
+      kind === "case" ? "Open Problem Solving case" : "Open CI Project";
+    const link = workspace.getByRole("link", { name: label, exact: true });
+    await expect(link).toHaveAttribute(
+      "href",
+      kind === "case"
+        ? /\/platform\/problem-solving\/[a-f0-9-]+$/
+        : /\/platform\/projects\/[a-f0-9-]+$/,
+      { timeout: 30000 },
+    );
+    if (kind === "case") {
+      const created = await owner
+        .from("problem_solving_cases")
+        .select("id,status,organisation_unit_id,owner_membership_id,priority")
+        .eq("organisation_id", fixture.organisationId)
+        .eq("title", title)
+        .single();
+      if (created.error) throw created.error;
+      expect(created.data).toMatchObject({
+        status: "draft",
+        organisation_unit_id: site.data.id,
+        owner_membership_id: memberId,
+        priority: "high",
+      });
+    } else {
+      const created = await owner
+        .from("ci_projects")
+        .select("id,status,unit_id,priority")
+        .eq("organisation_id", fixture.organisationId)
+        .eq("title", title)
+        .single();
+      if (created.error) throw created.error;
+      expect(created.data).toMatchObject({
+        status: "draft",
+        unit_id: site.data.id,
+        priority: "high",
+      });
+      const assignment = await owner
+        .from("ci_project_team_assignments")
+        .select("membership_id")
+        .eq("project_id", created.data.id)
+        .eq("team_role", "owner")
+        .is("valid_to", null)
+        .single();
+      if (assignment.error) throw assignment.error;
+      expect(assignment.data.membership_id).toBe(memberId);
+    }
+  }
+});

@@ -1,3 +1,5 @@
+import { prepareWorkspaceDraftProposal } from "./record-draft-proposal";
+import { isWorkspaceDraftProposal } from "@/platform/ai/workspace-interactive";
 import { leanAiCostCapDenial } from "@/modules/billing/leanai-cost-cap-denial";
 import "server-only";
 
@@ -39,6 +41,7 @@ import type { LeanAiInterventionCandidate } from "@/modules/leanai-context/inter
 import { selectWorkspaceProductKnowledge } from "@/modules/leanai-context/product-knowledge/workspace-selector";
 import {
   groundWorkspaceQuestionCard,
+  workspaceDraftOptionMap,
   workspaceSetupAreaOptions,
   workspaceSetupInviteOptions,
   workspaceSetupSkillsPackOptions,
@@ -351,6 +354,7 @@ function workspaceOptionAnswers(
   const suggestions = formOptions?.suggestions;
   const actions = formOptions?.actions;
   const optionMap: Record<string, Array<{ id: string; name: string }>> = {
+    ...workspaceDraftOptionMap(formOptions),
     programme_version_id:
       suggestions && !("unavailable" in suggestions) && suggestions.canSubmit
         ? suggestions.programmes
@@ -829,40 +833,49 @@ export async function sendLeanAiAssistantMessage(
             "This trial workspace is read-only. The record cannot be created here.",
           );
         } else {
-          const valid = isWorkspaceSetupProposal(record_proposal)
-            ? await prepareWorkspaceSetupProposal({
+          const valid = isWorkspaceDraftProposal(record_proposal)
+            ? await prepareWorkspaceDraftProposal({
                 supabase,
                 site: site.context,
                 organisationId: view.organisationId,
-                organisationName: view.organisation.name,
+                membershipId: view.membershipId,
                 proposal: record_proposal,
               })
-            : record_proposal.type === "unit.create"
-              ? await prepareWorkspaceUnitProposal({
+            : isWorkspaceSetupProposal(record_proposal)
+              ? await prepareWorkspaceSetupProposal({
                   supabase,
                   site: site.context,
                   organisationId: view.organisationId,
+                  organisationName: view.organisation.name,
                   proposal: record_proposal,
                 })
-              : (() => {
-                  const validated = validateWorkspaceRecordProposal(
-                    record_proposal,
-                    formOptions,
-                  );
-                  if (!validated.ok) return validated;
-                  const suggestion =
-                    record_proposal.type === "suggestion.create";
-                  return {
-                    ok: true as const,
-                    codes: undefined,
-                    preview: {
-                      title:
-                        "Review new " + (suggestion ? "suggestion" : "action"),
-                      target: suggestion ? "Suggestions" : "Actions",
-                      changes: validated.rows,
-                    },
-                  };
-                })();
+              : record_proposal.type === "unit.create"
+                ? await prepareWorkspaceUnitProposal({
+                    supabase,
+                    site: site.context,
+                    organisationId: view.organisationId,
+                    proposal: record_proposal,
+                  })
+                : (() => {
+                    const validated = validateWorkspaceRecordProposal(
+                      record_proposal,
+                      formOptions,
+                    );
+                    if (!validated.ok) return validated;
+                    const suggestion =
+                      record_proposal.type === "suggestion.create";
+                    return {
+                      ok: true as const,
+                      codes: undefined,
+                      preview: {
+                        title:
+                          "Review new " +
+                          (suggestion ? "suggestion" : "action"),
+                        target: suggestion ? "Suggestions" : "Actions",
+                        changes: validated.rows,
+                      },
+                    };
+                  })();
           if (!valid.ok) {
             notes.push(valid.message);
             if ("href" in valid && typeof valid.href === "string") {
@@ -876,18 +889,39 @@ export async function sendLeanAiAssistantMessage(
                 "/platform/maturity/models": "Open Maturity frameworks",
                 "/platform/skills/setup": "Open Skills setup",
                 "/platform/training/setup": "Open Training setup",
+                "/platform/problem-solving/new":
+                  "Open new Problem Solving case",
+                "/platform/projects/new": "Open new CI Project",
+                "/platform/projects/methodologies": "Open CI methodologies",
               };
               const label = labels[valid.href];
-              if (label)
+              if (
+                label &&
+                (!isWorkspaceDraftProposal(record_proposal) ||
+                  workspaceReplyRoutes?.some(
+                    (route) => route.route === valid.href,
+                  ))
+              )
                 envelope.suggested_next_step = { label, route: valid.href };
             }
           } else {
             if ("notice" in valid && valid.notice) notes.push(valid.notice);
+            if (
+              isWorkspaceDraftProposal(record_proposal) &&
+              "href" in valid &&
+              valid.href === "/platform/projects/methodologies" &&
+              workspaceReplyRoutes?.some((route) => route.route === valid.href)
+            )
+              envelope.suggested_next_step = {
+                label: "Open CI methodologies",
+                route: valid.href,
+              };
             const turnId = result.assistantMessageId;
             const proposalKey = workspaceProposalKey(turnId);
             const token = signWorkspaceApproval(
               {
-                proposal: record_proposal,
+                proposal:
+                  "proposal" in valid ? valid.proposal : record_proposal,
                 turnId,
                 sessionId: resolved.sessionId,
                 proposalKey,
@@ -903,7 +937,8 @@ export async function sendLeanAiAssistantMessage(
                   : undefined,
             );
             if (token) {
-              envelope.record_proposal = record_proposal;
+              envelope.record_proposal =
+                "proposal" in valid ? valid.proposal : record_proposal;
               recordApproval = {
                 token,
                 turnId,
