@@ -16,10 +16,10 @@ describe("LeanAI credit micro-GBP alignment", () => {
     expect(microBudget / 1_000_000).toBe(30);
   });
 
-  it("expresses professional monthly allowance as illustrative £120 budget at 120k credits", () => {
+  it("expresses professional monthly allowance as £60 budget at 60k credits", () => {
     const policy = resolveLeanAiCreditPolicyDefault("professional");
     const microBudget =
       policy.monthlyCreditAllowancePerSite * LEANAI_CREDIT_MICRO_GBP_PER_CREDIT;
-    expect(microBudget / 1_000_000).toBe(120);
+    expect(microBudget / 1_000_000).toBe(60);
   });
 });

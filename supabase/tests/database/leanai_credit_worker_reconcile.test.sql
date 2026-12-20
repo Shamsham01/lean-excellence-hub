@@ -63,28 +63,40 @@ select ok(
   'org context for reservation'
 );
 
-reset role;
+insert into worker_ids
+select 'coach', public.create_ai_coach_session(
+  'onboarding', 'structure_first', null, 'Explain', 'coach-session-v1'
+);
+
+insert into worker_ids
+select 'run', public.start_ai_run(
+  (select id from worker_ids where key = 'coach'),
+  'Explain operations', 'worker-flip-1',
+  'fake', 'fake-model', 'coach', '1', 'worker-hash'
+);
 
 select ok(
-  private.ai_credit_try_reserve(
-    'b2c02000-0000-4000-8000-000000000001'::uuid,
-    'worker-flip-1',
-    50::bigint,
-    null::jsonb
+  exists (
+    select 1 from public.organisation_ai_credit_reservations
+    where ai_run_id = (select id from worker_ids where key = 'run')
+      and status = 'reserved'
   ),
-  'reserve while policy enforced'
+  'reservation exists for the undispatched run'
 );
+
+reset role;
 
 update public.organisation_ai_settings
 set credit_policy_enforced = false
 where organisation_id = (select id from worker_ids where key = 'organisation');
 
+select set_config('request.jwt.claims', '{}', true);
 set local role lean_hub_private_owner;
 
 select ok(
   private.ai_credit_release_for_organisation(
     (select id from worker_ids where key = 'organisation'),
-    'b2c02000-0000-4000-8000-000000000001'::uuid
+    (select id from worker_ids where key = 'run')
   ),
   'org-scoped release succeeds without session org context'
 );
@@ -93,10 +105,10 @@ select is(
   (
     select status
     from public.organisation_ai_credit_reservations
-    where ai_run_id = 'b2c02000-0000-4000-8000-000000000001'::uuid
+    where ai_run_id = (select id from worker_ids where key = 'run')
   ),
   'released',
-  'release row marked released after policy flip off'
+  'undispatched run releases regardless of the legacy policy flag'
 );
 
 set local role postgres;

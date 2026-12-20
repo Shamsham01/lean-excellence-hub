@@ -15,7 +15,6 @@ import {
   assertModuleWriteDenied,
   BASELINE_ROLE_LABELS_ON_ANY_PLAN,
   colleaguePath,
-  enableLeanAiCreditEnforcement,
   exhaustLeanAiCreditAllowance,
   waitForSuggestionApprovalRouting,
   waitForUnreadSuggestionNotification,
@@ -601,19 +600,20 @@ test.describe("Customer go-live journey (clean organisation)", () => {
       timeout: 30_000,
     });
 
-    enableLeanAiCreditEnforcement(organisationId);
     await page.goto("/platform/settings/ai");
     await expect(page.getByTestId("ai-credit-period-panel")).toBeVisible({
       timeout: 30_000,
     });
-    await expect(page.getByTestId("ai-credit-period-panel")).toContainText(
-      /120[,.]?000/,
-    );
+    await expect(
+      page
+        .getByTestId("ai-credit-period-panel")
+        .getByText("£60.00", { exact: true }),
+    ).toBeVisible();
 
     exhaustLeanAiCreditAllowance(organisationId);
     await page.goto("/platform/settings/ai");
     const creditPanel = page.getByTestId("ai-credit-period-panel");
-    await expect(creditPanel).toContainText(/Remaining0|Remaining[\s\n]*0/);
+    await expect(creditPanel).toContainText(/Remaining\s*£0\.00/);
 
     await page.goto("/platform");
     await ensureLeanAiAssistantOpen(page);
@@ -622,7 +622,7 @@ test.describe("Customer go-live journey (clean organisation)", () => {
       .fill("This should be blocked by credits.");
     await page.getByTestId("leanai-assistant-send").click();
     await expect(page.locator("p[role=alert].text-destructive")).toContainText(
-      /could not complete|credit allowance|allowance exceeded/i,
+      "LeanAI has reached this billing period's AI usage limit for your organisation.",
       {
         timeout: 30_000,
       },

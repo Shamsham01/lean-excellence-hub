@@ -72,7 +72,7 @@ reset role;
 
 select ok(
   private.ai_credit_try_reserve(
-    gen_random_uuid(),
+    'b2520000-0000-4000-8000-000000000001'::uuid,
     'credit-test-reserve-1',
     100::bigint,
     null::jsonb
@@ -82,12 +82,12 @@ select ok(
 
 select ok(
   private.ai_credit_try_reserve(
-    gen_random_uuid(),
+    'b2520000-0000-4000-8000-000000000001'::uuid,
     'credit-test-reserve-1',
     100::bigint,
     null::jsonb
   ),
-  'idempotent reserve by idempotency key'
+  'idempotent reserve for the same run and key'
 );
 
 select throws_ok(
