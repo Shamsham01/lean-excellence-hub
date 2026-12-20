@@ -371,15 +371,17 @@ describe("dedicated workspace action", () => {
               ? "org-a"
               : name === "get_current_organisation_billing"
                 ? []
-                : name === "member_has_permissions" ||
-                    name === "member_has_grant_permissions"
-                  ? Object.fromEntries(
-                      (args?.target_permission_keys ?? []).map((key) => [
-                        key,
-                        key === "actions.read" || key === "suggestions.read",
-                      ]),
-                    )
-                  : coachSessionDetail(sessionSite, membershipId),
+                : name === "has_scoped_permission"
+                  ? false
+                  : name === "member_has_permissions" ||
+                      name === "member_has_grant_permissions"
+                    ? Object.fromEntries(
+                        (args?.target_permission_keys ?? []).map((key) => [
+                          key,
+                          key === "actions.read" || key === "suggestions.read",
+                        ]),
+                      )
+                    : coachSessionDetail(sessionSite, membershipId),
         error: null,
       }),
     );
@@ -843,11 +845,17 @@ describe("dedicated workspace action", () => {
     expect(rpc.mock.calls.map(([name]) => name).sort()).toEqual([
       "create_ai_coach_session",
       "current_organisation_id",
+      "current_organisation_id",
       "get_ai_session_detail",
       "get_current_organisation_billing",
+      "has_scoped_permission",
       "member_has_grant_permissions",
       "member_has_permissions",
     ]);
+    expect(rpc).toHaveBeenCalledWith("has_scoped_permission", {
+      target_organisation_id: "org-a",
+      target_permission_key: "projects.manage",
+    });
     expect(mocks.runCoachAiTurn).toHaveBeenCalledWith(
       expect.objectContaining({
         context: expect.objectContaining({
@@ -856,6 +864,17 @@ describe("dedicated workspace action", () => {
               label: "Open overdue actions",
               route: "/platform/actions?due=overdue",
             },
+          ]),
+        }),
+      }),
+    );
+    expect(mocks.runCoachAiTurn).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        context: expect.objectContaining({
+          workspaceReplyRoutes: expect.arrayContaining([
+            expect.objectContaining({
+              route: "/platform/projects/methodologies",
+            }),
           ]),
         }),
       }),
