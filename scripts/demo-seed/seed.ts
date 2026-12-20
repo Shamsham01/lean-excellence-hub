@@ -1,3 +1,4 @@
+import { ensureLocalFakeAiSubscription } from "./fake-subscription";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -3234,6 +3235,7 @@ async function main() {
 
   const adminClient = await signInUser(env.apiUrl, env.publishableKey, "admin");
   const organisationId = await resolveOrganisationId(adminClient);
+  await ensureLocalFakeAiSubscription(admin, env.apiUrl, organisationId);
   await switchOrganisation(adminClient, organisationId);
 
   const unitIds = await ensureUnits(adminClient, organisationId);

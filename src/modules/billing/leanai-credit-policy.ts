@@ -69,7 +69,14 @@ const POLICY_DEFAULTS: Record<
 };
 
 export function resolveLeanAiCreditPolicyDefault(planCode: PlanCode | null) {
-  if (planCode === "enterprise" || planCode === null) {
+  if (planCode === null) {
+    return {
+      internalProviderBudgetGbpPerSiteMinor: 0,
+      monthlyCreditAllowancePerSite: 0,
+      catalogueTokenAllowanceMetadata: null as number | null,
+    };
+  }
+  if (planCode === "enterprise") {
     return {
       internalProviderBudgetGbpPerSiteMinor: 6_000,
       monthlyCreditAllowancePerSite: 60_000,

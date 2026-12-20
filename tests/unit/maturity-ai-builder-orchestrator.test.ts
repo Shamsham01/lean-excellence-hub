@@ -147,7 +147,7 @@ describe("runMaturityBuilderTurn", () => {
     expect(call?.tools).toEqual([]);
     expect(call?.model).toBe("gpt-6-luna");
     expect(call?.reasoningEffort).toBe("medium");
-    expect(call?.maxOutputTokens).toBe(9000);
+    expect(call?.maxOutputTokens).toBe(8192);
     expect(call?.maxRetries).toBe(0);
     expect(call?.structuredOutputFormat?.name).toBe(
       MATURITY_FRAMEWORK_BUILDER_FORMAT_NAME,

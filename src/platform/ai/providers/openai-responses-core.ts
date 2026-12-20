@@ -86,10 +86,21 @@ export function buildResponsesCreateParams(
       ),
     }),
   );
-  if (textBytes > 96_000) {
+  if (textBytes > (input.nonCoach ? 60_000 : 96_000)) {
     throw new AiProviderError(
       AI_PROVIDER_ERROR_CODES.RESPONSE_UNSUPPORTED_PARAMETER,
       "LeanAI cannot process this much context in one request. Try a narrower question.",
+      { provider: "openai", model: input.model },
+    );
+  }
+
+  if (
+    input.nonCoach &&
+    (input.attachments?.length || providerToolsIncludeWebSearch(input.tools))
+  ) {
+    throw new AiProviderError(
+      AI_PROVIDER_ERROR_CODES.RESPONSE_UNSUPPORTED_PARAMETER,
+      "This LeanAI workflow does not support attachments or hosted web search.",
       { provider: "openai", model: input.model },
     );
   }
@@ -149,7 +160,10 @@ ${JSON.stringify({ excerpt: attachment.excerpt, truncated: attachment.truncated 
     ],
     tools: input.tools as unknown as OpenAI.Responses.Tool[],
     ...(input.toolChoice ? { tool_choice: input.toolChoice } : {}),
-    max_output_tokens: Math.min(16_000, input.maxOutputTokens),
+    max_output_tokens: Math.min(
+      input.nonCoach ? 8_192 : 16_000,
+      input.maxOutputTokens,
+    ),
     ...(input.reasoningEffort
       ? { reasoning: { effort: input.reasoningEffort } }
       : {}),

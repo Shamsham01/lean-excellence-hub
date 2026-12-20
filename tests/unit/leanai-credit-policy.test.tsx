@@ -23,12 +23,10 @@ it("scales allowances by billed site and retains the ledger's GBP units", () => 
       siteQuantity: 3,
     }),
   ).toBe(90000);
-  for (const planCode of [
-    "professional",
-    "founder",
-    "enterprise",
-    null,
-  ] as const) {
+  expect(
+    resolvePooledMonthlyCreditAllowance({ planCode: null, siteQuantity: 3 }),
+  ).toBe(0);
+  for (const planCode of ["professional", "founder", "enterprise"] as const) {
     expect(
       resolvePooledMonthlyCreditAllowance({ planCode, siteQuantity: 2 }),
     ).toBe(120000);

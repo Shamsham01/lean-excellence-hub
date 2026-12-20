@@ -152,7 +152,8 @@ export async function runModuleSetupBuilderTurn(
             { role: "user", content: providerUserMessage },
           ],
           tools: [],
-          maxOutputTokens: prepared.maxOutputTokens,
+          maxOutputTokens: Math.min(prepared.maxOutputTokens, 8_192),
+          nonCoach: true,
           timeoutMs: deadline.providerTimeoutMs(
             timeoutMs,
             provider.name,

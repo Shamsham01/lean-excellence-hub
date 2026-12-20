@@ -26,15 +26,24 @@ as $$
 declare
   sub public.organisation_subscriptions%rowtype;
   sites integer := 1;
-  per_site bigint := 30000;
+  per_site bigint := 0;
 begin
   if exists (
     select 1
     from private.trial_requests trial
     where trial.organisation_id = target_organisation_id
-      and trial.status in ('provisioned', 'expired')
+      and trial.status = 'provisioned'
+      and trial.expires_at > statement_timestamp()
   ) then
     return private.internal_trial_leanai_credit_cap();
+  end if;
+
+  if exists (
+    select 1 from private.trial_requests trial
+    where trial.organisation_id = target_organisation_id
+      and trial.status in ('provisioned', 'expired')
+  ) then
+    return 0;
   end if;
 
   select subscription.*
@@ -42,12 +51,16 @@ begin
   from public.organisation_subscriptions subscription
   where subscription.organisation_id = target_organisation_id;
 
-  if sub.id is not null and sub.site_quantity is not null then
+  if sub.id is null or sub.plan_code is null
+    or private.billing_state_is_operational(sub.billing_state, sub.grace_expires_at) is not true then
+    return 0;
+  end if;
+
+  if sub.site_quantity is not null then
     sites := greatest(sub.site_quantity, 1);
   end if;
 
-  if sub.plan_code is null
-    or sub.plan_code in ('professional', 'founder', 'enterprise') then
+  if sub.plan_code in ('professional', 'founder', 'enterprise') then
     per_site := 60000;
   elsif sub.plan_code = 'essentials' then
     per_site := 30000;
@@ -85,9 +98,9 @@ alter table private.leanai_provider_rate_cards
   add column reserve_web_search_calls_per_attempt integer not null default 0
     check (reserve_web_search_calls_per_attempt >= 0);
 
--- Planning rates, not contractual provider tariffs. Reserve for 20 attempts,
--- including retries: 128k input (including vision and hosted-tool context),
--- 16k output and at most two hosted search invocations per attempt.
+-- Planning rates, not contractual provider tariffs. Coach reserves 4 attempts
+-- at 128k input, 16k output and two hosted searches; non-coach uses the
+-- narrower bounds below. Fake fixture accounting stays unchanged.
 insert into private.leanai_provider_rate_cards (
   card_version, provider, model, input_micro_per_million, cached_input_micro_per_million,
   output_micro_per_million, reasoning_micro_per_million,
@@ -99,7 +112,7 @@ insert into private.leanai_provider_rate_cards (
 select
   'hard-cap-2026-12', 'openai', rate.model, rate.input, rate.cached, rate.output, rate.output,
   'USD', 790000, 'internal-planning-2026-10-26',
-  true, 128000, 16000, 19, 128000, 10000, 2
+  true, 128000, 16000, 3, 128000, 10000, 2
 from (values
   ('gpt-6-luna', 100000, 10000, 500000),
   ('gpt-6.1-terra', 1000000, 50000, 5000000),
@@ -199,6 +212,35 @@ $$;
 alter function private.leanai_build_rate_snapshot(private.leanai_provider_rate_cards) owner to lean_hub_private_owner;
 revoke all on function private.leanai_build_rate_snapshot(private.leanai_provider_rate_cards) from public, anon, authenticated, service_role;
 
+-- Match the non-coach runtime: four hops, at most one retry per hop.
+-- Use an effective card so the reservation snapshot records its true bounds.
+create function private.leanai_reservation_rate_card(
+  card private.leanai_provider_rate_cards,
+  run_context text
+)
+returns private.leanai_provider_rate_cards
+language plpgsql
+immutable
+security definer
+set search_path = ''
+as $$
+begin
+  if card.provider = 'openai' and run_context is distinct from 'coach' then
+    card.reserve_max_input_tokens := 64000;
+    card.reserve_tool_input_tokens_per_hop := 64000;
+    card.reserve_max_output_tokens := 8192;
+    card.reserve_max_tool_hops := 7;
+    card.reserve_web_search_calls_per_attempt := 0;
+  end if;
+  return card;
+end;
+$$;
+
+alter function private.leanai_reservation_rate_card(private.leanai_provider_rate_cards, text)
+  owner to lean_hub_private_owner;
+revoke all on function private.leanai_reservation_rate_card(private.leanai_provider_rate_cards, text)
+  from public, anon, authenticated, service_role;
+
 -- Rate card token bounds apply per provider attempt. Fake model sizing
 -- retains the established fixture accounting.
 create function private.leanai_reserve_card_for_attempts(
@@ -293,16 +335,19 @@ begin
       using errcode = '22023';
   end if;
 
-  select session.context_type into run_context
+  select case
+    when session.context_type = 'coach'
+      and session.intervention_key in ('maturity_framework_builder', 'setup_builder')
+    then 'builder'
+    else session.context_type
+  end into run_context
   from public.ai_runs run
   join public.ai_sessions session on session.id = run.ai_session_id
     and session.organisation_id = run.organisation_id
   where run.id = target_ai_run_id and run.organisation_id = target_organisation_id;
 
-  attempt_limit := case
-    when rate_card.provider = 'openai' and run_context = 'coach' then 4
-    else rate_card.reserve_max_tool_hops + 1
-  end;
+  rate_card := private.leanai_reservation_rate_card(rate_card, run_context);
+  attempt_limit := rate_card.reserve_max_tool_hops + 1;
   reserve_upper := private.leanai_reserve_card_for_attempts(rate_card, attempt_limit);
   return private.ai_credit_try_reserve(
     target_ai_run_id,
@@ -453,6 +498,16 @@ $$;
 
 alter function private.reconcile_organisation_ai_credit_period_allowance(uuid) owner to lean_hub_private_owner;
 revoke all on function private.reconcile_organisation_ai_credit_period_allowance(uuid) from public, anon, authenticated, service_role;
+
+-- Billing status and grace changes also reconcile an existing period.
+-- Time-based expiry is checked again on every admission and summary read.
+drop trigger if exists reconcile_ai_credit_after_subscription_change
+  on public.organisation_subscriptions;
+create trigger reconcile_ai_credit_after_subscription_change
+after insert or update of plan_code, site_quantity, billing_state, grace_expires_at
+on public.organisation_subscriptions
+for each row
+execute function private.trg_reconcile_ai_credit_on_subscription_change();
 
 create or replace function private.ai_credit_settle(
   target_ai_run_id uuid,
@@ -991,6 +1046,11 @@ begin
       using errcode = '42501';
   end if;
 
+
+  if private.organisation_ai_credit_allowance_for_period(org_id) = 0 then
+    raise exception 'leanai credit allowance exceeded for this period'
+      using errcode = '42501';
+  end if;
 
   perform private.assert_ai_session_module_entitled(
     (select s.context_type from public.ai_sessions s

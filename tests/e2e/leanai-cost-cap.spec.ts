@@ -48,6 +48,7 @@ test("the pooled LeanAI cap warns at 80% and refuses workspace, drawer and facil
   expect(["localhost", "127.0.0.1", "[::1]"]).toContain(url.hostname);
 
   const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
     uniqueOwner: true,
   });
   const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);

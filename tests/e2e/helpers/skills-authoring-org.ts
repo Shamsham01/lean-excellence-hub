@@ -1,3 +1,4 @@
+import { ensureLocalFakeAiSubscription } from "../../../scripts/demo-seed/fake-subscription";
 import { execSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
@@ -35,6 +36,7 @@ export type SkillsAuthoringOrganisationOptions = {
   secondarySiteName?: string;
   nestedUnitName?: string;
   uniqueOwner?: boolean;
+  aiSubscription?: boolean;
 };
 
 function resolveSupabaseEnv() {
@@ -131,6 +133,9 @@ export async function ensureSkillsAuthoringOrganisation(
   if (provisionError || !organisationId) {
     throw provisionError ?? new Error("Organisation was not provisioned");
   }
+
+  if (options.aiSubscription)
+    await ensureLocalFakeAiSubscription(admin, url, organisationId);
 
   const owner = createClient(url, publishableKey, {
     auth: { autoRefreshToken: false, persistSession: false },
@@ -349,6 +354,15 @@ export async function skillsAuthoringOwner(
 }
 
 export async function enableSkillsAuthoringAi(organisationId: string) {
+  const { url, serviceRoleKey } = resolveSupabaseEnv();
+  if (!url || !serviceRoleKey) throw new Error("Local Supabase is required");
+  await ensureLocalFakeAiSubscription(
+    createClient(url, serviceRoleKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    }),
+    url,
+    organisationId,
+  );
   const owner = await skillsAuthoringOwner(organisationId);
   const updated = await owner.rpc("update_organisation_ai_settings", {
     target_ai_enabled: true,

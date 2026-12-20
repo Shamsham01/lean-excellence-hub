@@ -1,6 +1,6 @@
 begin;
 
-select plan(20);
+select plan(37);
 
 insert into auth.users (
   id, email, email_confirmed_at, created_at, updated_at,
@@ -28,14 +28,8 @@ values (
 
 select is(private.internal_trial_leanai_credit_cap(), 5000::bigint, 'trial cap is £5');
 select is(private.organisation_ai_credit_allowance_for_period(
-  (select id from cap_ids where key = 'organisation')), 60000::bigint, 'legacy default is £60');
-select public.apply_organisation_subscription_snapshot(
-  (select id from cap_ids where key = 'organisation'),
-  'fake', 'cus_hard_cost_cap', 'sub_hard_cost_cap', 'professional', 'monthly', 1,
-  'price_fake', 'active', 'active',
-  statement_timestamp(), statement_timestamp() + interval '30 days',
-  false, timestamptz '2026-11-08 16:00:00+00'
-);
+  (select id from cap_ids where key = 'organisation')), 0::bigint, 'no subscription has zero allowance');
+
 
 insert into public.organisation_ai_settings (
   organisation_id, ai_enabled, credit_policy_enforced
@@ -45,7 +39,7 @@ values (
   true,
   false
 )
-on conflict (organisation_id) do update set credit_policy_enforced = false;
+on conflict (organisation_id) do update set credit_policy_enforced = false, ai_enabled = true;
 
 insert into auth.sessions (id, user_id, created_at, updated_at)
 values (
@@ -54,6 +48,76 @@ values (
   statement_timestamp(),
   statement_timestamp()
 );
+
+select private.ensure_organisation_ai_credit_period((select id from cap_ids where key = 'organisation'));
+update public.organisation_ai_credit_periods set allowance_credits = 60000
+where organisation_id = (select id from cap_ids where key = 'organisation');
+select private.reconcile_organisation_ai_credit_period_allowance((select id from cap_ids where key = 'organisation'));
+select is((select allowance_credits from public.organisation_ai_credit_periods
+  where organisation_id = (select id from cap_ids where key = 'organisation')),
+  0::bigint, 'existing unsubscribed period reconciles to zero');
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"b2f10000-0000-4000-8000-000000000001","role":"authenticated","session_id":"b2f20000-0000-4000-8000-000000000001"}',
+  true
+);
+set local role authenticated;
+select public.switch_organisation((select id from cap_ids where key = 'organisation'));
+
+insert into cap_ids
+select 'coach', public.create_ai_coach_session('onboarding','structure_first',null,'Explain','coach-session-v1');
+
+create function pg_temp.start_cap_run(key text) returns uuid language sql as $$
+  select public.start_ai_run(
+    (select id from cap_ids where cap_ids.key = 'coach'),
+    'Cost-cap prompt ' || key, key, 'fake', 'gpt-6-luna', 'coach', '1', 'cap-hash'
+  )
+$$;
+
+reset role;
+set local role authenticated;
+select throws_ok(
+  $$select pg_temp.start_cap_run('unsubscribed')$$,
+  '42501', 'leanai credit allowance exceeded for this period',
+  'unsubscribed organisation cannot start a run'
+);
+reset role;
+select is((select count(*) from public.ai_runs where ai_session_id =
+  (select id from cap_ids where key = 'coach')), 0::bigint, 'unsubscribed refusal leaves no run');
+select is((select count(*) from public.ai_messages where ai_session_id =
+  (select id from cap_ids where key = 'coach')), 0::bigint, 'unsubscribed refusal leaves no message');
+
+select public.apply_organisation_subscription_snapshot(
+  (select id from cap_ids where key = 'organisation'),
+  'fake', 'cus_hard_cost_cap', 'sub_hard_cost_cap', 'professional', 'monthly', 1,
+  'price_fake', 'active', 'active',
+  statement_timestamp(), statement_timestamp() + interval '30 days',
+  false, timestamptz '2026-11-08 16:00:00+00'
+);
+
+-- Use the same context-specific card and attempt count as admission.
+with card as (
+  select private.leanai_reservation_rate_card(
+    private.leanai_resolve_enforceable_provider_rate_card('openai','gpt-6.1-terra'),
+    'problem_solving') as rate
+)
+select is(private.leanai_reserve_card_for_attempts(rate, (rate).reserve_max_tool_hops + 1),
+  664::bigint, 'Terra non-coach reserves £0.664 including eight attempts and 8192 output tokens') from card;
+with card as (
+  select private.leanai_reservation_rate_card(
+    private.leanai_resolve_enforceable_provider_rate_card('openai','unknown-model'),
+    'problem_solving') as rate
+)
+select is(private.leanai_reserve_card_for_attempts(rate, (rate).reserve_max_tool_hops + 1),
+  1327::bigint, 'Sol fallback reserves £1.327') from card;
+with card as (
+  select private.leanai_reservation_rate_card(
+    private.leanai_resolve_enforceable_provider_rate_card('openai','gpt-6-luna'),
+    'coach') as rate
+)
+select is(private.leanai_reserve_card_for_attempts(rate, (rate).reserve_max_tool_hops + 1),
+  130::bigint, 'coach Luna reservation is unchanged') from card;
 
 select results_eq(
   $$select (private.leanai_resolve_enforceable_provider_rate_card(provider, model)).model
@@ -95,25 +159,6 @@ select is(private.organisation_ai_credit_allowance_for_period(
 update public.organisation_subscriptions set plan_code = 'professional', site_quantity = 1
 where organisation_id = (select id from cap_ids where key = 'organisation');
 
-select set_config(
-  'request.jwt.claims',
-  '{"sub":"b2f10000-0000-4000-8000-000000000001","role":"authenticated","session_id":"b2f20000-0000-4000-8000-000000000001"}',
-  true
-);
-set local role authenticated;
-select public.switch_organisation((select id from cap_ids where key = 'organisation'));
-
-insert into cap_ids
-select 'coach', public.create_ai_coach_session('onboarding','structure_first',null,'Explain','coach-session-v1');
-
-create function pg_temp.start_cap_run(key text) returns uuid language sql as $$
-  select public.start_ai_run(
-    (select id from cap_ids where cap_ids.key = 'coach'),
-    'Cost-cap prompt ' || key, key, 'fake', 'gpt-6-luna', 'coach', '1', 'cap-hash'
-  )
-$$;
-
-reset role;
 update public.organisation_ai_credit_periods set consumed_credits = allowance_credits
 where organisation_id = (select id from cap_ids where key = 'organisation');
 
@@ -220,6 +265,87 @@ select ok((select status = 'settled' and settled_credits = reserved_credits
   from public.organisation_ai_credit_reservations
   where ai_run_id = (select id from cap_ids where key = 'stale')),
   'stale dispatched run is charged the reservation');
+
+-- Check active and expired trial overrides.
+insert into private.trial_requests (
+  status, full_name, work_email, work_email_key, email_domain,
+  company, role_title, site_count, employee_range, ci_areas, consent,
+  consent_label, consent_version, terms_version, privacy_version,
+  source_page, user_id, organisation_id, provisioned_at, expires_at
+)
+values (
+  'provisioned', 'Cap Trial', 'cap-trial@example.test', 'cap-trial@example.test', 'example.test',
+  'Cap Trial', 'Owner', 1, '1–49', array['LeanAI'], true,
+  'Consent', '1', '1', '1', '/trial',
+  'b2f10000-0000-4000-8000-000000000001', (select id from cap_ids where key = 'organisation'),
+  statement_timestamp() - interval '1 day', statement_timestamp() + interval '29 days'
+);
+select is(private.organisation_ai_credit_allowance_for_period(
+  (select id from cap_ids where key = 'organisation')), 5000::bigint, 'unexpired trial overrides plan allowance');
+-- Prove the actual start path admits two independent PPS sessions within the
+-- smaller trial budget, and that the stored snapshot reflects the effective card.
+update public.organisation_ai_credit_periods set consumed_credits = 0
+where organisation_id = (select id from cap_ids where key = 'organisation');
+set local role authenticated;
+insert into cap_ids select 'pps-site', public.create_organisation_unit(
+  (select id from cap_ids where key = 'organisation'), null, 'cap-site', 'Cap site', 'site');
+insert into cap_ids select 'pps-case-a', public.create_problem_solving_case_draft(
+  'Cap case A', (select id from cap_ids where key = 'pps-site'), 'Defect A');
+insert into cap_ids select 'pps-case-b', public.create_problem_solving_case_draft(
+  'Cap case B', (select id from cap_ids where key = 'pps-site'), 'Defect B');
+insert into cap_ids select 'pps-session-a', public.create_ai_session(
+  (select id from cap_ids where key = 'pps-case-a'), 'facilitate');
+insert into cap_ids select 'pps-session-b', public.create_ai_session(
+  (select id from cap_ids where key = 'pps-case-b'), 'facilitate');
+insert into cap_ids select 'pps-run-a', public.start_ai_run(
+  (select id from cap_ids where key = 'pps-session-a'), 'Investigate A',
+  'cap-pps-a', 'openai', 'gpt-6.1-terra', 'problem_solving_facilitator', '1', 'hash-a');
+insert into cap_ids select 'pps-run-b', public.start_ai_run(
+  (select id from cap_ids where key = 'pps-session-b'), 'Investigate B',
+  'cap-pps-b', 'openai', 'unknown-model', 'problem_solving_facilitator', '1', 'hash-b');
+select is((select reserved_credits from public.organisation_ai_credit_reservations
+  where ai_run_id = (select id from cap_ids where key = 'pps-run-a')),
+  664::bigint, 'real PPS admission reserves Terra bound');
+select is((select reserved_credits from public.organisation_ai_credit_reservations
+  where ai_run_id = (select id from cap_ids where key = 'pps-run-b')),
+  1327::bigint, 'real PPS admission reserves Sol fallback bound');
+select ok((select (rate_snapshot->>'reserved_attempts')::int = 8
+  and (rate_snapshot->>'reserve_web_search_calls_per_attempt')::int = 0
+  and (rate_snapshot->>'reserve_max_input_tokens')::int = 64000
+  and (rate_snapshot->>'reserve_max_output_tokens')::int = 8192
+  from public.organisation_ai_credit_reservations
+  where ai_run_id = (select id from cap_ids where key = 'pps-run-a')),
+  'actual PPS snapshot records eight attempts, no search, and bounded tokens');
+select public.fail_ai_run((select id from cap_ids where key = 'pps-run-a'), 'provider_error', null);
+select public.fail_ai_run((select id from cap_ids where key = 'pps-run-b'), 'provider_error', null);
+reset role;
+
+update private.trial_requests set expires_at = statement_timestamp() - interval '1 second'
+where organisation_id = (select id from cap_ids where key = 'organisation');
+select is(private.organisation_ai_credit_allowance_for_period(
+  (select id from cap_ids where key = 'organisation')), 0::bigint, 'elapsed trial is denied even before expiry worker');
+update private.trial_requests set status = 'expired'
+where organisation_id = (select id from cap_ids where key = 'organisation');
+select is(private.organisation_ai_credit_allowance_for_period(
+  (select id from cap_ids where key = 'organisation')), 0::bigint, 'expired trial has zero allowance');
+set local role authenticated;
+select throws_ok(
+  $$select pg_temp.start_cap_run('expired-trial')$$,
+  '42501', 'leanai credit allowance exceeded for this period',
+  'expired trial cannot start a run'
+);
+reset role;
+select is((select count(*) from public.ai_runs where idempotency_key = 'expired-trial'),
+  0::bigint, 'expired refusal leaves no run');
+select is((select count(*) from public.ai_messages where content = 'Cost-cap prompt expired-trial'),
+  0::bigint, 'expired refusal leaves no message');
+
+update private.trial_requests set status = 'converted'
+where organisation_id = (select id from cap_ids where key = 'organisation');
+update public.organisation_subscriptions set billing_state = 'ended'
+where organisation_id = (select id from cap_ids where key = 'organisation');
+select is(private.organisation_ai_credit_allowance_for_period(
+  (select id from cap_ids where key = 'organisation')), 0::bigint, 'ended billing has zero allowance');
 
 select * from finish();
 rollback;

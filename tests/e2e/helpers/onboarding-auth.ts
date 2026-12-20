@@ -1,3 +1,4 @@
+import { ensureLocalFakeAiSubscription } from "../../../scripts/demo-seed/fake-subscription";
 import { createHash } from "node:crypto";
 import { execSync } from "node:child_process";
 
@@ -311,6 +312,8 @@ export async function ensureOnboardingE2eOrganisation() {
 
   const organisationId =
     provisionedOrganisationId ?? (await resolveOrganisationId(ownerClient));
+
+  await ensureLocalFakeAiSubscription(admin, url, organisationId);
 
   const { error: switchError } = await ownerClient.rpc("switch_organisation", {
     target_organisation_id: organisationId,

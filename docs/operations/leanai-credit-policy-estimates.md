@@ -35,12 +35,13 @@ Uncapped high adoption on Essentials (£499/site) can exceed subscription revenu
 | Internal Free Trial (one site) | £5 | 5,000 |
 | Essentials | £30 | 30,000 |
 | Professional | £60 | 60,000 |
-| Founder / Enterprise / legacy without a subscription | £60 (default assumption) | 60,000 |
+| Founder / Enterprise | £60 | 60,000 |
+| No subscription / expired trial / non-operational subscription | £0 | 0 |
 
 **Unit:** 1 cost credit = **1000 micro-GBP** (£0.001) of customer budget at settlement (`LEANAI_CREDIT_MICRO_GBP_PER_CREDIT` in app code and `private.leanai_micro_gbp_per_credit()` in SQL).  
 `30,000` credits × £0.001 = **£30** Essentials budget (not tokens).
 
-Pooled organisation allowance scales by **subscribed site quantity**. The 30-day internal trial is limited to £5 for its one site. Annual subscriptions still reset on a monthly allowance period. Admission is always enforced; there is no organisation toggle to turn it off.
+Pooled organisation allowance scales by **subscribed site quantity**. The 30-day internal trial is limited to £5 for its one site. Annual subscriptions still reset on a monthly allowance period. Only operational subscription states (including entitled grace periods) or an unexpired provisioned internal trial qualify. Admission is always enforced; there is no organisation toggle to turn it off.
 
 ## Settlement principles
 

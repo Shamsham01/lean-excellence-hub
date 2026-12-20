@@ -171,6 +171,29 @@ describe("buildResponsesCreateParams", () => {
       }),
     ).toThrow("this much context");
   });
+  it("bounds non-coach calls more tightly and rejects hosted search", () => {
+    expect(
+      buildResponsesCreateParams({
+        ...baseInput,
+        nonCoach: true,
+        maxOutputTokens: 20000,
+      }).max_output_tokens,
+    ).toBe(8192);
+    expect(() =>
+      buildResponsesCreateParams({
+        ...baseInput,
+        nonCoach: true,
+        systemPrompt: "x".repeat(60001),
+      }),
+    ).toThrow("this much context");
+    expect(() =>
+      buildResponsesCreateParams({
+        ...baseInput,
+        nonCoach: true,
+        tools: [{ type: "web_search" }],
+      }),
+    ).toThrow("does not support");
+  });
   it("sends configured max_output_tokens", () => {
     const params = buildResponsesCreateParams(baseInput);
     expect(params.max_output_tokens).toBe(6000);

@@ -356,7 +356,7 @@ export async function runAiTurn(
     ? FACILITATION_MAX_PROVIDER_HOPS
     : isFacilitation
       ? Math.min(maxToolCalls + 1, FACILITATION_MAX_PROVIDER_HOPS)
-      : maxToolCalls + 1;
+      : Math.min(maxToolCalls + 1, 4);
   const toolCallRecords: Array<Record<string, unknown>> = [];
   const providerHopRecords: Array<Record<string, unknown>> = [];
   let providerUsageUncertain = false;
@@ -987,7 +987,8 @@ async function invokeProblemSolvingProviderResponse(input: {
       systemPrompt: input.systemPrompt,
       messages: input.messages,
       tools: input.tools,
-      maxOutputTokens: input.prepared.maxOutputTokens,
+      maxOutputTokens: Math.min(input.prepared.maxOutputTokens, 8_192),
+      nonCoach: true,
       timeoutMs: input.deadline.providerTimeoutMs(
         input.configuredPerCallTimeoutMs,
         input.provider.name,
