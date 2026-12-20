@@ -342,7 +342,8 @@ select is((select count(*) from public.ai_messages where content = 'Cost-cap pro
 
 update private.trial_requests set status = 'converted'
 where organisation_id = (select id from cap_ids where key = 'organisation');
-update public.organisation_subscriptions set billing_state = 'ended'
+update public.organisation_subscriptions
+set billing_state = 'ended', ended_at = statement_timestamp()
 where organisation_id = (select id from cap_ids where key = 'organisation');
 select is(private.organisation_ai_credit_allowance_for_period(
   (select id from cap_ids where key = 'organisation')), 0::bigint, 'ended billing has zero allowance');
