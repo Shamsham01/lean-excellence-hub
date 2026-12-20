@@ -9,7 +9,11 @@ import {
   WORKSPACE_OPS_CAP,
   type WorkspaceKnowledgeSnapshot,
 } from "@/modules/leanai-context/workspace/knowledge-snapshot";
-import { WORKSPACE_FORM_OPTIONS_CAP } from "@/modules/leanai-context/workspace/form-options";
+import {
+  boundWorkspaceFormOptions,
+  WORKSPACE_FORM_OPTIONS_CAP,
+  type WorkspaceFormOptions,
+} from "@/modules/leanai-context/workspace/form-options";
 import { groundWorkspaceQuestionCard } from "@/modules/leanai-context/workspace/form-grounding";
 import { loadLeanAiSiteSetupReadiness } from "@/modules/leanai-context/workspace/site-setup-readiness";
 import { loadWorkspaceSetupAreas } from "@/modules/leanai-context/workspace/setup-areas";
@@ -57,6 +61,59 @@ function action(id: string, site_unit_id: string, title = id): Row {
     due_at: null,
   };
 }
+function busyFormOptions(): WorkspaceFormOptions {
+  const label = (prefix: string, i: number) =>
+    `${prefix} ${i} ${"x".repeat(62)}`;
+  const named = (prefix: string, count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `${prefix}-${i}`.padEnd(36, "0"),
+      name: label(prefix, i),
+    }));
+  const owners = [
+    ...named("owner", 80).map(({ id, name }) => ({
+      membershipId: id,
+      displayName: name,
+    })),
+    // The protected defaults are intentionally not first.
+    { membershipId: "me", displayName: "Me" },
+  ];
+  const units = [...named("area", 80), { id: "site-a", name: "Site A" }];
+  return {
+    suggestions: {
+      canSubmit: true,
+      programmes: named("programme", 10),
+      categories: named("category", 10),
+    },
+    actions: {
+      site: "Site A",
+      priorities: ["low", "normal", "high", "urgent"],
+      assignees: [...owners.slice(0, 14), owners.at(-1)!],
+    },
+    problemSolving: {
+      canCreate: true,
+      owners: [...owners],
+      units: [...units],
+      methods: named("method", 20).map(({ id, name }) => ({
+        methodVersionId: id,
+        name,
+        versionNumber: 1,
+      })),
+      priorities: ["low", "medium", "high", "critical"],
+      severities: ["minor", "moderate", "major", "critical"],
+    },
+    projects: {
+      canCreate: true,
+      owners: [...owners],
+      units: [...units],
+      methodologies: named("methodology", 20).map(({ id, name }) => ({
+        methodologyVersionId: id,
+        label: name,
+      })),
+      priorities: ["low", "normal", "high", "critical"],
+    },
+  };
+}
+
 function setup(
   input: Record<string, Row[]> = {},
   failures = new Set<string>(),
@@ -237,8 +294,20 @@ describe("workspace knowledge snapshot", () => {
         })),
       ]),
     );
-    const result = await setup(tables).load("all");
+    const initial = await setup(tables).load("all");
+    // A busy site's form data consumes part of the shared knowledge budget.
+    // Ensure the new 12,000-character cap is actually exceeded before bounding.
+    const formOptions = boundWorkspaceFormOptions(busyFormOptions(), {
+      activeSiteId: "site-a",
+      membershipId: "me",
+    });
+    const snapshot = { ...initial, formOptions };
+    expect(JSON.stringify(snapshot).length).toBeGreaterThan(
+      WORKSPACE_KNOWLEDGE_CAP,
+    );
+    const result = boundWorkspaceKnowledge(snapshot);
     expect(result.truncated).toBe(true);
+    expect(result.formOptions).toEqual(formOptions);
     expect(JSON.stringify(result).length).toBeLessThanOrEqual(
       WORKSPACE_KNOWLEDGE_CAP,
     );
@@ -619,7 +688,8 @@ describe("workspace knowledge snapshot", () => {
     }));
     const options = (await load("all")).formOptions;
     expect(options?.suggestions).toEqual({ unavailable: true });
-    expect(options?.truncated).toBe(true);
+    // Even all 15 directory entries now fit in the shared cap.
+    expect(options?.truncated).toBeUndefined();
     expect(JSON.stringify(options).length).toBeLessThanOrEqual(
       WORKSPACE_FORM_OPTIONS_CAP,
     );
@@ -629,5 +699,74 @@ describe("workspace knowledge snapshot", () => {
         { membershipId: "me", displayName: "Me" },
       ]),
     });
+  });
+
+  it("balances all four busy catalogues without losing either draft module", () => {
+    expect(WORKSPACE_FORM_OPTIONS_CAP).toBe(8000);
+    expect(WORKSPACE_KNOWLEDGE_CAP).toBe(12000);
+    const source = busyFormOptions();
+    const defaults = { activeSiteId: "site-a", membershipId: "me" };
+    const original = JSON.stringify(source);
+    const options = boundWorkspaceFormOptions(source, defaults);
+    expect(options.truncated).toBe(true);
+    expect(JSON.stringify(options).length).toBeLessThanOrEqual(8000);
+    expect(JSON.stringify(source)).toBe(original); // fresh approval data is unmodified
+    expect(boundWorkspaceFormOptions(source, defaults)).toEqual(options);
+    for (const key of ["problemSolving", "projects"] as const) {
+      const block = options[key];
+      expect(block).toMatchObject({
+        canCreate: true,
+        owners: expect.arrayContaining([
+          { membershipId: "me", displayName: "Me" },
+        ]),
+        units: expect.arrayContaining([{ id: "site-a", name: "Site A" }]),
+      });
+      if (!block || "unavailable" in block)
+        throw new Error("Draft catalogue lost");
+      const catalogue =
+        "methods" in block ? block.methods : block.methodologies;
+      expect(catalogue.length).toBeGreaterThanOrEqual(1);
+      expect(block.priorities).toHaveLength(4);
+      // The nominal 2,400-character allocation is reserved per draft module
+      // rather than one draft's large lists evicting the other.
+      expect(JSON.stringify(block).length).toBeGreaterThan(1800);
+    }
+    expect(options.suggestions).toMatchObject({
+      canSubmit: true,
+      programmes: expect.arrayContaining([
+        expect.objectContaining({ id: expect.any(String) }),
+      ]),
+      categories: expect.arrayContaining([
+        expect.objectContaining({ id: expect.any(String) }),
+      ]),
+    });
+    expect(options.actions).toMatchObject({
+      assignees: expect.arrayContaining([
+        { membershipId: "me", displayName: "Me" },
+      ]),
+    });
+  });
+
+  it("lends unused module space deterministically to a busy draft catalogue", () => {
+    const source = busyFormOptions();
+    const defaults = { activeSiteId: "site-a", membershipId: "me" };
+    const baseline = boundWorkspaceFormOptions(source, defaults);
+    const lent = boundWorkspaceFormOptions(
+      {
+        ...source,
+        suggestions: { unavailable: true },
+        actions: { unavailable: true },
+      },
+      defaults,
+    );
+    expect(lent.suggestions).toEqual({ unavailable: true });
+    expect(lent.actions).toEqual({ unavailable: true });
+    expect(lent.problemSolving).toMatchObject({ canCreate: true });
+    expect(lent.projects).toMatchObject({ canCreate: true });
+    expect(JSON.stringify(lent.problemSolving).length).toBeGreaterThan(
+      JSON.stringify(baseline.problemSolving).length,
+    );
+    expect(JSON.stringify(lent.projects).length).toBeGreaterThan(1800);
+    expect(JSON.stringify(lent).length).toBeLessThanOrEqual(8000);
   });
 });

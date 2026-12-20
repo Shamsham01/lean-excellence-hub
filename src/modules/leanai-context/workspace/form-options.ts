@@ -18,7 +18,7 @@ import {
   type DraftUnavailable,
 } from "./record-draft-options";
 
-export const WORKSPACE_FORM_OPTIONS_CAP = 2000;
+export const WORKSPACE_FORM_OPTIONS_CAP = 8000;
 import {
   WORKSPACE_ACTION_PRIORITIES,
   type WorkspaceActionPriority,
@@ -173,38 +173,167 @@ export async function loadWorkspaceFormOptions(
     loadRecordDraftOptions(input, "problem_solving").catch(() => unavailable),
     loadRecordDraftOptions(input, "projects").catch(() => unavailable),
   ]);
-  const options: WorkspaceFormOptions = {
-    ...(suggestions ? { suggestions } : {}),
-    ...(actions ? { actions } : {}),
-    problemSolving,
-    projects,
+  return boundWorkspaceFormOptions(
+    {
+      ...(suggestions ? { suggestions } : {}),
+      ...(actions ? { actions } : {}),
+      problemSolving,
+      projects,
+    },
+    { membershipId: input.membershipId, activeSiteId: input.site.activeSiteId },
+  );
+}
+
+// Budgets cover each serialized property, including the property name and comma.
+// The remaining shared room is lent in fixed order to modules with more options.
+const MODULE_BUDGETS = {
+  suggestions: 1600,
+  actions: 1600,
+  problemSolving: 2400,
+  projects: 2400,
+} as const;
+type ModuleKey = keyof typeof MODULE_BUDGETS;
+const MODULE_KEYS = Object.keys(MODULE_BUDGETS) as ModuleKey[];
+const LENDING_ORDER: ModuleKey[] = [
+  "problemSolving",
+  "projects",
+  "suggestions",
+  "actions",
+];
+type ProtectedOptions = {
+  membershipId?: string | undefined;
+  activeSiteId?: string | null | undefined;
+};
+
+function moduleSize(options: WorkspaceFormOptions, key: ModuleKey) {
+  const block = options[key];
+  return block ? JSON.stringify({ [key]: block }).length - 1 : 0;
+}
+
+function trimModule(
+  options: WorkspaceFormOptions,
+  key: ModuleKey,
+  limit: number,
+  protectedOptions: ProtectedOptions,
+) {
+  const { membershipId, activeSiteId } = protectedOptions;
+  let remainingSize = moduleSize(options, key);
+  const trim = <T>(list: T[], keep?: (item: T) => boolean) => {
+    // Preserve a representative option in each non-empty catalogue. Stop at
+    // protected entries (Me, active site) even if they were not sorted first.
+    for (
+      let i = list.length - 1;
+      remainingSize > limit && list.length > 1 && i >= 0;
+      i--
+    ) {
+      const item = list[i]!;
+      if (keep?.(item)) continue;
+      // Removing an entry from an array with at least two entries also removes
+      // exactly one comma. Avoid re-serializing the whole busy site per removal.
+      remainingSize -= JSON.stringify(item).length + 1;
+      list.splice(i, 1);
+    }
   };
-  if (JSON.stringify(options).length <= WORKSPACE_FORM_OPTIONS_CAP)
-    return options;
-  options.truncated = true;
-  const fits = () =>
-    JSON.stringify(options).length <= WORKSPACE_FORM_OPTIONS_CAP;
-  for (const block of [problemSolving, projects]) {
-    if ("unavailable" in block) continue;
-    const catalogue = "methods" in block ? block.methods : block.methodologies;
-    while (!fits() && block.owners.length > 1) block.owners.pop();
-    while (!fits() && block.units.length > 1) block.units.pop();
-    while (!fits() && catalogue.length > 1) catalogue.pop();
+  const keepMember = (item: { membershipId: string; displayName: string }) =>
+    item.membershipId === membershipId || item.displayName === "Me";
+
+  if (key === "suggestions") {
+    const block = options.suggestions;
+    if (!block || "unavailable" in block) return;
+    trim(block.categories);
+    trim(block.programmes);
+  } else if (key === "actions") {
+    const block = options.actions;
+    if (!block || "unavailable" in block) return;
+    trim(block.assignees, keepMember);
+  } else {
+    const block = options[key];
+    if (!block || "unavailable" in block) return;
+    trim(block.owners, keepMember);
+    trim(block.units, (unit) => unit.id === activeSiteId);
+    if ("methods" in block) trim(block.methods);
+    else trim(block.methodologies);
   }
-  if (actions && !("unavailable" in actions)) {
-    while (!fits() && actions.assignees.length > (input.membershipId ? 1 : 0))
-      actions.assignees.pop();
+}
+
+function restoreModule(
+  options: WorkspaceFormOptions,
+  original: WorkspaceFormOptions,
+  key: ModuleKey,
+) {
+  // Keep the discriminated module shapes intact when copying.
+  switch (key) {
+    case "suggestions":
+      if (original.suggestions)
+        options.suggestions = structuredClone(original.suggestions);
+      break;
+    case "actions":
+      if (original.actions) options.actions = structuredClone(original.actions);
+      break;
+    case "problemSolving":
+      if (original.problemSolving)
+        options.problemSolving = structuredClone(original.problemSolving);
+      break;
+    case "projects":
+      if (original.projects)
+        options.projects = structuredClone(original.projects);
+      break;
   }
-  if (suggestions && !("unavailable" in suggestions)) {
-    while (!fits() && suggestions.categories.length > 1)
-      suggestions.categories.pop();
-    while (!fits() && suggestions.programmes.length > 1)
-      suggestions.programmes.pop();
+}
+
+export function boundWorkspaceFormOptions(
+  original: WorkspaceFormOptions,
+  protectedOptions: ProtectedOptions = {},
+): WorkspaceFormOptions {
+  if (JSON.stringify(original).length <= WORKSPACE_FORM_OPTIONS_CAP)
+    return original;
+
+  const options: WorkspaceFormOptions = {
+    ...structuredClone(original),
+    truncated: true,
+  };
+  const size = () => JSON.stringify(options).length;
+  // Reserve the top-level braces and truncated flag within the hard cap.
+  const overhead = JSON.stringify({ truncated: true }).length;
+  for (const key of MODULE_KEYS)
+    trimModule(
+      options,
+      key,
+      MODULE_BUDGETS[key] - Math.ceil(overhead / MODULE_KEYS.length),
+      protectedOptions,
+    );
+
+  // Return any unused allowance (including space from modules that are
+  // unavailable, absent, or have small catalogues) to larger catalogues.
+  // Retry from the original so lower-priority removals don't become permanent
+  // merely because the module initially exceeded its budget.
+  for (const key of LENDING_ORDER) {
+    const spare = WORKSPACE_FORM_OPTIONS_CAP - size();
+    const current = moduleSize(options, key);
+    if (spare <= 0 || current === moduleSize(original, key)) continue;
+    restoreModule(options, original, key);
+    trimModule(options, key, current + spare, protectedOptions);
   }
-  // Keep at least one option per available catalogue when possible. If not,
-  // omit the least relevant catalogue block rather than exceed the hard cap.
-  for (const key of ["projects", "problemSolving"] as const) {
-    if (!fits()) delete options[key];
+
+  // The loaders bound labels and catalogue entries, so minimum-size blocks
+  // normally fit. If unusually large metadata still puts us over budget, use
+  // remaining removable options from every module before omitting any block.
+  if (size() > WORKSPACE_FORM_OPTIONS_CAP) {
+    for (const key of [...LENDING_ORDER].reverse()) {
+      if (size() <= WORKSPACE_FORM_OPTIONS_CAP) break;
+      trimModule(
+        options,
+        key,
+        moduleSize(options, key) - (size() - WORKSPACE_FORM_OPTIONS_CAP),
+        protectedOptions,
+      );
+    }
+  }
+  // Defensive fallback for malformed or very large metadata. Never omit whole
+  // modules until all removable options have been exhausted.
+  for (const key of [...LENDING_ORDER].reverse()) {
+    if (size() <= WORKSPACE_FORM_OPTIONS_CAP) break;
+    delete options[key];
   }
   return options;
 }

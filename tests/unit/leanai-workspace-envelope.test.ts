@@ -430,6 +430,46 @@ describe("typed setup proposals", () => {
     ).toBeUndefined();
   });
 
+  it.each(["dmaic", "pdca", "kaizen-event", "basic-improvement"])(
+    "accepts canonical methodology %s only",
+    (key) => {
+      const proposal = envelope("ci_methodology_starter.publish", {
+        name: key,
+      });
+      expect(parseWorkspaceRecordProposal(proposal)).toMatchObject({
+        type: "ci_methodology_starter.publish",
+        setup: { name: key },
+      });
+      expect(
+        parseWorkspaceRecordProposal(
+          envelope("ci_methodology_starter.publish", {
+            name: key,
+            threshold_percent: 80,
+          }),
+        ),
+      ).toBeUndefined();
+      expect(
+        parseWorkspaceRecordProposal(
+          envelope("ci_methodology_starter.publish", {
+            name: key,
+            pack: "invalid",
+          }),
+        ),
+      ).toBeUndefined();
+      expect(
+        parseWorkspaceRecordProposal(
+          envelope("ci_methodology_starter.publish", {
+            name: key.toUpperCase(),
+          }),
+        ),
+      ).toBeUndefined();
+      expect(
+        COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA.properties.record_proposal.anyOf[1]
+          .properties.type.enum,
+      ).toContain("ci_methodology_starter.publish");
+    },
+  );
+
   it("normalises new null keys out of existing signed setup proposals", () => {
     const legacy = envelope("suggestion_categories.create", {
       names: ["Safety"],

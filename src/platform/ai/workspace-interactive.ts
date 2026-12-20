@@ -1,3 +1,4 @@
+import { CI_METHODOLOGY_STARTERS } from "@/modules/leanai-context/workspace/ci-methodology-starters";
 import {
   PRIORITIES,
   SEVERITIES,
@@ -53,6 +54,7 @@ export const WORKSPACE_QUESTION_FIELDS = [
   "setup_invite_name",
   "setup_invite_access",
   "setup_skills_pack",
+  "setup_ci_methodology",
   "intent",
   "other",
 ] as const;
@@ -126,6 +128,7 @@ export const WORKSPACE_SETUP_TYPES = [
   "suggestion_programme.publish",
   "five_s_quick_start.publish",
   "gemba_quick_start.publish",
+  "ci_methodology_starter.publish",
   ...WORKSPACE_SETUP_6B_TYPES,
 ] as const;
 export type WorkspaceSetupType = (typeof WORKSPACE_SETUP_TYPES)[number];
@@ -346,6 +349,7 @@ export function parseWorkspaceQuestionCard(
         "setup_invite_name",
         "setup_invite_access",
         "setup_skills_pack",
+        "setup_ci_methodology",
       ].some((key) => key === field)
     )
       continue;
@@ -470,6 +474,14 @@ function parseWorkspaceSetup(
     )
   )
     return undefined;
+  if (type === "ci_methodology_starter.publish") {
+    if (SETUP_KEYS.some((key) => key !== "name" && draft[key] !== null))
+      return undefined;
+    const starter = CI_METHODOLOGY_STARTERS.find(
+      ({ code }) => code === draft.name,
+    );
+    return starter ? { ...setup, name: starter.code } : undefined;
+  }
   if (type === "suggestion_categories.create") {
     if (SETUP_KEYS.some((key) => key !== "names" && draft[key] !== null))
       return undefined;

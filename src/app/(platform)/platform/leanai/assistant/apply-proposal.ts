@@ -60,6 +60,7 @@ export type Created = {
   recordType:
     | "problem_solving_case"
     | "project"
+    | "ci_project_methodology"
     | "suggestion"
     | "action"
     | "unit"

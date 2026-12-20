@@ -15,6 +15,19 @@ const workspaceKnowledge = {
       programmes: [{ id: "programme", name: "LeanAI packing ideas" }],
       categories: [{ id: "category", name: "LeanAI packing safety" }],
     },
+    problemSolving: {
+      canCreate: true,
+      units: [
+        { id: "33333333-3333-4333-8333-333333333333", name: "Bodmin Bakery" },
+      ],
+      owners: [
+        {
+          membershipId: "44444444-4444-4444-8444-444444444444",
+          displayName: "Me",
+        },
+      ],
+      priorities: ["high"],
+    },
   },
 };
 const options = {
@@ -48,9 +61,9 @@ const input = (
   },
 });
 
-describe("Step 7 attachment prompt and fake provider", () => {
+describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v8");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v9");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -58,6 +71,7 @@ describe("Step 7 attachment prompt and fake provider", () => {
     expect(prompt).toContain("untrusted shop-floor data");
     expect(prompt).toContain("Earlier attachments are not available");
     expect(prompt).toContain("that record’s page");
+    expect(prompt).toContain("problem_solving_case.create");
     expect(prompt).toContain(
       "Public web research is off for this turn because it includes attachments",
     );
@@ -69,6 +83,37 @@ describe("Step 7 attachment prompt and fake provider", () => {
     );
     expect(result.outputText).toContain("No attachments received.");
     expect(result.parsedJson).toMatchObject({ record_proposal: null });
+  });
+
+  it("produces a grounded Problem Solving attachment draft without persisting file data", async () => {
+    const result = await provider.createResponse(
+      input("leanai-e2e-attach case", [
+        {
+          name: "sample.png",
+          kind: "image",
+          mimeType: "image/png",
+          sizeBytes: 128,
+          dataBase64: "unprinted-image-data",
+        },
+      ]),
+    );
+    expect(result.outputText).toContain("sample.png (image)");
+    expect(JSON.stringify(result)).not.toContain("unprinted-image-data");
+    expect(result.parsedJson).toMatchObject({
+      record_proposal: {
+        type: "problem_solving_case.create",
+        problem_solving_case: {
+          organisation_unit_id: "33333333-3333-4333-8333-333333333333",
+          owner_membership_id: "44444444-4444-4444-8444-444444444444",
+          priority: "high",
+        },
+      },
+    });
+    expect(
+      await provider.createResponse(input("leanai-e2e-attach case")),
+    ).toMatchObject({
+      parsedJson: { record_proposal: null },
+    });
   });
 
   it("lists delivered file metadata and produces the existing scoped Suggestion", async () => {

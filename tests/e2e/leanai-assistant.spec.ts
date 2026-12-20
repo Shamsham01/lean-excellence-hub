@@ -1114,7 +1114,7 @@ test("LeanAI publishes starter setup in chat only after explicit approval", asyn
   page,
 }) => {
   test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
-  test.setTimeout(240_000);
+  test.setTimeout(300_000);
   const fixture = await ensureSkillsAuthoringOrganisation({
     aiSubscription: true,
     uniqueOwner: true,
@@ -1132,12 +1132,8 @@ test("LeanAI publishes starter setup in chat only after explicit approval", asyn
     target_web_search_enabled: false,
   });
   await rpc("ensure_problem_solving_methods_provisioned");
-  // Put categories first among missing CI foundations; the other module
-  // foundations are deliberately outside the chat approval test.
-  await rpc("create_ci_project_methodology_draft", {
-    target_code: "starter-setup-ci",
-    target_name: "Starter setup CI",
-  });
+  // CI methodology remains missing so the Step 9 starter can be approved
+  // before the categories; only published methodologies count as ready.
   const maturityKey = LEH_OPERATIONAL_EXCELLENCE_STANDARD_KEY;
   const modelId = await rpc("create_maturity_model_draft_from_definition", {
     target_declared_template_key: maturityKey,
@@ -1234,6 +1230,53 @@ test("LeanAI publishes starter setup in chat only after explicit approval", asyn
     // The readiness card only lists outstanding steps.
     await expect(readiness.getByText(label, { exact: true })).toHaveCount(0);
   };
+
+  await test.step("Publish the CI methodology starter only after approval", async () => {
+    await ask("methodology");
+    await workspace
+      .getByRole("button", {
+        name: "DMAIC: Define, Measure, Analyze, Improve, Control",
+        exact: true,
+      })
+      .click({ timeout: 45000 });
+    await expect(approve).toBeEnabled({ timeout: 45000 });
+    expect(
+      await records("ci_project_methodologies", "code", ["dmaic"]),
+    ).toEqual([]);
+    await approveSetup(
+      "CI methodology published",
+      "Open CI methodology",
+      /\/platform\/projects\/methodologies\/[a-f0-9-]+$/,
+    );
+    const rows = await records("ci_project_methodologies", "code", ["dmaic"]);
+    expect(rows).toHaveLength(1);
+    const version = await owner
+      .from("ci_project_methodology_versions")
+      .select("id,status,version_number")
+      .eq("methodology_id", rows[0].id)
+      .single();
+    if (version.error) throw version.error;
+    expect(version.data).toMatchObject({
+      status: "published",
+      version_number: 1,
+    });
+    const phases = await owner
+      .from("ci_project_methodology_phases")
+      .select("title,phase_key,display_order")
+      .eq("methodology_version_id", version.data.id)
+      .order("display_order");
+    if (phases.error) throw phases.error;
+    expect(phases.data).toEqual(
+      ["Define", "Measure", "Analyze", "Improve", "Control"].map(
+        (title, index) => ({
+          title,
+          phase_key: `dmaic-${index + 1}`,
+          display_order: index + 1,
+        }),
+      ),
+    );
+    await reload();
+  });
 
   await test.step("Create only the approved organisation-wide categories", async () => {
     await expect(
@@ -1537,7 +1580,7 @@ test("LeanAI Step 6B creates starters and a site invitation only on approval", a
   });
 });
 
-test("LeanAI Step 7 analyses temporary shop-floor attachments and only creates an approved suggestion", async ({
+test("LeanAI analyses temporary shop-floor attachments and creates approved Suggestion and Problem Solving drafts", async ({
   page,
 }) => {
   test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
@@ -1744,6 +1787,69 @@ test("LeanAI Step 7 analyses temporary shop-floor attachments and only creates a
       category_id: category.data,
       submitted_at: expect.any(String),
     });
+  });
+
+  await test.step("Create a Problem Solving draft from a photo only after approval, without evidence", async () => {
+    const title = "Step 9 photo packing defect";
+    const before = await owner
+      .from("problem_solving_cases")
+      .select("id", { count: "exact", head: true })
+      .eq("organisation_id", fixture.organisationId)
+      .eq("title", title);
+    expect(before.error).toBeNull();
+    expect(before.count).toBe(0);
+
+    await chooseFiles(png);
+    await expect(attached.getByText(/sample\.(png|jpe?g)/)).toBeVisible();
+    await textbox.fill("leanai-e2e-attach case");
+    await send.click();
+    const approve = workspace.getByRole("button", { name: "Approve & Create" });
+    await expect(approve).toBeEnabled({ timeout: 45_000 });
+    await expect(workspace.getByText(/not saved as evidence/)).toBeVisible();
+    const unapproved = await owner
+      .from("problem_solving_cases")
+      .select("id", { count: "exact", head: true })
+      .eq("organisation_id", fixture.organisationId)
+      .eq("title", title);
+    expect(unapproved.error).toBeNull();
+    expect(unapproved.count).toBe(0);
+
+    await approve.click();
+    const link = workspace.getByRole("link", {
+      name: "Open Problem Solving case",
+      exact: true,
+    });
+    await expect(link).toHaveAttribute(
+      "href",
+      /\/platform\/problem-solving\/[a-f0-9-]+$/,
+      { timeout: 30_000 },
+    );
+    const href = await link.getAttribute("href");
+    const saved = await owner
+      .from("problem_solving_cases")
+      .select("id,title,status,priority")
+      .eq("id", href!.split("/").at(-1))
+      .single();
+    if (saved.error) throw saved.error;
+    expect(saved.data).toMatchObject({
+      title,
+      status: "draft",
+      priority: "high",
+    });
+    const evidence = await owner
+      .from("problem_solving_evidence_links")
+      .select("id", { count: "exact", head: true })
+      .eq("problem_solving_case_id", saved.data.id);
+    expect(evidence.error).toBeNull();
+    expect(evidence.count).toBe(0);
+    const storedAssistant = queryLocalFixture(`
+      select content from public.ai_messages
+      where organisation_id = :'fixture_org'::uuid and role = 'assistant'
+      order by created_at desc limit 1;
+    `);
+    expect(storedAssistant).toBe(
+      "Attachments were reviewed for that turn. The analysis is not saved.",
+    );
   });
 
   await test.step("Reject unsupported and oversized files without a run or assistant reply", async () => {
