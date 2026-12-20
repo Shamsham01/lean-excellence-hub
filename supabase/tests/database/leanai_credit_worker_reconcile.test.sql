@@ -125,15 +125,15 @@ select is(
     order by period_start desc
     limit 1
   ),
-  240000::bigint,
-  'plan upgrade + extra site reconciles allowance (120k * 2 sites)'
+  120000::bigint,
+  'plan upgrade + extra site reconciles allowance (60k * 2 sites)'
 );
 
 update public.organisation_ai_settings
 set credit_policy_enforced = true
 where organisation_id = (select id from worker_ids where key = 'organisation');
 
-select throws_ok(
+select lives_ok(
   $$
     select private.leanai_ai_run_reserve_upper_bound(
       (select id from worker_ids where key = 'organisation'),
@@ -142,9 +142,7 @@ select throws_ok(
       'hello'
     );
   $$,
-  '22023',
-  'leanai provider rate card is unknown or not enforceable; cannot reserve cost credits',
-  'illustration openai mini is not enforceable when policy on'
+  'unknown or non-enforceable card gets conservative fallback'
 );
 
 select cmp_ok(

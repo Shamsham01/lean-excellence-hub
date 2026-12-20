@@ -162,8 +162,8 @@ values ('${userId}','${userEmail}',now(),now(),now(),'{"provider":"email"}','{}'
   runPsqlStatements(
     [
       `select public.apply_organisation_subscription_snapshot('${organisationId}'::uuid,'fake','${stripeCustomerId}','${stripeSubscriptionId}','professional','monthly',1,'p','active','active',now(),now()+interval '30 days',false,timestamptz '2026-11-08 16:00:00+00');`,
-      `insert into public.organisation_ai_settings (organisation_id,ai_enabled,credit_policy_enforced) values ('${organisationId}'::uuid,true,true)
-on conflict (organisation_id) do update set credit_policy_enforced=true, ai_enabled=true;`,
+      `insert into public.organisation_ai_settings (organisation_id,ai_enabled,credit_policy_enforced) values ('${organisationId}'::uuid,true,false)
+on conflict (organisation_id) do update set credit_policy_enforced=false, ai_enabled=true;`,
       `update private.identity_controls set status='active', enrolment_status='complete', enrolment_completed_at=now() where user_id='${userId}'::uuid;`,
       `select private.ensure_organisation_ai_credit_period('${organisationId}'::uuid);`,
     ],
@@ -171,7 +171,7 @@ on conflict (organisation_id) do update set credit_policy_enforced=true, ai_enab
   );
 
   const upperRows = runPsqlQuery<{ upper: string }>(
-    `select private.leanai_ai_run_reserve_upper_bound('${organisationId}'::uuid,'fake','fake-model','concurrent probe')::text as upper;`,
+    `select private.leanai_ai_run_reserve_upper_bound('${organisationId}'::uuid,'fake','gpt-6-luna','concurrent probe')::text as upper;`,
     "upper bound",
   );
   const reserveUpper = upperRows[0]?.upper;
@@ -181,7 +181,7 @@ on conflict (organisation_id) do update set credit_policy_enforced=true, ai_enab
 
   runPsqlStatements(
     [
-      `update public.organisation_ai_credit_periods set allowance_credits = ${reserveUpper}::bigint where organisation_id='${organisationId}'::uuid;`,
+      `update public.organisation_ai_credit_periods set allowance_credits = ${reserveUpper}::bigint + 100, consumed_credits = 100 where organisation_id='${organisationId}'::uuid;`,
     ],
     "tight allowance",
   );
@@ -217,7 +217,7 @@ select public.start_ai_run(
   'concurrent ${key}',
   '${key}',
   'fake',
-  'fake-model',
+  'gpt-6-luna',
   'coach',
   '1',
   'hash-${key}'
@@ -237,7 +237,10 @@ commit;
       runAsyncPsqlFile(startB.file),
     ]);
     const winners = [a, b].filter((r) => r.ok).length;
-    if (winners !== 1) {
+    if (
+      winners !== 1 ||
+      ![a, b].some((r) => !r.ok && r.detail === "rejected")
+    ) {
       throw new Error(
         `expected 1 concurrent start_ai_run, got ${winners} (${JSON.stringify({ a, b })})`,
       );

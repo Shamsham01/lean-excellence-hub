@@ -164,7 +164,7 @@ select ok(
 
 select lives_ok(
   $$ select private.ai_credit_settle('b2520000-0000-4000-8000-000000000020'::uuid, 500) $$,
-  'settle clamps customer charge to reserved amount'
+  'settle counts actual cost above the reserve'
 );
 
 select is(
@@ -173,8 +173,8 @@ select is(
     from public.organisation_ai_credit_reservations
     where ai_run_id = 'b2520000-0000-4000-8000-000000000020'::uuid
   ),
-  4::bigint,
-  'customer settled credits cannot exceed reservation'
+  500::bigint,
+  'customer settled credits count the full overrun'
 );
 
 select * from finish();

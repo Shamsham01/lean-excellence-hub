@@ -100,6 +100,7 @@ describe("buildResponsesCreateParams", () => {
     expect(withSearch.store).toBe(false);
     expect(withSearch).not.toHaveProperty("previous_response_id");
     expect(withSearch.include).toEqual(["web_search_call.action.sources"]);
+    expect(withSearch.max_tool_calls).toBe(2);
     expect(withSearch.tools).toEqual([{ type: "web_search" }]);
 
     const withoutSearch = buildResponsesCreateParams(baseInput);
@@ -158,6 +159,18 @@ describe("buildResponsesCreateParams", () => {
     expect(params).not.toHaveProperty("reasoning");
   });
 
+  it("bounds output and text inputs to the reservation limits", () => {
+    expect(
+      buildResponsesCreateParams({ ...baseInput, maxOutputTokens: 20000 })
+        .max_output_tokens,
+    ).toBe(16000);
+    expect(() =>
+      buildResponsesCreateParams({
+        ...baseInput,
+        systemPrompt: "x".repeat(96001),
+      }),
+    ).toThrow("this much context");
+  });
   it("sends configured max_output_tokens", () => {
     const params = buildResponsesCreateParams(baseInput);
     expect(params.max_output_tokens).toBe(6000);

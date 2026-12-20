@@ -189,8 +189,10 @@ export async function runAiTurn(
     model,
     environment: env,
   });
-  const configuredMaxToolCalls =
-    env.AI_MAX_TOOL_CALLS ?? AI_DEFAULTS.maxToolCalls;
+  const configuredMaxToolCalls = Math.min(
+    env.AI_MAX_TOOL_CALLS ?? AI_DEFAULTS.maxToolCalls,
+    9,
+  );
   const isStageDraft = input.turnProfile === "stage_draft";
   const profileMaxToolCalls = isStageDraft
     ? Math.min(AI_DEFAULTS.stageDraftMaxToolCalls, configuredMaxToolCalls)
@@ -357,6 +359,7 @@ export async function runAiTurn(
       : maxToolCalls + 1;
   const toolCallRecords: Array<Record<string, unknown>> = [];
   const providerHopRecords: Array<Record<string, unknown>> = [];
+  let providerUsageUncertain = false;
   let totalToolCalls = 0;
   let stageReadCalls = 0;
   let stageProposalCalls = 0;
@@ -498,6 +501,8 @@ export async function runAiTurn(
       }
 
       providerRequestId = response.responseId ?? providerRequestId;
+      providerUsageUncertain ||=
+        response.usage.inputTokens === 0 && response.usage.outputTokens === 0;
       totalUsage.inputTokens += response.usage.inputTokens;
       totalUsage.outputTokens += response.usage.outputTokens;
       totalUsage.cachedInputTokens += response.usage.cachedInputTokens;
@@ -819,6 +824,11 @@ export async function runAiTurn(
       wall_clock_ms: wallClockMs,
       elapsed_ms: Date.now() - startedAt,
       tool_iterations: toolCallRecords.length,
+      provider_usage_uncertain:
+        providerUsageUncertain ||
+        providerHopRecords.some(
+          (hop) => hop.retry_reason === "provider_unavailable",
+        ),
       provider_hops: providerHopRecords,
       ...reasoningManifestFields(prepared),
     };

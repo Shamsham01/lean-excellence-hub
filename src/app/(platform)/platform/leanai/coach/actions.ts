@@ -1,5 +1,6 @@
 "use server";
 
+import { leanAiCostCapDenial } from "@/modules/billing/leanai-cost-cap-denial";
 import { randomUUID } from "node:crypto";
 
 import { assertPlanModuleWrite } from "@/modules/billing/assert-module-write";
@@ -282,6 +283,8 @@ export async function explainLeanAiCoachIntervention(input: {
       modelClass: "economy",
     };
   } catch (error) {
+    const capDenial = leanAiCostCapDenial(error);
+    if (capDenial) return { ...capDenial, source: "static" };
     const message =
       error instanceof Error
         ? error.message

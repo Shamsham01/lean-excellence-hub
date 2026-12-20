@@ -1,3 +1,4 @@
+import { LEANAI_COST_CAP_MESSAGE } from "@/modules/billing/leanai-cost-cap-denial";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { MaturityBuilderAccess } from "@/modules/maturity/ai-builder/load";
@@ -138,6 +139,25 @@ describe("sendMaturityBuilderMessageAction", () => {
       expect(runTurn).not.toHaveBeenCalled();
     },
   );
+
+  it("returns the safe cap denial without changing the conversation", async () => {
+    readDetail.mockResolvedValue(sessionDetail([]));
+    runTurn.mockRejectedValueOnce({
+      code: "42501",
+      message: "leanai credit allowance exceeded for this period",
+    });
+    expect(
+      await sendMaturityBuilderMessageAction({
+        intent: "answer",
+        message: "Review our sites",
+      }),
+    ).toEqual({
+      ok: false,
+      reason: "usage_limit",
+      message: LEANAI_COST_CAP_MESSAGE,
+      conversation: null,
+    });
+  });
 
   it("starts a builder Coach session and never writes framework records", async () => {
     readDetail.mockResolvedValue(sessionDetail([]));

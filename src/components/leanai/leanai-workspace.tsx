@@ -37,6 +37,9 @@ import {
   workspaceReplyCards,
 } from "@/components/leanai/leanai-workspace-cards";
 import { Button } from "@/components/ui/button";
+import { LEANAI_TERMINAL_ATTEMPT_MESSAGE } from "@/modules/leanai-context/assistant/constants";
+import { LEANAI_COST_CAP_MESSAGE } from "@/modules/billing/leanai-cost-cap-denial";
+import type { LeanAiAllowanceStatus } from "@/modules/billing/leanai-credit-policy";
 import { reloadCurrentLocation } from "@/lib/navigation/reload-current-location";
 import { safeMarkdownHref } from "@/lib/leanai/safe-markdown-url";
 import type {
@@ -129,13 +132,18 @@ export function LeanAiWorkspace({
   view,
   siteUnitId,
   siteSetupReadiness,
+  usageStatus,
 }: {
   view: LeanAiAssistantView;
   siteUnitId: string | null;
   siteSetupReadiness: SiteSetupReadiness;
+  usageStatus?: LeanAiAllowanceStatus;
 }) {
   const [messages, setMessages] = useState<WorkspaceMessage[]>([]);
   const [draft, setDraft] = useState("");
+  const [rejectedTurnMessage, setRejectedTurnMessage] = useState<string | null>(
+    null,
+  );
   const [files, setFiles] = useState<File[]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
   const [preparingFiles, setPreparingFiles] = useState(false);
@@ -161,7 +169,9 @@ export function LeanAiWorkspace({
   const boundary = useRef<string | null>(null);
   const tail = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLDivElement>(null);
-  const canSend = view.conversationAvailable && !scopeRefresh;
+  const conversationAvailable = view.conversationAvailable && !scopeRefresh;
+  const capReached = usageStatus === "reached";
+  const canSend = conversationAvailable && !capReached;
   const webAllowed = view.capabilities.webSearchEnabled;
   const scopeName =
     view.site.activeSiteName ??
@@ -179,6 +189,7 @@ export function LeanAiWorkspace({
     setMessages([]);
     setSending(false);
     setError(null);
+    setRejectedTurnMessage(null);
     setDraft("");
     setFiles([]);
     setFileError(null);
@@ -255,6 +266,7 @@ export function LeanAiWorkspace({
     setMessages([]);
     setSending(false);
     setError(null);
+    setRejectedTurnMessage(null);
     setDraft("");
     setFiles([]);
     setFileError(null);
@@ -347,6 +359,7 @@ export function LeanAiWorkspace({
     pending.current = true;
     setSending(true);
     setError(null);
+    setRejectedTurnMessage(null);
     if (!retry) {
       setMessages((rows) => [
         ...rows,
@@ -397,6 +410,19 @@ export function LeanAiWorkspace({
           refreshScope(result.message);
           return;
         }
+        if (
+          (result.reason === "usage_limit" &&
+            result.message === LEANAI_COST_CAP_MESSAGE) ||
+          result.message === LEANAI_TERMINAL_ATTEMPT_MESSAGE
+        ) {
+          setRejectedTurnMessage(result.message);
+          setMessages((rows) => rows.filter((row) => row.id !== turn.id));
+          if (!turn.workspaceAnswers) {
+            setDraft(turn.text ? turn.visibleText : "");
+            if (turn.files?.length) setFiles([...turn.files]);
+          }
+          throw new Error(result.message);
+        }
         throw new Error(result.message);
       }
       if (turn.files?.length) {
@@ -432,7 +458,14 @@ export function LeanAiWorkspace({
         },
       ]);
     } catch (cause) {
-      if (generation.current === current) {
+      if (
+        generation.current === current &&
+        !(
+          cause instanceof Error &&
+          (cause.message === LEANAI_COST_CAP_MESSAGE ||
+            cause.message === LEANAI_TERMINAL_ATTEMPT_MESSAGE)
+        )
+      ) {
         setError({
           message:
             cause instanceof Error
@@ -497,7 +530,7 @@ export function LeanAiWorkspace({
       if (
         refreshing.current ||
         pending.current ||
-        !canSend ||
+        !conversationAvailable ||
         error ||
         scopeCheck.current
       )
@@ -855,7 +888,12 @@ export function LeanAiWorkspace({
                               ? card
                               : {
                                   ...card,
-                                  loading: sending || !!error || !canSend,
+                                  loading:
+                                    sending ||
+                                    !!error ||
+                                    (card.kind === "proposal"
+                                      ? !conversationAvailable
+                                      : !canSend),
                                 }
                           }
                           onAction={(action) => handleCard(card, action)}
@@ -915,7 +953,7 @@ export function LeanAiWorkspace({
               {scopeRefresh}
             </p>
           )}
-          {!scopeRefresh && !canSend && (
+          {!scopeRefresh && !view.conversationAvailable && (
             <p className="mb-2 text-sm text-muted-foreground">
               {view.conversationUnavailableReason ??
                 "LeanAI conversation is unavailable."}
@@ -932,6 +970,14 @@ export function LeanAiWorkspace({
               )}
             </p>
           )}
+          {rejectedTurnMessage &&
+            !(
+              capReached && rejectedTurnMessage === LEANAI_COST_CAP_MESSAGE
+            ) && (
+              <p role="alert" className="mb-2 text-sm text-muted-foreground">
+                {rejectedTurnMessage}
+              </p>
+            )}
           {error && (
             <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 p-2 text-sm">
               <p className="flex-1" role="alert">
@@ -1036,10 +1082,24 @@ export function LeanAiWorkspace({
               Preparing attachments…
             </p>
           )}
+          {(capReached || usageStatus === "warning") && (
+            <p
+              className="mb-2 rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground"
+              role="status"
+              data-testid="leanai-workspace-allowance"
+            >
+              {capReached
+                ? LEANAI_COST_CAP_MESSAGE
+                : "Your organisation has used most of its LeanAI allowance for this billing period."}
+            </p>
+          )}
           <LeanAiComposer
             value={draft}
             onChange={setDraft}
-            disabled={!canSend || Boolean(error) || preparingFiles}
+            disabled={
+              !conversationAvailable || Boolean(error) || preparingFiles
+            }
+            submitDisabled={capReached}
             sending={sending}
             onAttach={() => fileInput.current?.click()}
             allowEmptySubmit={files.length > 0}

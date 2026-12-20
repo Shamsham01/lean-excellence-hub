@@ -1,3 +1,4 @@
+import { leanAiCostCapDenial } from "@/modules/billing/leanai-cost-cap-denial";
 import "server-only";
 
 import { randomUUID } from "node:crypto";
@@ -378,6 +379,8 @@ export async function sendModuleSetupBuilderMessage<TProposal>(
       conversation: updated,
     };
   } catch (error) {
+    const capDenial = leanAiCostCapDenial(error);
+    if (capDenial) return { ...capDenial, conversation: null };
     const rawMessage =
       error !== null &&
       typeof error === "object" &&

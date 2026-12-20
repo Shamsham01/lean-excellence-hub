@@ -1,6 +1,7 @@
 /**
  * @vitest-environment node
  */
+import { LEANAI_COST_CAP_MESSAGE } from "@/modules/billing/leanai-cost-cap-denial";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -33,6 +34,29 @@ vi.mock("@/platform/ai/recover-problem-solving-ai-runs", () => ({
 }));
 
 describe("closed-case guards on Lean AI chat actions", () => {
+  it("returns the safe cap denial without recovering a reply", async () => {
+    rpcMock.mockResolvedValueOnce({ data: { status: "active" }, error: null });
+    runAiTurnMock.mockRejectedValueOnce({
+      code: "42501",
+      message: "leanai credit allowance exceeded for this period",
+    });
+    const { sendProblemSolvingAiMessage } =
+      await import("@/app/(platform)/platform/problem-solving/ai/actions");
+    expect(
+      await sendProblemSolvingAiMessage({
+        caseId: "case-open",
+        sessionId: "session-1",
+        mode: "facilitate",
+        message: "Hello",
+        idempotencyKey: "idem-1",
+        conversationHistory: [],
+      }),
+    ).toEqual({ error: LEANAI_COST_CAP_MESSAGE, reason: "usage_limit" });
+    recoverMock.mockClear();
+    runAiTurnMock.mockClear();
+    rpcMock.mockClear();
+  });
+
   it("rejects createProblemSolvingAiSession without create_ai_session", async () => {
     rpcMock.mockResolvedValueOnce({
       data: { status: "closed" },

@@ -24,6 +24,10 @@ import {
   type CoachAiTask,
 } from "@/platform/ai/model-routing";
 import { failAiRunBestEffort } from "@/platform/ai/fail-ai-run-best-effort";
+import {
+  claimReservedAiRun,
+  recordAiRunProviderDispatch,
+} from "@/platform/ai/record-ai-run-provider-dispatch";
 import { invokeProviderWithBoundedRetry } from "@/platform/ai/provider-turn-retry";
 import {
   createAiRunDeadline,
@@ -205,6 +209,8 @@ export async function runCoachAiTurn(
     throw startError ?? new Error("Failed to start LeanAI run");
   }
 
+  await claimReservedAiRun(input.supabase, runId);
+
   const startedAt = Date.now();
   const toolCallRecords: Array<Record<string, unknown>> = [];
   const providerHopRecords: Array<Record<string, unknown>> = [];
@@ -277,8 +283,9 @@ export async function runCoachAiTurn(
       { hopIndex: 0 },
     );
     hopRetry.current = null;
+    await recordAiRunProviderDispatch(input.supabase, runId);
     let response = await callCoachModel(0, conversationMessages);
-    const workspaceResponses = isWorkspace ? [response] : [];
+    const allResponses = [response];
     const firstHopRetry = recordedHopRetry();
     providerHopRecords.push({
       hop_index: 0,
@@ -371,7 +378,7 @@ export async function runCoachAiTurn(
         );
         hopRetry.current = null;
         response = await callCoachModel(1, conversationMessages);
-        if (isWorkspace) workspaceResponses.push(response);
+        allResponses.push(response);
         const secondHopRetry = recordedHopRetry();
         providerHopRecords.push({
           hop_index: 1,
@@ -415,7 +422,7 @@ export async function runCoachAiTurn(
       }
     }
 
-    const webResponses = isWorkspace ? workspaceResponses : [response];
+    const webResponses = isWorkspace ? allResponses : [response];
     const webSearchUsed =
       webSearchEnabled &&
       webResponses.some((hop) => hop.webSearch?.used === true);
@@ -426,13 +433,13 @@ export async function runCoachAiTurn(
           )
         : (response.externalSources ?? [])
       : [];
-    const webInvocationCount = webSearchUsed
-      ? webResponses.reduce(
+    const webInvocationCount = webSearchEnabled
+      ? allResponses.reduce(
           (sum, hop) => sum + (hop.webSearch?.invocationCount ?? 0),
           0,
         )
       : 0;
-    if (webSearchUsed) {
+    if (webInvocationCount > 0) {
       toolCallRecords.push({
         sequence_number: toolCallRecords.length + 1,
         tool_name: "web_search",
@@ -471,6 +478,13 @@ export async function runCoachAiTurn(
       external_source_count: externalSources.length,
       wall_clock_ms: wallClockMs,
       provider_hops: providerHopRecords,
+      provider_usage_uncertain:
+        allResponses.some(
+          (hop) => hop.usage.inputTokens === 0 && hop.usage.outputTokens === 0,
+        ) ||
+        providerHopRecords.some(
+          (hop) => hop.retry_reason === "provider_unavailable",
+        ),
     };
 
     const { data: assistantMessageId, error: finishError } =

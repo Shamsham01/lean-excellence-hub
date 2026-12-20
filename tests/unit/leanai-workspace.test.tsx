@@ -1,3 +1,4 @@
+import { LEANAI_COST_CAP_MESSAGE } from "@/modules/billing/leanai-cost-cap-denial";
 import {
   act,
   cleanup,
@@ -122,12 +123,14 @@ const blankSiteSetup: Extract<SiteSetupReadiness, { mode: "site" }> = {
 function mount(
   overrides: Partial<LeanAiAssistantView> = {},
   siteSetupReadiness: SiteSetupReadiness = blankSiteSetup,
+  usageStatus?: "available" | "warning" | "reached",
 ) {
   return render(
     <LeanAiWorkspace
       view={{ ...view, ...overrides }}
       siteUnitId="site-a"
       siteSetupReadiness={siteSetupReadiness}
+      usageStatus={usageStatus}
     />,
   );
 }
@@ -149,6 +152,80 @@ describe("LeanAI Workspace", () => {
     send.mockResolvedValue(reply);
   });
   afterEach(cleanup);
+
+  it("warns at 80% without blocking Send", async () => {
+    mount({}, blankSiteSetup, "warning");
+    expect(screen.getByTestId("leanai-workspace-allowance")).toHaveTextContent(
+      "Your organisation has used most of its LeanAI allowance",
+    );
+    await ask("Is the site set up?");
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables Send at the cap without disabling the draft field", () => {
+    mount({}, blankSiteSetup, "reached");
+    const composer = screen.getByRole("textbox", { name: "Ask LeanAI" });
+    fireEvent.change(composer, { target: { value: "Review my site" } });
+    expect(composer).toHaveValue("Review my site");
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(screen.getByTestId("leanai-workspace-allowance")).toHaveTextContent(
+      LEANAI_COST_CAP_MESSAGE,
+    );
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
+    "keeps the draft and removes the refused bubble (attachments: %s)",
+    async (withFile) => {
+      const refusal = {
+        ok: false,
+        reason: "usage_limit",
+        message: LEANAI_COST_CAP_MESSAGE,
+      };
+      send.mockResolvedValueOnce(refusal);
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue({
+          json: async () => refusal,
+        }),
+      );
+      try {
+        mount();
+        if (withFile) {
+          fireEvent.change(screen.getByTestId("leanai-workspace-attachments"), {
+            target: {
+              files: [
+                new File(["item,count"], "defects.csv", { type: "text/csv" }),
+              ],
+            },
+          });
+          await screen.findByRole("button", { name: "Remove defects.csv" });
+        }
+        const draft = "Find overdue actions";
+        const composer = screen.getByRole("textbox", { name: "Ask LeanAI" });
+        fireEvent.change(composer, { target: { value: draft } });
+        const submit = screen.getByRole("button", { name: "Send" });
+        await waitFor(() => expect(submit).toBeEnabled());
+        fireEvent.click(submit);
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+          LEANAI_COST_CAP_MESSAGE,
+        );
+        expect(composer).toHaveValue(draft);
+        expect(
+          screen.queryByText(draft, { selector: "p" }),
+        ).not.toBeInTheDocument();
+        expect(
+          screen.queryByRole("button", { name: "Retry" }),
+        ).not.toBeInTheDocument();
+        if (withFile)
+          expect(
+            screen.getByRole("button", { name: "Remove defects.csv" }),
+          ).toBeInTheDocument();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 
   it("sends attachment-only turns over multipart and retries the same files and key", async () => {
     const fetchTurn = vi

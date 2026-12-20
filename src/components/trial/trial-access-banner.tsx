@@ -1,3 +1,4 @@
+import { formatLeanAiAllowanceGbp } from "@/modules/billing/leanai-credit-policy";
 import { Alert } from "@/components/ui/alert";
 import { AppLink } from "@/components/ui/app-link";
 import { liveStripeCheckoutEnabled } from "@/modules/billing/provider-ids";
@@ -45,7 +46,7 @@ export function TrialAccessBanner({
     >
       <p>
         Full Professional access for one site. No card is required. LeanAI is
-        capped at {trial.leanAiCreditCap.toLocaleString("en-GB")} credits.
+        capped at {formatLeanAiAllowanceGbp(trial.leanAiCreditCap)}.
       </p>
     </Alert>
   );

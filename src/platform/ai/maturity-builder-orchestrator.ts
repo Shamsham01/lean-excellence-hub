@@ -27,6 +27,10 @@ import {
   resolveLogicalModelId,
   selectCoachTaskModelClass,
 } from "@/platform/ai/model-routing";
+import {
+  claimReservedAiRun,
+  recordAiRunProviderDispatch,
+} from "@/platform/ai/record-ai-run-provider-dispatch";
 import { invokeProviderWithBoundedRetry } from "@/platform/ai/provider-turn-retry";
 import {
   AiProviderError,
@@ -119,15 +123,23 @@ export async function runMaturityBuilderTurn(
     throw startError ?? new Error("Failed to start LeanAI run");
   }
 
+  await claimReservedAiRun(input.supabase, runId);
+
   const startedAt = Date.now();
   try {
     const deadline = createAiRunDeadline(
       timeoutMs + AI_TURN_FINALIZE_BUFFER_MS + AI_TURN_MIN_PROVIDER_TIMEOUT_MS,
     );
+    await recordAiRunProviderDispatch(input.supabase, runId);
+    let providerUsageUncertain = false;
     const response = await invokeProviderWithBoundedRetry({
       deadline,
       provider: provider.name,
       model,
+      onRetry: (decision) => {
+        if (decision.reason === "provider_unavailable")
+          providerUsageUncertain = true;
+      },
       call: () =>
         provider.createResponse({
           model,
@@ -215,6 +227,7 @@ export async function runMaturityBuilderTurn(
 
     const manifest = {
       context_type: "coach",
+      provider_usage_uncertain: providerUsageUncertain,
       module_key: "maturity",
       intervention_key: "maturity_framework_builder",
       logical_model_class: logicalModelClass,

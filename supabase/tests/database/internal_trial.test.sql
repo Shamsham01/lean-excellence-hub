@@ -433,7 +433,7 @@ select is(
   private.organisation_ai_credit_allowance_for_period(
     (select id from public.organisations where name = 'Trial Org')
   ),
-  30000::bigint,
+  5000::bigint,
   'trial LeanAI allowance is the essentials pool'
 );
 

@@ -1,3 +1,4 @@
+import { formatLeanAiAllowanceGbp } from "@/modules/billing/leanai-credit-policy";
 import type { OrganisationTrial, TrialStep } from "@/modules/trial/schema";
 
 const TRIAL_GUIDANCE =
@@ -31,7 +32,7 @@ export function trialGuidanceFacts(trial: OrganisationTrial): string[] {
   const facts = [
     `This organisation is on a 30-day ${trial.planCode} trial.`,
     `Site limit: ${trial.siteLimit}.`,
-    `LeanAI credit cap during the trial: ${trial.leanAiCreditCap} credits.`,
+    `LeanAI credit cap during the trial: ${formatLeanAiAllowanceGbp(trial.leanAiCreditCap)}.`,
     TRIAL_GUIDANCE,
   ];
 

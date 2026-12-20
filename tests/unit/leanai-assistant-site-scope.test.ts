@@ -5,6 +5,7 @@
  * server-owned active site, so a thread held on one site can never be loaded
  * or continued from another site.
  */
+import { LEANAI_COST_CAP_MESSAGE } from "@/modules/billing/leanai-cost-cap-denial";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetPermissionResolutionStoreForTests } from "@/modules/platform-shell/permission-resolution-store";
@@ -384,6 +385,43 @@ describe("dedicated workspace action", () => {
       loadLeanAiWorkspaceKnowledge,
     };
   }
+
+  it.each([false, true])(
+    "maps cap refusals safely (attachments: %s)",
+    async (withFile) => {
+      const { runCoachAiTurn } = await setup(true);
+      vi.mocked(runCoachAiTurn).mockRejectedValueOnce({
+        code: "42501",
+        message: "leanai credit allowance exceeded for this period",
+      });
+      const { sendLeanAiAssistantMessage } =
+        await import("@/app/(platform)/platform/leanai/assistant/assistant-service");
+      expect(
+        await sendLeanAiAssistantMessage(
+          {
+            pathname: withFile ? "/platform/leanai" : "/platform/actions",
+            message: "Review",
+          },
+          withFile
+            ? [
+                {
+                  kind: "text",
+                  name: "notes.txt",
+                  mimeType: "text/plain",
+                  sizeBytes: 7,
+                  excerpt: "private",
+                  truncated: false,
+                },
+              ]
+            : undefined,
+        ),
+      ).toMatchObject({
+        ok: false,
+        reason: "usage_limit",
+        message: LEANAI_COST_CAP_MESSAGE,
+      });
+    },
+  );
 
   it("passes validated attachments only to dedicated turns and turns web search off", async () => {
     const { runCoachAiTurn } = await setup(true);

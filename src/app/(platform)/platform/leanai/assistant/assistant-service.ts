@@ -1,3 +1,4 @@
+import { leanAiCostCapDenial } from "@/modules/billing/leanai-cost-cap-denial";
 import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
@@ -9,6 +10,7 @@ import {
   LEANAI_ASSISTANT_MAX_TURNS,
   LEANAI_ASSISTANT_MODULE_KEY,
   LEANAI_PAGE_CONTEXT_CONTRACT_VERSION,
+  LEANAI_TERMINAL_ATTEMPT_MESSAGE,
 } from "@/modules/leanai-context/assistant/constants";
 import { failClosedConversationStartedAt } from "@/modules/leanai-context/assistant/conversation-boundary";
 import { messagesFromSessionDetail } from "@/modules/leanai-context/assistant/conversation-history";
@@ -934,6 +936,19 @@ export async function sendLeanAiAssistantMessage(
       ...(dedicatedWorkspace ? { usedWebSearch: result.usedWebSearch } : {}),
     };
   } catch (error) {
+    const capDenial = leanAiCostCapDenial(error);
+    if (capDenial) return capDenial;
+    if (
+      input.pathname === "/platform/leanai" &&
+      error instanceof Error &&
+      error.message === LEANAI_TERMINAL_ATTEMPT_MESSAGE
+    ) {
+      return {
+        ok: false,
+        reason: "provider_error",
+        message: LEANAI_TERMINAL_ATTEMPT_MESSAGE,
+      };
+    }
     const messageText = hasAttachments
       ? "LeanAI could not complete this attachment reply. Please try again."
       : error instanceof Error

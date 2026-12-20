@@ -9,14 +9,34 @@ import type { PlanCode } from "./types";
  * per billed site (× quantity). `catalogueTokenAllowanceMetadata` is historical
  * monitoring copy only — not cost governance and not read by admission logic.
  *
- * Hard admission remains off until operator sets `credit_policy_enforced` and
- * rate cards are reviewed (cards stay `provisional=true` until then).
+ * Admission is enforced by the database for every organisation.
  */
-/** 1 cost credit = £0.001 reporting-currency budget (1000 micro-GBP). Illustrative until invoicing. */
+/** 1 cost credit = £0.001 reporting-currency budget (1000 micro-GBP). */
 export const LEANAI_CREDIT_MICRO_GBP_PER_CREDIT = 1_000;
 
-/** Do not enable hard admission until rate cards are verified and usage reviewed. */
-export const LEH_AI_CREDIT_POLICY_ENFORCED = false;
+export const LEH_AI_CREDIT_POLICY_ENFORCED = true;
+
+export function formatLeanAiAllowanceGbp(
+  credits: number,
+  minimumFractionDigits = 0,
+) {
+  return new Intl.NumberFormat("en-GB", {
+    style: "currency",
+    currency: "GBP",
+    minimumFractionDigits,
+    maximumFractionDigits: 3,
+  }).format((credits * LEANAI_CREDIT_MICRO_GBP_PER_CREDIT) / 1_000_000);
+}
+
+export type LeanAiAllowanceStatus = "available" | "warning" | "reached";
+
+export function leanAiAllowanceStatus(
+  allowance: number,
+  consumed: number,
+): LeanAiAllowanceStatus {
+  if (consumed >= allowance) return "reached";
+  return consumed / allowance >= 0.8 ? "warning" : "available";
+}
 
 export type LeanAiCreditPolicyDefault = {
   /** Illustrative internal provider budget per subscribed site/month (GBP minor). */
@@ -37,13 +57,13 @@ const POLICY_DEFAULTS: Record<
     catalogueTokenAllowanceMetadata: 500_000,
   },
   professional: {
-    internalProviderBudgetGbpPerSiteMinor: 12_000,
-    monthlyCreditAllowancePerSite: 120_000,
+    internalProviderBudgetGbpPerSiteMinor: 6_000,
+    monthlyCreditAllowancePerSite: 60_000,
     catalogueTokenAllowanceMetadata: 2_000_000,
   },
   founder: {
-    internalProviderBudgetGbpPerSiteMinor: 12_000,
-    monthlyCreditAllowancePerSite: 120_000,
+    internalProviderBudgetGbpPerSiteMinor: 6_000,
+    monthlyCreditAllowancePerSite: 60_000,
     catalogueTokenAllowanceMetadata: 2_000_000,
   },
 };
@@ -51,8 +71,8 @@ const POLICY_DEFAULTS: Record<
 export function resolveLeanAiCreditPolicyDefault(planCode: PlanCode | null) {
   if (planCode === "enterprise" || planCode === null) {
     return {
-      internalProviderBudgetGbpPerSiteMinor: 12_000,
-      monthlyCreditAllowancePerSite: 120_000,
+      internalProviderBudgetGbpPerSiteMinor: 6_000,
+      monthlyCreditAllowancePerSite: 60_000,
       catalogueTokenAllowanceMetadata: null as number | null,
     };
   }

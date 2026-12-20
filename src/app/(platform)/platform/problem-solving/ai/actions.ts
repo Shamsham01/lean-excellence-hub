@@ -1,5 +1,6 @@
 "use server";
 
+import { leanAiCostCapDenial } from "@/modules/billing/leanai-cost-cap-denial";
 import { revalidatePath } from "next/cache";
 
 import {
@@ -23,7 +24,12 @@ import {
 import { assertPlanModuleWrite } from "@/modules/billing/assert-module-write";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
-type ActionResult<T = undefined> = { error?: string; ok?: true; data?: T };
+type ActionResult<T = undefined> = {
+  error?: string;
+  ok?: true;
+  data?: T;
+  reason?: "usage_limit";
+};
 
 /** Ensure server-action payloads are plain JSON (Next.js RSC serialization). */
 function toPlainJson<T>(value: T): T {
@@ -147,6 +153,9 @@ export async function sendProblemSolvingAiMessage(input: {
       }),
     };
   } catch (error) {
+    const capDenial = leanAiCostCapDenial(error);
+    if (capDenial)
+      return { error: capDenial.message, reason: capDenial.reason };
     // Supabase PostgrestError values may be plain objects instead of Error.
     // Emit only non-sensitive diagnostic codes, never user prompts or case data.
     const detail =
@@ -275,6 +284,9 @@ export async function draftProblemSolvingStage(input: {
       }),
     };
   } catch (error) {
+    const capDenial = leanAiCostCapDenial(error);
+    if (capDenial)
+      return { error: capDenial.message, reason: capDenial.reason };
     const detail =
       error !== null && typeof error === "object"
         ? (error as { code?: unknown; status?: unknown })
