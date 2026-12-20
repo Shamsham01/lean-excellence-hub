@@ -16,6 +16,7 @@ import { toSuggestionCatalogErrorMessage } from "@/modules/suggestions/customer-
 import type { SetupWorkspaceRecordProposal } from "@/platform/ai/workspace-interactive";
 import type { Json } from "@/platform/supabase/database.types";
 
+import { applyCiMethodology } from "./apply-ci-methodology";
 import { applyWorkspaceSetup6B } from "./apply-setup-6b";
 import type { ApplyWorkspaceProposalResult, Created } from "./apply-proposal";
 import {
@@ -77,6 +78,24 @@ export async function applyWorkspaceSetup({
   const plan = prepared.plan;
   if (plan.type !== approvedPlan.type)
     return { ok: false, message: "The setup changed. Request a new proposal." };
+
+  if (plan.type === "ci_methodology_starter.publish") {
+    if (approvedPlan.type !== plan.type)
+      return {
+        ok: false,
+        message: "The setup changed. Request a new proposal.",
+      };
+    return applyCiMethodology({
+      supabase,
+      organisationId,
+      site,
+      proposal,
+      approvedPlan,
+      plan,
+      rememberDraft,
+      signRetry,
+    });
+  }
 
   if (
     plan.type === "people_invitation.send" ||

@@ -57,6 +57,13 @@ vi.mock("@/platform/ai/coach-orchestrator", () => ({
   runCoachAiTurn: vi.fn(),
 }));
 
+vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/record-draft-proposal",
+  () => ({
+    prepareWorkspaceDraftProposal: vi.fn(),
+  }),
+);
+
 function siteContext(mode: "site" | "all", activeSiteId: string | null) {
   return {
     units: [],
@@ -90,6 +97,10 @@ function coachSessionDetail(siteUnitId: string | null, membershipId = "mem-a") {
 import type { LeanAiAssistantView } from "@/modules/leanai-context/assistant/types";
 import type { LeanAiContextualSnapshot } from "@/modules/leanai-context/types";
 import type { RunCoachAiTurnResult } from "@/platform/ai/coach-orchestrator";
+import type {
+  WorkspaceRecordProposal,
+  WorkspaceDraftProposal,
+} from "@/platform/ai/workspace-interactive";
 
 const assistantView: LeanAiAssistantView = {
   organisationId: "org-a",
@@ -468,6 +479,203 @@ describe("dedicated workspace action", () => {
     expect(runCoachAiTurn).not.toHaveBeenCalled();
   });
 
+  const caseProposal: WorkspaceDraftProposal = {
+    type: "problem_solving_case.create",
+    suggestion: null,
+    action: null,
+    unit: null,
+    setup: null,
+    project: null,
+    why: "Investigate the defect",
+    problem_solving_case: {
+      title: "Inspect the packing defect",
+      organisation_unit_id: null,
+      owner_membership_id: null,
+      problem_statement: "Packing defects were observed.",
+      priority: "high",
+      severity: null,
+      method_version_id: null,
+    },
+  };
+  const caseAttachments = [
+    {
+      kind: "text" as const,
+      name: "defects.txt",
+      mimeType: "text/plain",
+      sizeBytes: 7,
+      excerpt: "private",
+      truncated: false,
+    },
+  ];
+  const blockedProposals: WorkspaceRecordProposal[] = [
+    {
+      type: "project.create",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      why: "Improve flow",
+      project: {
+        title: "Improve packing",
+        unit_id: null,
+        owner_membership_id: null,
+        problem_statement: null,
+        priority: null,
+        objective: null,
+        expected_impact_summary: null,
+        methodology_version_id: null,
+      },
+    },
+    {
+      type: "unit.create",
+      suggestion: null,
+      action: null,
+      unit: {
+        parent: "active_site",
+        units: [{ name: "Packing", unit_type: "area" }],
+      },
+      setup: null,
+      why: "Set up the site",
+    },
+    {
+      type: "suggestion_categories.create",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: {
+        names: ["Safety"],
+        name: null,
+        review_target_days: null,
+        threshold_percent: null,
+        areas: null,
+        email: null,
+        display_name: null,
+        access: null,
+        pack: null,
+      },
+      why: "Prepare the catalogue",
+    },
+  ];
+  async function attachmentDraftTurn(proposal: WorkspaceRecordProposal) {
+    const { runCoachAiTurn } = await setup(false);
+    const { prepareWorkspaceDraftProposal } =
+      await import("@/app/(platform)/platform/leanai/assistant/record-draft-proposal");
+    vi.mocked(prepareWorkspaceDraftProposal).mockReset();
+    vi.mocked(runCoachAiTurn).mockResolvedValueOnce({
+      runId: "run-1",
+      assistantMessageId: "assistant-1",
+      envelope: {
+        message: "Review the draft.",
+        suggested_next_step: null,
+        permission_note: null,
+        follow_up_prompts: [],
+        record_proposal: proposal,
+      },
+      model: "test-model",
+      logicalModelClass: "economy",
+      externalSources: [],
+      usedWebSearch: false,
+    });
+    const { sendLeanAiAssistantMessage } =
+      await import("@/app/(platform)/platform/leanai/assistant/assistant-service");
+    return {
+      prepareWorkspaceDraftProposal,
+      send: () =>
+        sendLeanAiAssistantMessage(
+          { pathname: "/platform/leanai", message: "Review the attachment" },
+          caseAttachments,
+        ),
+    };
+  }
+
+  it("prepares a scoped Problem Solving attachment case without writing it or linking evidence", async () => {
+    const { prepareWorkspaceDraftProposal, send } =
+      await attachmentDraftTurn(caseProposal);
+    vi.mocked(prepareWorkspaceDraftProposal).mockResolvedValueOnce({
+      ok: true,
+      proposal: caseProposal,
+      preview: {
+        title: "Review new Problem Solving case draft",
+        target: "Problem Solving",
+        changes: [],
+      },
+    });
+    vi.stubEnv("SUPABASE_SECRET_KEY", "test-approval-signing-key");
+    try {
+      await expect(send()).resolves.toMatchObject({
+        ok: true,
+        envelope: {
+          record_proposal: caseProposal,
+          message: expect.stringContaining("not saved as evidence"),
+        },
+        recordApproval: { token: expect.any(String) },
+      });
+      expect(prepareWorkspaceDraftProposal).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organisationId: "org-a",
+          membershipId: "mem-a",
+          site: expect.objectContaining({ activeSiteId: "site-current" }),
+          proposal: caseProposal,
+        }),
+      );
+      expect(rpc.mock.calls.map(([name]) => name)).not.toContain(
+        "create_problem_solving_case_draft",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each(blockedProposals)(
+    "blocks attachment proposal $type",
+    async (proposal) => {
+      const { prepareWorkspaceDraftProposal, send } =
+        await attachmentDraftTurn(proposal);
+      const result = await send();
+      expect(result).toMatchObject({
+        ok: true,
+        envelope: {
+          message: expect.stringContaining(
+            "Attachment turns can draft a Suggestion, Action or Problem Solving case only. Ask about other drafts or setup in a separate turn.",
+          ),
+        },
+      });
+      expect(result).not.toHaveProperty("recordApproval");
+      expect(result).not.toHaveProperty("envelope.record_proposal");
+      expect(prepareWorkspaceDraftProposal).not.toHaveBeenCalled();
+      expect(rpc.mock.calls.map(([name]) => name)).not.toContain(
+        "create_improvement_project",
+      );
+    },
+  );
+
+  it("blocks a Problem Solving attachment proposal during a read-only trial", async () => {
+    const { prepareWorkspaceDraftProposal, send } =
+      await attachmentDraftTurn(caseProposal);
+    const { loadCurrentOrganisationTrial } =
+      await import("@/modules/trial/load");
+    vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+      active: true,
+      daysLeft: 0,
+      expiresAt: "2026-12-18T00:00:00Z",
+      leanAiCreditCap: 0,
+      nextStep: null,
+      planCode: "trial",
+      readOnly: true,
+      setup: [],
+      siteLimit: 1,
+      status: "expired",
+    });
+    const result = await send();
+    expect(result).toMatchObject({
+      ok: true,
+      envelope: { message: expect.stringContaining("read-only") },
+    });
+    expect(result).not.toHaveProperty("recordApproval");
+    expect(prepareWorkspaceDraftProposal).not.toHaveBeenCalled();
+  });
+
   it.each([
     [false, false, false],
     [false, true, false],
@@ -654,58 +862,67 @@ describe("dedicated workspace action", () => {
     );
   });
 
-  it("rejects invitation approvals during a read-only trial before reading the session", async () => {
-    const mocks = await setup(false);
-    const { loadCurrentOrganisationTrial } =
-      await import("@/modules/trial/load");
-    vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
-      active: true,
-      daysLeft: 0,
-      expiresAt: "2026-12-18T00:00:00Z",
-      leanAiCreditCap: 0,
-      nextStep: null,
-      planCode: "trial",
-      readOnly: true,
-      setup: [],
-      siteLimit: 1,
-      status: "expired",
-    });
-    const result = await mocks.applyLeanAiProposalAction({
-      proposal: {
-        type: "people_invitation.send",
-        suggestion: null,
-        action: null,
-        unit: null,
-        setup: {
-          names: null,
-          name: null,
-          review_target_days: null,
-          threshold_percent: null,
-          areas: null,
-          email: "operator@example.test",
-          display_name: null,
-          access: "operator",
-          pack: null,
+  it.each([
+    "people_invitation.send",
+    "ci_methodology_starter.publish",
+  ] as const)(
+    "rejects %s approvals during a read-only trial before reading the session",
+    async (type) => {
+      const mocks = await setup(false);
+      const { loadCurrentOrganisationTrial } =
+        await import("@/modules/trial/load");
+      vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+        active: true,
+        daysLeft: 0,
+        expiresAt: "2026-12-18T00:00:00Z",
+        leanAiCreditCap: 0,
+        nextStep: null,
+        planCode: "trial",
+        readOnly: true,
+        setup: [],
+        siteLimit: 1,
+        status: "expired",
+      });
+      const result = await mocks.applyLeanAiProposalAction({
+        proposal: {
+          type,
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: {
+            names: null,
+            name: type === "ci_methodology_starter.publish" ? "dmaic" : null,
+            review_target_days: null,
+            threshold_percent: null,
+            areas: null,
+            email:
+              type === "people_invitation.send"
+                ? "operator@example.test"
+                : null,
+            display_name: null,
+            access: type === "people_invitation.send" ? "operator" : null,
+            pack: null,
+          },
+          why: "Invite a colleague.",
         },
-        why: "Invite a colleague.",
-      },
-      sessionId: "c74eb5fe-39ed-447d-9645-68dd0964f568",
-      turnId: "5e51b962-50ad-44ed-98cb-a6bebf51539a",
-      proposalKey: "43feaced-839e-4ca7-982e-b8f6f36e275a",
-      approvalToken: "untrusted",
-      expectedWorkspaceScope: {
-        organisationId: "org-a",
-        membershipId: "mem-a",
-        siteMode: "site",
-        siteUnitId: "site-current",
-      },
-    });
-    expect(result).toMatchObject({
-      ok: false,
-      message: "This trial workspace is read-only.",
-    });
-    expect(rpc).not.toHaveBeenCalled();
-  });
+        sessionId: "c74eb5fe-39ed-447d-9645-68dd0964f568",
+        turnId: "5e51b962-50ad-44ed-98cb-a6bebf51539a",
+        proposalKey: "43feaced-839e-4ca7-982e-b8f6f36e275a",
+        approvalToken: "untrusted",
+        expectedWorkspaceScope: {
+          organisationId: "org-a",
+          membershipId: "mem-a",
+          siteMode: "site",
+          siteUnitId: "site-current",
+        },
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        message: "This trial workspace is read-only.",
+      });
+      expect(rpc).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects stale approval scope before even reading the old session", async () => {
     const mocks = await setup(false);

@@ -1,3 +1,4 @@
+import { workspaceSetupCiMethodologyOptions } from "./ci-methodology-starters";
 import { COMMON_UNIT_TYPES } from "@/modules/organisation/unit-types";
 import type {
   WorkspaceQuestion,
@@ -183,6 +184,18 @@ export function groundWorkspaceQuestionCard(
         options: COMMON_UNIT_TYPES.map(({ label, value }) => ({
           label,
           value,
+        })),
+        allow_custom: false,
+      });
+      continue;
+    }
+    if (field === "setup_ci_methodology") {
+      questions.push({
+        ...question,
+        prompt,
+        options: workspaceSetupCiMethodologyOptions().map(({ id, name }) => ({
+          value: id,
+          label: name,
         })),
         allow_custom: false,
       });

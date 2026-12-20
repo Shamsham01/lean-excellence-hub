@@ -22,12 +22,18 @@ import type { WorkspaceRecordProposal } from "@/platform/ai/workspace-interactiv
 import type { Database, Json } from "@/platform/supabase/database.types";
 
 import {
+  CI_METHODOLOGY_HREF,
+  prepareCiMethodologyProposal,
+  type CiMethodologySetupPlan,
+} from "./ci-methodology-proposal";
+import {
   prepareWorkspaceSetupProposal6B,
   type SetupPlan6B,
 } from "./setup-proposal-6b";
 
 export type SetupPlan =
   | SetupPlan6B
+  | CiMethodologySetupPlan
   | {
       type: "suggestion_categories.create";
       entries: { name: string; code: string }[];
@@ -108,6 +114,19 @@ export async function prepareWorkspaceSetupProposal({
     }
 > {
   try {
+    if (proposal.type === "ci_methodology_starter.publish") {
+      if (approvedPlan && approvedPlan.type !== proposal.type) return changed();
+      return await prepareCiMethodologyProposal({
+        supabase,
+        organisationId,
+        site,
+        proposal,
+        ...(approvedPlan
+          ? { approvedPlan: approvedPlan as CiMethodologySetupPlan }
+          : {}),
+        ...(retryRecordId ? { retryRecordId } : {}),
+      });
+    }
     const siteId = site.mode === "site" ? site.activeSiteId : null;
     const selected = site.sites.find(({ id }) => id === siteId);
     if (!siteId || !selected)
@@ -419,6 +438,9 @@ export async function prepareWorkspaceSetupProposal({
     unstable_rethrow(error);
     return fail(
       "LeanAI could not verify this setup. Check the setup page or try again.",
+      proposal.type === "ci_methodology_starter.publish"
+        ? CI_METHODOLOGY_HREF
+        : undefined,
     );
   }
 }

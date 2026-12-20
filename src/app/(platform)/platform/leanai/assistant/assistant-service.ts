@@ -1,3 +1,4 @@
+import { workspaceSetupCiMethodologyOptions } from "@/modules/leanai-context/workspace/ci-methodology-starters";
 import { prepareWorkspaceDraftProposal } from "./record-draft-proposal";
 import { isWorkspaceDraftProposal } from "@/platform/ai/workspace-interactive";
 import { leanAiCostCapDenial } from "@/modules/billing/leanai-cost-cap-denial";
@@ -385,6 +386,7 @@ function workspaceOptionAnswers(
   optionMap.setup_areas = workspaceSetupAreaOptions(setupAreas);
   optionMap.setup_invite_access = workspaceSetupInviteOptions(inviteOptions);
   optionMap.setup_skills_pack = workspaceSetupSkillsPackOptions();
+  optionMap.setup_ci_methodology = workspaceSetupCiMethodologyOptions();
   const result: WorkspaceOptionAnswer[] = [];
   for (const item of input.slice(0, 3)) {
     if (
@@ -823,10 +825,11 @@ export async function sendLeanAiAssistantMessage(
         if (
           hasAttachments &&
           record_proposal.type !== "suggestion.create" &&
-          record_proposal.type !== "action.create"
+          record_proposal.type !== "action.create" &&
+          record_proposal.type !== "problem_solving_case.create"
         ) {
           notes.push(
-            "Attachment turns can draft a Suggestion or Action only. Ask about setup in a separate turn.",
+            "Attachment turns can draft a Suggestion, Action or Problem Solving case only. Ask about other drafts or setup in a separate turn.",
           );
         } else if (trial.active && trial.readOnly) {
           notes.push(
@@ -894,12 +897,27 @@ export async function sendLeanAiAssistantMessage(
                 "/platform/projects/new": "Open new CI Project",
                 "/platform/projects/methodologies": "Open CI methodologies",
               };
-              const label = labels[valid.href];
+              const methodologyProposal =
+                record_proposal.type === "ci_methodology_starter.publish";
+              const methodologyEditor =
+                methodologyProposal &&
+                /^\/platform\/projects\/methodologies\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(
+                  valid.href,
+                );
+              const permittedRoute = methodologyEditor
+                ? "/platform/projects/methodologies"
+                : valid.href;
+              const label = methodologyEditor
+                ? "Open CI methodology editor"
+                : labels[valid.href];
               if (
                 label &&
-                (!isWorkspaceDraftProposal(record_proposal) ||
+                (!(
+                  isWorkspaceDraftProposal(record_proposal) ||
+                  methodologyProposal
+                ) ||
                   workspaceReplyRoutes?.some(
-                    (route) => route.route === valid.href,
+                    (route) => route.route === permittedRoute,
                   ))
               )
                 envelope.suggested_next_step = { label, route: valid.href };
@@ -937,6 +955,14 @@ export async function sendLeanAiAssistantMessage(
                   : undefined,
             );
             if (token) {
+              if (
+                hasAttachments &&
+                record_proposal.type === "problem_solving_case.create"
+              ) {
+                notes.push(
+                  "The photo or file was analysed for this turn only and is not saved as evidence. After creating the draft, you can upload evidence on the Problem Solving case page.",
+                );
+              }
               envelope.record_proposal =
                 "proposal" in valid ? valid.proposal : record_proposal;
               recordApproval = {

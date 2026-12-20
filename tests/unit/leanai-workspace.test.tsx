@@ -641,6 +641,13 @@ describe("LeanAI Workspace", () => {
       "/platform/skills/setup/drafts/abc",
     ],
     [
+      "ci_methodology_starter.publish",
+      "ci_project_methodology",
+      "CI methodology published",
+      "Open CI methodology",
+      "/platform/projects/methodologies/abc",
+    ],
+    [
       "training_quick_start.publish",
       "training_bundle",
       "Training starter published",
@@ -662,7 +669,7 @@ describe("LeanAI Workspace", () => {
             unit: null,
             setup: {
               names: null,
-              name: null,
+              name: type === "ci_methodology_starter.publish" ? "dmaic" : null,
               review_target_days: null,
               threshold_percent: null,
               areas: null,

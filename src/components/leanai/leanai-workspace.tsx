@@ -631,6 +631,10 @@ export function LeanAiWorkspace({
             "Open Problem Solving case",
           ],
           project: ["CI Project draft created", "Open CI Project"],
+          ci_project_methodology: [
+            "CI methodology published",
+            "Open CI methodology",
+          ],
           suggestion: ["Suggestion submitted", "Open suggestion"],
           action: ["Action created", "Open action"],
           unit: ["Areas created", "Open organisation structure"],

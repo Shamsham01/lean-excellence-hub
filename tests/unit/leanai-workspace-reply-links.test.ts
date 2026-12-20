@@ -18,10 +18,14 @@ vi.mock("server-only", () => ({}));
 const mocks = vi.hoisted(() => ({
   hasGrant: vi.fn<(key: string) => Promise<boolean>>(async () => false),
   hasPermission: vi.fn<(key: string) => Promise<boolean>>(async () => false),
+  scoped: vi.fn<(key: string, unit: string | null) => Promise<boolean>>(
+    async () => false,
+  ),
 }));
 vi.mock("@/modules/platform-shell/permissions", () => ({
   currentMemberHasGrantPermission: mocks.hasGrant,
   currentMemberHasPermission: mocks.hasPermission,
+  currentMemberHasScopedPermission: mocks.scoped,
   prefetchMemberGrantPermissions: vi.fn(),
   prefetchMemberPermissions: vi.fn(),
 }));
@@ -93,6 +97,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   mocks.hasGrant.mockReset();
   mocks.hasPermission.mockReset();
+  mocks.scoped.mockReset();
 });
 
 describe("LeanAI workspace next-step routes", () => {
@@ -114,6 +119,35 @@ describe("LeanAI workspace next-step routes", () => {
       label: setup.routeLabel,
       route: setup.route,
     });
+  });
+
+  it("requires organisation-wide project management for a methodology link", async () => {
+    const { loadCurrentOrganisationEntitlements } =
+      await import("@/modules/billing/load-current-entitlements");
+    vi.mocked(loadCurrentOrganisationEntitlements).mockResolvedValue({
+      modules: { projects: true },
+    } as Awaited<ReturnType<typeof loadCurrentOrganisationEntitlements>>);
+    mocks.hasPermission.mockResolvedValue(true);
+    mocks.scoped.mockResolvedValue(false);
+    expect(await loadWorkspaceReplyRoutes()).not.toContainEqual({
+      route: "/platform/projects/methodologies",
+      label: "Open CI methodologies",
+    });
+    mocks.scoped.mockResolvedValue(true);
+    expect(await loadWorkspaceReplyRoutes()).toContainEqual({
+      route: "/platform/projects/methodologies",
+      label: "Open CI methodologies",
+    });
+    expect(mocks.scoped).toHaveBeenCalledWith("projects.manage", null);
+    vi.mocked(loadCurrentOrganisationEntitlements).mockResolvedValue({
+      modules: {
+        actions: true,
+        suggestions: true,
+        projects: false,
+        skills: true,
+        training: true,
+      },
+    } as Awaited<ReturnType<typeof loadCurrentOrganisationEntitlements>>);
   });
 
   it("only links catalogue mapping setup when both manage permissions are present", async () => {

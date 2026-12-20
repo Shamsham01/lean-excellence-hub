@@ -12,6 +12,31 @@ const question = (key: WorkspaceQuestion["field_key"]): WorkspaceQuestion => ({
 });
 
 describe("LeanAI Step 6B setup question grounding", () => {
+  it("grounds only the four canonical published methodology starter choices", () => {
+    const card = groundWorkspaceQuestionCard(
+      { questions: [question("setup_ci_methodology")] },
+      undefined,
+    ).card;
+    expect(card?.questions[0]).toMatchObject({
+      allow_custom: false,
+      options: [
+        {
+          value: "dmaic",
+          label: "DMAIC: Define, Measure, Analyze, Improve, Control",
+        },
+        { value: "pdca", label: "PDCA: Plan, Do, Check, Act" },
+        {
+          value: "kaizen-event",
+          label: "Kaizen Event: Prepare, Discover, Implement, Close",
+        },
+        {
+          value: "basic-improvement",
+          label: "Basic Improvement: Identify, Implement, Verify",
+        },
+      ],
+    });
+  });
+
   it("uses only server-grounded site access labels and no custom access", () => {
     const result = groundWorkspaceQuestionCard(
       { questions: [question("setup_invite_access")] },

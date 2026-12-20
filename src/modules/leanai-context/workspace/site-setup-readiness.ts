@@ -465,7 +465,7 @@ export async function loadLeanAiSiteSetupReadiness({
           currentMemberHasPermission(PROBLEM_SOLVING_PERMISSIONS.view),
       },
       entitled("projects") && {
-        label: "active CI methodologies",
+        label: "published CI methodologies",
         probe: guarded(
           () =>
             anyAllowed(
@@ -473,11 +473,18 @@ export async function loadLeanAiSiteSetupReadiness({
               currentMemberHasGrantPermission(PROJECTS_PERMISSIONS.manage),
             ),
           () =>
-            countRows(count("ci_project_methodologies").eq("status", "active")),
+            countRows(
+              count(
+                "ci_project_methodology_versions",
+                "id,ci_project_methodologies!inner(id)",
+              )
+                .eq("status", "published")
+                .eq("ci_project_methodologies.status", "active"),
+            ),
         ),
         route: "/platform/projects/methodologies",
         routeLabel: "Open CI methodologies",
-        canOpen: () => currentMemberHasPermission(PROJECTS_PERMISSIONS.manage),
+        canOpen: () => org(PROJECTS_PERMISSIONS.manage),
       },
       entitled("suggestions") && {
         label: "active Suggestion categories",
@@ -512,7 +519,8 @@ export async function loadLeanAiSiteSetupReadiness({
             combinedResult(results, true),
             missingIndex >= 0 &&
               (target.route === SUGGESTIONS.route ||
-                target.route === FOUNDATIONS.route) &&
+                target.route === FOUNDATIONS.route ||
+                target.route === "/platform/projects/methodologies") &&
               link.canOpenRoute !== false,
           );
         })()

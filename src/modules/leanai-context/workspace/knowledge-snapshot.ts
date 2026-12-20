@@ -42,7 +42,7 @@ import type {
   SiteSetupStep,
 } from "./site-setup-readiness-types";
 
-export const WORKSPACE_KNOWLEDGE_CAP = 6000;
+export const WORKSPACE_KNOWLEDGE_CAP = 12000;
 export const WORKSPACE_SITE_SETUP_CAP = 1800;
 export const WORKSPACE_OPS_CAP = 1500;
 const ITEM_LIMIT = 5;

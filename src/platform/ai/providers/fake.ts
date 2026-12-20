@@ -613,7 +613,7 @@ function fakeWorkspaceInteractiveResponse(
   attachments: CreateResponseInput["attachments"],
 ): CreateResponseResult | null {
   const request = extractUserRequest(user).trim();
-  const attachMode = /^leanai-e2e-attach (describe|suggestion)$/.exec(
+  const attachMode = /^leanai-e2e-attach (describe|suggestion|case)$/.exec(
     request,
   )?.[1];
   const draftKind =
@@ -634,6 +634,9 @@ function fakeWorkspaceInteractiveResponse(
     /^leanai-e2e-6b (maturity|skills|training|people)(?: (leanai-6b-[a-f0-9-]+@example\.test))?$/.exec(
       request,
     );
+  const methodologyAnswer =
+    request.includes("My answers:") &&
+    request.includes("Choose a CI methodology starter");
   const asksSetupStarter = request.startsWith("leanai-e2e-starter ");
   const asksSiteSetup = request.includes(
     "Check the setup order for my current site. What is the next prerequisite I should complete and why?",
@@ -650,6 +653,7 @@ function fakeWorkspaceInteractiveResponse(
     !asksSiteSetup &&
     !siteSetupAnswers &&
     !asksSetupStarter &&
+    !methodologyAnswer &&
     !setup6b &&
     !request.includes("Foundation Safety, Foundation Quality")
   )
@@ -716,22 +720,26 @@ function fakeWorkspaceInteractiveResponse(
   const starterAnswers =
     request.includes("My answers:") &&
     request.includes("Foundation Safety, Foundation Quality");
-  const starterKind = starterAnswers
-    ? "categories"
-    : request.slice("leanai-e2e-starter ".length).trim();
+  const starterKind = methodologyAnswer
+    ? "methodology"
+    : starterAnswers
+      ? "categories"
+      : request.slice("leanai-e2e-starter ".length).trim();
   const starterStep = {
     categories: "org_ci_foundations",
+    methodology: "org_ci_foundations",
     programme: "site_suggestions",
     "5s": "site_five_s",
     gemba: "site_gemba",
   }[starterKind];
   const isStarter =
-    (asksSetupStarter || starterAnswers) &&
+    (asksSetupStarter || starterAnswers || methodologyAnswer) &&
     setup?.mode === "site" &&
     setup.siteName === "Deserts Deluxe E2E" &&
     starterStep &&
     setupActions.includes(starterStep);
-  if ((asksSetupStarter || starterAnswers) && !isStarter) return null;
+  if ((asksSetupStarter || starterAnswers || methodologyAnswer) && !isStarter)
+    return null;
 
   const suggestions = workspaceKnowledge?.formOptions?.suggestions;
   const priorities = workspaceKnowledge?.formOptions?.actions?.priorities;
@@ -867,6 +875,40 @@ function fakeWorkspaceInteractiveResponse(
         setup: null,
         why: "Try a small change first.",
       };
+    } else if (received?.length && attachMode === "case") {
+      const options = workspaceKnowledge?.formOptions?.problemSolving;
+      const unit = options?.units?.[0];
+      const owner = options?.owners?.find(
+        (person) => person.displayName === "Me",
+      );
+      if (
+        options?.canCreate &&
+        unit &&
+        owner &&
+        options.priorities?.includes("high")
+      ) {
+        message +=
+          " Review the Problem Solving case draft, then click Approve & Create.";
+        recordProposal = {
+          type: "problem_solving_case.create",
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: null,
+          project: null,
+          problem_solving_case: {
+            title: "Step 9 photo packing defect",
+            organisation_unit_id: unit.id,
+            owner_membership_id: owner.membershipId,
+            problem_statement:
+              "Investigate the packing defect observed in the temporary attachment.",
+            priority: "high",
+            severity: null,
+            method_version_id: null,
+          },
+          why: "Investigate the observed defect.",
+        };
+      }
     }
   } else if (setup6b && target6b) {
     message = "Review the setup before approving.";
@@ -889,7 +931,49 @@ function fakeWorkspaceInteractiveResponse(
       why: "Prepare the approved setup for this fixture.",
     };
   } else if (isStarter) {
-    if (starterKind === "categories" && !starterAnswers) {
+    if (starterKind === "methodology" && !methodologyAnswer) {
+      message = "Choose an organisation-wide starter.";
+      questionCard = {
+        questions: [
+          {
+            id: "q1",
+            prompt: "Choose a CI methodology starter",
+            field_key: "setup_ci_methodology",
+            options: [],
+            allow_custom: false,
+          },
+        ],
+      };
+    } else if (starterKind === "methodology") {
+      const key = workspaceAnswers?.find(
+        (a) => a.fieldKey === "setup_ci_methodology",
+      )?.value;
+      if (
+        key &&
+        ["dmaic", "pdca", "kaizen-event", "basic-improvement"].includes(key)
+      ) {
+        message =
+          "Review the CI methodology starter, then click Approve & Create.";
+        recordProposal = {
+          type: "ci_methodology_starter.publish",
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: {
+            names: null,
+            name: key,
+            review_target_days: null,
+            threshold_percent: null,
+            areas: null,
+            email: null,
+            display_name: null,
+            access: null,
+            pack: null,
+          },
+          why: "Publish a starter for the organisation.",
+        };
+      }
+    } else if (starterKind === "categories" && !starterAnswers) {
       message = "Which organisation-wide category names should we start with?";
       questionCard = {
         questions: [

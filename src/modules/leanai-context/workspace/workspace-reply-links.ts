@@ -9,6 +9,7 @@ import { platformNavigation } from "@/modules/platform-shell/navigation";
 import {
   currentMemberHasGrantPermission,
   currentMemberHasPermission,
+  currentMemberHasScopedPermission,
   prefetchMemberGrantPermissions,
   prefetchMemberPermissions,
 } from "@/modules/platform-shell/permissions";
@@ -76,17 +77,18 @@ export async function loadWorkspaceReplyRoutes(
         route: "/platform/problem-solving/new",
         label: "Open new Problem Solving case",
       });
-    if (
-      organisationHasModuleEntitlement(entitlements, "projects") &&
-      (await currentMemberHasPermission("projects.manage"))
-    )
-      routes.push(
-        { route: "/platform/projects/new", label: "Open new CI Project" },
-        {
+    if (organisationHasModuleEntitlement(entitlements, "projects")) {
+      if (await currentMemberHasPermission("projects.manage"))
+        routes.push({
+          route: "/platform/projects/new",
+          label: "Open new CI Project",
+        });
+      if (await currentMemberHasScopedPermission("projects.manage", null))
+        routes.push({
           route: "/platform/projects/methodologies",
           label: "Open CI methodologies",
-        },
-      );
+        });
+    }
     const catalogueSetup = [
       {
         module: "skills",

@@ -77,6 +77,12 @@ function setup({
     ],
     maturity_model_versions: [orgRow({ status: "published" })],
     ci_project_methodologies: [orgRow({ status: "active" })],
+    ci_project_methodology_versions: [
+      orgRow({
+        status: "published",
+        "ci_project_methodologies.status": "active",
+      }),
+    ],
     problem_solving_methods: [orgRow({ status: "active" })],
     suggestion_categories: [orgRow({ status: "active" })],
     suggestion_programme_versions: [
@@ -231,6 +237,37 @@ describe("LeanAI per-site setup readiness", () => {
       site_maturity_assessment: { canApplyInChat: false },
     });
     expect((await load(true)).site_skills_training).toMatchObject({
+      status: "missing",
+      canApplyInChat: false,
+    });
+  });
+
+  it("treats unpublished methodologies as missing and permits chat setup only for organisation managers", async () => {
+    const { load } = setup({
+      rows: {
+        ci_project_methodology_versions: [
+          orgRow({
+            status: "draft",
+            "ci_project_methodologies.status": "active",
+          }),
+        ],
+      },
+    });
+    const foundation = async () => {
+      const result = await load();
+      if (!("mode" in result) || result.mode !== "site")
+        throw new Error("Expected site");
+      return result.steps.find((s) => s.key === "org_ci_foundations");
+    };
+    expect(await foundation()).toMatchObject({
+      status: "missing",
+      route: "/platform/projects/methodologies",
+      canApplyInChat: true,
+    });
+    scoped.mockImplementation(
+      async (key, unitId) => key !== "projects.manage" || !!unitId,
+    );
+    expect(await foundation()).toMatchObject({
       status: "missing",
       canApplyInChat: false,
     });
