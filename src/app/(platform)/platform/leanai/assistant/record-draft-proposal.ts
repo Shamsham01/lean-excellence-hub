@@ -18,7 +18,7 @@ export async function prepareWorkspaceDraftProposal(
 ) {
   const { proposal, site, membershipId } = input;
   const isCase = proposal.type === "problem_solving_case.create";
-  const module = isCase ? "problem_solving" : "projects";
+  const draftModule = isCase ? "problem_solving" : "projects";
   const href = isCase
     ? "/platform/problem-solving/new"
     : "/platform/projects/new";
@@ -30,7 +30,7 @@ export async function prepareWorkspaceDraftProposal(
   try {
     if (site.mode !== "site" || !site.activeSiteId)
       return fail("Choose a specific site before creating a draft.");
-    const options = await loadRecordDraftOptions(input, module);
+    const options = await loadRecordDraftOptions(input, draftModule);
     if ("unavailable" in options)
       return fail(
         options.reason ??
