@@ -1170,6 +1170,58 @@ test("LeanAI guides blank site setup and creates areas only after approval", asy
   await expect(
     workspace.getByRole("button", { name: "Approve & Create" }),
   ).toHaveCount(0);
+
+  const updateNames = [
+    "Preparation",
+    "Production",
+    "Primary Packing",
+    "Secondary Packing",
+    "Warehouse & Logistics",
+  ];
+  for (const [index, name] of updateNames.entries()) {
+    const { error } = await owner.rpc("create_organisation_unit", {
+      target_organisation_id: fixture.organisationId,
+      target_parent_unit_id: operations!.id,
+      unit_code: "update-area-" + index,
+      unit_name: name,
+      unit_type: "area",
+    });
+    if (error) throw error;
+  }
+  await page.reload();
+  await workspace
+    .getByRole("textbox", { name: "Ask LeanAI" })
+    .fill("leanai-e2e-unit-update");
+  await workspace.getByRole("button", { name: "Send", exact: true }).click();
+  const updateApprove = workspace.getByRole("button", {
+    name: "Approve & Update",
+  });
+  await expect(updateApprove).toBeEnabled({ timeout: 45000 });
+  await expect(
+    workspace.getByText("Area → Department", { exact: true }),
+  ).toHaveCount(5);
+  const beforeUpdate = await descendants(operations!.id);
+  if (beforeUpdate.error) throw beforeUpdate.error;
+  expect(
+    beforeUpdate.data
+      .filter((r) => updateNames.includes(r.name))
+      .every((r) => r.unit_type === "area"),
+  ).toBe(true);
+  await updateApprove.click();
+  await expect(
+    workspace.getByText("Site structure updated", { exact: true }),
+  ).toBeVisible({ timeout: 30000 });
+  const afterUpdate = await descendants(operations!.id);
+  if (afterUpdate.error) throw afterUpdate.error;
+  expect(afterUpdate.data.filter((r) => updateNames.includes(r.name))).toEqual(
+    expect.arrayContaining(
+      beforeUpdate.data
+        .filter((r) => updateNames.includes(r.name))
+        .map((r) => ({ ...r, unit_type: "department" })),
+    ),
+  );
+  expect(afterUpdate.data.length).toBe(beforeUpdate.data.length);
+  await expect(updateApprove).toHaveCount(0);
 });
 
 test("LeanAI publishes starter setup in chat only after explicit approval", async ({

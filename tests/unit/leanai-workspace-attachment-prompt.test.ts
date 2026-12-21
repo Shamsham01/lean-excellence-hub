@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v12");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v13");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,

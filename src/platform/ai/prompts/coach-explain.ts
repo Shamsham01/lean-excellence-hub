@@ -79,6 +79,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             "suggestion.create",
             "action.create",
             "unit.create",
+            "unit.update",
             "problem_solving_case.create",
             "project.create",
             ...WORKSPACE_SETUP_TYPES,
@@ -103,19 +104,36 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             assignee_membership_id: NULLABLE_TEXT,
           }),
         ),
-        unit: nullable(
-          strictObject({
-            units: {
-              type: "array",
-              items: strictObject({
-                name: TEXT,
-                unit_type: { type: "string", enum: WORKSPACE_UNIT_TYPES },
-                parent: NULLABLE_TEXT,
-              }),
-            },
-            parent: { type: "string", enum: ["active_site"] },
-          }),
-        ),
+        unit: nullable({
+          anyOf: [
+            strictObject({
+              units: {
+                type: "array",
+                items: strictObject({
+                  name: TEXT,
+                  unit_type: { type: "string", enum: WORKSPACE_UNIT_TYPES },
+                  parent: NULLABLE_TEXT,
+                }),
+              },
+              parent: { type: "string", enum: ["active_site"] },
+            }),
+            strictObject({
+              updates: {
+                type: "array",
+                items: strictObject({
+                  name: TEXT,
+                  unit_type: nullable({
+                    type: "string",
+                    enum: WORKSPACE_UNIT_TYPES,
+                  }),
+                  new_name: NULLABLE_TEXT,
+                  parent: NULLABLE_TEXT,
+                  current_parent: NULLABLE_TEXT,
+                }),
+              },
+            }),
+          ],
+        }),
         problem_solving_case: nullable(
           strictObject({
             title: TEXT,

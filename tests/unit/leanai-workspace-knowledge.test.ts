@@ -238,7 +238,9 @@ describe("workspace knowledge snapshot", () => {
     expect(result.unitCreateInChat).toBe(true);
     expect(result.siteStructure).toEqual({
       site: "Site A",
-      units: [{ name: "Operations", type: "department", parent: "site" }],
+      unitCount: 1,
+      shownCount: 1,
+      units: [["Operations", "department", "site"]],
       canManage: true,
     });
     expect((await load("site", true)).unitCreateInChat).toBeUndefined();
@@ -354,6 +356,72 @@ describe("workspace knowledge snapshot", () => {
     expect(Object.keys(result.modules)).toHaveLength(9);
     expect(result.modules.training).not.toHaveProperty("notableItems");
   });
+  it("drops operational detail before breadth-first structure, and reports snapshot trimming counts", () => {
+    const formOptions = boundWorkspaceFormOptions(busyFormOptions(), {
+      activeSiteId: "site-a",
+      membershipId: "me",
+    });
+    const units: NonNullable<
+      WorkspaceKnowledgeSnapshot["siteStructure"]
+    >["units"] = [
+      ["Operations", "function", "site"],
+      ["Preparation", "area", "Operations"],
+      ...Array.from({ length: 58 }, (_, i): [string, string, string] => [
+        "Line " + i + "x".repeat(35),
+        "line",
+        "Preparation",
+      ]),
+    ];
+    const snapshot: WorkspaceKnowledgeSnapshot = {
+      scope: {
+        mode: "site",
+        activeSiteName: "Site A",
+        accessibleSiteNames: [],
+        generatedAt: "",
+      },
+      modules: {
+        actions: {
+          permitted: true,
+          counts: { total: 5 },
+          notableItems: Array.from({ length: 5 }, (_, i) => ({
+            code: String(i),
+            title: "T".repeat(80),
+            status: "open",
+            dueDate: null,
+          })),
+          ops: { byStatus: { open: 5 }, due: { hasDueDates: true } },
+        },
+      },
+      usage: { unavailable: true },
+      siteStructure: {
+        site: "Site A",
+        units,
+        shownCount: 60,
+        unitCount: 60,
+        canManage: true,
+      },
+      unitCreateInChat: true,
+      siteSetupReadiness: { mode: "all", explanation: "X".repeat(1400) },
+      formOptions,
+    };
+    const result = boundWorkspaceKnowledge(snapshot, "change existing units");
+    expect(result.modules.actions).not.toHaveProperty("notableItems");
+    expect(result.modules.actions).not.toHaveProperty("ops");
+    expect(result.siteStructure?.truncated).toBe(true);
+    expect(result.siteStructure?.unitCount).toBe(60);
+    expect(result.siteStructure?.shownCount).toBe(
+      result.siteStructure?.units.length,
+    );
+    expect(result.siteStructure?.units.slice(0, 2)).toEqual([
+      ["Operations", "function", "site"],
+      ["Preparation", "area", "Operations"],
+    ]);
+    expect(result.unitCreateInChat).toBe(true);
+    expect(JSON.stringify(result).length).toBeLessThanOrEqual(
+      WORKSPACE_KNOWLEDGE_CAP,
+    );
+  });
+
   it("gates options, scopes directory and programmes, and uses the server labels", async () => {
     const { load, rpc } = setup({
       suggestion_programme_versions: [

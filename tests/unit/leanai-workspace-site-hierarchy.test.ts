@@ -194,10 +194,12 @@ describe("workspace hierarchy", () => {
     expect(data).toEqual({
       site: "Test site",
       canManage: true,
+      unitCount: 3,
+      shownCount: 3,
       units: [
-        { name: "Operations", type: "department", parent: "site" },
-        { name: "Support", type: "department", parent: "site" },
-        { name: "Mixing", type: "area", parent: "Operations" },
+        ["Operations", "department", "site"],
+        ["Support", "department", "site"],
+        ["Mixing", "area", "Operations"],
       ],
     });
     expect(JSON.stringify(data)).not.toContain(operations);
@@ -227,6 +229,49 @@ describe("workspace hierarchy", () => {
       { unitIds: [siteId, ...f.rows.map((r) => r.id)] },
     );
     expect(data?.truncated).toBe(true);
+    expect(data?.unitCount).toBe(82);
+    expect(data?.shownCount).toBe(data?.units.length);
+    expect(data?.units.slice(0, 2)).toEqual([
+      ["Operations", "department", "site"],
+      ["Support", "department", "site"],
+    ]);
+    expect(JSON.stringify(data).length).toBeLessThanOrEqual(SITE_STRUCTURE_CAP);
+  });
+
+  it("fits a typical 46-unit site, in breadth-first order even when a deep line sorts first", async () => {
+    const f = fixture();
+    const parents = [
+      "Preparation",
+      "Production",
+      "Primary Packing",
+      "Secondary Packing",
+      "Warehouse & Logistics",
+    ].map((name) => {
+      const id = randomUUID();
+      f.rows.push(row(id, name, "area", operations));
+      return id;
+    });
+    for (let i = 0; i < 39; i++)
+      f.rows.push(
+        row(
+          randomUUID(),
+          "A line " + (i + 1),
+          "line",
+          parents[i % parents.length]!,
+        ),
+      );
+    const data = await loadWorkspaceSiteStructure(
+      f.params.supabase,
+      site,
+      orgId,
+      { unitIds: [siteId, ...f.rows.map((r) => r.id)] },
+    );
+    expect(data?.unitCount).toBe(46);
+    expect(data?.shownCount).toBe(46);
+    expect(data?.truncated).toBeUndefined();
+    expect(data?.units.slice(0, 7).every((unit) => unit[1] !== "line")).toBe(
+      true,
+    );
     expect(JSON.stringify(data).length).toBeLessThanOrEqual(SITE_STRUCTURE_CAP);
   });
   it("orders parents, reuses existing nodes, and resumes after lost response", async () => {

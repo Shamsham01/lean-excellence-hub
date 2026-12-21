@@ -120,6 +120,23 @@ export type WorkspaceUnitProposal = {
   why: string;
 };
 
+export type WorkspaceUnitUpdate = {
+  name: string;
+  unit_type: CommonUnitTypeValue | null;
+  new_name: string | null;
+  parent: string | null;
+  current_parent: string | null;
+};
+
+export type WorkspaceUnitUpdateProposal = {
+  type: "unit.update";
+  suggestion: null;
+  action: null;
+  unit: { updates: WorkspaceUnitUpdate[] };
+  setup?: null;
+  why: string;
+};
+
 export const WORKSPACE_SETUP_6B_TYPES = [
   "people_invitation.send",
   "maturity_quick_start.publish",
@@ -227,6 +244,7 @@ export type WorkspaceRecordProposal =
   | WorkspaceDraftProposal
   | WorkspaceSetupProposal
   | WorkspaceUnitProposal
+  | WorkspaceUnitUpdateProposal
   | {
       type: "suggestion.create";
       suggestion: WorkspaceSuggestionDraft;
@@ -762,6 +780,78 @@ export function parseWorkspaceRecordProposal(
   }
   if (Object.hasOwn(proposal, "setup") && proposal.setup !== null)
     return undefined;
+  if (proposal.type === "unit.update") {
+    if (proposal.suggestion !== null || proposal.action !== null)
+      return undefined;
+    const draft = record(proposal.unit);
+    if (
+      !draft ||
+      !exactKeys(draft, ["updates"]) ||
+      !Array.isArray(draft.updates) ||
+      draft.updates.length < 1 ||
+      draft.updates.length > WORKSPACE_HIERARCHY_BATCH_CAP
+    )
+      return undefined;
+    const text = (value: unknown) => {
+      if (value === null) return null;
+      if (
+        typeof value !== "string" ||
+        /[<>\p{Cc}\p{Cf}]/u.test(value) ||
+        /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/iu.test(value)
+      )
+        return undefined;
+      return plainText(value, WORKSPACE_UNIT_NAME_CAP);
+    };
+    const key = (value: string) => value.trim().normalize("NFKC").toLowerCase();
+    const seen = new Map<string, Set<string>>();
+    const updates: WorkspaceUnitUpdate[] = [];
+    for (const value of draft.updates) {
+      const r = record(value);
+      if (
+        !r ||
+        !exactKeys(r, [
+          "name",
+          "unit_type",
+          "new_name",
+          "parent",
+          "current_parent",
+        ])
+      )
+        return undefined;
+      const name = text(r.name),
+        new_name = text(r.new_name),
+        parent = text(r.parent),
+        current_parent = text(r.current_parent);
+      const unit_type =
+        r.unit_type === null
+          ? null
+          : WORKSPACE_UNIT_TYPES.find((t) => t === r.unit_type);
+      if (
+        !name ||
+        new_name === undefined ||
+        parent === undefined ||
+        current_parent === undefined ||
+        unit_type === undefined ||
+        (unit_type === null && new_name === null && parent === null) ||
+        (parent && key(parent) === key(name))
+      )
+        return undefined;
+      const names = seen.get(key(name)) ?? new Set<string>();
+      const parentKey = current_parent ? key(current_parent) : "";
+      if (names.has(parentKey) || names.has("") || (!parentKey && names.size))
+        return undefined;
+      names.add(parentKey);
+      seen.set(key(name), names);
+      updates.push({ name, unit_type, new_name, parent, current_parent });
+    }
+    return {
+      type: "unit.update",
+      suggestion: null,
+      action: null,
+      unit: { updates },
+      why,
+    };
+  }
   if (proposal.type === "unit.create") {
     if (proposal.suggestion !== null || proposal.action !== null)
       return undefined;

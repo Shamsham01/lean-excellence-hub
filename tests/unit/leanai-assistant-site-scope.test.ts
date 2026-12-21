@@ -558,6 +558,24 @@ describe("dedicated workspace action", () => {
       },
     },
     {
+      type: "unit.update",
+      suggestion: null,
+      action: null,
+      setup: null,
+      unit: {
+        updates: [
+          {
+            name: "Packing",
+            unit_type: "department",
+            parent: null,
+            current_parent: null,
+            new_name: null,
+          },
+        ],
+      },
+      why: "Reclassify the area",
+    },
+    {
       type: "unit.create",
       suggestion: null,
       action: null,
@@ -926,6 +944,7 @@ describe("dedicated workspace action", () => {
   });
 
   it.each([
+    "unit.update",
     "people_invitation.send",
     "ci_methodology_starter.publish",
     "maturity_assessment.start",
@@ -954,26 +973,42 @@ describe("dedicated workspace action", () => {
           type,
           suggestion: null,
           action: null,
-          unit: null,
-          setup: {
-            names: null,
-            name:
-              type === "ci_methodology_starter.publish"
-                ? "dmaic"
-                : type === "maturity_assessment.start"
-                  ? "self"
-                  : null,
-            review_target_days: null,
-            threshold_percent: null,
-            areas: null,
-            email:
-              type === "people_invitation.send"
-                ? "operator@example.test"
-                : null,
-            display_name: null,
-            access: type === "people_invitation.send" ? "operator" : null,
-            pack: null,
-          },
+          unit:
+            type === "unit.update"
+              ? {
+                  updates: [
+                    {
+                      name: "Packing",
+                      unit_type: "department",
+                      parent: null,
+                      current_parent: null,
+                      new_name: null,
+                    },
+                  ],
+                }
+              : null,
+          setup:
+            type === "unit.update"
+              ? null
+              : {
+                  names: null,
+                  name:
+                    type === "ci_methodology_starter.publish"
+                      ? "dmaic"
+                      : type === "maturity_assessment.start"
+                        ? "self"
+                        : null,
+                  review_target_days: null,
+                  threshold_percent: null,
+                  areas: null,
+                  email:
+                    type === "people_invitation.send"
+                      ? "operator@example.test"
+                      : null,
+                  display_name: null,
+                  access: type === "people_invitation.send" ? "operator" : null,
+                  pack: null,
+                },
           why: "Invite a colleague.",
         },
         sessionId: "c74eb5fe-39ed-447d-9645-68dd0964f568",

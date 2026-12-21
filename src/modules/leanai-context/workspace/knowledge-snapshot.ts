@@ -1,6 +1,7 @@
 import "server-only";
 import {
   loadWorkspaceSiteStructure,
+  trimWorkspaceSiteStructure,
   type WorkspaceSiteStructure,
 } from "./site-structure";
 import {
@@ -281,11 +282,6 @@ export function boundWorkspaceKnowledge(
   question = "",
 ): WorkspaceKnowledgeSnapshot {
   const fits = () => JSON.stringify(snapshot).length <= WORKSPACE_KNOWLEDGE_CAP;
-  while (!fits() && snapshot.siteStructure?.units.length) {
-    snapshot.siteStructure.units.pop();
-    snapshot.siteStructure.truncated = true;
-    snapshot.truncated = true;
-  }
   const readiness = snapshot.siteSetupReadiness;
   const dropSetup = () => {
     delete snapshot.siteSetupReadiness;
@@ -345,6 +341,13 @@ export function boundWorkspaceKnowledge(
     if (summary) delete summary.ops;
     if (bothFit()) return snapshot;
   }
+
+  // Preserve verified structure until lower-priority operational detail has
+  // been removed. Tuples are breadth-first, so the deepest entries go first.
+  while (!fits() && snapshot.siteStructure?.units.length) {
+    trimWorkspaceSiteStructure(snapshot.siteStructure);
+  }
+  if (fits()) return snapshot;
 
   if (snapshot.siteSetupReadiness) {
     shortenSetupWhys(snapshot.siteSetupReadiness);
