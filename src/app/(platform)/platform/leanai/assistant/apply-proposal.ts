@@ -580,10 +580,9 @@ export async function applyValidatedWorkspaceProposal({
         ok: true,
         recordType: "unit",
         id: outcome.completedIds[0]!,
-        label:
-          hierarchy?.reused.length
-            ? `Created: ${hierarchy.created.join(", ")}. Reused existing: ${hierarchy.reused.join(", ")}`
-            : names.join(", "),
+        label: hierarchy?.reused.length
+          ? `Created: ${hierarchy.created.join(", ")}. Reused existing: ${hierarchy.reused.join(", ")}`
+          : names.join(", "),
         href: "/platform/settings/structure",
         ...(completedIds.length === names.length
           ? { alreadyCreated: true }
