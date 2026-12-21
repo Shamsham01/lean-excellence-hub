@@ -3,6 +3,7 @@ import { PROJECT_PRIORITIES } from "@/lib/projects/status";
 import { createHash } from "node:crypto";
 import {
   WORKSPACE_ACTION_PRIORITIES,
+  WORKSPACE_ACTION_UPDATE_STATUSES,
   WORKSPACE_QUESTION_FIELDS,
   WORKSPACE_SETUP_TYPES,
   WORKSPACE_UNIT_TYPES,
@@ -78,6 +79,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
           enum: [
             "suggestion.create",
             "action.create",
+            "action.update",
             "unit.create",
             "unit.update",
             "problem_solving_case.create",
@@ -95,15 +97,36 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             expected_benefit_summary: NULLABLE_TEXT,
           }),
         ),
-        action: nullable(
-          strictObject({
-            title: TEXT,
-            description: NULLABLE_TEXT,
-            priority: { type: "string", enum: WORKSPACE_ACTION_PRIORITIES },
-            due_date: NULLABLE_TEXT,
-            assignee_membership_id: NULLABLE_TEXT,
-          }),
-        ),
+        action: nullable({
+          anyOf: [
+            strictObject({
+              title: TEXT,
+              description: NULLABLE_TEXT,
+              priority: { type: "string", enum: WORKSPACE_ACTION_PRIORITIES },
+              due_date: NULLABLE_TEXT,
+              assignee_membership_id: NULLABLE_TEXT,
+            }),
+            strictObject({
+              updates: {
+                type: "array",
+                items: strictObject({
+                  action: TEXT,
+                  status: nullable({
+                    type: "string",
+                    enum: WORKSPACE_ACTION_UPDATE_STATUSES,
+                  }),
+                  due_date: NULLABLE_TEXT,
+                  clear_due_date: { type: "boolean" },
+                  priority: nullable({
+                    type: "string",
+                    enum: WORKSPACE_ACTION_PRIORITIES,
+                  }),
+                  assignee: NULLABLE_TEXT,
+                }),
+              },
+            }),
+          ],
+        }),
         unit: nullable({
           anyOf: [
             strictObject({

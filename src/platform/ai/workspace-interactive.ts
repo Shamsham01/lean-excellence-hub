@@ -41,6 +41,9 @@ export const WORKSPACE_QUESTION_FIELDS = [
   "expected_benefit_summary",
   "action_title",
   "action_description",
+  "action_reference",
+  "action_status",
+  "action_assignee",
   "priority",
   "due_date",
   "assignee_membership_id",
@@ -100,6 +103,29 @@ export type WorkspaceActionDraft = {
   priority: WorkspaceActionPriority;
   due_date: string | null;
   assignee_membership_id: string | null;
+};
+
+export const WORKSPACE_ACTION_UPDATE_STATUSES = [
+  "open",
+  "in_progress",
+  "completed",
+  "cancelled",
+] as const;
+export type WorkspaceActionUpdate = {
+  action: string;
+  status: (typeof WORKSPACE_ACTION_UPDATE_STATUSES)[number] | null;
+  due_date: string | null;
+  clear_due_date: boolean;
+  priority: WorkspaceActionPriority | null;
+  assignee: string | null;
+};
+export type WorkspaceActionUpdateProposal = {
+  type: "action.update";
+  suggestion: null;
+  unit: null;
+  setup?: null;
+  action: { updates: WorkspaceActionUpdate[] };
+  why: string;
 };
 
 export type WorkspaceUnitDraft = {
@@ -245,6 +271,7 @@ export type WorkspaceRecordProposal =
   | WorkspaceSetupProposal
   | WorkspaceUnitProposal
   | WorkspaceUnitUpdateProposal
+  | WorkspaceActionUpdateProposal
   | {
       type: "suggestion.create";
       suggestion: WorkspaceSuggestionDraft;
@@ -372,6 +399,9 @@ export function parseWorkspaceQuestionCard(
         "priority",
         "assignee_membership_id",
         "unit_type",
+        "action_reference",
+        "action_status",
+        "action_assignee",
         "unit_parent",
         "setup_category_names",
         "setup_programme_name",
@@ -955,6 +985,89 @@ export function parseWorkspaceRecordProposal(
         proposed_idea,
         expected_benefit_summary,
       },
+    };
+  }
+  if (proposal.type === "action.update" && proposal.suggestion === null) {
+    const draft = record(proposal.action);
+    if (
+      !draft ||
+      !exactKeys(draft, ["updates"]) ||
+      !Array.isArray(draft.updates) ||
+      draft.updates.length < 1 ||
+      draft.updates.length > 5
+    )
+      return undefined;
+    const safe = (value: unknown) => {
+      if (value === null) return null;
+      if (
+        typeof value !== "string" ||
+        /[<>\p{Cc}\p{Cf}]/u.test(value) ||
+        /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/iu.test(value)
+      )
+        return undefined;
+      return plainText(value, 120);
+    };
+    const seen = new Set<string>();
+    const updates: WorkspaceActionUpdate[] = [];
+    for (const raw of draft.updates) {
+      const r = record(raw);
+      if (
+        !r ||
+        !exactKeys(r, [
+          "action",
+          "status",
+          "due_date",
+          "clear_due_date",
+          "priority",
+          "assignee",
+        ])
+      )
+        return undefined;
+      const action = safe(r.action),
+        assignee = safe(r.assignee);
+      const status =
+        r.status === null
+          ? null
+          : WORKSPACE_ACTION_UPDATE_STATUSES.find((x) => x === r.status);
+      const priority =
+        r.priority === null
+          ? null
+          : WORKSPACE_ACTION_PRIORITIES.find((x) => x === r.priority);
+      const due_date = r.due_date === null ? null : isoDate(r.due_date);
+      const clear_due_date = r.clear_due_date;
+      if (
+        !action ||
+        assignee === undefined ||
+        status === undefined ||
+        priority === undefined ||
+        due_date === undefined ||
+        typeof clear_due_date !== "boolean" ||
+        (clear_due_date && due_date !== null) ||
+        (status === null &&
+          due_date === null &&
+          !clear_due_date &&
+          priority === null &&
+          assignee === null)
+      )
+        return undefined;
+      const k = action.normalize("NFKC").toLowerCase().trim();
+      if (seen.has(k)) return undefined;
+      seen.add(k);
+      updates.push({
+        action,
+        status,
+        due_date,
+        clear_due_date,
+        priority,
+        assignee,
+      });
+    }
+    return {
+      type: "action.update",
+      suggestion: null,
+      unit: null,
+      action: { updates },
+      why,
     };
   }
   if (proposal.type === "action.create" && proposal.suggestion === null) {

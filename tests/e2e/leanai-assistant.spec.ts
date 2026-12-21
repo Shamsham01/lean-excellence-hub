@@ -655,11 +655,11 @@ test("LeanAI workspace follows site selection and resets web search between scop
   await expect(workspace.getByText(/Reload LeanAI/i)).toHaveCount(0);
 });
 
-test("LeanAI workspace answers site questions and creates Suggestions and Actions only on approval", async ({
+test("LeanAI workspace answers site questions and creates and updates records only on approval", async ({
   page,
 }) => {
   test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   const databaseUrl = new URL(
     process.env.NEXT_PUBLIC_SUPABASE_URL ?? "http://127.0.0.1:54321",
   );
@@ -989,6 +989,62 @@ test("LeanAI workspace answers site questions and creates Suggestions and Action
       .getByText("Inspect the packing label printer", { exact: true })
       .first(),
   ).toBeVisible();
+  await seedAction("LeanAI packing action to complete", primarySiteId);
+  await seedAction("LeanAI packing action to reschedule", primarySiteId);
+  const readAction = async (title: string) => {
+    const r = await owner
+      .from("actions")
+      .select("id,status,due_at,version")
+      .eq("organisation_id", fixture.organisationId)
+      .eq("title", title)
+      .single();
+    if (r.error) throw r.error;
+    return r.data;
+  };
+  await page.goto("/platform/leanai");
+  await expect(workspace.getByTestId("leanai-workspace-scope")).toHaveText(
+    fixture.siteName,
+  );
+  const updateApprove = workspace.getByRole("button", {
+    name: "Approve & Update",
+  });
+  const doneTitle = "LeanAI packing action to complete";
+  const beforeDone = await readAction(doneTitle);
+  await ask("leanai-e2e-action-update done");
+  await expect(updateApprove).toBeEnabled({ timeout: 45000 });
+  expect(await readAction(doneTitle)).toEqual(beforeDone);
+  await updateApprove.click();
+  await expect(
+    workspace.getByRole("region", { name: "Action updated" }),
+  ).toBeVisible({ timeout: 30000 });
+  expect(await readAction(doneTitle)).toMatchObject({
+    id: beforeDone.id,
+    status: "completed",
+    version: beforeDone.version + 1,
+  });
+  await expect(updateApprove).toHaveCount(0);
+  await page.reload();
+  const dueTitle = "LeanAI packing action to reschedule";
+  const beforeDue = await readAction(dueTitle);
+  await ask("leanai-e2e-action-update reschedule");
+  await expect(updateApprove).toBeEnabled({ timeout: 45000 });
+  expect(await readAction(dueTitle)).toEqual(beforeDue);
+  await updateApprove.click();
+  await expect(
+    workspace.getByRole("region", { name: "Action updated" }),
+  ).toBeVisible({ timeout: 30000 });
+  const afterDue = await readAction(dueTitle);
+  expect(afterDue.id).toBe(beforeDue.id);
+  expect(new Date(afterDue.due_at!).toISOString()).toBe(
+    "2027-01-08T12:00:00.000Z",
+  );
+  const assigned = await owner
+    .from("action_assignees")
+    .select("membership_id")
+    .eq("action_id", beforeDue.id);
+  if (assigned.error) throw assigned.error;
+  expect(assigned.data).toEqual([{ membership_id: ownerMembershipId }]);
+  await expect(updateApprove).toHaveCount(0);
 });
 
 test("LeanAI guides blank site setup and creates areas only after approval", async ({

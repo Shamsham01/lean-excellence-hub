@@ -393,7 +393,8 @@ export function LeanAiProposalCard({
             onClick={() => state.submit({ type: "approve" })}
           >
             {card.approval
-              ? card.approval.proposal.type === "unit.update"
+              ? card.approval.proposal.type === "unit.update" ||
+                card.approval.proposal.type === "action.update"
                 ? "Approve & Update"
                 : "Approve & Create"
               : "Approve"}

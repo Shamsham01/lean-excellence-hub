@@ -216,6 +216,7 @@ export type WorkspaceKnowledgeSnapshot = {
   formOptions?: WorkspaceFormOptions;
   siteStructure?: WorkspaceSiteStructure;
   unitCreateInChat?: true;
+  actionUpdateInChat?: true;
   siteSetupReadiness?: SiteSetupPromptSummary;
   setupActionsInChat?: SiteSetupStep["key"][];
   shopfloorStartOptions?: ShopfloorStartOptions;
@@ -656,6 +657,20 @@ export async function loadLeanAiWorkspaceKnowledge({
       };
     }
   }
+  const actionUpdateInChat =
+    site.mode === "site" &&
+    !!site.activeSiteId &&
+    !readOnly &&
+    summaries.actions &&
+    "permitted" in summaries.actions &&
+    summaries.actions.permitted &&
+    (
+      await Promise.all(
+        ["actions.update", "actions.assign", "actions.complete"].map((p) =>
+          currentMemberHasGrantPermission(p).catch(() => false),
+        ),
+      )
+    ).some(Boolean);
   const assessmentNext =
     "mode" in siteSetupReadiness &&
     siteSetupReadiness.mode === "site" &&
@@ -681,6 +696,7 @@ export async function loadLeanAiWorkspaceKnowledge({
       modules: summaries,
       usage,
       formOptions,
+      ...(actionUpdateInChat ? { actionUpdateInChat: true as const } : {}),
       ...(maturityAssessmentOptions ? { maturityAssessmentOptions } : {}),
       ...(shopfloorStartOptions ? { shopfloorStartOptions } : {}),
       ...(siteStructure

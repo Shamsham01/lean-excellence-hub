@@ -1,4 +1,5 @@
 import { workspaceSetupCiMethodologyOptions } from "./ci-methodology-starters";
+import { actionStatusLabel, actionPriorityLabel } from "@/lib/actions/status";
 import { COMMON_UNIT_TYPES } from "@/modules/organisation/unit-types";
 import type {
   WorkspaceQuestion,
@@ -6,7 +7,11 @@ import type {
   WorkspaceRecordProposal,
 } from "@/platform/ai/workspace-interactive";
 
-import { WORKSPACE_DRAFT_QUESTION_FIELDS } from "@/platform/ai/workspace-interactive";
+import {
+  WORKSPACE_DRAFT_QUESTION_FIELDS,
+  WORKSPACE_ACTION_UPDATE_STATUSES,
+  WORKSPACE_ACTION_PRIORITIES,
+} from "@/platform/ai/workspace-interactive";
 
 import type {
   ShopfloorStartOptions,
@@ -143,6 +148,7 @@ export function groundWorkspaceQuestionCard(
   maturityOptions?: MaturityAssessmentOptions,
   shopfloorOptions?: ShopfloorStartOptions,
   shopfloorKind?: ShopfloorKind,
+  actionUpdateInChat = false,
 ): { card?: WorkspaceQuestionCard; messages: string[] } {
   const suggestions = formOptions?.suggestions;
   const actions = formOptions?.actions;
@@ -177,6 +183,43 @@ export function groundWorkspaceQuestionCard(
         messages.push(
           "No permitted options are available for this draft field. Choose a specific site or check your permissions and configuration.",
         );
+      continue;
+    }
+    if (field === "action_status") {
+      questions.push({
+        ...question,
+        prompt: question.prompt.replace(uuidInText, "").trim(),
+        options: WORKSPACE_ACTION_UPDATE_STATUSES.map((value) => ({
+          value,
+          label: actionStatusLabel(value),
+        })),
+        allow_custom: false,
+      });
+      continue;
+    }
+    if (field === "action_reference" || field === "action_assignee") {
+      questions.push({
+        ...question,
+        prompt: question.prompt.replace(uuidInText, "").trim(),
+        options: [],
+        allow_custom: true,
+      });
+      continue;
+    }
+    if (
+      field === "priority" &&
+      actionUpdateInChat &&
+      (!actions || "unavailable" in actions)
+    ) {
+      questions.push({
+        ...question,
+        prompt: question.prompt.replace(uuidInText, "").trim(),
+        options: WORKSPACE_ACTION_PRIORITIES.map((value) => ({
+          value,
+          label: actionPriorityLabel(value),
+        })),
+        allow_custom: false,
+      });
       continue;
     }
     if (field === "programme_version_id" || field === "category_id") {

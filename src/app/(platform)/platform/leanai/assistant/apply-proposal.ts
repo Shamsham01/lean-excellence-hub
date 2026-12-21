@@ -33,6 +33,11 @@ import {
   type UnitUpdatePlan,
   type UnitUpdateProgress,
 } from "./unit-update-plan";
+import {
+  applyWorkspaceActionUpdate,
+  type ActionUpdatePlan,
+  type ActionUpdateProgress,
+} from "./action-update-plan";
 import { createWorkspaceUnits } from "./unit-proposal";
 
 export { prepareWorkspaceUnitProposal } from "./unit-proposal";
@@ -89,6 +94,8 @@ export type Created = {
   href: string;
   warning?: string;
   unitUpdated?: true;
+  actionUpdated?: true;
+  multipleActions?: true;
   alreadyCreated?: true;
   workspaceRecordLinkToken?: string;
 };
@@ -142,12 +149,22 @@ export function signWorkspaceApproval(
     unitCodes?: string[];
     unitPlan?: UnitHierarchyPlan;
     unitUpdatePlan?: UnitUpdatePlan;
+    actionUpdatePlan?: ActionUpdatePlan;
     setupPlan?: SetupPlan;
   },
 ): string | null {
   const proposal = parseWorkspaceRecordProposal(binding.proposal);
   if (!proposal) return null;
   const expiresAt = Date.now() + TTL_MS;
+  if (proposal.type === "action.update") {
+    if (!options?.actionUpdatePlan) return null;
+    return signPayloadToken(
+      { ...binding, proposal },
+      expiresAt,
+      "action/update",
+      options.actionUpdatePlan,
+    );
+  }
   if (proposal.type === "unit.update") {
     if (!options?.unitUpdatePlan) return null;
     return signPayloadToken(
@@ -297,6 +314,12 @@ const readUnitToken = (
 type Receipt =
   | {
       expiresAt: number;
+      actionUpdateProgress: ActionUpdateProgress;
+      result?: never;
+      draftId?: never;
+    }
+  | {
+      expiresAt: number;
       unitUpdateProgress: UnitUpdateProgress;
       result?: never;
       draftId?: never;
@@ -388,6 +411,10 @@ export async function applyValidatedWorkspaceProposal({
     proposal.type === "unit.update"
       ? readPayloadToken(binding, input.approvalToken, "unit/update", 64000)
       : null;
+  const actionUpdateToken =
+    proposal.type === "action.update"
+      ? readPayloadToken(binding, input.approvalToken, "action/update", 64000)
+      : null;
   const setupPurpose = isWorkspaceSetupProposal(proposal)
     ? `setup/${proposal.type}`
     : null;
@@ -400,13 +427,15 @@ export async function applyValidatedWorkspaceProposal({
       )
     : null;
   const expiresAt =
-    proposal.type === "unit.update"
-      ? updateToken?.expiresAt
-      : setupPurpose
-        ? setupToken?.expiresAt
-        : proposal.type === "unit.create"
-          ? (hierarchyToken?.expiresAt ?? unitToken?.expiresAt)
-          : verifyToken(binding, input.approvalToken);
+    proposal.type === "action.update"
+      ? actionUpdateToken?.expiresAt
+      : proposal.type === "unit.update"
+        ? updateToken?.expiresAt
+        : setupPurpose
+          ? setupToken?.expiresAt
+          : proposal.type === "unit.create"
+            ? (hierarchyToken?.expiresAt ?? unitToken?.expiresAt)
+            : verifyToken(binding, input.approvalToken);
   if (!expiresAt)
     return {
       ok: false,
@@ -454,6 +483,21 @@ export async function applyValidatedWorkspaceProposal({
     signedSetupDraftId = id.data;
   }
 
+  let actionUpdateProgress: ActionUpdateProgress = [];
+  if (proposal.type === "action.update" && input.unitRetryToken !== undefined) {
+    const retry = readPayloadToken(
+      binding,
+      input.unitRetryToken,
+      "action/update/progress",
+      64000,
+    );
+    if (!retry || retry.expiresAt !== expiresAt || !Array.isArray(retry.values))
+      return {
+        ok: false,
+        message: "This retry does not match the approved Action update.",
+      };
+    actionUpdateProgress = retry.values as ActionUpdateProgress;
+  }
   let updateProgress: UnitUpdateProgress = [];
   if (proposal.type === "unit.update" && input.unitRetryToken !== undefined) {
     const retry = readPayloadToken(
@@ -470,7 +514,11 @@ export async function applyValidatedWorkspaceProposal({
     updateProgress = retry.values as UnitUpdateProgress;
   }
   let completedIds: string[] = [];
-  if (proposal.type !== "unit.update" && input.unitRetryToken !== undefined) {
+  if (
+    proposal.type !== "unit.update" &&
+    proposal.type !== "action.update" &&
+    input.unitRetryToken !== undefined
+  ) {
     const retry =
       proposal.type === "unit.create"
         ? readUnitToken(binding, input.unitRetryToken, "completed")
@@ -542,6 +590,70 @@ export async function applyValidatedWorkspaceProposal({
       });
       if (applied.ok) remember(key, { expiresAt, result: applied });
       return applied;
+    }
+    if (proposal.type === "action.update") {
+      const receipt = receipts.get(key);
+      if (receipt?.result && receipt.expiresAt > Date.now())
+        return { ...receipt.result, alreadyCreated: true };
+      if (
+        receipt &&
+        "actionUpdateProgress" in receipt &&
+        receipt.expiresAt > Date.now()
+      )
+        actionUpdateProgress = receipt.actionUpdateProgress;
+      const plan = actionUpdateToken?.values as ActionUpdatePlan;
+      if (!plan || plan.entries.length !== proposal.action.updates.length)
+        return {
+          ok: false,
+          message: "This Action proposal is invalid. Request a new proposal.",
+        };
+      const applied = await applyWorkspaceActionUpdate({
+        supabase,
+        site,
+        organisationId,
+        membershipId,
+        plan,
+        progress: actionUpdateProgress,
+        rememberProgress: (progress) =>
+          remember(key, { expiresAt, actionUpdateProgress: progress }),
+      });
+      for (const path of [
+        "/platform/actions",
+        "/platform",
+        "/platform/leanai",
+        ...plan.entries.map((e) => `/platform/actions/${e.id}`),
+      ])
+        revalidatePath(path);
+      if (!applied.ok) {
+        const retry =
+          "progress" in applied && applied.progress
+            ? signPayloadToken(
+                binding,
+                expiresAt,
+                "action/update/progress",
+                applied.progress,
+              )
+            : null;
+        return {
+          ok: false,
+          message: applied.message,
+          ...(retry ? { unitRetryToken: retry } : {}),
+        };
+      }
+      const result: Created = {
+        ok: true,
+        recordType: "action",
+        actionUpdated: true,
+        id: applied.id,
+        label: applied.label,
+        href: applied.multiple
+          ? "/platform/actions"
+          : `/platform/actions/${applied.id}`,
+        ...(applied.multiple ? { multipleActions: true } : {}),
+        ...(applied.already ? { alreadyCreated: true } : {}),
+      };
+      remember(key, { expiresAt, result });
+      return result;
     }
     if (proposal.type === "unit.update") {
       const receipt = receipts.get(key);
