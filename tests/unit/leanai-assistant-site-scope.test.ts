@@ -558,6 +558,24 @@ describe("dedicated workspace action", () => {
       },
     },
     {
+      type: "action.update",
+      suggestion: null,
+      unit: null,
+      action: {
+        updates: [
+          {
+            action: "ACT-000001",
+            status: "completed",
+            due_date: null,
+            clear_due_date: false,
+            priority: null,
+            assignee: null,
+          },
+        ],
+      },
+      why: "Complete Action",
+    },
+    {
       type: "unit.update",
       suggestion: null,
       action: null,
@@ -944,6 +962,7 @@ describe("dedicated workspace action", () => {
   });
 
   it.each([
+    "action.update",
     "unit.update",
     "people_invitation.send",
     "ci_methodology_starter.publish",
@@ -972,7 +991,21 @@ describe("dedicated workspace action", () => {
         proposal: {
           type,
           suggestion: null,
-          action: null,
+          action:
+            type === "action.update"
+              ? {
+                  updates: [
+                    {
+                      action: "ACT-000001",
+                      status: "completed",
+                      due_date: null,
+                      clear_due_date: false,
+                      priority: null,
+                      assignee: null,
+                    },
+                  ],
+                }
+              : null,
           unit:
             type === "unit.update"
               ? {
@@ -988,7 +1021,7 @@ describe("dedicated workspace action", () => {
                 }
               : null,
           setup:
-            type === "unit.update"
+            type === "unit.update" || type === "action.update"
               ? null
               : {
                   names: null,

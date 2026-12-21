@@ -76,6 +76,13 @@ import {
   prepareWorkspaceUnitProposal,
   signWorkspaceApproval,
 } from "./apply-proposal";
+import {
+  parseWorkspaceQuestionCard,
+  WORKSPACE_ACTION_UPDATE_STATUSES,
+  WORKSPACE_ACTION_PRIORITIES,
+} from "@/platform/ai/workspace-interactive";
+import { actionStatusLabel, actionPriorityLabel } from "@/lib/actions/status";
+import { prepareWorkspaceActionUpdate } from "./action-update-plan";
 import { prepareWorkspaceUnitUpdate } from "./unit-update-plan";
 import {
   loadShopfloorStartOptions,
@@ -369,12 +376,17 @@ function workspaceOptionAnswers(
   maturityOptions?: MaturityAssessmentOptions,
   shopfloorOptions?: ShopfloorStartOptions,
   shopfloorKind?: ShopfloorKind,
+  actionUpdateInChat = false,
 ): WorkspaceOptionAnswer[] {
   if (!Array.isArray(input)) return [];
   const suggestions = formOptions?.suggestions;
   const actions = formOptions?.actions;
   const optionMap: Record<string, Array<{ id: string; name: string }>> = {
     ...workspaceDraftOptionMap(formOptions),
+    action_status: WORKSPACE_ACTION_UPDATE_STATUSES.map((id) => ({
+      id,
+      name: actionStatusLabel(id),
+    })),
     ...workspaceMaturityAssessmentOptionMap(maturityOptions),
     ...workspaceShopfloorOptionMap(shopfloorOptions, shopfloorKind),
     programme_version_id:
@@ -398,7 +410,12 @@ function workspaceOptionAnswers(
             id: priority,
             name: priority,
           }))
-        : [],
+        : actionUpdateInChat
+          ? WORKSPACE_ACTION_PRIORITIES.map((id) => ({
+              id,
+              name: actionPriorityLabel(id),
+            }))
+          : [],
   };
   optionMap.unit_type = COMMON_UNIT_TYPES.map(({ value, label }) => ({
     id: value,
@@ -827,6 +844,7 @@ export async function sendLeanAiAssistantMessage(
               maturityOptions,
               shopfloorOptions,
               shopfloorKind,
+              workspaceKnowledge?.actionUpdateInChat === true,
             ),
           }
         : {}),
@@ -906,6 +924,7 @@ export async function sendLeanAiAssistantMessage(
             ? (shopfloorOptions ?? (await getShopfloorOptions()))
             : undefined,
           shopfloorKind,
+          workspaceKnowledge?.actionUpdateInChat === true,
         );
         if (grounded.card) envelope.question_card = grounded.card;
         else envelope.follow_up_prompts = [];
@@ -956,44 +975,59 @@ export async function sendLeanAiAssistantMessage(
                   organisationName: view.organisation.name,
                   proposal: record_proposal,
                 })
-              : record_proposal.type === "unit.update"
-                ? await prepareWorkspaceUnitUpdate({
+              : record_proposal.type === "action.update"
+                ? await prepareWorkspaceActionUpdate({
                     supabase,
                     site: site.context,
                     organisationId: view.organisationId,
+                    membershipId: view.membershipId,
                     proposal: record_proposal,
                   })
-                : record_proposal.type === "unit.create"
-                  ? await prepareWorkspaceUnitProposal({
+                : record_proposal.type === "unit.update"
+                  ? await prepareWorkspaceUnitUpdate({
                       supabase,
                       site: site.context,
                       organisationId: view.organisationId,
                       proposal: record_proposal,
                     })
-                  : (() => {
-                      const validated = validateWorkspaceRecordProposal(
-                        record_proposal,
-                        formOptions,
-                      );
-                      if (!validated.ok) return validated;
-                      const suggestion =
-                        record_proposal.type === "suggestion.create";
-                      return {
-                        ok: true as const,
-                        codes: undefined,
-                        preview: {
-                          title:
-                            "Review new " +
-                            (suggestion ? "suggestion" : "action"),
-                          target: suggestion ? "Suggestions" : "Actions",
-                          changes: validated.rows,
-                        },
-                      };
-                    })();
+                  : record_proposal.type === "unit.create"
+                    ? await prepareWorkspaceUnitProposal({
+                        supabase,
+                        site: site.context,
+                        organisationId: view.organisationId,
+                        proposal: record_proposal,
+                      })
+                    : (() => {
+                        const validated = validateWorkspaceRecordProposal(
+                          record_proposal,
+                          formOptions,
+                        );
+                        if (!validated.ok) return validated;
+                        const suggestion =
+                          record_proposal.type === "suggestion.create";
+                        return {
+                          ok: true as const,
+                          codes: undefined,
+                          preview: {
+                            title:
+                              "Review new " +
+                              (suggestion ? "suggestion" : "action"),
+                            target: suggestion ? "Suggestions" : "Actions",
+                            changes: validated.rows,
+                          },
+                        };
+                      })();
           if (!valid.ok) {
             notes.push(valid.message);
+            if ("questionCard" in valid && valid.questionCard) {
+              const verifiedQuestion = parseWorkspaceQuestionCard(
+                valid.questionCard,
+              );
+              if (verifiedQuestion) envelope.question_card = verifiedQuestion;
+            }
             if ("href" in valid && typeof valid.href === "string") {
               const labels: Record<string, string> = {
+                "/platform/actions": "Open actions",
                 "/platform/5s": "Open 5S audits",
                 "/platform/5s/setup": "Set up 5S",
                 "/platform/gemba": "Open Gemba walks",
@@ -1034,7 +1068,8 @@ export async function sendLeanAiAssistantMessage(
                   isWorkspaceDraftProposal(record_proposal) ||
                   methodologyProposal ||
                   record_proposal.type === "unit.create" ||
-                  record_proposal.type === "unit.update"
+                  record_proposal.type === "unit.update" ||
+                  record_proposal.type === "action.update"
                 ) ||
                   workspaceReplyRoutes?.some(
                     (route) => route.route === permittedRoute,
@@ -1068,15 +1103,17 @@ export async function sendLeanAiAssistantMessage(
                 siteUnitId,
                 siteMode: site.context.mode,
               },
-              "unitUpdatePlan" in valid && valid.unitUpdatePlan
-                ? { unitUpdatePlan: valid.unitUpdatePlan }
-                : "unitPlan" in valid && valid.unitPlan
-                  ? { unitPlan: valid.unitPlan }
-                  : "plan" in valid
-                    ? { setupPlan: valid.plan }
-                    : "codes" in valid && valid.codes
-                      ? { unitCodes: valid.codes }
-                      : undefined,
+              "actionUpdatePlan" in valid && valid.actionUpdatePlan
+                ? { actionUpdatePlan: valid.actionUpdatePlan }
+                : "unitUpdatePlan" in valid && valid.unitUpdatePlan
+                  ? { unitUpdatePlan: valid.unitUpdatePlan }
+                  : "unitPlan" in valid && valid.unitPlan
+                    ? { unitPlan: valid.unitPlan }
+                    : "plan" in valid
+                      ? { setupPlan: valid.plan }
+                      : "codes" in valid && valid.codes
+                        ? { unitCodes: valid.codes }
+                        : undefined,
             );
             if (token) {
               if (

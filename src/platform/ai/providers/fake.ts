@@ -658,12 +658,16 @@ function fakeWorkspaceInteractiveResponse(
   );
   const asksHierarchy = request === "leanai-e2e-hierarchy";
   const asksUnitUpdate = request === "leanai-e2e-unit-update";
+  const asksActionUpdate = /^leanai-e2e-action-update (done|reschedule)$/.exec(
+    request,
+  )?.[1];
   const siteSetupAnswers =
     request.includes("My answers:") && request.includes("Packing, Oven");
   if (
     !shopfloor &&
     !asksHierarchy &&
     !asksUnitUpdate &&
+    !asksActionUpdate &&
     !asksAssessment &&
     !assessmentAnswer &&
     !draftKind &&
@@ -688,6 +692,7 @@ function fakeWorkspaceInteractiveResponse(
     workspaceKnowledge?: {
       setupActionsInChat?: string[];
       unitCreateInChat?: boolean;
+      actionUpdateInChat?: boolean;
       siteStructure?: {
         site: string;
         units: [string, string | null, string][];
@@ -835,6 +840,31 @@ function fakeWorkspaceInteractiveResponse(
         ],
       };
     }
+  } else if (asksActionUpdate) {
+    if (!workspaceKnowledge?.actionUpdateInChat) return null;
+    message = "Review the requested Action update.";
+    recordProposal = {
+      type: "action.update",
+      suggestion: null,
+      unit: null,
+      setup: null,
+      action: {
+        updates: [
+          {
+            action:
+              asksActionUpdate === "done"
+                ? "LeanAI packing action to complete"
+                : "LeanAI packing action to reschedule",
+            status: asksActionUpdate === "done" ? "completed" : null,
+            due_date: asksActionUpdate === "reschedule" ? "2027-01-08" : null,
+            clear_due_date: false,
+            priority: null,
+            assignee: asksActionUpdate === "reschedule" ? "me" : null,
+          },
+        ],
+      },
+      why: "Update the existing Action after explicit approval.",
+    };
   } else if (asksUnitUpdate) {
     if (
       !workspaceKnowledge?.unitCreateInChat ||

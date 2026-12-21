@@ -686,16 +686,21 @@ export function LeanAiWorkspace({
             ? "Invitation created"
             : result.recordType === "unit" && result.unitUpdated
               ? "Site structure updated"
-              : statusTitle;
+              : result.recordType === "action" && result.actionUpdated
+                ? result.multipleActions
+                  ? "Actions updated"
+                  : "Action updated"
+                : statusTitle;
         const description =
-          result.recordType === "unit"
+          result.recordType === "unit" || result.actionUpdated
             ? [result.label, result.warning].filter(Boolean).join(". ")
             : result.warning;
         updateProposal((proposal) => [
           {
             ...proposal,
             settled:
-              result.recordType === "unit" && result.unitUpdated
+              (result.recordType === "unit" && result.unitUpdated) ||
+              result.actionUpdated
                 ? "Updated"
                 : "Created",
           },
@@ -705,7 +710,12 @@ export function LeanAiWorkspace({
             title,
             ...(description ? { description } : {}),
             link: {
-              label: linkLabel,
+              label:
+                result.recordType === "action" &&
+                result.actionUpdated &&
+                result.multipleActions
+                  ? "Open actions"
+                  : linkLabel,
               href: result.href,
             },
           },

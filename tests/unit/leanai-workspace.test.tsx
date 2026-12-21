@@ -597,6 +597,73 @@ describe("LeanAI Workspace", () => {
     );
   });
 
+  it("renders Action update approval and direct status link", async () => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        record_proposal: {
+          type: "action.update",
+          suggestion: null,
+          unit: null,
+          action: {
+            updates: [
+              {
+                action: "ACT-000123",
+                status: "completed",
+                due_date: null,
+                clear_due_date: false,
+                priority: null,
+                assignee: null,
+              },
+            ],
+          },
+          why: "Complete guard inspection",
+        },
+      },
+      recordApproval: {
+        turnId: "turn",
+        proposalKey: "key",
+        token: "signed",
+        preview: {
+          title: "Review action changes",
+          target: "Actions",
+          changes: [
+            {
+              label: "ACT-000123 · Guard inspection",
+              value: "Open → Completed",
+            },
+          ],
+        },
+      },
+    });
+    apply.mockResolvedValueOnce({
+      ok: true,
+      recordType: "action",
+      actionUpdated: true,
+      label: "ACT-000123",
+      href: "/platform/actions/action-id",
+    });
+    mount();
+    await ask("Complete ACT-000123.", "Review action changes");
+    const button = await screen.findByRole("button", {
+      name: "Approve & Update",
+    });
+    expect(apply).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Nothing is saved until you click Approve & Update."),
+    ).toBeVisible();
+    fireEvent.click(button);
+    const updated = within(
+      await screen.findByRole("region", { name: "Action updated" }),
+    );
+    expect(updated.getByRole("link", { name: "Open action" })).toHaveAttribute(
+      "href",
+      "/platform/actions/action-id",
+    );
+  });
+
   it("shows update-specific approval and success status", async () => {
     send.mockResolvedValueOnce({
       ...reply,
