@@ -510,6 +510,20 @@ describe("dedicated workspace action", () => {
     },
   ];
   const blockedProposals: WorkspaceRecordProposal[] = [
+    ...(["five_s_audit.start", "gemba_walk.start"] as const).map((type) => ({
+      type,
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: {
+        names: null,
+        name: null,
+        review_target_days: null,
+        threshold_percent: null,
+        areas: null,
+      },
+      why: "Start activity",
+    })),
     {
       type: "maturity_assessment.start",
       suggestion: null,
@@ -915,6 +929,8 @@ describe("dedicated workspace action", () => {
     "people_invitation.send",
     "ci_methodology_starter.publish",
     "maturity_assessment.start",
+    "five_s_audit.start",
+    "gemba_walk.start",
   ] as const)(
     "rejects %s approvals during a read-only trial before reading the session",
     async (type) => {

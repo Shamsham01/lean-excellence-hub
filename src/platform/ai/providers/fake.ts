@@ -613,6 +613,15 @@ function fakeWorkspaceInteractiveResponse(
   attachments: CreateResponseInput["attachments"],
 ): CreateResponseResult | null {
   const request = extractUserRequest(user).trim();
+  const shopfloor =
+    /^leanai-e2e-step11 (five-s|gemba)$/.exec(request)?.[1] ??
+    (request.includes("My answers:") &&
+    request.includes("Step 11 5S audit unit")
+      ? "five-s"
+      : request.includes("My answers:") &&
+          request.includes("Step 11 Gemba walk unit")
+        ? "gemba"
+        : undefined);
   const asksAssessment = /^leanai-e2e-step10 assessment (self|formal)$/.test(
     request,
   );
@@ -651,6 +660,7 @@ function fakeWorkspaceInteractiveResponse(
   const siteSetupAnswers =
     request.includes("My answers:") && request.includes("Packing, Oven");
   if (
+    !shopfloor &&
     !asksHierarchy &&
     !asksAssessment &&
     !assessmentAnswer &&
@@ -679,6 +689,10 @@ function fakeWorkspaceInteractiveResponse(
       siteStructure?: {
         site: string;
         units: { name: string; type: string; parent: string }[];
+      };
+      shopfloorStartOptions?: {
+        fiveS: { templates: string[]; units: string[] };
+        gemba: { templates: string[]; units: string[] };
       };
       maturityAssessmentOptions?: { types: string[]; frameworks: string[] };
       siteSetupReadiness?: {
@@ -774,7 +788,52 @@ function fakeWorkspaceInteractiveResponse(
   let questionCard = null;
   let recordProposal = null;
   let message = "The fixture did not make the required site options available.";
-  if (asksHierarchy) {
+  if (shopfloor) {
+    if (setup?.siteName !== "Deserts Deluxe E2E") return null;
+    const fiveS = shopfloor === "five-s";
+    const options =
+      workspaceKnowledge?.shopfloorStartOptions?.[fiveS ? "fiveS" : "gemba"];
+    if (!options?.templates.length || !options.units.length) return null;
+    const selected = workspaceAnswers?.find(
+      (a) => a.fieldKey === "setup_shopfloor_unit",
+    )?.value;
+    if (selected && options.units.includes(selected)) {
+      message = "Review the shop-floor activity before approving.";
+      recordProposal = {
+        type: fiveS ? "five_s_audit.start" : "gemba_walk.start",
+        suggestion: null,
+        action: null,
+        unit: null,
+        setup: {
+          names: null,
+          name: options.templates[0],
+          review_target_days: null,
+          threshold_percent: null,
+          areas: [selected],
+          email: null,
+          display_name: null,
+          access: null,
+          pack: null,
+        },
+        why: "Start the approved shop-floor activity.",
+      };
+    } else {
+      message = "Choose the applicable unit.";
+      questionCard = {
+        questions: [
+          {
+            id: "q1",
+            prompt: fiveS
+              ? "Choose the Step 11 5S audit unit"
+              : "Choose the Step 11 Gemba walk unit",
+            field_key: "setup_shopfloor_unit",
+            options: [],
+            allow_custom: false,
+          },
+        ],
+      };
+    }
+  } else if (asksHierarchy) {
     if (
       !workspaceKnowledge?.unitCreateInChat ||
       workspaceKnowledge.siteStructure?.site !== "Deserts Deluxe E2E" ||

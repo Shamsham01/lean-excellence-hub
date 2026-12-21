@@ -596,6 +596,11 @@ export function LeanAiWorkspace({
             {
               ...proposal,
               error: result.message,
+              ...("shopfloorHref" in result &&
+              (result.shopfloorHref === "/platform/5s" ||
+                result.shopfloorHref === "/platform/gemba")
+                ? { shopfloorHref: result.shopfloorHref }
+                : {}),
               ...("assessmentHref" in result &&
               result.assessmentHref === "/platform/maturity/assessments"
                 ? { assessmentHref: result.assessmentHref }
@@ -656,6 +661,8 @@ export function LeanAiWorkspace({
             "Open Gemba definition",
           ],
           people_invitation: ["Invitation sent", "Open people settings"],
+          five_s_audit: ["5S audit started", "Open 5S audit"],
+          gemba_walk: ["Gemba walk started", "Open Gemba walk"],
           maturity_assessment: [
             "Maturity assessment started",
             "Open Maturity assessment",

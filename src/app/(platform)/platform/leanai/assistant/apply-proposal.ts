@@ -73,6 +73,8 @@ export type Created = {
     | "five_s_standard"
     | "gemba_definition"
     | "people_invitation"
+    | "five_s_audit"
+    | "gemba_walk"
     | "maturity_assessment"
     | "maturity_framework"
     | "skills_bundle"
@@ -96,6 +98,7 @@ export type ApplyWorkspaceProposalResult =
       unitRetryToken?: string;
       setupRetryToken?: string;
       assessmentHref?: string;
+      shopfloorHref?: string;
     };
 
 function digest(

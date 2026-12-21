@@ -8,6 +8,10 @@ import type {
 
 import { WORKSPACE_DRAFT_QUESTION_FIELDS } from "@/platform/ai/workspace-interactive";
 
+import type {
+  ShopfloorStartOptions,
+  ShopfloorKind,
+} from "./shopfloor-start-options";
 import type { MaturityAssessmentOptions } from "./maturity-assessment-options";
 import type { WorkspaceFormOptions } from "./form-options";
 
@@ -112,12 +116,33 @@ export function workspaceMaturityAssessmentOptionMap(
   };
 }
 
+export function workspaceShopfloorOptionMap(
+  options?: ShopfloorStartOptions,
+  kind?: ShopfloorKind,
+) {
+  const map = (names: string[]) =>
+    names.slice(0, 6).map((name) => ({ id: name, name }));
+  return {
+    setup_five_s_standard: map(options?.fiveS.templates ?? []),
+    setup_gemba_definition: map(options?.gemba.templates ?? []),
+    setup_shopfloor_unit: map([
+      ...new Set(
+        kind
+          ? (options?.[kind].units ?? [])
+          : [...(options?.fiveS.units ?? []), ...(options?.gemba.units ?? [])],
+      ),
+    ]),
+  };
+}
+
 export function groundWorkspaceQuestionCard(
   card: WorkspaceQuestionCard | undefined,
   formOptions: WorkspaceFormOptions | undefined,
   setupAreaNames?: readonly string[],
   inviteOptions?: readonly { value: string; label: string }[],
   maturityOptions?: MaturityAssessmentOptions,
+  shopfloorOptions?: ShopfloorStartOptions,
+  shopfloorKind?: ShopfloorKind,
 ): { card?: WorkspaceQuestionCard; messages: string[] } {
   const suggestions = formOptions?.suggestions;
   const actions = formOptions?.actions;
@@ -218,6 +243,29 @@ export function groundWorkspaceQuestionCard(
       else
         messages.push(
           "No permitted site Maturity assessment options are available. Check the site's permissions and published frameworks.",
+        );
+      continue;
+    }
+    if (
+      field === "setup_five_s_standard" ||
+      field === "setup_gemba_definition" ||
+      field === "setup_shopfloor_unit"
+    ) {
+      const kind = card?.questions.some(
+        (q) => q.field_key === "setup_five_s_standard",
+      )
+        ? "fiveS"
+        : card?.questions.some((q) => q.field_key === "setup_gemba_definition")
+          ? "gemba"
+          : shopfloorKind;
+      const options = workspaceShopfloorOptionMap(shopfloorOptions, kind)[
+        field
+      ].map(({ id, name }) => ({ value: id, label: name }));
+      if (options.length)
+        questions.push({ ...question, prompt, options, allow_custom: false });
+      else
+        messages.push(
+          "No permitted shop-floor options are available at this site. Check applicable published standards or definitions and permissions.",
         );
       continue;
     }

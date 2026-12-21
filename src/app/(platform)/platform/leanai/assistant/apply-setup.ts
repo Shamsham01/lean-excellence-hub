@@ -16,6 +16,8 @@ import { toSuggestionCatalogErrorMessage } from "@/modules/suggestions/customer-
 import type { SetupWorkspaceRecordProposal } from "@/platform/ai/workspace-interactive";
 import type { Json } from "@/platform/supabase/database.types";
 
+import { applyShopfloorStart } from "./apply-shopfloor-start";
+import { isShopfloorStart, shopfloorHref } from "./shopfloor-start-proposal";
 import { applyMaturityAssessment } from "./apply-maturity-assessment";
 import { applyCiMethodology } from "./apply-ci-methodology";
 import { applyWorkspaceSetup6B } from "./apply-setup-6b";
@@ -85,6 +87,9 @@ export async function applyWorkspaceSetup({
     return {
       ok: false,
       message: prepared.message,
+      ...(isShopfloorStart(proposal.type)
+        ? { shopfloorHref: shopfloorHref(proposal.type) }
+        : {}),
       ...(proposal.type === "maturity_assessment.start" &&
       prepared.href === "/platform/maturity/assessments"
         ? { assessmentHref: prepared.href }
@@ -94,6 +99,22 @@ export async function applyWorkspaceSetup({
   if (plan.type !== approvedPlan.type)
     return { ok: false, message: "The setup changed. Request a new proposal." };
 
+  if (plan.type === "five_s_audit.start" || plan.type === "gemba_walk.start") {
+    if (!membershipId || preparedAfter === undefined)
+      return { ok: false, message: "Request a new audit or walk proposal." };
+    return applyShopfloorStart({
+      supabase,
+      organisationId,
+      plan,
+      membershipId,
+      preparedAfter,
+      rememberDraft,
+      signRetry,
+      ...(prepared.recoveredShopfloorId
+        ? { recoveredShopfloorId: prepared.recoveredShopfloorId }
+        : {}),
+    });
+  }
   if (plan.type === "maturity_assessment.start") {
     if (!membershipId || preparedAfter === undefined)
       return { ok: false, message: "Request a new assessment proposal." };

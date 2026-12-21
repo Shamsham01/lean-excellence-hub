@@ -1458,6 +1458,65 @@ test("LeanAI publishes starter setup in chat only after explicit approval", asyn
       await noLongerOutstanding(label);
     });
   }
+  for (const activity of [
+    {
+      kind: "five-s",
+      table: "five_s_audits",
+      title: "5S audit started",
+      link: "Open 5S audit",
+      path: "/platform/5s/audits/",
+    },
+    {
+      kind: "gemba",
+      table: "gemba_walks",
+      title: "Gemba walk started",
+      link: "Open Gemba walk",
+      path: "/platform/gemba/walks/",
+    },
+  ]) {
+    await test.step(`Start ${activity.kind} only on approval`, async () => {
+      const askStart = async () => {
+        await workspace
+          .getByRole("textbox", { name: "Ask LeanAI" })
+          .fill(`leanai-e2e-step11 ${activity.kind}`);
+        await workspace
+          .getByRole("button", { name: "Send", exact: true })
+          .click();
+        await workspace
+          .getByRole("button", { name: "Packing", exact: true })
+          .click({ timeout: 45000 });
+        await expect(approve).toBeEnabled({ timeout: 45000 });
+      };
+      await askStart();
+      expect(await records(activity.table, "unit_id", [areaIds[0]!])).toEqual(
+        [],
+      );
+      await approveSetup(
+        activity.title,
+        activity.link,
+        new RegExp(`^${activity.path}[a-f0-9-]+$`),
+      );
+      const rows = await records(activity.table, "unit_id", [areaIds[0]!]);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        status: "in_progress",
+        site_unit_id: siteId,
+      });
+      await reload();
+      if (activity.kind === "gemba") {
+        await askStart();
+        await approveSetup(
+          activity.title,
+          activity.link,
+          `${activity.path}${rows[0].id}`,
+        );
+        expect(
+          await records(activity.table, "unit_id", [areaIds[0]!]),
+        ).toHaveLength(1);
+        await reload();
+      }
+    });
+  }
 });
 
 test("LeanAI Step 6B creates starters and a site invitation only on approval", async ({
