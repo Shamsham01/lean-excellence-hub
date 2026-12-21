@@ -515,7 +515,7 @@ export async function applyValidatedWorkspaceProposal({
         completedIds = rememberedIds;
       if (receipt?.result && receipt.expiresAt > Date.now())
         return { ...receipt.result, alreadyCreated: true };
-      const applied = hierarchyToken
+      const hierarchyApplied = hierarchyToken
         ? await applyUnitHierarchy({
             supabase,
             site,
@@ -525,20 +525,22 @@ export async function applyValidatedWorkspaceProposal({
             completedIds,
             rememberIds: (ids) => remember(key, { expiresAt, unitIds: ids }),
           })
-        : await createWorkspaceUnits({
-            supabase,
-            site,
-            organisationId,
-            proposal,
-            codes: unitToken!.values as string[],
-            completedIds,
-          });
+        : null;
+      const applied =
+        hierarchyApplied ??
+        (await createWorkspaceUnits({
+          supabase,
+          site,
+          organisationId,
+          proposal,
+          codes: unitToken!.values as string[],
+          completedIds,
+        }));
       if (!applied.ok) return applied;
       const { outcome } = applied;
+      const hierarchy = hierarchyApplied?.ok ? hierarchyApplied : null;
       const names =
-        "names" in applied
-          ? applied.names
-          : proposal.unit.units.map(({ name }) => name);
+        hierarchy?.names ?? proposal.unit.units.map(({ name }) => name);
       const changed = outcome.completedIds.length > completedIds.length;
       const refreshStructure = () => {
         if (!changed) return;
@@ -570,7 +572,7 @@ export async function applyValidatedWorkspaceProposal({
         return {
           ok: false,
           message:
-            `${"reused" in applied && applied.reused.length ? "Verified (created or reused)" : "Created"}: ${created}. Could not create “${outcome.failed}”.${stopped ? ` Not attempted: ${stopped}.` : ""} ${outcome.message ?? ""}`.trim(),
+            `${hierarchy?.reused.length ? "Verified (created or reused)" : "Created"}: ${created}. Could not create “${outcome.failed}”.${stopped ? ` Not attempted: ${stopped}.` : ""} ${outcome.message ?? ""}`.trim(),
           ...(signedRetry ? { unitRetryToken: signedRetry } : {}),
         };
       }
@@ -579,8 +581,8 @@ export async function applyValidatedWorkspaceProposal({
         recordType: "unit",
         id: outcome.completedIds[0]!,
         label:
-          "created" in applied && applied.reused.length
-            ? `Created: ${applied.created.join(", ")}. Reused existing: ${applied.reused.join(", ")}`
+          hierarchy?.reused.length
+            ? `Created: ${hierarchy.created.join(", ")}. Reused existing: ${hierarchy.reused.join(", ")}`
             : names.join(", "),
         href: "/platform/settings/structure",
         ...(completedIds.length === names.length

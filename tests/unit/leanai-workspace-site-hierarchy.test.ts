@@ -101,7 +101,7 @@ function fixture() {
     },
   );
   const from = vi.fn((table: string) => {
-    let selected =
+    let selected: (Unit | { descendant_unit_id: string })[] =
       table === "organisation_unit_closure"
         ? rows.map((r) => ({ descendant_unit_id: r.id }))
         : [...rows];

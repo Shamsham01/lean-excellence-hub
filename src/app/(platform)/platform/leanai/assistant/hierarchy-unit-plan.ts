@@ -286,7 +286,7 @@ export async function applyUnitHierarchy({
   const names = entries.map((row) => row.name);
   const reused = entries.filter((row) => row.reusedId).map((row) => row.name);
   const created = entries.filter((row) => !row.reusedId).map((row) => row.name);
-  const outcome = (failed?: string, message?: string) => ({
+  const outcome = (failed?: string, message = "") => ({
     ok: true as const,
     outcome: { completedIds: ids, ...(failed ? { failed, message } : {}) },
     names,
