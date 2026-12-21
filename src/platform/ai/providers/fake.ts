@@ -657,11 +657,13 @@ function fakeWorkspaceInteractiveResponse(
     "Check the setup order for my current site. What is the next prerequisite I should complete and why?",
   );
   const asksHierarchy = request === "leanai-e2e-hierarchy";
+  const asksUnitUpdate = request === "leanai-e2e-unit-update";
   const siteSetupAnswers =
     request.includes("My answers:") && request.includes("Packing, Oven");
   if (
     !shopfloor &&
     !asksHierarchy &&
+    !asksUnitUpdate &&
     !asksAssessment &&
     !assessmentAnswer &&
     !draftKind &&
@@ -688,7 +690,7 @@ function fakeWorkspaceInteractiveResponse(
       unitCreateInChat?: boolean;
       siteStructure?: {
         site: string;
-        units: { name: string; type: string; parent: string }[];
+        units: [string, string | null, string][];
       };
       shopfloorStartOptions?: {
         fiveS: { templates: string[]; units: string[] };
@@ -833,12 +835,41 @@ function fakeWorkspaceInteractiveResponse(
         ],
       };
     }
+  } else if (asksUnitUpdate) {
+    if (
+      !workspaceKnowledge?.unitCreateInChat ||
+      workspaceKnowledge.siteStructure?.site !== "Deserts Deluxe E2E"
+    )
+      return null;
+    message = "Review the five departments under Operations.";
+    recordProposal = {
+      type: "unit.update",
+      suggestion: null,
+      action: null,
+      setup: null,
+      unit: {
+        updates: [
+          "Preparation",
+          "Production",
+          "Primary Packing",
+          "Secondary Packing",
+          "Warehouse & Logistics",
+        ].map((name) => ({
+          name,
+          unit_type: "department",
+          new_name: null,
+          parent: null,
+          current_parent: "Operations",
+        })),
+      },
+      why: "Reclassify existing units without creating duplicates.",
+    };
   } else if (asksHierarchy) {
     if (
       !workspaceKnowledge?.unitCreateInChat ||
       workspaceKnowledge.siteStructure?.site !== "Deserts Deluxe E2E" ||
       !workspaceKnowledge.siteStructure.units.some(
-        (unit) => unit.name === "Operations" && unit.type === "department",
+        ([name, type]) => name === "Operations" && type === "department",
       ) ||
       setupActions.includes("site_structure")
     )

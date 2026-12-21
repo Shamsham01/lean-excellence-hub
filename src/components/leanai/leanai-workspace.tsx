@@ -684,13 +684,21 @@ export function LeanAiWorkspace({
         const title =
           result.recordType === "people_invitation" && result.warning
             ? "Invitation created"
-            : statusTitle;
+            : result.recordType === "unit" && result.unitUpdated
+              ? "Site structure updated"
+              : statusTitle;
         const description =
           result.recordType === "unit"
             ? [result.label, result.warning].filter(Boolean).join(". ")
             : result.warning;
         updateProposal((proposal) => [
-          { ...proposal, settled: "Created" },
+          {
+            ...proposal,
+            settled:
+              result.recordType === "unit" && result.unitUpdated
+                ? "Updated"
+                : "Created",
+          },
           {
             id: `${card.id}-created`,
             kind: "status",

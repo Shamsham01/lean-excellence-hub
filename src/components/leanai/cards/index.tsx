@@ -392,7 +392,11 @@ export function LeanAiProposalCard({
             disabled={state.disabled}
             onClick={() => state.submit({ type: "approve" })}
           >
-            {card.approval ? "Approve & Create" : "Approve"}
+            {card.approval
+              ? card.approval.proposal.type === "unit.update"
+                ? "Approve & Update"
+                : "Approve & Create"
+              : "Approve"}
           </button>
           <button
             className={control}

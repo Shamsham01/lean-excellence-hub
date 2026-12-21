@@ -597,6 +597,66 @@ describe("LeanAI Workspace", () => {
     );
   });
 
+  it("shows update-specific approval and success status", async () => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        record_proposal: {
+          type: "unit.update",
+          suggestion: null,
+          action: null,
+          unit: {
+            updates: [
+              {
+                name: "Packing",
+                unit_type: "department",
+                new_name: null,
+                parent: null,
+                current_parent: null,
+              },
+            ],
+          },
+          why: "Retype Packing",
+        },
+      },
+      recordApproval: {
+        turnId: "turn",
+        proposalKey: "key",
+        token: "initial",
+        preview: {
+          title: "Review site structure changes",
+          target: "Organisation structure",
+          changes: [{ label: "Packing", value: "Area → Department" }],
+        },
+      },
+    });
+    apply.mockResolvedValueOnce({
+      ok: true,
+      recordType: "unit",
+      unitUpdated: true,
+      label: "Packing",
+      href: "/platform/settings/structure",
+    });
+    mount();
+    await ask("Retype Packing.", "Review site structure changes");
+    const button = await screen.findByRole("button", {
+      name: "Approve & Update",
+    });
+    expect(apply).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Nothing is saved until you click Approve & Update."),
+    ).toBeVisible();
+    fireEvent.click(button);
+    const updated = within(
+      await screen.findByRole("region", { name: "Site structure updated" }),
+    );
+    expect(
+      updated.getByRole("link", { name: "Open organisation structure" }),
+    ).toHaveAttribute("href", "/platform/settings/structure");
+  });
+
   it.each([
     [
       "suggestion_categories.create",

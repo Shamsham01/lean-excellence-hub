@@ -18,11 +18,23 @@ export type StructureUnit = {
 };
 export type WorkspaceSiteStructure = {
   site: string;
-  units: { name: string; type: string | null; parent: string }[];
+  // Compact tuples are [unit name, unit type, parent name or "site"].
+  // Breadth-first ordering preserves the upper hierarchy when trimming.
+  units: [name: string, type: string | null, parent: string][];
+  unitCount: number;
+  shownCount: number;
   truncated?: true;
   canManage?: true;
 };
-export const SITE_STRUCTURE_CAP = 2500;
+export const SITE_STRUCTURE_CAP = 3600;
+
+export function trimWorkspaceSiteStructure(structure: WorkspaceSiteStructure) {
+  if (structure.units.length === 0) return false;
+  structure.units.pop();
+  structure.shownCount = structure.units.length;
+  structure.truncated = true;
+  return true;
+}
 
 export async function readActiveSiteUnits(
   supabase: Client,
@@ -95,19 +107,34 @@ export async function loadWorkspaceSiteStructure(
       ).catch(() => false),
     ]);
     const byId = new Map(rows.map((row) => [row.id, row.name]));
+    // readActiveSiteUnits returns parents before children, but may visit a
+    // deeper child before a different branch's root. Calculate depths from
+    // the verified IDs, then sort breadth-first before dropping any detail.
+    const depths = new Map<string, number>([[site.activeSiteId, 0]]);
+    for (const row of rows)
+      depths.set(row.id, (depths.get(row.parent_unit_id!) ?? 0) + 1);
+    const ordered = [...rows].sort(
+      (a, b) =>
+        depths.get(a.id)! - depths.get(b.id)! ||
+        a.name.localeCompare(b.name) ||
+        a.id.localeCompare(b.id),
+    );
     const result: WorkspaceSiteStructure = {
       site: (
         site.sites.find((row) => row.id === site.activeSiteId)?.name ??
         "Selected site"
       ).slice(0, 80),
-      units: rows.slice(0, 60).map((row) => ({
-        name: row.name.slice(0, 80),
-        type: row.unit_type,
-        parent:
+      unitCount: rows.length,
+      shownCount: Math.min(60, rows.length),
+      units: ordered
+        .slice(0, 60)
+        .map((row) => [
+          row.name.slice(0, 80),
+          row.unit_type,
           row.parent_unit_id === site.activeSiteId
             ? "site"
             : (byId.get(row.parent_unit_id!) ?? "").slice(0, 80),
-      })),
+        ]),
       ...(canManage ? { canManage: true as const } : {}),
       ...(rows.length > 60 ? { truncated: true as const } : {}),
     };
@@ -115,8 +142,7 @@ export async function loadWorkspaceSiteStructure(
       JSON.stringify(result).length > SITE_STRUCTURE_CAP &&
       result.units.length
     ) {
-      result.units.pop();
-      result.truncated = true;
+      trimWorkspaceSiteStructure(result);
     }
     return result;
   } catch {

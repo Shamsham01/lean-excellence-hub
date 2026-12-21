@@ -76,6 +76,7 @@ import {
   prepareWorkspaceUnitProposal,
   signWorkspaceApproval,
 } from "./apply-proposal";
+import { prepareWorkspaceUnitUpdate } from "./unit-update-plan";
 import {
   loadShopfloorStartOptions,
   shopfloorFields,
@@ -955,33 +956,40 @@ export async function sendLeanAiAssistantMessage(
                   organisationName: view.organisation.name,
                   proposal: record_proposal,
                 })
-              : record_proposal.type === "unit.create"
-                ? await prepareWorkspaceUnitProposal({
+              : record_proposal.type === "unit.update"
+                ? await prepareWorkspaceUnitUpdate({
                     supabase,
                     site: site.context,
                     organisationId: view.organisationId,
                     proposal: record_proposal,
                   })
-                : (() => {
-                    const validated = validateWorkspaceRecordProposal(
-                      record_proposal,
-                      formOptions,
-                    );
-                    if (!validated.ok) return validated;
-                    const suggestion =
-                      record_proposal.type === "suggestion.create";
-                    return {
-                      ok: true as const,
-                      codes: undefined,
-                      preview: {
-                        title:
-                          "Review new " +
-                          (suggestion ? "suggestion" : "action"),
-                        target: suggestion ? "Suggestions" : "Actions",
-                        changes: validated.rows,
-                      },
-                    };
-                  })();
+                : record_proposal.type === "unit.create"
+                  ? await prepareWorkspaceUnitProposal({
+                      supabase,
+                      site: site.context,
+                      organisationId: view.organisationId,
+                      proposal: record_proposal,
+                    })
+                  : (() => {
+                      const validated = validateWorkspaceRecordProposal(
+                        record_proposal,
+                        formOptions,
+                      );
+                      if (!validated.ok) return validated;
+                      const suggestion =
+                        record_proposal.type === "suggestion.create";
+                      return {
+                        ok: true as const,
+                        codes: undefined,
+                        preview: {
+                          title:
+                            "Review new " +
+                            (suggestion ? "suggestion" : "action"),
+                          target: suggestion ? "Suggestions" : "Actions",
+                          changes: validated.rows,
+                        },
+                      };
+                    })();
           if (!valid.ok) {
             notes.push(valid.message);
             if ("href" in valid && typeof valid.href === "string") {
@@ -1025,7 +1033,8 @@ export async function sendLeanAiAssistantMessage(
                 (!(
                   isWorkspaceDraftProposal(record_proposal) ||
                   methodologyProposal ||
-                  record_proposal.type === "unit.create"
+                  record_proposal.type === "unit.create" ||
+                  record_proposal.type === "unit.update"
                 ) ||
                   workspaceReplyRoutes?.some(
                     (route) => route.route === permittedRoute,
@@ -1059,13 +1068,15 @@ export async function sendLeanAiAssistantMessage(
                 siteUnitId,
                 siteMode: site.context.mode,
               },
-              "unitPlan" in valid && valid.unitPlan
-                ? { unitPlan: valid.unitPlan }
-                : "plan" in valid
-                  ? { setupPlan: valid.plan }
-                  : "codes" in valid && valid.codes
-                    ? { unitCodes: valid.codes }
-                    : undefined,
+              "unitUpdatePlan" in valid && valid.unitUpdatePlan
+                ? { unitUpdatePlan: valid.unitUpdatePlan }
+                : "unitPlan" in valid && valid.unitPlan
+                  ? { unitPlan: valid.unitPlan }
+                  : "plan" in valid
+                    ? { setupPlan: valid.plan }
+                    : "codes" in valid && valid.codes
+                      ? { unitCodes: valid.codes }
+                      : undefined,
             );
             if (token) {
               if (
