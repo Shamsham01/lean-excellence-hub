@@ -258,6 +258,7 @@ export function groundWorkspaceQuestionCard(
     }
     if (
       field === "unit_name" ||
+      field === "unit_parent" ||
       field === "setup_category_names" ||
       field === "setup_programme_name" ||
       field === "setup_review_target_days" ||

@@ -24,6 +24,10 @@ import { applyWorkspaceSetup } from "./apply-setup";
 import type { SetupPlan } from "./setup-proposal";
 
 import { prepareWorkspaceDraftProposal } from "./record-draft-proposal";
+import {
+  applyUnitHierarchy,
+  type UnitHierarchyPlan,
+} from "./hierarchy-unit-plan";
 import { createWorkspaceUnits } from "./unit-proposal";
 
 export { prepareWorkspaceUnitProposal } from "./unit-proposal";
@@ -125,12 +129,25 @@ function digest(
 
 export function signWorkspaceApproval(
   binding: WorkspaceApprovalBinding,
-  options?: { unitCodes?: string[]; setupPlan?: SetupPlan },
+  options?: {
+    unitCodes?: string[];
+    unitPlan?: UnitHierarchyPlan;
+    setupPlan?: SetupPlan;
+  },
 ): string | null {
   const proposal = parseWorkspaceRecordProposal(binding.proposal);
   if (!proposal) return null;
   const expiresAt = Date.now() + TTL_MS;
   if (proposal.type === "unit.create") {
+    if (options?.unitPlan)
+      return signPayloadToken(
+        { ...binding, proposal },
+        expiresAt,
+        "unit/hierarchy",
+        options.unitPlan,
+      );
+    if (proposal.unit.units.some((unit) => unit.parent !== undefined))
+      return null;
     if (
       !options ||
       !areApprovedCodes(options.unitCodes, proposal.unit.units.length)
@@ -256,7 +273,7 @@ const readUnitToken = (
   binding: WorkspaceApprovalBinding,
   token: unknown,
   purpose: "codes" | "completed",
-) => readPayloadToken(binding, token, `unit/${purpose}`);
+) => readPayloadToken(binding, token, `unit/${purpose}`, 8000);
 
 type Receipt =
   | { expiresAt: number; setupDraftId: string; result?: never; draftId?: never }
@@ -338,6 +355,10 @@ export async function applyValidatedWorkspaceProposal({
     proposal.type === "unit.create"
       ? readUnitToken(binding, input.approvalToken, "codes")
       : null;
+  const hierarchyToken =
+    proposal.type === "unit.create"
+      ? readPayloadToken(binding, input.approvalToken, "unit/hierarchy", 64000)
+      : null;
   const setupPurpose = isWorkspaceSetupProposal(proposal)
     ? `setup/${proposal.type}`
     : null;
@@ -352,7 +373,7 @@ export async function applyValidatedWorkspaceProposal({
   const expiresAt = setupPurpose
     ? setupToken?.expiresAt
     : proposal.type === "unit.create"
-      ? unitToken?.expiresAt
+      ? (hierarchyToken?.expiresAt ?? unitToken?.expiresAt)
       : verifyToken(binding, input.approvalToken);
   if (!expiresAt)
     return {
@@ -476,7 +497,10 @@ export async function applyValidatedWorkspaceProposal({
       return applied;
     }
     if (proposal.type === "unit.create") {
-      if (!areApprovedCodes(unitToken?.values, proposal.unit.units.length))
+      if (
+        !hierarchyToken &&
+        !areApprovedCodes(unitToken?.values, proposal.unit.units.length)
+      )
         return {
           ok: false,
           message:
@@ -489,17 +513,32 @@ export async function applyValidatedWorkspaceProposal({
           : undefined;
       if (rememberedIds && rememberedIds.length >= completedIds.length)
         completedIds = rememberedIds;
-      const applied = await createWorkspaceUnits({
-        supabase,
-        site,
-        organisationId,
-        proposal,
-        codes: unitToken.values,
-        completedIds,
-      });
+      if (receipt?.result && receipt.expiresAt > Date.now())
+        return { ...receipt.result, alreadyCreated: true };
+      const applied = hierarchyToken
+        ? await applyUnitHierarchy({
+            supabase,
+            site,
+            organisationId,
+            proposal,
+            approvedPlan: hierarchyToken.values as UnitHierarchyPlan,
+            completedIds,
+            rememberIds: (ids) => remember(key, { expiresAt, unitIds: ids }),
+          })
+        : await createWorkspaceUnits({
+            supabase,
+            site,
+            organisationId,
+            proposal,
+            codes: unitToken!.values as string[],
+            completedIds,
+          });
       if (!applied.ok) return applied;
       const { outcome } = applied;
-      const names = proposal.unit.units.map(({ name }) => name);
+      const names =
+        "names" in applied
+          ? applied.names
+          : proposal.unit.units.map(({ name }) => name);
       const changed = outcome.completedIds.length > completedIds.length;
       const refreshStructure = () => {
         if (!changed) return;
@@ -531,7 +570,7 @@ export async function applyValidatedWorkspaceProposal({
         return {
           ok: false,
           message:
-            `Created: ${created}. Could not create “${outcome.failed}”.${stopped ? ` Not attempted: ${stopped}.` : ""} ${outcome.message ?? ""}`.trim(),
+            `${"reused" in applied && applied.reused.length ? "Verified (created or reused)" : "Created"}: ${created}. Could not create “${outcome.failed}”.${stopped ? ` Not attempted: ${stopped}.` : ""} ${outcome.message ?? ""}`.trim(),
           ...(signedRetry ? { unitRetryToken: signedRetry } : {}),
         };
       }
@@ -539,7 +578,10 @@ export async function applyValidatedWorkspaceProposal({
         ok: true,
         recordType: "unit",
         id: outcome.completedIds[0]!,
-        label: names.join(", "),
+        label:
+          "created" in applied && applied.reused.length
+            ? `Created: ${applied.created.join(", ")}. Reused existing: ${applied.reused.join(", ")}`
+            : names.join(", "),
         href: "/platform/settings/structure",
         ...(completedIds.length === names.length
           ? { alreadyCreated: true }

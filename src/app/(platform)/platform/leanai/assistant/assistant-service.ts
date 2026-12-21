@@ -655,18 +655,17 @@ export async function sendLeanAiAssistantMessage(
       };
     }
 
-    const [trial, workspaceKnowledge] = await Promise.all([
-      loadCurrentOrganisationTrial(),
-      dedicatedWorkspace
-        ? loadLeanAiWorkspaceKnowledge({
-            supabase,
-            site: site.context,
-            organisationId: view.organisationId,
-            membershipId: view.membershipId,
-            question: message,
-          })
-        : undefined,
-    ]);
+    const trial = await loadCurrentOrganisationTrial();
+    const workspaceKnowledge = dedicatedWorkspace
+      ? await loadLeanAiWorkspaceKnowledge({
+          supabase,
+          site: site.context,
+          organisationId: view.organisationId,
+          membershipId: view.membershipId,
+          question: message,
+          readOnly: trial.active && trial.readOnly,
+        })
+      : undefined;
     let setupAreaNames: string[] | undefined;
     const getSetupAreaNames = async () => {
       if (setupAreaNames !== undefined) return setupAreaNames;
@@ -735,7 +734,7 @@ export async function sendLeanAiAssistantMessage(
     )
       await getMaturityOptions();
     const workspaceReplyRoutes = dedicatedWorkspace
-      ? await loadWorkspaceReplyRoutes(next)
+      ? await loadWorkspaceReplyRoutes(next, site.context)
       : undefined;
     const identity = parseAssistantRoute(input.pathname, input.search);
     const recommendation = syntheticWorkspaceRecommendation(view);
@@ -950,7 +949,8 @@ export async function sendLeanAiAssistantMessage(
                 label &&
                 (!(
                   isWorkspaceDraftProposal(record_proposal) ||
-                  methodologyProposal
+                  methodologyProposal ||
+                  record_proposal.type === "unit.create"
                 ) ||
                   workspaceReplyRoutes?.some(
                     (route) => route.route === permittedRoute,
@@ -984,11 +984,13 @@ export async function sendLeanAiAssistantMessage(
                 siteUnitId,
                 siteMode: site.context.mode,
               },
-              "plan" in valid
-                ? { setupPlan: valid.plan }
-                : "codes" in valid && valid.codes
-                  ? { unitCodes: valid.codes }
-                  : undefined,
+              "unitPlan" in valid && valid.unitPlan
+                ? { unitPlan: valid.unitPlan }
+                : "plan" in valid
+                  ? { setupPlan: valid.plan }
+                  : "codes" in valid && valid.codes
+                    ? { unitCodes: valid.codes }
+                    : undefined,
             );
             if (token) {
               if (

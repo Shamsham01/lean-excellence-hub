@@ -1,4 +1,8 @@
 import "server-only";
+import {
+  loadWorkspaceSiteStructure,
+  type WorkspaceSiteStructure,
+} from "./site-structure";
 import { loadMaturityAssessmentOptions } from "./maturity-assessment-options";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -204,6 +208,8 @@ export type WorkspaceKnowledgeSnapshot = {
   modules: Partial<Record<ModuleKey, ModuleSummary>>;
   usage: Usage;
   formOptions?: WorkspaceFormOptions;
+  siteStructure?: WorkspaceSiteStructure;
+  unitCreateInChat?: true;
   siteSetupReadiness?: SiteSetupPromptSummary;
   setupActionsInChat?: SiteSetupStep["key"][];
   maturityAssessmentOptions?: import("./maturity-assessment-options").MaturityAssessmentOptions;
@@ -269,6 +275,11 @@ export function boundWorkspaceKnowledge(
   question = "",
 ): WorkspaceKnowledgeSnapshot {
   const fits = () => JSON.stringify(snapshot).length <= WORKSPACE_KNOWLEDGE_CAP;
+  while (!fits() && snapshot.siteStructure?.units.length) {
+    snapshot.siteStructure.units.pop();
+    snapshot.siteStructure.truncated = true;
+    snapshot.truncated = true;
+  }
   const readiness = snapshot.siteSetupReadiness;
   const dropSetup = () => {
     delete snapshot.siteSetupReadiness;
@@ -537,12 +548,14 @@ export async function loadLeanAiWorkspaceKnowledge({
   organisationId,
   membershipId,
   question,
+  readOnly = false,
 }: {
   supabase: SupabaseClient<Database>;
   site: ActiveSiteContext;
   organisationId: string;
   membershipId?: string;
   question?: string;
+  readOnly?: boolean;
 }): Promise<WorkspaceKnowledgeSnapshot> {
   const generatedAt = new Date().toISOString();
   const active = site.sites.find((entry) => entry.id === site.activeSiteId);
@@ -552,66 +565,73 @@ export async function loadLeanAiWorkspaceKnowledge({
       : null,
     resolveAnalyticsTimeZoneFallback(),
   ]);
-  const [modules, usage, formOptions, siteSetupReadiness, schedules] =
-    await Promise.all([
-      Promise.all(
-        (Object.keys(MODULES) as ModuleKey[]).map(
-          async (key) =>
-            [
-              key,
-              await summarise(
-                supabase,
-                MODULES[key],
-                key,
-                scope,
-                organisationId,
-                generatedAt,
-                timeZone,
-                membershipId,
-              ),
-            ] as const,
-        ),
-      ),
-      loadUsage(supabase),
-      loadWorkspaceFormOptions({
-        supabase,
-        site,
-        organisationId,
-        membershipId,
-        scope,
-      }),
-      loadLeanAiSiteSetupReadiness({
-        supabase,
-        site,
-        organisationId,
-        ...(membershipId ? { membershipId } : {}),
-        scope,
-      }).catch(() => ({ unavailable: true as const })),
-      scope
-        ? (async () => {
-            const permitted = await Promise.all(
-              SCHEDULE_MODULES.map(async (key) =>
-                (await currentMemberHasGrantPermission(
-                  MODULES[key].permission,
-                ).catch(() => false))
-                  ? key
-                  : null,
-              ),
-            );
-            const requested = permitted.filter((key) => key !== null);
-            if (!requested.length) return null;
-            return loadWorkspaceOperationalSchedules({
+  const [
+    modules,
+    usage,
+    formOptions,
+    siteSetupReadiness,
+    schedules,
+    siteStructure,
+  ] = await Promise.all([
+    Promise.all(
+      (Object.keys(MODULES) as ModuleKey[]).map(
+        async (key) =>
+          [
+            key,
+            await summarise(
               supabase,
+              MODULES[key],
+              key,
               scope,
               organisationId,
-              now: generatedAt,
-              modules: requested,
-            });
-          })().catch(
-            () => ({ fiveS: "unavailable", gemba: "unavailable" }) as const,
-          )
-        : null,
-    ]);
+              generatedAt,
+              timeZone,
+              membershipId,
+            ),
+          ] as const,
+      ),
+    ),
+    loadUsage(supabase),
+    loadWorkspaceFormOptions({
+      supabase,
+      site,
+      organisationId,
+      membershipId,
+      scope,
+    }),
+    loadLeanAiSiteSetupReadiness({
+      supabase,
+      site,
+      organisationId,
+      ...(membershipId ? { membershipId } : {}),
+      scope,
+    }).catch(() => ({ unavailable: true as const })),
+    scope
+      ? (async () => {
+          const permitted = await Promise.all(
+            SCHEDULE_MODULES.map(async (key) =>
+              (await currentMemberHasGrantPermission(
+                MODULES[key].permission,
+              ).catch(() => false))
+                ? key
+                : null,
+            ),
+          );
+          const requested = permitted.filter((key) => key !== null);
+          if (!requested.length) return null;
+          return loadWorkspaceOperationalSchedules({
+            supabase,
+            scope,
+            organisationId,
+            now: generatedAt,
+            modules: requested,
+          });
+        })().catch(
+          () => ({ fiveS: "unavailable", gemba: "unavailable" }) as const,
+        )
+      : null,
+    loadWorkspaceSiteStructure(supabase, site, organisationId, scope),
+  ]);
   const summaries = Object.fromEntries(
     modules,
   ) as WorkspaceKnowledgeSnapshot["modules"];
@@ -649,6 +669,14 @@ export async function loadLeanAiWorkspaceKnowledge({
       usage,
       formOptions,
       ...(maturityAssessmentOptions ? { maturityAssessmentOptions } : {}),
+      ...(siteStructure
+        ? {
+            siteStructure,
+            ...(siteStructure.canManage && !readOnly
+              ? { unitCreateInChat: true as const }
+              : {}),
+          }
+        : {}),
       siteSetupReadiness: compactSiteSetup(siteSetupReadiness),
       ...("mode" in siteSetupReadiness && siteSetupReadiness.mode === "site"
         ? {

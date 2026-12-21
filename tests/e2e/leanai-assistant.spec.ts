@@ -1108,6 +1108,68 @@ test("LeanAI guides blank site setup and creates areas only after approval", asy
   await expect(
     readiness.getByText(/Next prerequisite: Site structure/i),
   ).toHaveCount(0);
+  // A ready site remains eligible for explicit hierarchy expansion.
+  for (const name of ["Operations", "Site Support"]) {
+    const { error } = await owner.rpc("create_organisation_unit", {
+      target_organisation_id: fixture.organisationId,
+      target_parent_unit_id: siteId,
+      unit_code: "hierarchy-" + name.toLowerCase().replace(" ", "-"),
+      unit_name: name,
+      unit_type: "department",
+    });
+    if (error) throw error;
+  }
+  await page.reload();
+  await workspace
+    .getByRole("textbox", { name: "Ask LeanAI" })
+    .fill("leanai-e2e-hierarchy");
+  await workspace.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(
+    workspace.getByText(`Review site structure for ${siteName}`, {
+      exact: true,
+    }),
+  ).toBeVisible({ timeout: 45000 });
+  const descendants = (parent: string) =>
+    owner
+      .from("organisation_units")
+      .select("id,name,unit_type,parent_unit_id")
+      .eq("organisation_id", fixture.organisationId)
+      .eq("parent_unit_id", parent);
+  const direct = await descendants(siteId);
+  if (direct.error) throw direct.error;
+  const operations = direct.data.find((row) => row.name === "Operations");
+  expect(operations).toBeTruthy();
+  const before = await descendants(operations!.id);
+  if (before.error) throw before.error;
+  expect(before.data).toEqual([]);
+  await workspace.getByRole("button", { name: "Approve & Create" }).click();
+  await expect(
+    workspace.getByText("Areas created", { exact: true }),
+  ).toBeVisible({ timeout: 30000 });
+  const after = await descendants(operations!.id);
+  if (after.error) throw after.error;
+  expect(after.data).toEqual([
+    {
+      id: expect.any(String),
+      name: "Mixing",
+      unit_type: "area",
+      parent_unit_id: operations!.id,
+    },
+  ]);
+  const mixing = after.data[0]!;
+  const lines = await descendants(mixing.id);
+  if (lines.error) throw lines.error;
+  expect(lines.data).toEqual([
+    {
+      id: expect.any(String),
+      name: "Line 1",
+      unit_type: "line",
+      parent_unit_id: mixing.id,
+    },
+  ]);
+  await expect(
+    workspace.getByRole("button", { name: "Approve & Create" }),
+  ).toHaveCount(0);
 });
 
 test("LeanAI publishes starter setup in chat only after explicit approval", async ({

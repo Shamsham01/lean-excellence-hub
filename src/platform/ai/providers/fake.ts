@@ -647,9 +647,11 @@ function fakeWorkspaceInteractiveResponse(
   const asksSiteSetup = request.includes(
     "Check the setup order for my current site. What is the next prerequisite I should complete and why?",
   );
+  const asksHierarchy = request === "leanai-e2e-hierarchy";
   const siteSetupAnswers =
     request.includes("My answers:") && request.includes("Packing, Oven");
   if (
+    !asksHierarchy &&
     !asksAssessment &&
     !assessmentAnswer &&
     !draftKind &&
@@ -673,6 +675,11 @@ function fakeWorkspaceInteractiveResponse(
     workspaceAnswers?: Array<{ fieldKey: string; value: string }>;
     workspaceKnowledge?: {
       setupActionsInChat?: string[];
+      unitCreateInChat?: boolean;
+      siteStructure?: {
+        site: string;
+        units: { name: string; type: string; parent: string }[];
+      };
       maturityAssessmentOptions?: { types: string[]; frameworks: string[] };
       siteSetupReadiness?: {
         mode?: string;
@@ -767,7 +774,33 @@ function fakeWorkspaceInteractiveResponse(
   let questionCard = null;
   let recordProposal = null;
   let message = "The fixture did not make the required site options available.";
-  if (asksAssessment || assessmentAnswer) {
+  if (asksHierarchy) {
+    if (
+      !workspaceKnowledge?.unitCreateInChat ||
+      workspaceKnowledge.siteStructure?.site !== "Deserts Deluxe E2E" ||
+      !workspaceKnowledge.siteStructure.units.some(
+        (unit) => unit.name === "Operations" && unit.type === "department",
+      ) ||
+      setupActions.includes("site_structure")
+    )
+      return null;
+    message = "Review the new area and line under Operations.";
+    recordProposal = {
+      type: "unit.create",
+      suggestion: null,
+      action: null,
+      setup: null,
+      unit: {
+        parent: "active_site",
+        units: [
+          { name: "Operations", unit_type: "department", parent: "site" },
+          { name: "Mixing", unit_type: "area", parent: "Operations" },
+          { name: "Line 1", unit_type: "line", parent: "Mixing" },
+        ],
+      },
+      why: "Add the missing hierarchy without duplicating Operations.",
+    };
+  } else if (asksAssessment || assessmentAnswer) {
     const options = workspaceKnowledge?.maturityAssessmentOptions;
     if (
       setup?.siteName !== "Deserts Deluxe 6B E2E" ||

@@ -16,6 +16,7 @@ import {
 import type { CoachEnvelope } from "@/platform/ai/types";
 import type { Database } from "@/platform/supabase/database.types";
 
+import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 import type { SiteSetupStep } from "./site-setup-readiness-types";
 import {
   latestWorkspaceRecordLinks,
@@ -58,11 +59,24 @@ const GRANT_PERMISSIONS = NAVIGATION.map(({ permission }) => permission);
 
 export async function loadWorkspaceReplyRoutes(
   next?: Pick<SiteSetupStep, "route" | "routeLabel" | "canOpenRoute"> | null,
+  site?: ActiveSiteContext,
 ): Promise<WorkspaceReplyRoute[]> {
   const routes: WorkspaceReplyRoute[] =
     next && next.canOpenRoute !== false
       ? [{ label: next.routeLabel, route: next.route }]
       : [];
+  if (
+    site &&
+    (await (
+      site.mode === "site"
+        ? currentMemberHasScopedPermission("hierarchy.read", site.activeSiteId)
+        : currentMemberHasGrantPermission("hierarchy.read")
+    ).catch(() => false))
+  )
+    routes.push({
+      route: "/platform/settings/structure",
+      label: "Open organisation structure",
+    });
   try {
     const [entitlements] = await Promise.all([
       loadCurrentOrganisationEntitlements(),

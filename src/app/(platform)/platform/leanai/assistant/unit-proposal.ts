@@ -13,6 +13,11 @@ import { currentMemberHasScopedPermission } from "@/modules/platform-shell/permi
 import type { WorkspaceRecordProposal } from "@/platform/ai/workspace-interactive";
 import type { Database } from "@/platform/supabase/database.types";
 
+import {
+  prepareUnitHierarchy,
+  type UnitHierarchyPlan,
+} from "./hierarchy-unit-plan";
+
 type UnitProposal = Extract<WorkspaceRecordProposal, { type: "unit.create" }>;
 type Client = SupabaseClient<Database>;
 type Sibling = {
@@ -100,7 +105,8 @@ export async function prepareWorkspaceUnitProposal({
   | Failure
   | {
       ok: true;
-      codes: string[];
+      codes?: string[];
+      unitPlan?: UnitHierarchyPlan;
       preview: {
         title: string;
         target: string;
@@ -112,6 +118,8 @@ export async function prepareWorkspaceUnitProposal({
     const permission = await permitSite(site);
     if (!permission.ok) return permission;
 
+    if (proposal.unit.units.some((unit) => unit.parent !== undefined))
+      return prepareUnitHierarchy({ supabase, site, organisationId, proposal });
     const siblings = await existingSiblings(
       supabase,
       organisationId,
@@ -119,7 +127,12 @@ export async function prepareWorkspaceUnitProposal({
     );
     for (const { name } of proposal.unit.units) {
       if (siblings.some((unit) => nameKey(unit.name) === nameKey(name)))
-        return duplicate(name);
+        return prepareUnitHierarchy({
+          supabase,
+          site,
+          organisationId,
+          proposal,
+        });
     }
 
     const taken: string[] = [];
@@ -210,6 +223,7 @@ export async function createWorkspaceUnits({
     organisationId,
     permission.parent,
   );
+  completedIds = [...completedIds];
   for (const [index, { name, unit_type }] of proposal.unit.units.entries()) {
     const matching = siblings.filter(
       (unit) => nameKey(unit.name) === nameKey(name),
@@ -231,7 +245,14 @@ export async function createWorkspaceUnits({
         };
       }
     } else if (matching.length) {
-      return duplicate(name);
+      if (
+        matching.length === 1 &&
+        matching[0]?.code === codes[index] &&
+        matching[0]?.unit_type === unit_type &&
+        index === completedIds.length
+      )
+        completedIds.push(matching[0].id);
+      else return duplicate(name);
     }
   }
 

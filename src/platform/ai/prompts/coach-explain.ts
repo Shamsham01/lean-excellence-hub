@@ -110,6 +110,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
               items: strictObject({
                 name: TEXT,
                 unit_type: { type: "string", enum: WORKSPACE_UNIT_TYPES },
+                parent: NULLABLE_TEXT,
               }),
             },
             parent: { type: "string", enum: ["active_site"] },
