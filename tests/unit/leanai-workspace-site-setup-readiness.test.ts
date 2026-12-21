@@ -321,11 +321,13 @@ describe("LeanAI per-site setup readiness", () => {
       site_gemba: true,
       site_people: false,
       site_skills_training: true,
-      site_maturity_assessment: false,
+      site_maturity_assessment: true,
     });
     permission.mockResolvedValue(false);
     scoped.mockImplementation(
       async (key, unitId) =>
+        key !== "maturity.assess.self" &&
+        key !== "maturity.assess.formal" &&
         key !== "gemba.definitions.manage" &&
         (key !== "five_s.standards.manage" || unitId === siteA),
     );
@@ -334,6 +336,7 @@ describe("LeanAI per-site setup readiness", () => {
       site_suggestions: false,
       site_five_s: true,
       site_gemba: false,
+      site_maturity_assessment: false,
     });
     expect(await flags(setup().load)).toMatchObject({
       site_five_s: false,
@@ -530,6 +533,7 @@ describe("LeanAI per-site setup readiness", () => {
       key: "site_maturity_assessment",
       status: "missing",
       why: expect.stringContaining("CI foundations"),
+      canApplyInChat: false,
     });
     expect(from).not.toHaveBeenCalledWith("maturity_assessments");
   });

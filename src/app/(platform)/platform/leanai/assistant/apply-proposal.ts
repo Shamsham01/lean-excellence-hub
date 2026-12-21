@@ -69,6 +69,7 @@ export type Created = {
     | "five_s_standard"
     | "gemba_definition"
     | "people_invitation"
+    | "maturity_assessment"
     | "maturity_framework"
     | "skills_bundle"
     | "training_bundle";
@@ -90,6 +91,7 @@ export type ApplyWorkspaceProposalResult =
       draftRetryToken?: string;
       unitRetryToken?: string;
       setupRetryToken?: string;
+      assessmentHref?: string;
     };
 
 function digest(
@@ -463,6 +465,8 @@ export async function applyValidatedWorkspaceProposal({
         organisationId,
         proposal,
         approvedPlan: plan,
+        membershipId,
+        preparedAfter: expiresAt - TTL_MS,
         retryRecordId: rememberedDraft ?? signedSetupDraftId,
         rememberDraft,
         signRetry: (id) =>

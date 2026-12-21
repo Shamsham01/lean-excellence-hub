@@ -58,6 +58,7 @@ export type LeanAiProposal = CardIdentity &
     why?: string;
     note?: string;
     error?: string;
+    assessmentHref?: string;
     approval?: Omit<RecordApproval, "preview"> & {
       proposal: WorkspaceRecordProposal;
       sessionId: string;

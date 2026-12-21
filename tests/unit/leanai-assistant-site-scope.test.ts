@@ -511,6 +511,20 @@ describe("dedicated workspace action", () => {
   ];
   const blockedProposals: WorkspaceRecordProposal[] = [
     {
+      type: "maturity_assessment.start",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: {
+        names: null,
+        name: "self",
+        review_target_days: null,
+        threshold_percent: null,
+        areas: null,
+      },
+      why: "Start the assessment",
+    },
+    {
       type: "project.create",
       suggestion: null,
       action: null,
@@ -884,6 +898,7 @@ describe("dedicated workspace action", () => {
   it.each([
     "people_invitation.send",
     "ci_methodology_starter.publish",
+    "maturity_assessment.start",
   ] as const)(
     "rejects %s approvals during a read-only trial before reading the session",
     async (type) => {
@@ -910,7 +925,12 @@ describe("dedicated workspace action", () => {
           unit: null,
           setup: {
             names: null,
-            name: type === "ci_methodology_starter.publish" ? "dmaic" : null,
+            name:
+              type === "ci_methodology_starter.publish"
+                ? "dmaic"
+                : type === "maturity_assessment.start"
+                  ? "self"
+                  : null,
             review_target_days: null,
             threshold_percent: null,
             areas: null,

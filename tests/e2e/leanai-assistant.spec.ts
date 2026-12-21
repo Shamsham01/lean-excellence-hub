@@ -1402,7 +1402,7 @@ test("LeanAI Step 6B creates starters and a site invitation only on approval", a
   page,
 }) => {
   test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
-  test.setTimeout(240_000);
+  test.setTimeout(300_000);
   const fixture = await ensureSkillsAuthoringOrganisation({
     aiSubscription: true,
     uniqueOwner: true,
@@ -1496,6 +1496,33 @@ test("LeanAI Step 6B creates starters and a site invitation only on approval", a
     expect(await records("maturity_model_versions")).toEqual([
       expect.objectContaining({ model_id: models[0].id, status: "published" }),
     ]);
+    await reload();
+  });
+  await test.step("Start the site Maturity assessment only on approval", async () => {
+    await workspace
+      .getByRole("textbox", { name: "Ask LeanAI" })
+      .fill("leanai-e2e-step10 assessment formal");
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+    await workspace
+      .getByRole("button", { name: "Formal assessment", exact: true })
+      .click({ timeout: 45_000 });
+    await expect(approve).toBeEnabled({ timeout: 45_000 });
+    expect(await records("maturity_assessments")).toEqual([]);
+    await complete(
+      "Maturity assessment started",
+      "Open Maturity assessment",
+      /^\/platform\/maturity\/assessments\/[a-f0-9-]+$/,
+    );
+    expect(await records("maturity_assessments")).toEqual([
+      expect.objectContaining({
+        unit_id: siteId,
+        site_unit_id: siteId,
+        assessment_type: "formal",
+        assessment_scope_type: "site",
+        status: "in_progress",
+      }),
+    ]);
+    await expect(approve).toHaveCount(0);
     await reload();
   });
   await test.step("Save the Skills starter as a draft on approval", async () => {

@@ -42,6 +42,7 @@ import type { LeanAiInterventionCandidate } from "@/modules/leanai-context/inter
 import { selectWorkspaceProductKnowledge } from "@/modules/leanai-context/product-knowledge/workspace-selector";
 import {
   groundWorkspaceQuestionCard,
+  workspaceMaturityAssessmentOptionMap,
   workspaceDraftOptionMap,
   workspaceSetupAreaOptions,
   workspaceSetupInviteOptions,
@@ -71,6 +72,10 @@ import {
   prepareWorkspaceUnitProposal,
   signWorkspaceApproval,
 } from "./apply-proposal";
+import {
+  loadMaturityAssessmentOptions,
+  type MaturityAssessmentOptions,
+} from "@/modules/leanai-context/workspace/maturity-assessment-options";
 import { prepareWorkspaceSetupProposal } from "./setup-proposal";
 
 /** The active site is server-owned (cookie), never supplied by the browser. */
@@ -350,12 +355,14 @@ function workspaceOptionAnswers(
   formOptions: WorkspaceFormOptions | undefined,
   setupAreas: string[] = [],
   inviteOptions: Array<{ value: string; label: string }> = [],
+  maturityOptions?: MaturityAssessmentOptions,
 ): WorkspaceOptionAnswer[] {
   if (!Array.isArray(input)) return [];
   const suggestions = formOptions?.suggestions;
   const actions = formOptions?.actions;
   const optionMap: Record<string, Array<{ id: string; name: string }>> = {
     ...workspaceDraftOptionMap(formOptions),
+    ...workspaceMaturityAssessmentOptionMap(maturityOptions),
     programme_version_id:
       suggestions && !("unavailable" in suggestions) && suggestions.canSubmit
         ? suggestions.programmes
@@ -709,6 +716,24 @@ export async function sendLeanAiAssistantMessage(
       readiness && "mode" in readiness && readiness.mode === "site"
         ? readiness.nextPrerequisite
         : null;
+    let maturityOptions = workspaceKnowledge?.maturityAssessmentOptions;
+    const getMaturityOptions = async () =>
+      (maturityOptions ??= await loadMaturityAssessmentOptions(
+        supabase,
+        view.organisationId,
+        site.context,
+      ));
+    if (
+      dedicatedWorkspace &&
+      !hasAttachments &&
+      Array.isArray(input.workspaceAnswers) &&
+      input.workspaceAnswers.some(
+        (answer) =>
+          answer?.fieldKey === "setup_maturity_assessment_type" ||
+          answer?.fieldKey === "setup_maturity_framework",
+      )
+    )
+      await getMaturityOptions();
     const workspaceReplyRoutes = dedicatedWorkspace
       ? await loadWorkspaceReplyRoutes(next)
       : undefined;
@@ -737,6 +762,7 @@ export async function sendLeanAiAssistantMessage(
               workspaceKnowledge?.formOptions,
               setupAreaNames,
               inviteAccessOptions,
+              maturityOptions,
             ),
           }
         : {}),
@@ -801,6 +827,13 @@ export async function sendLeanAiAssistantMessage(
             ({ field_key }) => field_key === "setup_invite_access",
           )
             ? await getInviteAccessOptions()
+            : undefined,
+          question_card.questions.some(
+            ({ field_key }) =>
+              field_key === "setup_maturity_assessment_type" ||
+              field_key === "setup_maturity_framework",
+          ) && !hasAttachments
+            ? await getMaturityOptions()
             : undefined,
         );
         if (grounded.card) envelope.question_card = grounded.card;
@@ -890,6 +923,9 @@ export async function sendLeanAiAssistantMessage(
                   "Open Suggestion programmes",
                 "/platform/settings/people": "Open people settings",
                 "/platform/maturity/models": "Open Maturity frameworks",
+                "/platform/maturity/assessments/new":
+                  "Start a Maturity assessment",
+                "/platform/maturity/assessments": "Open Maturity assessments",
                 "/platform/skills/setup": "Open Skills setup",
                 "/platform/training/setup": "Open Training setup",
                 "/platform/problem-solving/new":

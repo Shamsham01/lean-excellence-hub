@@ -415,6 +415,17 @@ export function LeanAiProposalCard({
       {card.error && (
         <p role="alert" className="text-sm text-destructive">
           {card.error}
+          {card.assessmentHref === "/platform/maturity/assessments" && (
+            <>
+              {" "}
+              <a
+                className="underline underline-offset-2"
+                href={card.assessmentHref}
+              >
+                Open Maturity assessments
+              </a>
+            </>
+          )}
         </p>
       )}
       <ActionFeedback busy={state.busy} failed={state.failed && !card.error} />

@@ -16,6 +16,7 @@ import { toSuggestionCatalogErrorMessage } from "@/modules/suggestions/customer-
 import type { SetupWorkspaceRecordProposal } from "@/platform/ai/workspace-interactive";
 import type { Json } from "@/platform/supabase/database.types";
 
+import { applyMaturityAssessment } from "./apply-maturity-assessment";
 import { applyCiMethodology } from "./apply-ci-methodology";
 import { applyWorkspaceSetup6B } from "./apply-setup-6b";
 import type { ApplyWorkspaceProposalResult, Created } from "./apply-proposal";
@@ -54,6 +55,8 @@ export async function applyWorkspaceSetup({
   proposal,
   approvedPlan,
   retryRecordId,
+  membershipId,
+  preparedAfter,
   rememberDraft,
   signRetry,
 }: Pick<
@@ -63,6 +66,8 @@ export async function applyWorkspaceSetup({
   proposal: SetupWorkspaceRecordProposal;
   approvedPlan: SetupPlan;
   retryRecordId?: string | undefined;
+  membershipId?: string;
+  preparedAfter?: number;
   rememberDraft: (id: string) => void;
   signRetry: (id: string) => string | null;
 }): Promise<ApplyWorkspaceProposalResult> {
@@ -73,12 +78,39 @@ export async function applyWorkspaceSetup({
     proposal,
     approvedPlan,
     ...(retryRecordId ? { retryRecordId } : {}),
+    ...(membershipId ? { membershipId } : {}),
+    ...(preparedAfter !== undefined ? { preparedAfter } : {}),
   });
-  if (!prepared.ok) return { ok: false, message: prepared.message };
+  if (!prepared.ok)
+    return {
+      ok: false,
+      message: prepared.message,
+      ...(proposal.type === "maturity_assessment.start" &&
+      prepared.href === "/platform/maturity/assessments"
+        ? { assessmentHref: prepared.href }
+        : {}),
+    };
   const plan = prepared.plan;
   if (plan.type !== approvedPlan.type)
     return { ok: false, message: "The setup changed. Request a new proposal." };
 
+  if (plan.type === "maturity_assessment.start") {
+    if (!membershipId || preparedAfter === undefined)
+      return { ok: false, message: "Request a new assessment proposal." };
+    return applyMaturityAssessment({
+      supabase,
+      organisationId,
+      site,
+      plan,
+      membershipId,
+      preparedAfter,
+      rememberDraft,
+      signRetry,
+      ...(prepared.recoveredAssessmentId
+        ? { recoveredAssessmentId: prepared.recoveredAssessmentId }
+        : {}),
+    });
+  }
   if (plan.type === "ci_methodology_starter.publish") {
     if (approvedPlan.type !== plan.type)
       return {
