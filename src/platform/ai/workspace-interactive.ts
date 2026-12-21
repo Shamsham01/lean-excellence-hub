@@ -55,6 +55,8 @@ export const WORKSPACE_QUESTION_FIELDS = [
   "setup_invite_access",
   "setup_skills_pack",
   "setup_ci_methodology",
+  "setup_maturity_assessment_type",
+  "setup_maturity_framework",
   "intent",
   "other",
 ] as const;
@@ -129,6 +131,7 @@ export const WORKSPACE_SETUP_TYPES = [
   "five_s_quick_start.publish",
   "gemba_quick_start.publish",
   "ci_methodology_starter.publish",
+  "maturity_assessment.start",
   ...WORKSPACE_SETUP_6B_TYPES,
 ] as const;
 export type WorkspaceSetupType = (typeof WORKSPACE_SETUP_TYPES)[number];
@@ -350,6 +353,8 @@ export function parseWorkspaceQuestionCard(
         "setup_invite_access",
         "setup_skills_pack",
         "setup_ci_methodology",
+        "setup_maturity_assessment_type",
+        "setup_maturity_framework",
       ].some((key) => key === field)
     )
       continue;
@@ -474,6 +479,18 @@ function parseWorkspaceSetup(
     )
   )
     return undefined;
+  if (type === "maturity_assessment.start") {
+    if (
+      SETUP_KEYS.some(
+        (key) => key !== "name" && key !== "names" && draft[key] !== null,
+      ) ||
+      (draft.name !== "self" && draft.name !== "formal")
+    )
+      return undefined;
+    const names = draft.names === null ? null : setupNames(draft.names, 1, 200);
+    if (names === undefined) return undefined;
+    return { ...setup, name: draft.name, names };
+  }
   if (type === "ci_methodology_starter.publish") {
     if (SETUP_KEYS.some((key) => key !== "name" && draft[key] !== null))
       return undefined;

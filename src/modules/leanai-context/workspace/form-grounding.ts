@@ -8,6 +8,7 @@ import type {
 
 import { WORKSPACE_DRAFT_QUESTION_FIELDS } from "@/platform/ai/workspace-interactive";
 
+import type { MaturityAssessmentOptions } from "./maturity-assessment-options";
 import type { WorkspaceFormOptions } from "./form-options";
 
 const uuidInText = /\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b/gi;
@@ -96,11 +97,27 @@ export function workspaceDraftOptionMap(
   };
 }
 
+export function workspaceMaturityAssessmentOptionMap(
+  options?: MaturityAssessmentOptions,
+) {
+  return {
+    setup_maturity_assessment_type: (options?.types ?? []).map((id) => ({
+      id,
+      name: id === "self" ? "Self assessment" : "Formal assessment",
+    })),
+    setup_maturity_framework: (options?.frameworks ?? []).map((name) => ({
+      id: name,
+      name,
+    })),
+  };
+}
+
 export function groundWorkspaceQuestionCard(
   card: WorkspaceQuestionCard | undefined,
   formOptions: WorkspaceFormOptions | undefined,
   setupAreaNames?: readonly string[],
   inviteOptions?: readonly { value: string; label: string }[],
+  maturityOptions?: MaturityAssessmentOptions,
 ): { card?: WorkspaceQuestionCard; messages: string[] } {
   const suggestions = formOptions?.suggestions;
   const actions = formOptions?.actions;
@@ -187,6 +204,21 @@ export function groundWorkspaceQuestionCard(
         })),
         allow_custom: false,
       });
+      continue;
+    }
+    if (
+      field === "setup_maturity_assessment_type" ||
+      field === "setup_maturity_framework"
+    ) {
+      const options = workspaceMaturityAssessmentOptionMap(maturityOptions)[
+        field
+      ].map(({ id, name }) => ({ value: id, label: name }));
+      if (options.length)
+        questions.push({ ...question, prompt, options, allow_custom: false });
+      else
+        messages.push(
+          "No permitted site Maturity assessment options are available. Check the site's permissions and published frameworks.",
+        );
       continue;
     }
     if (field === "setup_ci_methodology") {

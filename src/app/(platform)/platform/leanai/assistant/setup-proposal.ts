@@ -31,7 +31,14 @@ import {
   type SetupPlan6B,
 } from "./setup-proposal-6b";
 
+import {
+  prepareMaturityAssessmentProposal,
+  type MaturityAssessmentSetupPlan,
+  MATURITY_ASSESSMENTS_HREF,
+} from "./maturity-assessment-proposal";
+
 export type SetupPlan =
+  | MaturityAssessmentSetupPlan
   | SetupPlan6B
   | CiMethodologySetupPlan
   | {
@@ -91,6 +98,8 @@ export async function prepareWorkspaceSetupProposal({
   proposal,
   approvedPlan,
   retryRecordId,
+  membershipId,
+  preparedAfter,
 }: {
   supabase: Client;
   organisationId: string;
@@ -99,6 +108,8 @@ export async function prepareWorkspaceSetupProposal({
   proposal: Proposal;
   approvedPlan?: SetupPlan;
   retryRecordId?: string;
+  membershipId?: string;
+  preparedAfter?: number;
 }): Promise<
   | Failure
   | {
@@ -111,9 +122,25 @@ export async function prepareWorkspaceSetupProposal({
       };
       notice?: string;
       definition?: Json;
+      recoveredAssessmentId?: string;
     }
 > {
   try {
+    if (proposal.type === "maturity_assessment.start") {
+      if (approvedPlan && approvedPlan.type !== proposal.type) return changed();
+      return await prepareMaturityAssessmentProposal({
+        supabase,
+        organisationId,
+        site,
+        proposal,
+        ...(approvedPlan
+          ? { approvedPlan: approvedPlan as MaturityAssessmentSetupPlan }
+          : {}),
+        ...(retryRecordId ? { retryRecordId } : {}),
+        ...(membershipId ? { membershipId } : {}),
+        ...(preparedAfter !== undefined ? { preparedAfter } : {}),
+      });
+    }
     if (proposal.type === "ci_methodology_starter.publish") {
       if (approvedPlan && approvedPlan.type !== proposal.type) return changed();
       return await prepareCiMethodologyProposal({
@@ -440,7 +467,9 @@ export async function prepareWorkspaceSetupProposal({
       "LeanAI could not verify this setup. Check the setup page or try again.",
       proposal.type === "ci_methodology_starter.publish"
         ? CI_METHODOLOGY_HREF
-        : undefined,
+        : proposal.type === "maturity_assessment.start"
+          ? MATURITY_ASSESSMENTS_HREF
+          : undefined,
     );
   }
 }

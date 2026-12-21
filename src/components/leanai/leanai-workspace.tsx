@@ -596,6 +596,10 @@ export function LeanAiWorkspace({
             {
               ...proposal,
               error: result.message,
+              ...("assessmentHref" in result &&
+              result.assessmentHref === "/platform/maturity/assessments"
+                ? { assessmentHref: result.assessmentHref }
+                : {}),
               approval: {
                 ...approval,
                 ...("draftSuggestionId" in result && result.draftSuggestionId
@@ -652,6 +656,10 @@ export function LeanAiWorkspace({
             "Open Gemba definition",
           ],
           people_invitation: ["Invitation sent", "Open people settings"],
+          maturity_assessment: [
+            "Maturity assessment started",
+            "Open Maturity assessment",
+          ],
           maturity_framework: [
             "Maturity framework published",
             "Open Maturity framework",

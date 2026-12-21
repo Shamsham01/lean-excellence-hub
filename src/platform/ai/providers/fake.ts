@@ -613,6 +613,12 @@ function fakeWorkspaceInteractiveResponse(
   attachments: CreateResponseInput["attachments"],
 ): CreateResponseResult | null {
   const request = extractUserRequest(user).trim();
+  const asksAssessment = /^leanai-e2e-step10 assessment (self|formal)$/.test(
+    request,
+  );
+  const assessmentAnswer =
+    request.includes("My answers:") &&
+    request.includes("Choose the Step 10 Maturity assessment type");
   const attachMode = /^leanai-e2e-attach (describe|suggestion|case)$/.exec(
     request,
   )?.[1];
@@ -644,6 +650,8 @@ function fakeWorkspaceInteractiveResponse(
   const siteSetupAnswers =
     request.includes("My answers:") && request.includes("Packing, Oven");
   if (
+    !asksAssessment &&
+    !assessmentAnswer &&
     !draftKind &&
     !attachMode &&
     !asksSuggestion &&
@@ -665,6 +673,7 @@ function fakeWorkspaceInteractiveResponse(
     workspaceAnswers?: Array<{ fieldKey: string; value: string }>;
     workspaceKnowledge?: {
       setupActionsInChat?: string[];
+      maturityAssessmentOptions?: { types: string[]; frameworks: string[] };
       siteSetupReadiness?: {
         mode?: string;
         siteName?: string;
@@ -758,7 +767,57 @@ function fakeWorkspaceInteractiveResponse(
   let questionCard = null;
   let recordProposal = null;
   let message = "The fixture did not make the required site options available.";
-  if (draftKind) {
+  if (asksAssessment || assessmentAnswer) {
+    const options = workspaceKnowledge?.maturityAssessmentOptions;
+    if (
+      setup?.siteName !== "Deserts Deluxe 6B E2E" ||
+      !setupActions.includes("site_maturity_assessment") ||
+      !options?.types.length ||
+      !options.frameworks.length
+    )
+      return null;
+    const answer = workspaceAnswers?.find(
+      (a) => a.fieldKey === "setup_maturity_assessment_type",
+    )?.value;
+    if (
+      assessmentAnswer &&
+      (answer === "self" || answer === "formal") &&
+      options.types.includes(answer)
+    ) {
+      message = "Review the site assessment before approving.";
+      recordProposal = {
+        type: "maturity_assessment.start",
+        suggestion: null,
+        action: null,
+        unit: null,
+        setup: {
+          names: null,
+          name: answer,
+          review_target_days: null,
+          threshold_percent: null,
+          areas: null,
+          email: null,
+          display_name: null,
+          access: null,
+          pack: null,
+        },
+        why: "Start the site assessment.",
+      };
+    } else {
+      message = "Choose the assessment type.";
+      questionCard = {
+        questions: [
+          {
+            id: "q1",
+            prompt: "Choose the Step 10 Maturity assessment type",
+            field_key: "setup_maturity_assessment_type",
+            options: [],
+            allow_custom: false,
+          },
+        ],
+      };
+    }
+  } else if (draftKind) {
     const options =
       draftKind === "case"
         ? workspaceKnowledge?.formOptions?.problemSolving

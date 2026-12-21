@@ -659,18 +659,19 @@ export async function loadLeanAiSiteSetupReadiness({
               );
             },
           );
+          const routeAccess = await routePermission(() =>
+            anyAllowed(
+              scoped(MATURITY_PERMISSIONS.assessSelf),
+              scoped(MATURITY_PERMISSIONS.assessFormal),
+            ),
+          );
           return step(
-            {
-              ...ASSESSMENT,
-              why,
-              ...(await routePermission(() =>
-                anyAllowed(
-                  scoped(MATURITY_PERMISSIONS.assessSelf),
-                  scoped(MATURITY_PERMISSIONS.assessFormal),
-                ),
-              )),
-            },
+            { ...ASSESSMENT, why, ...routeAccess },
             result,
+            "count" in result &&
+              result.count === 0 &&
+              why === ASSESSMENT.why &&
+              routeAccess.canOpenRoute !== false,
           );
         })()
       : null;

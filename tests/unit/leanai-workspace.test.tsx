@@ -641,6 +641,13 @@ describe("LeanAI Workspace", () => {
       "/platform/skills/setup/drafts/abc",
     ],
     [
+      "maturity_assessment.start",
+      "maturity_assessment",
+      "Maturity assessment started",
+      "Open Maturity assessment",
+      "/platform/maturity/assessments/abc",
+    ],
+    [
       "ci_methodology_starter.publish",
       "ci_project_methodology",
       "CI methodology published",
@@ -669,7 +676,12 @@ describe("LeanAI Workspace", () => {
             unit: null,
             setup: {
               names: null,
-              name: type === "ci_methodology_starter.publish" ? "dmaic" : null,
+              name:
+                type === "ci_methodology_starter.publish"
+                  ? "dmaic"
+                  : type === "maturity_assessment.start"
+                    ? "self"
+                    : null,
               review_target_days: null,
               threshold_percent: null,
               areas: null,

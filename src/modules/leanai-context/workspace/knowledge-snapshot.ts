@@ -1,4 +1,5 @@
 import "server-only";
+import { loadMaturityAssessmentOptions } from "./maturity-assessment-options";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -205,6 +206,7 @@ export type WorkspaceKnowledgeSnapshot = {
   formOptions?: WorkspaceFormOptions;
   siteSetupReadiness?: SiteSetupPromptSummary;
   setupActionsInChat?: SiteSetupStep["key"][];
+  maturityAssessmentOptions?: import("./maturity-assessment-options").MaturityAssessmentOptions;
   truncated?: true;
 };
 
@@ -336,6 +338,7 @@ export function boundWorkspaceKnowledge(
     if (fits()) return snapshot;
   }
   if (snapshot.siteSetupReadiness && !fits()) dropSetup();
+  if (!fits()) delete snapshot.maturityAssessmentOptions;
   return snapshot;
 }
 
@@ -623,6 +626,15 @@ export async function loadLeanAiWorkspaceKnowledge({
       };
     }
   }
+  const assessmentNext =
+    "mode" in siteSetupReadiness &&
+    siteSetupReadiness.mode === "site" &&
+    siteSetupReadiness.nextPrerequisite?.key === "site_maturity_assessment";
+  const maturityAssessmentOptions =
+    /maturity|assessment|self snapshot|formal review/i.test(question ?? "") ||
+    assessmentNext
+      ? await loadMaturityAssessmentOptions(supabase, organisationId, site)
+      : undefined;
   return boundWorkspaceKnowledge(
     {
       scope: {
@@ -636,6 +648,7 @@ export async function loadLeanAiWorkspaceKnowledge({
       modules: summaries,
       usage,
       formOptions,
+      ...(maturityAssessmentOptions ? { maturityAssessmentOptions } : {}),
       siteSetupReadiness: compactSiteSetup(siteSetupReadiness),
       ...("mode" in siteSetupReadiness && siteSetupReadiness.mode === "site"
         ? {
