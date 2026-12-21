@@ -191,12 +191,13 @@ function setup(
   return {
     from,
     rpc,
-    load: (mode: ActiveSiteContext["mode"]) =>
+    load: (mode: ActiveSiteContext["mode"], readOnly = false) =>
       loadLeanAiWorkspaceKnowledge({
         supabase,
         site: site(mode),
         organisationId: "org",
         membershipId: "me",
+        readOnly,
       }),
   };
 }
@@ -205,6 +206,45 @@ describe("workspace knowledge snapshot", () => {
   beforeEach(() => {
     grant.mockImplementation(async (key) => key === "actions.read");
     scoped.mockResolvedValue(false);
+  });
+
+  it("keeps structure creation available for an already populated site, except read-only trials", async () => {
+    scoped.mockImplementation(
+      async (key) => key === "hierarchy.read" || key === "hierarchy.manage",
+    );
+    const { load } = setup({
+      organisation_units: [
+        {
+          id: "child-a",
+          name: "Operations",
+          unit_type: "department",
+          parent_unit_id: "site-a",
+          organisation_id: "org",
+          status: "active",
+          code: "ops",
+        },
+        {
+          id: "site-b",
+          name: "Foreign",
+          unit_type: "site",
+          parent_unit_id: null,
+          organisation_id: "org",
+          status: "active",
+          code: "foreign",
+        },
+      ],
+    });
+    const result = await load("site");
+    expect(result.unitCreateInChat).toBe(true);
+    expect(result.siteStructure).toEqual({
+      site: "Site A",
+      units: [{ name: "Operations", type: "department", parent: "site" }],
+      canManage: true,
+    });
+    expect((await load("site", true)).unitCreateInChat).toBeUndefined();
+    expect((await load("all")).siteStructure).toBeUndefined();
+    scoped.mockResolvedValue(false);
+    expect((await load("site")).unitCreateInChat).toBeUndefined();
   });
 
   it("counts the active site subtree and excludes another site", async () => {

@@ -860,8 +860,10 @@ describe("dedicated workspace action", () => {
       "create_ai_coach_session",
       "current_organisation_id",
       "current_organisation_id",
+      "current_organisation_id",
       "get_ai_session_detail",
       "get_current_organisation_billing",
+      "has_scoped_permission",
       "has_scoped_permission",
       "member_has_grant_permissions",
       "member_has_permissions",
@@ -870,6 +872,20 @@ describe("dedicated workspace action", () => {
       target_organisation_id: "org-a",
       target_permission_key: "projects.manage",
     });
+    expect(rpc).toHaveBeenCalledWith("has_scoped_permission", {
+      target_organisation_id: "org-a",
+      target_permission_key: "hierarchy.read",
+      target_unit_id: "site-current",
+    });
+    expect(mocks.runCoachAiTurn).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        context: expect.objectContaining({
+          workspaceReplyRoutes: expect.arrayContaining([
+            expect.objectContaining({ route: "/platform/settings/structure" }),
+          ]),
+        }),
+      }),
+    );
     expect(mocks.runCoachAiTurn).toHaveBeenCalledWith(
       expect.objectContaining({
         context: expect.objectContaining({

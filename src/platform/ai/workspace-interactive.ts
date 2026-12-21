@@ -17,6 +17,7 @@ import {
 export const WORKSPACE_UNIT_TYPES = COMMON_UNIT_TYPES.map(({ value }) => value);
 export const WORKSPACE_UNIT_NAME_CAP = 80;
 export const WORKSPACE_UNIT_BATCH_CAP = 5;
+export const WORKSPACE_HIERARCHY_BATCH_CAP = 25;
 
 export const WORKSPACE_DRAFT_QUESTION_FIELDS = [
   "problem_solving_unit_id",
@@ -44,6 +45,7 @@ export const WORKSPACE_QUESTION_FIELDS = [
   "due_date",
   "assignee_membership_id",
   "unit_name",
+  "unit_parent",
   "unit_type",
   "setup_category_names",
   "setup_programme_name",
@@ -98,7 +100,11 @@ export type WorkspaceActionDraft = {
 };
 
 export type WorkspaceUnitDraft = {
-  units: Array<{ name: string; unit_type: CommonUnitTypeValue }>;
+  units: Array<{
+    name: string;
+    unit_type: CommonUnitTypeValue;
+    parent?: string;
+  }>;
   parent: "active_site";
 };
 
@@ -343,6 +349,7 @@ export function parseWorkspaceQuestionCard(
         "priority",
         "assignee_membership_id",
         "unit_type",
+        "unit_parent",
         "setup_category_names",
         "setup_programme_name",
         "setup_review_target_days",
@@ -736,7 +743,7 @@ export function parseWorkspaceRecordProposal(
       draft.parent !== "active_site" ||
       !Array.isArray(draft.units) ||
       draft.units.length < 1 ||
-      draft.units.length > WORKSPACE_UNIT_BATCH_CAP
+      draft.units.length > WORKSPACE_HIERARCHY_BATCH_CAP
     )
       return undefined;
 
@@ -744,7 +751,25 @@ export function parseWorkspaceRecordProposal(
     const seen = new Set<string>();
     for (const entry of draft.units) {
       const row = record(entry);
-      if (!row || !exactKeys(row, ["name", "unit_type"])) return undefined;
+      if (
+        !row ||
+        !(
+          exactKeys(row, ["name", "unit_type"]) ||
+          exactKeys(row, ["name", "unit_type", "parent"])
+        )
+      )
+        return undefined;
+      const parent =
+        row.parent == null
+          ? undefined
+          : plainText(row.parent, WORKSPACE_UNIT_NAME_CAP);
+      if (
+        row.parent != null &&
+        (!parent ||
+          /[<>]/u.test(parent) ||
+          /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/iu.test(parent))
+      )
+        return undefined;
       const name = plainText(row.name, WORKSPACE_UNIT_NAME_CAP);
       const unit_type = WORKSPACE_UNIT_TYPES.find(
         (value) => value === row.unit_type,
@@ -756,11 +781,18 @@ export function parseWorkspaceRecordProposal(
         /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/iu.test(name)
       )
         return undefined;
-      const identity = name.normalize("NFKC").toLowerCase();
+      const key = (value: string) => value.normalize("NFKC").toLowerCase();
+      if (parent && key(parent) === key(name)) return undefined;
+      const identity = JSON.stringify([key(parent ?? "site"), key(name)]);
       if (seen.has(identity)) return undefined;
       seen.add(identity);
-      units.push({ name, unit_type });
+      units.push({ name, unit_type, ...(parent ? { parent } : {}) });
     }
+    if (
+      !units.some(({ parent }) => parent !== undefined) &&
+      units.length > WORKSPACE_UNIT_BATCH_CAP
+    )
+      return undefined;
     return {
       type: proposal.type,
       suggestion: null,

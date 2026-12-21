@@ -121,6 +121,25 @@ describe("LeanAI workspace next-step routes", () => {
     });
   });
 
+  it("offers structure independently from the next prerequisite when hierarchy read is granted", async () => {
+    const site = {
+      mode: "site" as const,
+      activeSiteId: "site-a",
+      sites: [],
+      locked: false,
+    };
+    mocks.scoped.mockImplementation(async (key) => key === "hierarchy.read");
+    expect(await loadWorkspaceReplyRoutes(null, site)).toContainEqual({
+      route: "/platform/settings/structure",
+      label: "Open organisation structure",
+    });
+    mocks.scoped.mockResolvedValue(false);
+    expect(await loadWorkspaceReplyRoutes(null, site)).not.toContainEqual({
+      route: "/platform/settings/structure",
+      label: "Open organisation structure",
+    });
+  });
+
   it("requires organisation-wide project management for a methodology link", async () => {
     const { loadCurrentOrganisationEntitlements } =
       await import("@/modules/billing/load-current-entitlements");
