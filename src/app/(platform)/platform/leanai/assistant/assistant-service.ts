@@ -43,6 +43,7 @@ import { selectWorkspaceProductKnowledge } from "@/modules/leanai-context/produc
 import {
   groundWorkspaceQuestionCard,
   workspaceMaturityAssessmentOptionMap,
+  workspaceShopfloorOptionMap,
   workspaceDraftOptionMap,
   workspaceSetupAreaOptions,
   workspaceSetupInviteOptions,
@@ -53,7 +54,10 @@ import type { WorkspaceAttachment } from "@/modules/leanai-context/workspace/att
 import type { WorkspaceFormOptions } from "@/modules/leanai-context/workspace/form-options";
 import { loadWorkspaceSetupAreas } from "@/modules/leanai-context/workspace/setup-areas";
 import { loadWorkspaceInviteAccess } from "@/modules/leanai-context/workspace/setup-invite-access";
-import { loadLeanAiWorkspaceKnowledge } from "@/modules/leanai-context/workspace/knowledge-snapshot";
+import {
+  loadLeanAiWorkspaceKnowledge,
+  WORKSPACE_KNOWLEDGE_CAP,
+} from "@/modules/leanai-context/workspace/knowledge-snapshot";
 import { distinctWorkspacePermissionNote } from "@/modules/leanai-context/workspace/permission-note";
 import {
   loadWorkspaceReplyRoutes,
@@ -72,6 +76,12 @@ import {
   prepareWorkspaceUnitProposal,
   signWorkspaceApproval,
 } from "./apply-proposal";
+import {
+  loadShopfloorStartOptions,
+  shopfloorFields,
+  type ShopfloorStartOptions,
+  type ShopfloorKind,
+} from "@/modules/leanai-context/workspace/shopfloor-start-options";
 import {
   loadMaturityAssessmentOptions,
   type MaturityAssessmentOptions,
@@ -356,6 +366,8 @@ function workspaceOptionAnswers(
   setupAreas: string[] = [],
   inviteOptions: Array<{ value: string; label: string }> = [],
   maturityOptions?: MaturityAssessmentOptions,
+  shopfloorOptions?: ShopfloorStartOptions,
+  shopfloorKind?: ShopfloorKind,
 ): WorkspaceOptionAnswer[] {
   if (!Array.isArray(input)) return [];
   const suggestions = formOptions?.suggestions;
@@ -363,6 +375,7 @@ function workspaceOptionAnswers(
   const optionMap: Record<string, Array<{ id: string; name: string }>> = {
     ...workspaceDraftOptionMap(formOptions),
     ...workspaceMaturityAssessmentOptionMap(maturityOptions),
+    ...workspaceShopfloorOptionMap(shopfloorOptions, shopfloorKind),
     programme_version_id:
       suggestions && !("unavailable" in suggestions) && suggestions.canSubmit
         ? suggestions.programmes
@@ -733,6 +746,55 @@ export async function sendLeanAiAssistantMessage(
       )
     )
       await getMaturityOptions();
+    const shopfloorAnswers = Array.isArray(input.workspaceAnswers)
+      ? input.workspaceAnswers
+      : [];
+    const chosenFiveS = shopfloorAnswers.find(
+      (a) =>
+        a?.fieldKey === "setup_five_s_standard" && typeof a.value === "string",
+    )?.value;
+    const chosenGemba = shopfloorAnswers.find(
+      (a) =>
+        a?.fieldKey === "setup_gemba_definition" && typeof a.value === "string",
+    )?.value;
+    const shopfloorKind: ShopfloorKind | undefined = chosenFiveS
+      ? "fiveS"
+      : chosenGemba
+        ? "gemba"
+        : /\bgemba\b/i.test(message)
+          ? "gemba"
+          : /\b(5s|five[- ]s|audit)\b/i.test(message)
+            ? "fiveS"
+            : undefined;
+    let shopfloorOptions = workspaceKnowledge?.shopfloorStartOptions;
+    const getShopfloorOptions = async () =>
+      (shopfloorOptions = await loadShopfloorStartOptions(
+        supabase,
+        view.organisationId,
+        site.context,
+        {
+          ...(chosenFiveS ? { fiveS: chosenFiveS } : {}),
+          ...(chosenGemba ? { gemba: chosenGemba } : {}),
+        },
+      ));
+    if (
+      dedicatedWorkspace &&
+      !hasAttachments &&
+      shopfloorAnswers.some((a) =>
+        shopfloorFields.some((f) => f === a?.fieldKey),
+      )
+    )
+      await getShopfloorOptions();
+    // Give the model the same narrowed unit choices that are used to ground the
+    // next question, without making the bounded knowledge snapshot larger.
+    if (workspaceKnowledge && shopfloorOptions) {
+      const updated = {
+        ...workspaceKnowledge,
+        shopfloorStartOptions: shopfloorOptions,
+      };
+      if (JSON.stringify(updated).length <= WORKSPACE_KNOWLEDGE_CAP)
+        workspaceKnowledge.shopfloorStartOptions = shopfloorOptions;
+    }
     const workspaceReplyRoutes = dedicatedWorkspace
       ? await loadWorkspaceReplyRoutes(next, site.context)
       : undefined;
@@ -762,6 +824,8 @@ export async function sendLeanAiAssistantMessage(
               setupAreaNames,
               inviteAccessOptions,
               maturityOptions,
+              shopfloorOptions,
+              shopfloorKind,
             ),
           }
         : {}),
@@ -834,6 +898,13 @@ export async function sendLeanAiAssistantMessage(
           ) && !hasAttachments
             ? await getMaturityOptions()
             : undefined,
+          !hasAttachments &&
+            question_card.questions.some((q) =>
+              shopfloorFields.some((f) => f === q.field_key),
+            )
+            ? (shopfloorOptions ?? (await getShopfloorOptions()))
+            : undefined,
+          shopfloorKind,
         );
         if (grounded.card) envelope.question_card = grounded.card;
         else envelope.follow_up_prompts = [];
@@ -915,6 +986,10 @@ export async function sendLeanAiAssistantMessage(
             notes.push(valid.message);
             if ("href" in valid && typeof valid.href === "string") {
               const labels: Record<string, string> = {
+                "/platform/5s": "Open 5S audits",
+                "/platform/5s/setup": "Set up 5S",
+                "/platform/gemba": "Open Gemba walks",
+                "/platform/gemba/setup": "Set up Gemba",
                 "/platform/5s/standards": "Open 5S standards",
                 "/platform/gemba/definitions": "Open Gemba definitions",
                 "/platform/settings/structure": "Open organisation structure",

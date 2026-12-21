@@ -3,6 +3,11 @@ import {
   loadWorkspaceSiteStructure,
   type WorkspaceSiteStructure,
 } from "./site-structure";
+import {
+  loadShopfloorStartOptions,
+  shopfloorQuestion,
+  type ShopfloorStartOptions,
+} from "./shopfloor-start-options";
 import { loadMaturityAssessmentOptions } from "./maturity-assessment-options";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -212,6 +217,7 @@ export type WorkspaceKnowledgeSnapshot = {
   unitCreateInChat?: true;
   siteSetupReadiness?: SiteSetupPromptSummary;
   setupActionsInChat?: SiteSetupStep["key"][];
+  shopfloorStartOptions?: ShopfloorStartOptions;
   maturityAssessmentOptions?: import("./maturity-assessment-options").MaturityAssessmentOptions;
   truncated?: true;
 };
@@ -350,6 +356,7 @@ export function boundWorkspaceKnowledge(
   }
   if (snapshot.siteSetupReadiness && !fits()) dropSetup();
   if (!fits()) delete snapshot.maturityAssessmentOptions;
+  if (!fits()) delete snapshot.shopfloorStartOptions;
   return snapshot;
 }
 
@@ -655,6 +662,9 @@ export async function loadLeanAiWorkspaceKnowledge({
     assessmentNext
       ? await loadMaturityAssessmentOptions(supabase, organisationId, site)
       : undefined;
+  const shopfloorStartOptions = shopfloorQuestion.test(question ?? "")
+    ? await loadShopfloorStartOptions(supabase, organisationId, site)
+    : undefined;
   return boundWorkspaceKnowledge(
     {
       scope: {
@@ -669,6 +679,7 @@ export async function loadLeanAiWorkspaceKnowledge({
       usage,
       formOptions,
       ...(maturityAssessmentOptions ? { maturityAssessmentOptions } : {}),
+      ...(shopfloorStartOptions ? { shopfloorStartOptions } : {}),
       ...(siteStructure
         ? {
             siteStructure,

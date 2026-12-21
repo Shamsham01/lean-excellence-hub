@@ -37,7 +37,15 @@ import {
   MATURITY_ASSESSMENTS_HREF,
 } from "./maturity-assessment-proposal";
 
+import {
+  isShopfloorStart,
+  prepareShopfloorStartProposal,
+  shopfloorHref,
+  type ShopfloorStartPlan,
+} from "./shopfloor-start-proposal";
+
 export type SetupPlan =
+  | ShopfloorStartPlan
   | MaturityAssessmentSetupPlan
   | SetupPlan6B
   | CiMethodologySetupPlan
@@ -123,9 +131,25 @@ export async function prepareWorkspaceSetupProposal({
       notice?: string;
       definition?: Json;
       recoveredAssessmentId?: string;
+      recoveredShopfloorId?: string;
     }
 > {
   try {
+    if (isShopfloorStart(proposal.type)) {
+      if (approvedPlan && approvedPlan.type !== proposal.type) return changed();
+      return await prepareShopfloorStartProposal({
+        supabase,
+        organisationId,
+        site,
+        proposal,
+        ...(approvedPlan
+          ? { approvedPlan: approvedPlan as ShopfloorStartPlan }
+          : {}),
+        ...(retryRecordId ? { retryRecordId } : {}),
+        ...(membershipId ? { membershipId } : {}),
+        ...(preparedAfter !== undefined ? { preparedAfter } : {}),
+      });
+    }
     if (proposal.type === "maturity_assessment.start") {
       if (approvedPlan && approvedPlan.type !== proposal.type) return changed();
       return await prepareMaturityAssessmentProposal({
@@ -469,7 +493,9 @@ export async function prepareWorkspaceSetupProposal({
         ? CI_METHODOLOGY_HREF
         : proposal.type === "maturity_assessment.start"
           ? MATURITY_ASSESSMENTS_HREF
-          : undefined,
+          : isShopfloorStart(proposal.type)
+            ? shopfloorHref(proposal.type)
+            : undefined,
     );
   }
 }

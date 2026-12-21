@@ -415,6 +415,20 @@ export function LeanAiProposalCard({
       {card.error && (
         <p role="alert" className="text-sm text-destructive">
           {card.error}
+          {(card.shopfloorHref === "/platform/5s" ||
+            card.shopfloorHref === "/platform/gemba") && (
+            <>
+              {" "}
+              <a
+                className="underline underline-offset-2"
+                href={card.shopfloorHref}
+              >
+                {card.shopfloorHref === "/platform/5s"
+                  ? "Open 5S audits"
+                  : "Open Gemba walks"}
+              </a>
+            </>
+          )}
           {card.assessmentHref === "/platform/maturity/assessments" && (
             <>
               {" "}

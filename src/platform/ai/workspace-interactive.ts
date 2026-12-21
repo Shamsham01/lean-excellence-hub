@@ -59,6 +59,9 @@ export const WORKSPACE_QUESTION_FIELDS = [
   "setup_ci_methodology",
   "setup_maturity_assessment_type",
   "setup_maturity_framework",
+  "setup_five_s_standard",
+  "setup_gemba_definition",
+  "setup_shopfloor_unit",
   "intent",
   "other",
 ] as const;
@@ -138,6 +141,8 @@ export const WORKSPACE_SETUP_TYPES = [
   "gemba_quick_start.publish",
   "ci_methodology_starter.publish",
   "maturity_assessment.start",
+  "five_s_audit.start",
+  "gemba_walk.start",
   ...WORKSPACE_SETUP_6B_TYPES,
 ] as const;
 export type WorkspaceSetupType = (typeof WORKSPACE_SETUP_TYPES)[number];
@@ -362,6 +367,9 @@ export function parseWorkspaceQuestionCard(
         "setup_ci_methodology",
         "setup_maturity_assessment_type",
         "setup_maturity_framework",
+        "setup_five_s_standard",
+        "setup_gemba_definition",
+        "setup_shopfloor_unit",
       ].some((key) => key === field)
     )
       continue;
@@ -486,6 +494,27 @@ function parseWorkspaceSetup(
     )
   )
     return undefined;
+  if (type === "five_s_audit.start" || type === "gemba_walk.start") {
+    if (
+      SETUP_KEYS.some(
+        (key) => key !== "name" && key !== "areas" && draft[key] !== null,
+      )
+    )
+      return undefined;
+    const name = draft.name === null ? null : setupName(draft.name, 200);
+    const areas = draft.areas === null ? null : setupNames(draft.areas, 1, 120);
+    if (
+      name === undefined ||
+      areas === undefined ||
+      (typeof draft.name === "string" && /[\p{Cc}\p{Cf}]/u.test(draft.name)) ||
+      (Array.isArray(draft.areas) &&
+        draft.areas.some(
+          (v) => typeof v === "string" && /[\p{Cc}\p{Cf}]/u.test(v),
+        ))
+    )
+      return undefined;
+    return { ...setup, name, areas };
+  }
   if (type === "maturity_assessment.start") {
     if (
       SETUP_KEYS.some(

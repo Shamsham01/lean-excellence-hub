@@ -641,6 +641,20 @@ describe("LeanAI Workspace", () => {
       "/platform/skills/setup/drafts/abc",
     ],
     [
+      "five_s_audit.start",
+      "five_s_audit",
+      "5S audit started",
+      "Open 5S audit",
+      "/platform/5s/audits/abc",
+    ],
+    [
+      "gemba_walk.start",
+      "gemba_walk",
+      "Gemba walk started",
+      "Open Gemba walk",
+      "/platform/gemba/walks/abc",
+    ],
+    [
       "maturity_assessment.start",
       "maturity_assessment",
       "Maturity assessment started",
