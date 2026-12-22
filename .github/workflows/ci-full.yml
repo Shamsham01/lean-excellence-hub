@@ -1,57 +1,25 @@
 name: Full Regression
-run-name: >-
-  ${{ github.event_name == 'pull_request' && github.event.action == 'labeled' &&
-  github.event.label.name != 'full-regression' && 'Full Regression (unrelated label)' ||
-  format('Full Regression ({0})', github.event_name) }}
 
 on:
-  pull_request:
-    types:
-      - opened
-      - reopened
-      - ready_for_review
-      - labeled
-  push:
-    branches:
-      - main
-    paths:
-      - "src/**"
-      - "supabase/**"
-      - "public/**"
-      - "scripts/**"
-      - "tests/**"
-      - "third-party/**"
-      - ".github/workflows/ci-*.yml"
-      - ".github/actions/**"
-      - "package*.json"
-      - "*.config.*"
-      - "tsconfig.json"
-      - "next-env.d.ts"
-      - "proxy.ts"
-      - "netlify.toml"
-      - "!**/*.md"
-      - "!**/*.mdx"
-      - "!public/marketing/**"
-      - "!src/lib/marketing/early-access-copy.ts"
-  schedule:
-    - cron: "27 2 * * *"
+  # Optional weekly release regression: enabling this costs about 475–640 runner minutes/month.
+  # schedule:
+  #   - cron: "27 2 * * 0"
   workflow_dispatch:
+    inputs:
+      run_windows:
+        description: Run the Windows QA harness
+        type: boolean
+        default: false
+      run_qa_recovery:
+        description: Run QA hosted replacement and harness integration on local Supabase
+        type: boolean
+        default: true
 
 permissions:
   contents: read
-  checks: read
-  actions: read
-  pull-requests: read
 
 concurrency:
-  # Unrelated labels cannot cancel a real regression run; nightly is independent of main pushes.
-  group: >-
-    ${{ github.workflow }}-${{
-    github.event_name == 'pull_request' &&
-    (github.event.action != 'labeled' || github.event.label.name == 'full-regression') &&
-    format('pr-{0}', github.event.pull_request.number) ||
-    github.event_name == 'pull_request' && format('label-{0}', github.run_id) ||
-    format('{0}-{1}', github.event_name, github.ref) }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -71,115 +39,57 @@ env:
 jobs:
   changes:
     name: Detect regression scope
-    if: >-
-      github.event_name != 'pull_request' ||
-      (!github.event.pull_request.draft &&
-       (github.event.action == 'ready_for_review' || github.event.action == 'opened' ||
-        github.event.action == 'reopened' || github.event.label.name == 'full-regression'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    outputs:
-      database: ${{ steps.filter.outputs.database }}
-      e2e: ${{ steps.filter.outputs.e2e }}
-      qa_tenant_replacement: ${{ steps.filter.outputs.qa_tenant_replacement }}
     steps:
       - uses: actions/checkout@v7
-        if: github.event_name != 'pull_request'
-        with:
-          fetch-depth: 0
-      - name: Refuse an incomplete pull request path list
-        if: github.event_name == 'pull_request' && github.event.pull_request.changed_files > 3000
+      - name: Record release scope
+        env:
+          RUN_WINDOWS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_windows }}
+          RUN_QA_RECOVERY: ${{ github.event_name == 'schedule' || inputs.run_qa_recovery }}
         run: |
-          echo "::error::GitHub lists at most 3,000 PR files for path filtering; split the PR before running the merge gate."
-          exit 1
-      - uses: dorny/paths-filter@v3
-        id: filter
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
-        with:
-          base: ${{ github.event.before || github.event.repository.default_branch }}
-          predicate-quantifier: every
-          filters: |
-            database:
-              - "{supabase/**,scripts/qa-tenant/**,tests/integration/**,src/platform/supabase/**,package.json,package-lock.json,.github/workflows/ci-*.yml,.github/actions/supabase-*/**}"
-              - "!**/*.md"
-              - "!**/*.mdx"
-            e2e:
-              - "**"
-              - "!docs/**"
-              - "!agents/**"
-              - "!.cursor/**"
-              - "!**/*.md"
-              - "!**/*.mdx"
-              - "!public/marketing/**"
-              - "!src/lib/marketing/early-access-copy.ts"
-            qa_tenant_replacement:
-              - "{scripts/qa-tenant/**,tests/integration/qa-tenant-hosted-replacement.test.ts,.github/workflows/ci-database.yml,.github/workflows/ci-full.yml,.github/actions/supabase-local-start/**}"
-              - "!**/*.md"
-              - "!**/*.mdx"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          {
+            echo "## Full Regression scope"
+            echo "- Ref: $GITHUB_REF"
+            echo "- Commit: $GITHUB_SHA"
+            echo "- QA recovery: $RUN_QA_RECOVERY"
+            echo "- Windows QA harness: $RUN_WINDOWS"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   quality:
     name: Full Regression / Quality
-    if: >-
-      github.event_name != 'pull_request' ||
-      (!github.event.pull_request.draft &&
-       (github.event.action == 'ready_for_review' || github.event.action == 'opened' ||
-        github.event.action == 'reopened' || github.event.label.name == 'full-regression'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    permissions:
-      actions: read
-      checks: read
-      contents: read
     steps:
       - uses: actions/checkout@v7
-      - name: Confirm Fast CI / Quality passed for this pull request
-        if: github.event_name == 'pull_request'
-        uses: ./.github/actions/wait-for-pr-check
-        with:
-          check-name: Fast CI / Quality
-          timeout-minutes: "12"
       - uses: actions/setup-node@v7
-        if: github.event_name != 'pull_request'
         with:
           cache: npm
           node-version: 24
       - name: Install dependencies
-        if: github.event_name != 'pull_request'
         run: ./scripts/ci/timed.sh "npm ci" npm ci
       - name: Format check
-        if: github.event_name != 'pull_request'
         run: ./scripts/ci/timed.sh "format:check" npm run format:check
       - name: Lint
-        if: github.event_name != 'pull_request'
         run: ./scripts/ci/timed.sh "lint" npm run lint
       - name: Typecheck
-        if: github.event_name != 'pull_request'
         run: ./scripts/ci/timed.sh "typecheck" npm run typecheck
       - name: Unit tests
-        if: github.event_name != 'pull_request'
         run: ./scripts/ci/timed.sh "unit tests" npm test
       - name: Production build
-        if: github.event_name != 'pull_request'
         run: ./scripts/ci/timed.sh "build" npm run build
       - name: Quality gate summary
         if: always()
         run: |
           {
             echo "## Full Regression / Quality"
-            if [ "${{ github.event_name }}" = "pull_request" ]; then
-              echo "Pull request gate: reused successful \`Fast CI / Quality\` for this commit."
-            else
-              echo "Main/manual gate: executed the full quality suite on this ref."
-            fi
+            echo "Executed the full quality suite on this ref."
           } >> "$GITHUB_STEP_SUMMARY"
 
   end-to-end-smoke:
     name: Full Regression / E2E smoke
-    if: >-
-      github.event_name != 'pull_request' ||
-      (!github.event.pull_request.draft &&
-       (github.event.action == 'ready_for_review' || github.event.action == 'opened' ||
-        github.event.action == 'reopened' || github.event.label.name == 'full-regression'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -196,10 +106,6 @@ jobs:
 
   database-core:
     name: Full Regression / Database core
-    needs: changes
-    if: >-
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.database == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -227,10 +133,7 @@ jobs:
 
   qa-recovery:
     name: Full Regression / QA hosted replacement
-    needs: changes
-    if: >-
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.qa_tenant_replacement == 'true'
+    if: github.event_name == 'schedule' || inputs.run_qa_recovery
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -251,6 +154,7 @@ jobs:
         env:
           LEANHUB_ALLOW_QA_TENANT: "1"
           LEANHUB_FORCE_LEGACY_REPLACEMENT_INTEGRATION: "1"
+          LEANHUB_QA_DB_LOCAL: "1"
         run: |
           eval "$(npx supabase status -o env)"
           ./scripts/ci/timed.sh "QA hosted replacement integration" npx vitest run --reporter=verbose tests/integration/qa-tenant-hosted-replacement.test.ts
@@ -259,10 +163,6 @@ jobs:
 
   e2e-shards:
     name: Full Regression / E2E ${{ matrix.label }}
-    needs: changes
-    if: >-
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 32
     strategy:
@@ -308,10 +208,6 @@ jobs:
               tests/e2e/maturity-assessment-workspace.spec.ts
               tests/e2e/in-app-notification-journey-341.spec.ts
               tests/e2e/platform-notification-bell.spec.ts
-          - label: five-s-authoring
-            specs: >-
-              tests/e2e/five-s-gemba-authoring.spec.ts
-              tests/e2e/five-s-standard-draft-removal.spec.ts
           - label: workforce
             specs: >-
               tests/e2e/skills-assessment-method-persistence.spec.ts
@@ -359,12 +255,13 @@ jobs:
               tests/e2e/milestone10-closure.spec.ts
               tests/e2e/milestone11-closure.spec.ts
               tests/e2e/suggestion-approval-delegation.spec.ts
-          - label: cookieworks
+          - label: journeys
             specs: >-
               tests/e2e/cookieworks-ci-loop.spec.ts
               tests/e2e/cookieworks-two-site-hostile.spec.ts
-          - label: ai-closure
-            specs: tests/e2e/milestone12-closure.spec.ts
+              tests/e2e/milestone12-closure.spec.ts
+              tests/e2e/five-s-gemba-authoring.spec.ts
+              tests/e2e/five-s-standard-draft-removal.spec.ts
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -385,13 +282,42 @@ jobs:
           shard-label: ${{ matrix.label }}
           spec-list: ${{ matrix.specs }}
       - name: Upload Playwright screenshots
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: playwright-screenshots-${{ matrix.label }}
           path: test-results/**/*.png
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3
+      - if: always()
+        run: npm run db:stop
+
+  qa-harness:
+    name: Full Regression / QA harness integration
+    if: github.event_name == 'schedule' || inputs.run_qa_recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          cache: npm
+          node-version: 24
+      - name: Install dependencies
+        run: ./scripts/ci/timed.sh "npm ci" npm ci
+      - uses: ./.github/actions/supabase-local-start
+        with:
+          startup-timeout-minutes: "8"
+          max-attempts: "2"
+      - name: QA tenant harness integration (local Supabase)
+        timeout-minutes: 18
+        shell: bash
+        env:
+          LEANHUB_ALLOW_QA_TENANT: "1"
+        run: |
+          eval "$(npx supabase status -o env)"
+          ./scripts/ci/timed.sh "QA harness integration / harness" npx vitest run --reporter=verbose tests/integration/qa-tenant-harness.test.ts
+          ./scripts/ci/timed.sh "QA harness integration / primary placement reseed" npx vitest run --reporter=verbose tests/integration/qa-tenant-primary-placement-reseed.test.ts
       - if: always()
         run: npm run db:stop
 
@@ -403,57 +329,28 @@ jobs:
       - end-to-end-smoke
       - database-core
       - qa-recovery
+      - qa-harness
       - e2e-shards
-    # A skipped required job counts as passing on GitHub. This gate must explicitly
-    # reject a missing prerequisite or an out-of-scope label on an unverified head.
+      - qa-harness-windows
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Preserve a verified gate on unrelated label events
-        if: github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'full-regression'
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const { owner, repo } = context.repo;
-            const pr = context.payload.pull_request;
-            if (pr.draft) {
-              core.setFailed("Mark the PR ready for review to run Full Regression.");
-              return;
-            }
-            // Never turn an unrelated label into a successful skipped check on an untested head.
-            const { data } = await github.rest.actions.listWorkflowRuns({
-              owner, repo, workflow_id: "ci-full.yml", event: "pull_request",
-              head_sha: pr.head.sha, per_page: 30,
-            });
-            const latest = data.workflow_runs.find(run =>
-              run.pull_requests?.some(link =>
-                link.number === pr.number && link.head.sha === pr.head.sha && link.base.sha === pr.base.sha
-              )
-            );
-            if (latest?.conclusion !== "success") {
-              core.setFailed("No successful Full Regression for this PR head. Add or re-apply the full-regression label.");
-            }
       - name: Enforce regression prerequisites
-        if: github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'full-regression'
         shell: bash
         env:
-          DRAFT: ${{ github.event.pull_request.draft }}
           SCOPE_RESULT: ${{ needs.changes.result }}
           QUALITY_RESULT: ${{ needs.quality.result }}
           SMOKE_RESULT: ${{ needs.end-to-end-smoke.result }}
-          DATABASE_SCOPE: ${{ needs.changes.outputs.database }}
-          QA_SCOPE: ${{ needs.changes.outputs.qa_tenant_replacement }}
-          E2E_SCOPE: ${{ needs.changes.outputs.e2e }}
           DATABASE_RESULT: ${{ needs.database-core.result }}
-          QA_RESULT: ${{ needs.qa-recovery.result }}
+          QA_REPLACEMENT_RESULT: ${{ needs.qa-recovery.result }}
+          QA_HARNESS_RESULT: ${{ needs.qa-harness.result }}
           E2E_RESULT: ${{ needs.e2e-shards.result }}
+          WINDOWS_RESULT: ${{ needs.qa-harness-windows.result }}
+          RUN_QA_RECOVERY: ${{ github.event_name == 'schedule' || inputs.run_qa_recovery }}
+          RUN_WINDOWS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_windows }}
         run: |
           set -euo pipefail
-          if [[ "$DRAFT" == "true" ]]; then
-            echo "::error::Mark the PR ready for review to run Full Regression."
-            exit 1
-          fi
           require() {
             local name="$1" actual="$2" wanted="$3"
             if [[ "$actual" != "$wanted" ]]; then
@@ -462,28 +359,23 @@ jobs:
             fi
             echo "- $name: $actual" >> "$GITHUB_STEP_SUMMARY"
           }
-          scoped() {
-            local name="$1" scope="$2" actual="$3" wanted=success
-            if [[ "$GITHUB_EVENT_NAME" != "schedule" && "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]]; then
-              case "$scope" in
-                true) ;;
-                false) wanted=skipped ;;
-                *) echo "::error::Missing scope result for $name."; exit 1 ;;
-              esac
-            fi
-            require "$name" "$actual" "$wanted"
-          }
+          qa_expected=success
+          windows_expected=success
+          if [[ "$RUN_QA_RECOVERY" == "false" ]]; then qa_expected=skipped; fi
+          if [[ "$RUN_WINDOWS" == "false" ]]; then windows_expected=skipped; fi
+
           require "Scope detection" "$SCOPE_RESULT" success
           require "Quality" "$QUALITY_RESULT" success
           require "E2E smoke" "$SMOKE_RESULT" success
-          scoped "Database core" "$DATABASE_SCOPE" "$DATABASE_RESULT"
-          scoped "QA hosted replacement (local Supabase)" "$QA_SCOPE" "$QA_RESULT"
-          scoped "Supabase-backed E2E shards" "$E2E_SCOPE" "$E2E_RESULT"
+          require "Database core" "$DATABASE_RESULT" success
+          require "QA hosted replacement (local Supabase)" "$QA_REPLACEMENT_RESULT" "$qa_expected"
+          require "QA harness integration" "$QA_HARNESS_RESULT" "$qa_expected"
+          require "Supabase-backed E2E shards" "$E2E_RESULT" success
+          require "Windows QA harness" "$WINDOWS_RESULT" "$windows_expected"
 
   qa-harness-windows:
     name: Full Regression / Windows QA harness
-    # Keep the existing check context, but execute the Windows suite only out of band.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: inputs.run_windows
     runs-on: windows-latest
     timeout-minutes: 20
     steps:

@@ -39,7 +39,7 @@ Do not delete resolved findings; retain them as QA history.
 3. For cross-cutting architecture, inventory existing helpers, RLS/RPC boundaries, and reuse opportunities before changing schema or permissions.
 4. Define acceptance criteria, including hostile/security cases where tenant, site, scope, or authority is involved.
 5. Cursor implements on a branch / PR. Cursor must not mutate hosted Supabase.
-6. Run Fast CI + Database CI where applicable; run Full Regression before merge for platform changes.
+6. Require green Fast CI and applicable Database CI before merge; run Full Regression manually on `main` and verify the exact release SHA before publishing to Netlify (QA recovery on, Windows optional).
 7. Assistant reviews the diff, architecture, tests, RBAC impact, and scope creep. CI green alone is not enough.
 8. User explicitly approves merge.
 9. Hosted rollout is separate; hosted Supabase mutation requires explicit approval and migration-first deployment.
