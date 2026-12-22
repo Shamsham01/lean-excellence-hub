@@ -686,8 +686,9 @@ export function LeanAiWorkspace({
           ],
         } as const;
         const [statusTitle, linkLabel] = recordStatus[result.recordType];
-        const title =
-          result.recordType === "people_invitation" && result.warning
+        const title = result.scheduleUpdated
+          ? "Schedule " + result.scheduleUpdated
+          : result.recordType === "people_invitation" && result.warning
             ? "Invitation created"
             : result.recordType === "unit" && result.unitUpdated
               ? "Site structure updated"
@@ -703,9 +704,16 @@ export function LeanAiWorkspace({
         updateProposal((proposal) => [
           {
             ...proposal,
-            settled:
-              (result.recordType === "unit" && result.unitUpdated) ||
-              result.actionUpdated
+            settled: result.scheduleUpdated
+              ? (
+                  {
+                    updated: "Updated",
+                    deactivated: "Deactivated",
+                    reactivated: "Reactivated",
+                  } as const
+                )[result.scheduleUpdated]
+              : (result.recordType === "unit" && result.unitUpdated) ||
+                  result.actionUpdated
                 ? "Updated"
                 : "Created",
           },

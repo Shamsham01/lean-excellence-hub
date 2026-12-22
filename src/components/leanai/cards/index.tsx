@@ -396,7 +396,8 @@ export function LeanAiProposalCard({
               ? card.approval.proposal.type === "schedule.create"
                 ? "Approve & Schedule"
                 : card.approval.proposal.type === "unit.update" ||
-                    card.approval.proposal.type === "action.update"
+                    card.approval.proposal.type === "action.update" ||
+                    card.approval.proposal.type === "schedule.update"
                   ? "Approve & Update"
                   : "Approve & Create"
               : "Approve"}

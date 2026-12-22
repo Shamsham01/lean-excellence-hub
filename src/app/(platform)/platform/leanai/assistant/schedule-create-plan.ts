@@ -60,15 +60,18 @@ const href = "/platform/schedule";
 const stale =
   "This schedule plan changed. Request a new proposal before approving.";
 const uuid = z.string().uuid();
-const key = (v: string) =>
+export const key = (v: string) =>
   v.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
 const fail = (message: string, route = href): Failure => ({
   ok: false,
   message,
   href: route,
 });
-class ScheduleRefusal extends Error {}
-function requireValid(condition: unknown, message: string): asserts condition {
+export class ScheduleRefusal extends Error {}
+export function requireValid(
+  condition: unknown,
+  message: string,
+): asserts condition {
   if (!condition) throw new ScheduleRefusal(message);
 }
 const safeLabel = (label: string) =>
@@ -82,7 +85,7 @@ function options(names: string[]) {
     .slice(0, 6)
     .map((name) => ({ label: name, value: name }));
 }
-function question(
+export function question(
   field: WorkspaceQuestion["field_key"],
   prompt: string,
   choices: WorkspaceQuestion["options"] = [],
@@ -119,7 +122,7 @@ export const scheduleKindOptions = [
   { label: "5S audit", value: "five_s" },
   { label: "Gemba walk", value: "gemba" },
 ];
-function canonical(recurrence: ScheduleRecurrence) {
+export function canonical(recurrence: ScheduleRecurrence) {
   return JSON.stringify({
     frequency: recurrence.frequency,
     interval: recurrence.interval ?? 1,
@@ -131,7 +134,7 @@ function canonical(recurrence: ScheduleRecurrence) {
       : {}),
   });
 }
-function today(timezone: string) {
+export function today(timezone: string) {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: timezone,
     year: "numeric",
@@ -147,7 +150,10 @@ type Person = {
   display_name: string | null;
   status: string;
 };
-async function resolveOwner(c: Context, name: string | null) {
+export async function resolveOwner(
+  c: Omit<Context, "proposal">,
+  name: string | null,
+) {
   if (!name || key(name) === "me") {
     const { data, error } = await c.supabase
       .from("organisation_memberships")
@@ -457,7 +463,7 @@ async function resolvePlan(
     },
   };
 }
-const visible = (s: string) =>
+export const visible = (s: string) =>
   s
     .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/giu, "")
     .replace(/[<>\p{Cc}\p{Cf}]/gu, "")

@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v15");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v16");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -96,6 +96,23 @@ describe("LeanAI attachment prompt and fake provider", () => {
     },
   );
 
+  it.each(["edit", "deactivate", "reactivate"])(
+    "uses the schedule update fake fixture for %s",
+    async (mode) => {
+      const result = await provider.createResponse(
+        input("leanai-e2e-schedule-update " + mode),
+      );
+      expect(result.parsedJson).toMatchObject({
+        record_proposal: {
+          type: "schedule.update",
+          schedule: {
+            operation: mode === "edit" ? "update" : mode,
+            target: "LeanAI weekly schedule",
+          },
+        },
+      });
+    },
+  );
   it("reports an attachment transport failure without making a proposal", async () => {
     const result = await provider.createResponse(
       input("leanai-e2e-attach suggestion"),

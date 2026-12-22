@@ -87,7 +87,8 @@ export function workspaceReplyCards(
         envelope.record_proposal.type === "schedule.create"
           ? "Nothing is saved until you click Approve & Schedule."
           : envelope.record_proposal.type === "unit.update" ||
-              envelope.record_proposal.type === "action.update"
+              envelope.record_proposal.type === "action.update" ||
+              envelope.record_proposal.type === "schedule.update"
             ? "Nothing is saved until you click Approve & Update."
             : "Nothing is saved until you click Approve & Create.",
       ...(preview.note ? { why: preview.note } : {}),
