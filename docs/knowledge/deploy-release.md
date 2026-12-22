@@ -2,18 +2,18 @@
 
 ## Roles
 
-| Action | Owner |
-| --- | --- |
-| Merge to `main` | Human reviewer (agents prepare PRs only) |
-| Netlify production deploy | Platform owner |
+| Action                          | Owner                                                      |
+| ------------------------------- | ---------------------------------------------------------- |
+| Merge to `main`                 | Human reviewer (agents prepare PRs only)                   |
+| Netlify production deploy       | Platform owner                                             |
 | Hosted Supabase migration apply | Platform owner (after migration review + disposable proof) |
-| Human smoke | VERIFY runbooks + owner sign-off |
+| Human smoke                     | VERIFY runbooks + owner sign-off                           |
 
 ## Pre-deploy checks (**Required**)
 
 1. **Git SHA** — record exact commit Netlify publishes (public HTML may not embed SHA; use Netlify UI/build logs).
 2. **Migration head** — hosted `supabase_migrations` must match code on that SHA ([release snapshot](../qa/PROJECT-CURRENT-STATE.md)).
-3. **CI** — Fast + Database (if applicable) + Full Regression green on PR head before release.
+3. **CI** — Before merge, review and verify Fast CI and applicable Database CI. Before publishing, run **Actions → Full Regression → Run workflow** on `main` with QA recovery enabled (Windows optional), and require it green on the exact Netlify release SHA. The `full-regression` label does not trigger a run.
 4. **Auth hook** — Send Email Hook deployed from **same revision** as app (`docs/deployment/auth-email-templates.md`, cutover checklists).
 
 ## Environment (**Implemented** pattern)

@@ -37,7 +37,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      qa_tenant_replacement: ${{ steps.filter.outputs.qa_tenant_replacement }}
       qa_tenant_harness: ${{ steps.filter.outputs.qa_tenant_harness }}
     steps:
       - uses: actions/checkout@v7
@@ -45,18 +44,11 @@ jobs:
         id: filter
         with:
           filters: |
-            qa_tenant_replacement:
-              - "scripts/qa-tenant/**"
-              - "tests/integration/qa-tenant-hosted-replacement.test.ts"
-              - ".github/workflows/ci-database.yml"
-              - ".github/workflows/ci-full.yml"
             qa_tenant_harness:
               - "scripts/qa-tenant/**"
               - "tests/integration/qa-tenant-harness.test.ts"
               - "tests/integration/qa-tenant-primary-placement-reseed.test.ts"
-              - "supabase/migrations/**"
               - ".github/workflows/ci-database.yml"
-              - ".github/workflows/ci-full.yml"
 
   database:
     name: Database CI / Targeted
@@ -95,39 +87,8 @@ jobs:
           {
             echo "## Database CI / Targeted timings"
             echo ""
-            echo "Database core only. QA recovery integrations run in dedicated jobs when relevant paths change."
+            echo "Database core only. QA harness integration runs for its own paths; QA recovery also runs at the manual release gate."
           } >> "$GITHUB_STEP_SUMMARY"
-
-  qa-tenant-replacement:
-    name: Database CI / QA hosted replacement
-    needs: changes
-    if: needs.changes.outputs.qa_tenant_replacement == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          cache: npm
-          node-version: 24
-      - name: Install dependencies
-        run: ./scripts/ci/timed.sh "npm ci" npm ci
-      - uses: ./.github/actions/supabase-local-start
-        with:
-          startup-timeout-minutes: "8"
-          max-attempts: "2"
-      - name: QA tenant hosted replacement integration (local Supabase)
-        timeout-minutes: 18
-        shell: bash
-        env:
-          LEANHUB_ALLOW_QA_TENANT: "1"
-          LEANHUB_FORCE_LEGACY_REPLACEMENT_INTEGRATION: "1"
-          LEANHUB_QA_DB_LOCAL: "1"
-        run: |
-          eval "$(npx supabase status -o env)"
-          ./scripts/ci/timed.sh "QA hosted replacement integration" npx vitest run --reporter=verbose tests/integration/qa-tenant-hosted-replacement.test.ts
-      - if: always()
-        run: npm run db:stop
 
   qa-tenant-harness:
     name: Database CI / QA harness integration

@@ -1,27 +1,12 @@
 # CI workflows
 
-Source of truth: `docs/development/ci-strategy.md` and `.github/workflows/`.
+Source of truth: [CI strategy](../development/ci-strategy.md) and `.github/workflows/`.
 
-## Tier 1 — Fast CI (**Implemented**)
+- **Fast CI / Quality** (`ci-fast.yml`): every PR commit, including drafts. Runs lockfile install, format, lint, typecheck, unit tests and production build.
+- **Database CI / Targeted** (`ci-database.yml`): PRs with matching database, Supabase, QA, integration or workflow paths. Includes database lint, billing gates, pgTAP, credit concurrency and generated-types drift. The separate QA harness integration job runs only when its scripts, test files or workflow change; QA hosted replacement runs at release.
+- **Full Regression** (`ci-full.yml`): manual only. No PR, label, main push or nightly trigger. Before a Netlify publish, use **Actions → Full Regression → Run workflow** on `main` and verify success for the release SHA. The run includes full Quality, smoke, Database core, all four browser shards (including `journeys`), and the Database aggregate gate. Keep QA recovery enabled for releases; enable optional Windows coverage when needed. Failed shards can upload screenshots for three days.
 
-- Workflow: `.github/workflows/ci-fast.yml`
-- Trigger: every PR update (including **draft**)
-- Steps: `npm ci`, format, lint, typecheck, unit tests, build
-- Check name: `Fast CI / Quality`
-
-## Tier 2 — Database CI (**Implemented**)
-
-- Workflow: `.github/workflows/ci-database.yml`
-- Path-filtered: `supabase/**`, QA scripts, integration tests, `database.types.ts`, etc.
-- **Pure docs PRs** typically skip this tier.
-- Jobs: database core (`db:lint`, `test:db`, types drift); optional QA hosted replacement / harness / Windows.
-
-## Tier 3 — Full Regression (**Implemented**)
-
-- Workflow: `.github/workflows/ci-full.yml`
-- **Draft PRs:** expensive jobs skipped
-- **Ready PR / `main` / manual:** Full Regression (parallel E2E shards, full pgTAP, demo seed on merge boundary)
-- The ready-PR quality gate requires successful Fast CI on the same head. Required gates check failed prerequisites explicitly (#381). Customer go-live coverage includes the clean-organisation browser journey and database assertions (#385).
+Before merge, review and require green Fast CI and applicable Database CI. Use the [private-repository budget notes](../development/ci-strategy.md#private-repository-budget) for runner sizing, included usage and the $0 overcharge backstop.
 
 ## Local parity commands
 
