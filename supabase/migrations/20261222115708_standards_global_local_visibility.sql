@@ -594,8 +594,10 @@ $$;
 alter function private.create_five_s_standard_draft_from_definition(text, jsonb, uuid[], text) owner to lean_hub_private_owner;
 revoke all on function private.create_five_s_standard_draft_from_definition(text, jsonb, uuid[], text) from public, anon, authenticated, service_role;
 
+grant execute on function private.create_five_s_standard_draft_from_definition(text, jsonb, uuid[], text) to authenticated;
+
 create or replace function public.create_five_s_standard_draft_from_definition(target_declared_template_key text, target_definition jsonb, target_unit_ids uuid[], target_visibility_scope text default 'site')
-returns uuid language sql volatile security definer set search_path = ''
+returns uuid language sql volatile security invoker set search_path = ''
 as $$ select private.create_five_s_standard_draft_from_definition(target_declared_template_key, target_definition, target_unit_ids, target_visibility_scope) $$;
 revoke all on function public.create_five_s_standard_draft_from_definition(text, jsonb, uuid[], text) from public, anon, authenticated, service_role;
 grant execute on function public.create_five_s_standard_draft_from_definition(text, jsonb, uuid[], text) to authenticated;
@@ -1112,8 +1114,10 @@ $$;
 alter function private.create_gemba_definition_draft_from_definition(text, jsonb, uuid[], text) owner to lean_hub_private_owner;
 revoke all on function private.create_gemba_definition_draft_from_definition(text, jsonb, uuid[], text) from public, anon, authenticated, service_role;
 
+grant execute on function private.create_gemba_definition_draft_from_definition(text, jsonb, uuid[], text) to authenticated;
+
 create or replace function public.create_gemba_definition_draft_from_definition(target_declared_template_key text, target_definition jsonb, target_unit_ids uuid[], target_visibility_scope text default 'site')
-returns uuid language sql volatile security definer set search_path = ''
+returns uuid language sql volatile security invoker set search_path = ''
 as $$ select private.create_gemba_definition_draft_from_definition(target_declared_template_key, target_definition, target_unit_ids, target_visibility_scope) $$;
 revoke all on function public.create_gemba_definition_draft_from_definition(text, jsonb, uuid[], text) from public, anon, authenticated, service_role;
 grant execute on function public.create_gemba_definition_draft_from_definition(text, jsonb, uuid[], text) to authenticated;

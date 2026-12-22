@@ -1,6 +1,6 @@
 begin;
 
-select plan(85);
+select plan(86);
 
 insert into auth.users (
   id, email, email_confirmed_at, created_at, updated_at,
@@ -998,6 +998,22 @@ select ok(private.five_s_standard_applies_to_unit((select id from site_scope_ids
 select ok(not private.five_s_standard_applies_to_unit((select id from site_scope_ids where key='organisation'),(select id from site_scope_ids where key='site_b_standard'),(select id from site_scope_ids where key='area_a')),'Local 5S remains exact-unit scoped');
 select ok(not private.gemba_definition_applies_to_unit((select id from site_scope_ids where key='organisation'),(select id from site_scope_ids where key='site_b_gemba'),(select id from site_scope_ids where key='area_a')),'Local Gemba no longer applies on other site');
 set local role authenticated;
+-- Module responsibility grants author/review, not perform. Give the manager
+-- ordinary Team Member participation at Site A (no org-wide authoring grant).
+insert into site_scope_ids(key,id)
+select 'participation_role_version', role_version.id
+from public.role_versions role_version
+join public.roles role_row on role_row.id = role_version.role_id
+where role_version.organisation_id = (select id from site_scope_ids where key='organisation')
+  and role_row.canonical_name = 'team-member'
+  and role_version.status = 'published';
+select ok(public.grant_role_version(
+  (select id from site_scope_ids where key='organisation'),
+  (select id from site_scope_ids where key='manager_membership'),
+  (select id from site_scope_ids where key='participation_role_version'),
+  'unit_subtree',
+  (select id from site_scope_ids where key='site_a')
+) is not null, 'site manager receives scoped participation permission to perform audits');
 -- A site-scoped manager cannot promote or author a Global standard.
 select set_config('request.jwt.claims','{"sub":"f1000000-0000-0000-0000-000000000002","role":"authenticated","session_id":"f2000000-0000-0000-0000-000000000002","email":"site-scope-manager@example.test"}',true);
 select ok(public.switch_organisation((select id from site_scope_ids where key='organisation')), 'manager selects organisation');
