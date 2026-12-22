@@ -658,6 +658,10 @@ function fakeWorkspaceInteractiveResponse(
   );
   const asksHierarchy = request === "leanai-e2e-hierarchy";
   const asksUnitUpdate = request === "leanai-e2e-unit-update";
+  const suggestionImplement =
+    /^leanai-e2e-suggestion-implement(?: target: (.*?) outcome: (.*))?$/.exec(
+      request,
+    );
   const recognitionAward =
     /^leanai-e2e-recognition-award(?: recipient: (.*?) title: (.*?) message: (.*))?$/.exec(
       request,
@@ -686,6 +690,7 @@ function fakeWorkspaceInteractiveResponse(
     !scheduleKind &&
     !scheduleUpdate &&
     !suggestionReview &&
+    !suggestionImplement &&
     !recognitionAward &&
     !asksAssessment &&
     !assessmentAnswer &&
@@ -859,6 +864,26 @@ function fakeWorkspaceInteractiveResponse(
         ],
       };
     }
+  } else if (suggestionImplement) {
+    message = "Review the implementation.";
+    recordProposal = {
+      type: "suggestion.implement",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: {
+        target: suggestionImplement[1] ?? null,
+        implementation_summary: null,
+        employee_outcome: suggestionImplement[2] ?? null,
+      },
+      why: "Mark implemented after explicit approval.",
+    };
   } else if (recognitionAward) {
     message = "Review the recognition award.";
     recordProposal = {
@@ -1528,6 +1553,7 @@ function fakeWorkspaceInteractiveResponse(
             schedule: null,
             suggestion_review: null,
             recognition: null,
+            suggestion_implementation: null,
             ...recordProposal,
           }
         : null,

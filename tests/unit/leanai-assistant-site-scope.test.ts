@@ -72,6 +72,14 @@ vi.mock(
   }),
 );
 
+vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/suggestion-implement-plan",
+  () => ({
+    prepareWorkspaceSuggestionImplement: vi.fn(),
+    applyWorkspaceSuggestionImplement: vi.fn(),
+  }),
+);
+
 function siteContext(mode: "site" | "all", activeSiteId: string | null) {
   return {
     units: [],
@@ -538,6 +546,24 @@ describe("dedicated workspace action", () => {
       why: "Recognise the colleague",
     },
     {
+      type: "suggestion.implement",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: {
+        target: "IDEA-2026-0007",
+        implementation_summary: null,
+        employee_outcome: "Installed the board.",
+      },
+      why: "Mark implemented",
+    },
+    {
       type: "suggestion.review",
       suggestion: null,
       action: null,
@@ -790,6 +816,30 @@ describe("dedicated workspace action", () => {
     });
     expect(prepareWorkspaceRecognitionAward).not.toHaveBeenCalled();
   });
+  it("refuses a implementation text proposal in a read-only trial", async () => {
+    const { send } = await attachmentDraftTurn(blockedProposals[1]!, false);
+    const { loadCurrentOrganisationTrial } =
+      await import("@/modules/trial/load");
+    const { prepareWorkspaceSuggestionImplement } =
+      await import("@/app/(platform)/platform/leanai/assistant/suggestion-implement-plan");
+    vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+      active: true,
+      daysLeft: 0,
+      expiresAt: "2026-12-18T00:00:00Z",
+      leanAiCreditCap: 0,
+      nextStep: null,
+      planCode: "trial",
+      readOnly: true,
+      setup: [],
+      siteLimit: 1,
+      status: "expired",
+    });
+    expect(await send()).toMatchObject({
+      ok: true,
+      envelope: { message: expect.stringContaining("read-only") },
+    });
+    expect(prepareWorkspaceSuggestionImplement).not.toHaveBeenCalled();
+  });
   it("blocks a Problem Solving attachment proposal during a read-only trial", async () => {
     const { prepareWorkspaceDraftProposal, send } =
       await attachmentDraftTurn(caseProposal);
@@ -1037,6 +1087,7 @@ describe("dedicated workspace action", () => {
 
   it.each([
     "recognition.award",
+    "suggestion.implement",
     "suggestion.review",
     "action.update",
     "unit.update",
@@ -1100,7 +1151,8 @@ describe("dedicated workspace action", () => {
             type === "unit.update" ||
             type === "action.update" ||
             type === "suggestion.review" ||
-            type === "recognition.award"
+            type === "recognition.award" ||
+            type === "suggestion.implement"
               ? null
               : {
                   names: null,
@@ -1134,6 +1186,20 @@ describe("dedicated workspace action", () => {
                   reviewer_notes: null,
                   employee_feedback: null,
                   implementation_recommendation: null,
+                },
+              }
+            : {}),
+          ...(type === "suggestion.implement"
+            ? {
+                schedule: null,
+                suggestion_review: null,
+                recognition: null,
+                problem_solving_case: null,
+                project: null,
+                suggestion_implementation: {
+                  target: "IDEA-2026-0007",
+                  implementation_summary: null,
+                  employee_outcome: "Installed the board.",
                 },
               }
             : {}),

@@ -812,6 +812,74 @@ describe("LeanAI Workspace", () => {
       created.getByRole("link", { name: "Open recognition" }),
     ).toHaveAttribute("href", "/platform/recognition/award-id");
   });
+  it("renders Suggestion implementation approval and status link", async () => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        record_proposal: {
+          type: "suggestion.implement",
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: null,
+          problem_solving_case: null,
+          project: null,
+          schedule: null,
+          suggestion_review: null,
+          recognition: null,
+          suggestion_implementation: {
+            target: "IDEA-0007",
+            implementation_summary: null,
+            employee_outcome: "Installed the board.",
+          },
+          why: "Mark implemented",
+        },
+      },
+      recordApproval: {
+        turnId: "turn",
+        proposalKey: "key",
+        token: "signed",
+        preview: {
+          title: "Mark Suggestion implemented for Packing",
+          target: "Suggestion",
+          changes: [{ label: "Status", value: "Accepted → Implemented" }],
+          note: "The outcome is shared with the person who submitted the Suggestion.",
+        },
+      },
+    });
+    apply.mockResolvedValueOnce({
+      ok: true,
+      recordType: "suggestion",
+      suggestionImplemented: true,
+      label: "IDEA-0007 · Board",
+      href: "/platform/suggestions/suggestion-id",
+    });
+    mount();
+    await ask(
+      "Mark IDEA-0007 implemented.",
+      "Mark Suggestion implemented for Packing",
+    );
+    expect(apply).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Nothing is saved until you click Approve & Update."),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "The outcome is shared with the person who submitted the Suggestion.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Approve & Update" }),
+    );
+    const created = within(
+      await screen.findByRole("region", { name: "Suggestion implemented" }),
+    );
+    expect(
+      created.getByRole("link", { name: "Open suggestion" }),
+    ).toHaveAttribute("href", "/platform/suggestions/suggestion-id");
+  });
   it.each([
     ["claimed", "Suggestion claimed"],
     ["review_started", "Suggestion review started"],
