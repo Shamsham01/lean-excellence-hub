@@ -393,10 +393,12 @@ export function LeanAiProposalCard({
             onClick={() => state.submit({ type: "approve" })}
           >
             {card.approval
-              ? card.approval.proposal.type === "unit.update" ||
-                card.approval.proposal.type === "action.update"
-                ? "Approve & Update"
-                : "Approve & Create"
+              ? card.approval.proposal.type === "schedule.create"
+                ? "Approve & Schedule"
+                : card.approval.proposal.type === "unit.update" ||
+                    card.approval.proposal.type === "action.update"
+                  ? "Approve & Update"
+                  : "Approve & Create"
               : "Approve"}
           </button>
           <button
@@ -431,6 +433,17 @@ export function LeanAiProposalCard({
                 {card.shopfloorHref === "/platform/5s"
                   ? "Open 5S audits"
                   : "Open Gemba walks"}
+              </a>
+            </>
+          )}
+          {card.scheduleHref === "/platform/schedule" && (
+            <>
+              {" "}
+              <a
+                className="underline underline-offset-2"
+                href={card.scheduleHref}
+              >
+                Open Schedule
               </a>
             </>
           )}

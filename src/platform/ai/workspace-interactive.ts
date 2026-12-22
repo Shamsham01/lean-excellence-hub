@@ -1,3 +1,4 @@
+import { WEEKDAY_OPTIONS } from "@/lib/schedule/recurrence";
 import { CI_METHODOLOGY_STARTERS } from "@/modules/leanai-context/workspace/ci-methodology-starters";
 import {
   PRIORITIES,
@@ -31,7 +32,54 @@ export const WORKSPACE_DRAFT_QUESTION_FIELDS = [
   "project_priority",
 ] as const;
 
+export const WORKSPACE_SCHEDULE_QUESTION_FIELDS = [
+  "schedule_activity_kind",
+  "schedule_activity",
+  "schedule_unit",
+  "schedule_frequency",
+  "schedule_weekdays",
+  "schedule_start_date",
+  "schedule_time",
+  "schedule_owner",
+  "schedule_title",
+] as const;
+export const WORKSPACE_SCHEDULE_FREQUENCIES = [
+  "once",
+  "daily",
+  "weekly",
+  "biweekly",
+  "monthly",
+] as const;
+export type WorkspaceScheduleDraft = {
+  activity_kind: "five_s" | "gemba" | null;
+  activity: string | null;
+  unit: string | null;
+  title: string | null;
+  frequency: (typeof WORKSPACE_SCHEDULE_FREQUENCIES)[number] | null;
+  interval: number | null;
+  weekdays: string[] | null;
+  monthly_day: number | null;
+  start_date: string | null;
+  local_time: string | null;
+  all_day: boolean | null;
+  end_date: string | null;
+  owner: string | null;
+  description: string | null;
+};
+export type WorkspaceScheduleProposal = {
+  type: "schedule.create";
+  suggestion: null;
+  action: null;
+  unit: null;
+  setup: null;
+  problem_solving_case: null;
+  project: null;
+  schedule: WorkspaceScheduleDraft;
+  why: string;
+};
+
 export const WORKSPACE_QUESTION_FIELDS = [
+  ...WORKSPACE_SCHEDULE_QUESTION_FIELDS,
   ...WORKSPACE_DRAFT_QUESTION_FIELDS,
   "programme_version_id",
   "category_id",
@@ -267,6 +315,7 @@ export function isWorkspaceDraftProposal(
 }
 
 export type WorkspaceRecordProposal =
+  | WorkspaceScheduleProposal
   | WorkspaceDraftProposal
   | WorkspaceSetupProposal
   | WorkspaceUnitProposal
@@ -377,8 +426,11 @@ export function parseWorkspaceQuestionCard(
     for (const entry of question.options.slice(0, 30)) {
       const option = record(entry);
       if (!option) continue;
-      const label = plainText(option.label, 80, true);
-      const value = option.value === null ? null : plainText(option.value, 80);
+      const maxOption =
+        typeof field === "string" && field.startsWith("schedule_") ? 120 : 80;
+      const label = plainText(option.label, maxOption, true);
+      const value =
+        option.value === null ? null : plainText(option.value, maxOption);
       if (
         !label ||
         value === undefined ||
@@ -394,6 +446,7 @@ export function parseWorkspaceQuestionCard(
       !question.allow_custom &&
       ![
         ...WORKSPACE_DRAFT_QUESTION_FIELDS,
+        ...WORKSPACE_SCHEDULE_QUESTION_FIELDS,
         "programme_version_id",
         "category_id",
         "priority",
@@ -646,6 +699,7 @@ export function parseWorkspaceRecordProposal(
       "action",
       "unit",
       "why",
+      ...(Object.hasOwn(proposal, "schedule") ? ["schedule"] : []),
       ...(Object.hasOwn(proposal, "setup") ? ["setup"] : []),
       ...(Object.hasOwn(proposal, "problem_solving_case")
         ? ["problem_solving_case"]
@@ -656,6 +710,148 @@ export function parseWorkspaceRecordProposal(
     return undefined;
   const why = plainText(proposal.why, 600);
   if (!why) return undefined;
+  if (proposal.type === "schedule.create") {
+    if (
+      [
+        "suggestion",
+        "action",
+        "unit",
+        "setup",
+        "problem_solving_case",
+        "project",
+      ].some((k) => proposal[k] !== null)
+    )
+      return undefined;
+    const schedule = record(proposal.schedule);
+    if (
+      !schedule ||
+      !exactKeys(schedule, [
+        "activity_kind",
+        "activity",
+        "unit",
+        "title",
+        "frequency",
+        "interval",
+        "weekdays",
+        "monthly_day",
+        "start_date",
+        "local_time",
+        "all_day",
+        "end_date",
+        "owner",
+        "description",
+      ])
+    )
+      return undefined;
+    const safe = (v: unknown, limit: number) =>
+      v === null
+        ? null
+        : typeof v === "string" &&
+            !/[<>\p{Cc}\p{Cf}]/u.test(v) &&
+            !/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/iu.test(v)
+          ? plainText(v, limit)
+          : undefined;
+    const activity_kind =
+      schedule.activity_kind === null
+        ? null
+        : (["five_s", "gemba"] as const).find(
+            (v) => v === schedule.activity_kind,
+          );
+    const frequency =
+      schedule.frequency === null
+        ? null
+        : WORKSPACE_SCHEDULE_FREQUENCIES.find((v) => v === schedule.frequency);
+    const activity = safe(schedule.activity, 120),
+      unit = safe(schedule.unit, 120),
+      title = safe(schedule.title, 160),
+      owner = safe(schedule.owner, 120),
+      description = safe(schedule.description, 500);
+    const start_date =
+      schedule.start_date === null ? null : isoDate(schedule.start_date);
+    const end_date =
+      schedule.end_date === null ? null : isoDate(schedule.end_date);
+    const local_time =
+      schedule.local_time === null
+        ? null
+        : typeof schedule.local_time === "string" &&
+            /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(schedule.local_time)
+          ? schedule.local_time
+          : undefined;
+    const int = (v: unknown, max: number) =>
+      v === null
+        ? null
+        : typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= max
+          ? v
+          : undefined;
+    const interval = int(schedule.interval, 365),
+      monthly_day = int(schedule.monthly_day, 31);
+    const all_day = schedule.all_day;
+    const weekdays =
+      schedule.weekdays === null
+        ? null
+        : Array.isArray(schedule.weekdays) &&
+            schedule.weekdays.length >= 1 &&
+            schedule.weekdays.length <= 7 &&
+            schedule.weekdays.every((v) =>
+              WEEKDAY_OPTIONS.some((o) => o.value === v),
+            ) &&
+            new Set(schedule.weekdays).size === schedule.weekdays.length
+          ? (schedule.weekdays as string[])
+          : undefined;
+    if (
+      activity_kind === undefined ||
+      frequency === undefined ||
+      activity === undefined ||
+      unit === undefined ||
+      title === undefined ||
+      owner === undefined ||
+      description === undefined ||
+      start_date === undefined ||
+      end_date === undefined ||
+      local_time === undefined ||
+      interval === undefined ||
+      monthly_day === undefined ||
+      weekdays === undefined ||
+      (all_day !== null && typeof all_day !== "boolean") ||
+      (start_date && end_date && end_date < start_date) ||
+      (all_day === true && local_time !== null) ||
+      (frequency === "once" && interval !== null) ||
+      (frequency === "biweekly" && interval !== null && interval !== 2) ||
+      (weekdays !== null &&
+        frequency !== "weekly" &&
+        frequency !== "biweekly") ||
+      (monthly_day !== null && frequency !== "monthly")
+    )
+      return undefined;
+    return {
+      type: "schedule.create",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: {
+        activity_kind,
+        activity,
+        unit,
+        title,
+        frequency,
+        interval,
+        weekdays,
+        monthly_day,
+        start_date,
+        local_time,
+        all_day,
+        end_date,
+        owner,
+        description,
+      },
+      why,
+    };
+  }
+  if (Object.hasOwn(proposal, "schedule") && proposal.schedule !== null)
+    return undefined;
   if (
     proposal.type === "problem_solving_case.create" ||
     proposal.type === "project.create"
