@@ -596,6 +596,10 @@ export function LeanAiWorkspace({
             {
               ...proposal,
               error: result.message,
+              ...("suggestionReviewHref" in result &&
+              result.suggestionReviewHref === "/platform/suggestions/review"
+                ? { suggestionReviewHref: result.suggestionReviewHref }
+                : {}),
               ...("scheduleHref" in result &&
               result.scheduleHref === "/platform/schedule"
                 ? { scheduleHref: result.scheduleHref }
@@ -686,17 +690,34 @@ export function LeanAiWorkspace({
           ],
         } as const;
         const [statusTitle, linkLabel] = recordStatus[result.recordType];
-        const title = result.scheduleUpdated
-          ? "Schedule " + result.scheduleUpdated
-          : result.recordType === "people_invitation" && result.warning
-            ? "Invitation created"
-            : result.recordType === "unit" && result.unitUpdated
-              ? "Site structure updated"
-              : result.recordType === "action" && result.actionUpdated
-                ? result.multipleActions
-                  ? "Actions updated"
-                  : "Action updated"
-                : statusTitle;
+        const reviewStatus = result.suggestionReviewed
+          ? (
+              {
+                claimed: ["Suggestion claimed", "Claimed"],
+                review_started: ["Suggestion review started", "Review started"],
+                approved: ["Suggestion approved", "Approved"],
+                declined: ["Suggestion declined", "Declined"],
+                parked: ["Suggestion parked", "Parked"],
+                more_information_requested: [
+                  "More information requested",
+                  "Requested",
+                ],
+              } as const
+            )[result.suggestionReviewed]
+          : undefined;
+        const title = reviewStatus
+          ? reviewStatus[0]
+          : result.scheduleUpdated
+            ? "Schedule " + result.scheduleUpdated
+            : result.recordType === "people_invitation" && result.warning
+              ? "Invitation created"
+              : result.recordType === "unit" && result.unitUpdated
+                ? "Site structure updated"
+                : result.recordType === "action" && result.actionUpdated
+                  ? result.multipleActions
+                    ? "Actions updated"
+                    : "Action updated"
+                  : statusTitle;
         const description =
           result.recordType === "unit" || result.actionUpdated
             ? [result.label, result.warning].filter(Boolean).join(". ")
@@ -704,18 +725,20 @@ export function LeanAiWorkspace({
         updateProposal((proposal) => [
           {
             ...proposal,
-            settled: result.scheduleUpdated
-              ? (
-                  {
-                    updated: "Updated",
-                    deactivated: "Deactivated",
-                    reactivated: "Reactivated",
-                  } as const
-                )[result.scheduleUpdated]
-              : (result.recordType === "unit" && result.unitUpdated) ||
-                  result.actionUpdated
-                ? "Updated"
-                : "Created",
+            settled: reviewStatus
+              ? reviewStatus[1]
+              : result.scheduleUpdated
+                ? (
+                    {
+                      updated: "Updated",
+                      deactivated: "Deactivated",
+                      reactivated: "Reactivated",
+                    } as const
+                  )[result.scheduleUpdated]
+                : (result.recordType === "unit" && result.unitUpdated) ||
+                    result.actionUpdated
+                  ? "Updated"
+                  : "Created",
           },
           {
             id: `${card.id}-created`,

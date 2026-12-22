@@ -185,8 +185,25 @@ export function groundWorkspaceQuestionCard(
         );
       continue;
     }
+    if (field === "suggestion_impact" || field === "suggestion_effort") {
+      questions.push({
+        ...question,
+        prompt: question.prompt.replace(uuidInText, "").trim(),
+        options: ["low", "medium", "high"].map((value) => ({
+          value,
+          label: value[0]!.toUpperCase() + value.slice(1),
+        })),
+        allow_custom: false,
+      });
+      continue;
+    }
     // Schedule catalogues are resolved by the schedule preparer (no model options or IDs).
-    if (field?.startsWith("schedule_")) {
+    if (
+      field?.startsWith("schedule_") ||
+      field?.startsWith("suggestion_review_") ||
+      field === "suggestion_reference" ||
+      field === "suggestion_employee_feedback"
+    ) {
       questions.push({
         ...question,
         prompt: question.prompt.replace(uuidInText, "").trim(),

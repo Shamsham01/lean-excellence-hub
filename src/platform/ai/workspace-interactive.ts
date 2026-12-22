@@ -96,8 +96,46 @@ export type WorkspaceScheduleUpdateProposal = Omit<
   schedule: WorkspaceScheduleUpdateDraft;
 };
 
+export const SUGGESTION_REVIEW_OPERATIONS = [
+  "claim",
+  "begin_review",
+  "approve",
+  "decline",
+  "park",
+  "request_more_information",
+] as const;
+export const SUGGESTION_REVIEW_LEVELS = ["low", "medium", "high"] as const;
+export const SUGGESTION_REVIEW_QUESTION_FIELDS = [
+  "suggestion_reference",
+  "suggestion_review_operation",
+  "suggestion_review_notes",
+  "suggestion_employee_feedback",
+  "suggestion_impact",
+  "suggestion_effort",
+] as const;
+export type SuggestionReviewOperation =
+  (typeof SUGGESTION_REVIEW_OPERATIONS)[number];
+export type WorkspaceSuggestionReviewDraft = {
+  operation: SuggestionReviewOperation | null;
+  target: string | null;
+  impact: (typeof SUGGESTION_REVIEW_LEVELS)[number] | null;
+  effort: (typeof SUGGESTION_REVIEW_LEVELS)[number] | null;
+  reviewer_notes: string | null;
+  employee_feedback: string | null;
+  implementation_recommendation: string | null;
+};
+export type WorkspaceSuggestionReviewProposal = Omit<
+  WorkspaceScheduleProposal,
+  "type" | "schedule"
+> & {
+  type: "suggestion.review";
+  schedule: null;
+  suggestion_review: WorkspaceSuggestionReviewDraft;
+};
+
 export const WORKSPACE_QUESTION_FIELDS = [
   ...WORKSPACE_SCHEDULE_QUESTION_FIELDS,
+  ...SUGGESTION_REVIEW_QUESTION_FIELDS,
   ...WORKSPACE_DRAFT_QUESTION_FIELDS,
   "programme_version_id",
   "category_id",
@@ -333,6 +371,7 @@ export function isWorkspaceDraftProposal(
 }
 
 export type WorkspaceRecordProposal =
+  | WorkspaceSuggestionReviewProposal
   | WorkspaceScheduleProposal
   | WorkspaceScheduleUpdateProposal
   | WorkspaceDraftProposal
@@ -446,7 +485,11 @@ export function parseWorkspaceQuestionCard(
       const option = record(entry);
       if (!option) continue;
       const maxOption =
-        typeof field === "string" && field.startsWith("schedule_") ? 120 : 80;
+        field === "suggestion_reference"
+          ? 160
+          : typeof field === "string" && field.startsWith("schedule_")
+            ? 120
+            : 80;
       const label = plainText(option.label, maxOption, true);
       const value =
         option.value === null ? null : plainText(option.value, maxOption);
@@ -466,6 +509,7 @@ export function parseWorkspaceQuestionCard(
       ![
         ...WORKSPACE_DRAFT_QUESTION_FIELDS,
         ...WORKSPACE_SCHEDULE_QUESTION_FIELDS,
+        ...SUGGESTION_REVIEW_QUESTION_FIELDS,
         "programme_version_id",
         "category_id",
         "priority",
@@ -718,6 +762,9 @@ export function parseWorkspaceRecordProposal(
       "action",
       "unit",
       "why",
+      ...(Object.hasOwn(proposal, "suggestion_review")
+        ? ["suggestion_review"]
+        : []),
       ...(Object.hasOwn(proposal, "schedule") ? ["schedule"] : []),
       ...(Object.hasOwn(proposal, "setup") ? ["setup"] : []),
       ...(Object.hasOwn(proposal, "problem_solving_case")
@@ -729,6 +776,107 @@ export function parseWorkspaceRecordProposal(
     return undefined;
   const why = plainText(proposal.why, 600);
   if (!why) return undefined;
+  if (proposal.type === "suggestion.review") {
+    if (
+      [
+        "suggestion",
+        "action",
+        "unit",
+        "setup",
+        "problem_solving_case",
+        "project",
+        "schedule",
+      ].some((k) => proposal[k] !== null)
+    )
+      return undefined;
+    const d = record(proposal.suggestion_review);
+    if (
+      !d ||
+      !exactKeys(d, [
+        "operation",
+        "target",
+        "impact",
+        "effort",
+        "reviewer_notes",
+        "employee_feedback",
+        "implementation_recommendation",
+      ])
+    )
+      return undefined;
+    const safe = (v: unknown, max: number) =>
+      v === null
+        ? null
+        : typeof v === "string" &&
+            !/[<>\p{Cc}\p{Cf}]/u.test(v) &&
+            !/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(v)
+          ? plainText(v, max)
+          : undefined;
+    const target = safe(d.target, 160),
+      reviewer_notes = safe(d.reviewer_notes, 500),
+      employee_feedback = safe(d.employee_feedback, 500),
+      implementation_recommendation = safe(
+        d.implementation_recommendation,
+        500,
+      );
+    if (
+      [
+        target,
+        reviewer_notes,
+        employee_feedback,
+        implementation_recommendation,
+      ].some((v) => v === undefined)
+    )
+      return undefined;
+    if (
+      d.operation !== null &&
+      !SUGGESTION_REVIEW_OPERATIONS.some((v) => v === d.operation)
+    )
+      return undefined;
+    if (
+      [d.impact, d.effort].some(
+        (x) => x !== null && !SUGGESTION_REVIEW_LEVELS.some((v) => v === x),
+      )
+    )
+      return undefined;
+    if (
+      (d.operation === "claim" || d.operation === "begin_review") &&
+      [
+        d.impact,
+        d.effort,
+        reviewer_notes,
+        employee_feedback,
+        implementation_recommendation,
+      ].some((v) => v !== null)
+    )
+      return undefined;
+    if (implementation_recommendation !== null && d.operation !== "approve")
+      return undefined;
+    return {
+      type: "suggestion.review",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      why,
+      suggestion_review: {
+        operation: d.operation as SuggestionReviewOperation | null,
+        target: target!,
+        impact: d.impact as WorkspaceSuggestionReviewDraft["impact"],
+        effort: d.effort as WorkspaceSuggestionReviewDraft["effort"],
+        reviewer_notes: reviewer_notes!,
+        employee_feedback: employee_feedback!,
+        implementation_recommendation: implementation_recommendation!,
+      },
+    };
+  }
+  if (
+    Object.hasOwn(proposal, "suggestion_review") &&
+    proposal.suggestion_review !== null
+  )
+    return undefined;
   if (
     proposal.type === "schedule.create" ||
     proposal.type === "schedule.update"
