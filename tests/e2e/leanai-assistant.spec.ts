@@ -1024,6 +1024,23 @@ test("LeanAI workspace answers site questions and creates and updates records on
   });
   await expect(updateApprove).toHaveCount(0);
   await page.reload();
+  await expect(
+    workspace.getByText(/Earlier conversation restored/),
+  ).toBeVisible();
+  await expect(
+    workspace
+      .getByRole("list", { name: "Messages" })
+      .getByText(/leanai-e2e-action-update done/),
+  ).toBeVisible();
+  await expect(updateApprove).toHaveCount(0);
+  await workspace.getByRole("button", { name: "New conversation" }).click();
+  await page.reload();
+  await expect(
+    workspace.getByRole("heading", { name: "What do you want to work on?" }),
+  ).toBeVisible();
+  await expect(
+    workspace.getByText(/Earlier conversation restored/),
+  ).toHaveCount(0);
   const dueTitle = "LeanAI packing action to reschedule";
   const beforeDue = await readAction(dueTitle);
   await ask("leanai-e2e-action-update reschedule");
@@ -1159,6 +1176,7 @@ test("LeanAI guides blank site setup and creates areas only after approval", asy
   await expect(workspace.getByTestId("leanai-workspace-scope")).toHaveText(
     siteName,
   );
+  await workspace.getByRole("button", { name: "New conversation" }).click();
   // The rest of the fixture still has no people assigned to the new site.
   await expect(readiness.getByText(/Next prerequisite: People/i)).toBeVisible();
   await expect(
@@ -1176,6 +1194,7 @@ test("LeanAI guides blank site setup and creates areas only after approval", asy
     if (error) throw error;
   }
   await page.reload();
+  await workspace.getByRole("button", { name: "New conversation" }).click();
   await workspace
     .getByRole("textbox", { name: "Ask LeanAI" })
     .fill("leanai-e2e-hierarchy");
@@ -1245,6 +1264,7 @@ test("LeanAI guides blank site setup and creates areas only after approval", asy
     if (error) throw error;
   }
   await page.reload();
+  await workspace.getByRole("button", { name: "New conversation" }).click();
   await workspace
     .getByRole("textbox", { name: "Ask LeanAI" })
     .fill("leanai-e2e-unit-update");
@@ -1360,6 +1380,7 @@ test("LeanAI publishes starter setup in chat only after explicit approval", asyn
     await expect(workspace.getByTestId("leanai-workspace-scope")).toHaveText(
       siteName,
     );
+    await workspace.getByRole("button", { name: "New conversation" }).click();
     await expect(readiness).toBeVisible();
   };
   const ask = async (kind: string) => {
@@ -1709,6 +1730,7 @@ test("LeanAI Step 6B creates starters and a site invitation only on approval", a
   async function reload() {
     await page.reload();
     await expect(scope).toHaveText(siteName);
+    await workspace.getByRole("button", { name: "New conversation" }).click();
   }
 
   await test.step("Publish the canonical maturity framework on approval", async () => {
