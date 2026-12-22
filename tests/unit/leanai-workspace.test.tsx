@@ -747,6 +747,71 @@ describe("LeanAI Workspace", () => {
     },
   );
 
+  it("renders recognition approval and its direct status link", async () => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        record_proposal: {
+          type: "recognition.award",
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: null,
+          problem_solving_case: null,
+          project: null,
+          schedule: null,
+          suggestion_review: null,
+          recognition: {
+            recipient: "Adriana",
+            recognition_type: "Kaizen",
+            title: "Thank you",
+            message: "Great support",
+            unit: null,
+          },
+          why: "Recognise the colleague",
+        },
+      },
+      recordApproval: {
+        turnId: "turn",
+        proposalKey: "key",
+        token: "signed",
+        preview: {
+          title: "Award recognition for Packing",
+          target: "Recognition",
+          changes: [{ label: "Recipient", value: "Adriana" }],
+          note: "Recognition cannot be edited after it is awarded, and the recipient is notified.",
+        },
+      },
+    });
+    apply.mockResolvedValueOnce({
+      ok: true,
+      recordType: "recognition",
+      label: "Thank you · Adriana",
+      href: "/platform/recognition/award-id",
+    });
+    mount();
+    await ask("Recognise Adriana.", "Award recognition for Packing");
+    expect(apply).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Nothing is saved until you click Approve & Create."),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Recognition cannot be edited after it is awarded, and the recipient is notified.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Approve & Create" }),
+    );
+    const created = within(
+      await screen.findByRole("region", { name: "Recognition awarded" }),
+    );
+    expect(
+      created.getByRole("link", { name: "Open recognition" }),
+    ).toHaveAttribute("href", "/platform/recognition/award-id");
+  });
   it.each([
     ["claimed", "Suggestion claimed"],
     ["review_started", "Suggestion review started"],

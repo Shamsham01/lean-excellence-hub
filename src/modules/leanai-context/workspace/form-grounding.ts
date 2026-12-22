@@ -199,6 +199,7 @@ export function groundWorkspaceQuestionCard(
     }
     // Schedule catalogues are resolved by the schedule preparer (no model options or IDs).
     if (
+      field?.startsWith("recognition_") ||
       field?.startsWith("schedule_") ||
       field?.startsWith("suggestion_review_") ||
       field === "suggestion_reference" ||

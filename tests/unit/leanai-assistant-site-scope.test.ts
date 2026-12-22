@@ -64,6 +64,14 @@ vi.mock(
   }),
 );
 
+vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/recognition-award-plan",
+  () => ({
+    prepareWorkspaceRecognitionAward: vi.fn(),
+    applyWorkspaceRecognitionAward: vi.fn(),
+  }),
+);
+
 function siteContext(mode: "site" | "all", activeSiteId: string | null) {
   return {
     units: [],
@@ -511,6 +519,25 @@ describe("dedicated workspace action", () => {
   ];
   const blockedProposals: WorkspaceRecordProposal[] = [
     {
+      type: "recognition.award",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: {
+        recipient: "Adriana",
+        recognition_type: null,
+        title: "Thanks",
+        message: "Great support",
+        unit: null,
+      },
+      why: "Recognise the colleague",
+    },
+    {
       type: "suggestion.review",
       suggestion: null,
       action: null,
@@ -643,7 +670,10 @@ describe("dedicated workspace action", () => {
       why: "Prepare the catalogue",
     },
   ];
-  async function attachmentDraftTurn(proposal: WorkspaceRecordProposal) {
+  async function attachmentDraftTurn(
+    proposal: WorkspaceRecordProposal,
+    withAttachment = true,
+  ) {
     const { runCoachAiTurn } = await setup(false);
     const { prepareWorkspaceDraftProposal } =
       await import("@/app/(platform)/platform/leanai/assistant/record-draft-proposal");
@@ -670,7 +700,7 @@ describe("dedicated workspace action", () => {
       send: () =>
         sendLeanAiAssistantMessage(
           { pathname: "/platform/leanai", message: "Review the attachment" },
-          caseAttachments,
+          withAttachment ? caseAttachments : [],
         ),
     };
   }
@@ -736,6 +766,30 @@ describe("dedicated workspace action", () => {
     },
   );
 
+  it("refuses a recognition text proposal in a read-only trial", async () => {
+    const { send } = await attachmentDraftTurn(blockedProposals[0]!, false);
+    const { loadCurrentOrganisationTrial } =
+      await import("@/modules/trial/load");
+    const { prepareWorkspaceRecognitionAward } =
+      await import("@/app/(platform)/platform/leanai/assistant/recognition-award-plan");
+    vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+      active: true,
+      daysLeft: 0,
+      expiresAt: "2026-12-18T00:00:00Z",
+      leanAiCreditCap: 0,
+      nextStep: null,
+      planCode: "trial",
+      readOnly: true,
+      setup: [],
+      siteLimit: 1,
+      status: "expired",
+    });
+    expect(await send()).toMatchObject({
+      ok: true,
+      envelope: { message: expect.stringContaining("read-only") },
+    });
+    expect(prepareWorkspaceRecognitionAward).not.toHaveBeenCalled();
+  });
   it("blocks a Problem Solving attachment proposal during a read-only trial", async () => {
     const { prepareWorkspaceDraftProposal, send } =
       await attachmentDraftTurn(caseProposal);
@@ -982,6 +1036,7 @@ describe("dedicated workspace action", () => {
   });
 
   it.each([
+    "recognition.award",
     "suggestion.review",
     "action.update",
     "unit.update",
@@ -1044,7 +1099,8 @@ describe("dedicated workspace action", () => {
           setup:
             type === "unit.update" ||
             type === "action.update" ||
-            type === "suggestion.review"
+            type === "suggestion.review" ||
+            type === "recognition.award"
               ? null
               : {
                   names: null,
@@ -1078,6 +1134,21 @@ describe("dedicated workspace action", () => {
                   reviewer_notes: null,
                   employee_feedback: null,
                   implementation_recommendation: null,
+                },
+              }
+            : {}),
+          ...(type === "recognition.award"
+            ? {
+                schedule: null,
+                suggestion_review: null,
+                problem_solving_case: null,
+                project: null,
+                recognition: {
+                  recipient: "Adriana",
+                  recognition_type: null,
+                  title: "Thanks",
+                  message: "Great support",
+                  unit: null,
                 },
               }
             : {}),

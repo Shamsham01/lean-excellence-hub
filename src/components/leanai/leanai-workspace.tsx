@@ -653,6 +653,7 @@ export function LeanAiWorkspace({
             "Open CI methodology",
           ],
           suggestion: ["Suggestion submitted", "Open suggestion"],
+          recognition: ["Recognition awarded", "Open recognition"],
           action: ["Action created", "Open action"],
           schedule: ["Schedule created", "Open schedule"],
           unit: ["Areas created", "Open organisation structure"],

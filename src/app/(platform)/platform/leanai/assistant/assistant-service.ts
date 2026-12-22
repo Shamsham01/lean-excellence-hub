@@ -82,6 +82,7 @@ import {
   WORKSPACE_ACTION_PRIORITIES,
 } from "@/platform/ai/workspace-interactive";
 import { actionStatusLabel, actionPriorityLabel } from "@/lib/actions/status";
+import { prepareWorkspaceRecognitionAward } from "./recognition-award-plan";
 import { prepareWorkspaceSuggestionReview } from "./suggestion-review-plan";
 import { prepareWorkspaceScheduleUpdate } from "./schedule-update-plan";
 import { prepareWorkspaceScheduleCreate } from "./schedule-create-plan";
@@ -978,8 +979,8 @@ export async function sendLeanAiAssistantMessage(
                   organisationName: view.organisation.name,
                   proposal: record_proposal,
                 })
-              : record_proposal.type === "suggestion.review"
-                ? await prepareWorkspaceSuggestionReview({
+              : record_proposal.type === "recognition.award"
+                ? await prepareWorkspaceRecognitionAward({
                     supabase,
                     site: site.context,
                     organisationId: view.organisationId,
@@ -992,66 +993,81 @@ export async function sendLeanAiAssistantMessage(
                       message,
                     ],
                   })
-                : record_proposal.type === "schedule.update"
-                  ? await prepareWorkspaceScheduleUpdate({
+                : record_proposal.type === "suggestion.review"
+                  ? await prepareWorkspaceSuggestionReview({
                       supabase,
                       site: site.context,
                       organisationId: view.organisationId,
                       membershipId: view.membershipId,
                       proposal: record_proposal,
+                      userTexts: [
+                        ...conversationHistory
+                          .filter((m) => m.role === "user")
+                          .map((m) => m.content),
+                        message,
+                      ],
                     })
-                  : record_proposal.type === "schedule.create"
-                    ? await prepareWorkspaceScheduleCreate({
+                  : record_proposal.type === "schedule.update"
+                    ? await prepareWorkspaceScheduleUpdate({
                         supabase,
                         site: site.context,
                         organisationId: view.organisationId,
                         membershipId: view.membershipId,
                         proposal: record_proposal,
                       })
-                    : record_proposal.type === "action.update"
-                      ? await prepareWorkspaceActionUpdate({
+                    : record_proposal.type === "schedule.create"
+                      ? await prepareWorkspaceScheduleCreate({
                           supabase,
                           site: site.context,
                           organisationId: view.organisationId,
                           membershipId: view.membershipId,
                           proposal: record_proposal,
                         })
-                      : record_proposal.type === "unit.update"
-                        ? await prepareWorkspaceUnitUpdate({
+                      : record_proposal.type === "action.update"
+                        ? await prepareWorkspaceActionUpdate({
                             supabase,
                             site: site.context,
                             organisationId: view.organisationId,
+                            membershipId: view.membershipId,
                             proposal: record_proposal,
                           })
-                        : record_proposal.type === "unit.create"
-                          ? await prepareWorkspaceUnitProposal({
+                        : record_proposal.type === "unit.update"
+                          ? await prepareWorkspaceUnitUpdate({
                               supabase,
                               site: site.context,
                               organisationId: view.organisationId,
                               proposal: record_proposal,
                             })
-                          : (() => {
-                              const validated = validateWorkspaceRecordProposal(
-                                record_proposal,
-                                formOptions,
-                              );
-                              if (!validated.ok) return validated;
-                              const suggestion =
-                                record_proposal.type === "suggestion.create";
-                              return {
-                                ok: true as const,
-                                codes: undefined,
-                                preview: {
-                                  title:
-                                    "Review new " +
-                                    (suggestion ? "suggestion" : "action"),
-                                  target: suggestion
-                                    ? "Suggestions"
-                                    : "Actions",
-                                  changes: validated.rows,
-                                },
-                              };
-                            })();
+                          : record_proposal.type === "unit.create"
+                            ? await prepareWorkspaceUnitProposal({
+                                supabase,
+                                site: site.context,
+                                organisationId: view.organisationId,
+                                proposal: record_proposal,
+                              })
+                            : (() => {
+                                const validated =
+                                  validateWorkspaceRecordProposal(
+                                    record_proposal,
+                                    formOptions,
+                                  );
+                                if (!validated.ok) return validated;
+                                const suggestion =
+                                  record_proposal.type === "suggestion.create";
+                                return {
+                                  ok: true as const,
+                                  codes: undefined,
+                                  preview: {
+                                    title:
+                                      "Review new " +
+                                      (suggestion ? "suggestion" : "action"),
+                                    target: suggestion
+                                      ? "Suggestions"
+                                      : "Actions",
+                                    changes: validated.rows,
+                                  },
+                                };
+                              })();
           if (!valid.ok) {
             notes.push(valid.message);
             if ("questionCard" in valid && valid.questionCard) {
@@ -1162,23 +1178,25 @@ export async function sendLeanAiAssistantMessage(
                 siteUnitId,
                 siteMode: site.context.mode,
               },
-              "suggestionReviewPlan" in valid && valid.suggestionReviewPlan
-                ? { suggestionReviewPlan: valid.suggestionReviewPlan }
-                : "scheduleUpdatePlan" in valid && valid.scheduleUpdatePlan
-                  ? { scheduleUpdatePlan: valid.scheduleUpdatePlan }
-                  : "scheduleCreatePlan" in valid && valid.scheduleCreatePlan
-                    ? { scheduleCreatePlan: valid.scheduleCreatePlan }
-                    : "actionUpdatePlan" in valid && valid.actionUpdatePlan
-                      ? { actionUpdatePlan: valid.actionUpdatePlan }
-                      : "unitUpdatePlan" in valid && valid.unitUpdatePlan
-                        ? { unitUpdatePlan: valid.unitUpdatePlan }
-                        : "unitPlan" in valid && valid.unitPlan
-                          ? { unitPlan: valid.unitPlan }
-                          : "plan" in valid
-                            ? { setupPlan: valid.plan }
-                            : "codes" in valid && valid.codes
-                              ? { unitCodes: valid.codes }
-                              : undefined,
+              "recognitionAwardPlan" in valid && valid.recognitionAwardPlan
+                ? { recognitionAwardPlan: valid.recognitionAwardPlan }
+                : "suggestionReviewPlan" in valid && valid.suggestionReviewPlan
+                  ? { suggestionReviewPlan: valid.suggestionReviewPlan }
+                  : "scheduleUpdatePlan" in valid && valid.scheduleUpdatePlan
+                    ? { scheduleUpdatePlan: valid.scheduleUpdatePlan }
+                    : "scheduleCreatePlan" in valid && valid.scheduleCreatePlan
+                      ? { scheduleCreatePlan: valid.scheduleCreatePlan }
+                      : "actionUpdatePlan" in valid && valid.actionUpdatePlan
+                        ? { actionUpdatePlan: valid.actionUpdatePlan }
+                        : "unitUpdatePlan" in valid && valid.unitUpdatePlan
+                          ? { unitUpdatePlan: valid.unitUpdatePlan }
+                          : "unitPlan" in valid && valid.unitPlan
+                            ? { unitPlan: valid.unitPlan }
+                            : "plan" in valid
+                              ? { setupPlan: valid.plan }
+                              : "codes" in valid && valid.codes
+                                ? { unitCodes: valid.codes }
+                                : undefined,
             );
             if (token) {
               if (

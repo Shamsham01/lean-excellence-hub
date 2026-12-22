@@ -658,6 +658,10 @@ function fakeWorkspaceInteractiveResponse(
   );
   const asksHierarchy = request === "leanai-e2e-hierarchy";
   const asksUnitUpdate = request === "leanai-e2e-unit-update";
+  const recognitionAward =
+    /^leanai-e2e-recognition-award(?: recipient: (.*?) title: (.*?) message: (.*))?$/.exec(
+      request,
+    );
   const suggestionReview =
     /^leanai-e2e-suggestion-review (claim|approve|decline)(?: notes: (.*?) feedback: (.*))?$/.exec(
       request,
@@ -682,6 +686,7 @@ function fakeWorkspaceInteractiveResponse(
     !scheduleKind &&
     !scheduleUpdate &&
     !suggestionReview &&
+    !recognitionAward &&
     !asksAssessment &&
     !assessmentAnswer &&
     !draftKind &&
@@ -854,6 +859,27 @@ function fakeWorkspaceInteractiveResponse(
         ],
       };
     }
+  } else if (recognitionAward) {
+    message = "Review the recognition award.";
+    recordProposal = {
+      type: "recognition.award",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: {
+        recipient: recognitionAward[1] ?? null,
+        recognition_type: null,
+        title: recognitionAward[2] ?? null,
+        message: recognitionAward[3] ?? null,
+        unit: null,
+      },
+      why: "Award recognition after explicit approval.",
+    };
   } else if (suggestionReview) {
     message = "Review the Suggestion action.";
     recordProposal = {
@@ -1501,6 +1527,7 @@ function fakeWorkspaceInteractiveResponse(
             project: null,
             schedule: null,
             suggestion_review: null,
+            recognition: null,
             ...recordProposal,
           }
         : null,
