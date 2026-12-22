@@ -658,6 +658,10 @@ function fakeWorkspaceInteractiveResponse(
   );
   const asksHierarchy = request === "leanai-e2e-hierarchy";
   const asksUnitUpdate = request === "leanai-e2e-unit-update";
+  const suggestionReview =
+    /^leanai-e2e-suggestion-review (claim|approve|decline)(?: notes: (.*?) feedback: (.*))?$/.exec(
+      request,
+    );
   const scheduleUpdate =
     /^leanai-e2e-schedule-update (edit|deactivate|reactivate)$/.exec(
       request,
@@ -677,6 +681,7 @@ function fakeWorkspaceInteractiveResponse(
     !asksActionUpdate &&
     !scheduleKind &&
     !scheduleUpdate &&
+    !suggestionReview &&
     !asksAssessment &&
     !assessmentAnswer &&
     !draftKind &&
@@ -849,6 +854,28 @@ function fakeWorkspaceInteractiveResponse(
         ],
       };
     }
+  } else if (suggestionReview) {
+    message = "Review the Suggestion action.";
+    recordProposal = {
+      type: "suggestion.review",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: {
+        operation: suggestionReview[1] as "claim" | "approve" | "decline",
+        target: "LeanAI review fixture",
+        impact: null,
+        effort: null,
+        reviewer_notes: suggestionReview[2] ?? null,
+        employee_feedback: suggestionReview[3] ?? null,
+        implementation_recommendation: null,
+      },
+      why: "Review this Suggestion after explicit approval.",
+    };
   } else if (scheduleUpdate) {
     message = "Review the schedule change.";
     recordProposal = {
@@ -1473,6 +1500,7 @@ function fakeWorkspaceInteractiveResponse(
             problem_solving_case: null,
             project: null,
             schedule: null,
+            suggestion_review: null,
             ...recordProposal,
           }
         : null,

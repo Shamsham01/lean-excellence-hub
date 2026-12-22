@@ -78,6 +78,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
           type: "string",
           enum: [
             "suggestion.create",
+            "suggestion.review",
             "action.create",
             "action.update",
             "schedule.create",
@@ -180,6 +181,33 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             expected_impact_summary: NULLABLE_TEXT,
             priority: nullable({ type: "string", enum: PROJECT_PRIORITIES }),
             methodology_version_id: NULLABLE_TEXT,
+          }),
+        ),
+        suggestion_review: nullable(
+          strictObject({
+            operation: nullable({
+              type: "string",
+              enum: [
+                "claim",
+                "begin_review",
+                "approve",
+                "decline",
+                "park",
+                "request_more_information",
+              ],
+            }),
+            target: NULLABLE_TEXT,
+            impact: nullable({
+              type: "string",
+              enum: ["low", "medium", "high"],
+            }),
+            effort: nullable({
+              type: "string",
+              enum: ["low", "medium", "high"],
+            }),
+            reviewer_notes: NULLABLE_TEXT,
+            employee_feedback: NULLABLE_TEXT,
+            implementation_recommendation: NULLABLE_TEXT,
           }),
         ),
         schedule: nullable({

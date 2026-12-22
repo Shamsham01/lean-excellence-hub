@@ -61,6 +61,7 @@ export type LeanAiProposal = CardIdentity &
     assessmentHref?: string;
     shopfloorHref?: string;
     scheduleHref?: string;
+    suggestionReviewHref?: string;
     approval?: Omit<RecordApproval, "preview"> & {
       proposal: WorkspaceRecordProposal;
       sessionId: string;

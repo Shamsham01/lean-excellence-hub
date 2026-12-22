@@ -747,6 +747,74 @@ describe("LeanAI Workspace", () => {
     },
   );
 
+  it.each([
+    ["claimed", "Suggestion claimed"],
+    ["review_started", "Suggestion review started"],
+    ["approved", "Suggestion approved"],
+    ["declined", "Suggestion declined"],
+    ["parked", "Suggestion parked"],
+    ["more_information_requested", "More information requested"],
+  ])("renders Suggestion review %s", async (state, statusTitle) => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        record_proposal: {
+          type: "suggestion.review",
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: null,
+          problem_solving_case: null,
+          project: null,
+          schedule: null,
+          suggestion_review: {
+            operation: "claim",
+            target: "IDEA-2026-0012",
+            impact: null,
+            effort: null,
+            reviewer_notes: null,
+            employee_feedback: null,
+            implementation_recommendation: null,
+          },
+          why: "Review the idea",
+        },
+      },
+      recordApproval: {
+        turnId: "turn",
+        proposalKey: "key",
+        token: "signed",
+        preview: {
+          title: "Review Suggestion action",
+          target: "Suggestion",
+          changes: [{ label: "Result", value: "Claimed by you" }],
+        },
+      },
+    });
+    apply.mockResolvedValueOnce({
+      ok: true,
+      recordType: "suggestion",
+      suggestionReviewed: state,
+      label: "IDEA-2026-0012",
+      href: "/platform/suggestions/suggestion-id",
+    });
+    mount();
+    await ask("Claim the idea.", "Review Suggestion action");
+    expect(apply).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Nothing is saved until you click Approve & Update."),
+    ).toBeVisible();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Approve & Update" }),
+    );
+    const created = within(
+      await screen.findByRole("region", { name: statusTitle }),
+    );
+    expect(
+      created.getByRole("link", { name: "Open suggestion" }),
+    ).toHaveAttribute("href", "/platform/suggestions/suggestion-id");
+  });
   it("renders Action update approval and direct status link", async () => {
     send.mockResolvedValueOnce({
       ...reply,

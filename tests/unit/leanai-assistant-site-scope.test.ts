@@ -510,6 +510,26 @@ describe("dedicated workspace action", () => {
     },
   ];
   const blockedProposals: WorkspaceRecordProposal[] = [
+    {
+      type: "suggestion.review",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      why: "Claim the idea",
+      suggestion_review: {
+        operation: "claim",
+        target: "IDEA-2026-0012",
+        impact: null,
+        effort: null,
+        reviewer_notes: null,
+        employee_feedback: null,
+        implementation_recommendation: null,
+      },
+    },
     ...(["five_s_audit.start", "gemba_walk.start"] as const).map((type) => ({
       type,
       suggestion: null,
@@ -962,6 +982,7 @@ describe("dedicated workspace action", () => {
   });
 
   it.each([
+    "suggestion.review",
     "action.update",
     "unit.update",
     "people_invitation.send",
@@ -1021,7 +1042,9 @@ describe("dedicated workspace action", () => {
                 }
               : null,
           setup:
-            type === "unit.update" || type === "action.update"
+            type === "unit.update" ||
+            type === "action.update" ||
+            type === "suggestion.review"
               ? null
               : {
                   names: null,
@@ -1042,6 +1065,22 @@ describe("dedicated workspace action", () => {
                   access: type === "people_invitation.send" ? "operator" : null,
                   pack: null,
                 },
+          ...(type === "suggestion.review"
+            ? {
+                schedule: null,
+                problem_solving_case: null,
+                project: null,
+                suggestion_review: {
+                  operation: "claim",
+                  target: "IDEA-2026-0012",
+                  impact: null,
+                  effort: null,
+                  reviewer_notes: null,
+                  employee_feedback: null,
+                  implementation_recommendation: null,
+                },
+              }
+            : {}),
           why: "Invite a colleague.",
         },
         sessionId: "c74eb5fe-39ed-447d-9645-68dd0964f568",

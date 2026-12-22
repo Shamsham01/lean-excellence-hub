@@ -397,7 +397,8 @@ export function LeanAiProposalCard({
                 ? "Approve & Schedule"
                 : card.approval.proposal.type === "unit.update" ||
                     card.approval.proposal.type === "action.update" ||
-                    card.approval.proposal.type === "schedule.update"
+                    card.approval.proposal.type === "schedule.update" ||
+                    card.approval.proposal.type === "suggestion.review"
                   ? "Approve & Update"
                   : "Approve & Create"
               : "Approve"}
@@ -434,6 +435,17 @@ export function LeanAiProposalCard({
                 {card.shopfloorHref === "/platform/5s"
                   ? "Open 5S audits"
                   : "Open Gemba walks"}
+              </a>
+            </>
+          )}
+          {card.suggestionReviewHref === "/platform/suggestions/review" && (
+            <>
+              {" "}
+              <a
+                className="underline underline-offset-2"
+                href={card.suggestionReviewHref}
+              >
+                Open Suggestion review
               </a>
             </>
           )}
