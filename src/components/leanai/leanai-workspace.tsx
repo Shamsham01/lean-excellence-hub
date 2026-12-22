@@ -18,6 +18,7 @@ import {
   type AssistantChatResult,
   applyLeanAiProposalAction,
   getLeanAiWorkspaceScopeAction,
+  loadLeanAiAssistantConversationAction,
   sendLeanAiAssistantMessageAction,
 } from "@/app/(platform)/platform/leanai/assistant/actions";
 import { LeanAiCardRenderer } from "@/components/leanai/cards";
@@ -37,6 +38,7 @@ import {
   workspaceReplyCards,
 } from "@/components/leanai/leanai-workspace-cards";
 import { Button } from "@/components/ui/button";
+import { filterConversationAfterBoundary } from "@/modules/leanai-context/assistant/conversation-boundary";
 import { LEANAI_TERMINAL_ATTEMPT_MESSAGE } from "@/modules/leanai-context/assistant/constants";
 import { LEANAI_COST_CAP_MESSAGE } from "@/modules/billing/leanai-cost-cap-denial";
 import type { LeanAiAllowanceStatus } from "@/modules/billing/leanai-credit-policy";
@@ -59,6 +61,14 @@ import {
   prepareWorkspaceFile,
   workspaceFileMetadata,
 } from "./workspace-attachment-client";
+
+import {
+  workspaceConversationKeys,
+  readWorkspaceConversation,
+  saveWorkspaceConversation,
+  clearWorkspaceSession,
+  startWorkspaceConversation,
+} from "./workspace-conversation-storage";
 
 type WorkspaceMessage = LeanAiAssistantChatMessage & {
   cards?: LeanAiAdaptiveCard[];
@@ -140,6 +150,8 @@ export function LeanAiWorkspace({
   usageStatus?: LeanAiAllowanceStatus | undefined;
 }) {
   const [messages, setMessages] = useState<WorkspaceMessage[]>([]);
+  const [restoredHistory, setRestoredHistory] = useState(false);
+  const restoreSuppressed = useRef(false);
   const [draft, setDraft] = useState("");
   const [rejectedTurnMessage, setRejectedTurnMessage] = useState<string | null>(
     null,
@@ -178,6 +190,75 @@ export function LeanAiWorkspace({
     (view.site.mode === "all" ? "All sites" : "Organisation scope");
 
   useEffect(() => {
+    const keys = workspaceConversationKeys(
+      view.organisationId,
+      view.membershipId,
+      siteUnitId,
+    );
+    const stored = readWorkspaceConversation(keys);
+    boundary.current = stored.startedAt;
+    restoreSuppressed.current = false;
+    const current = generation.current;
+    let disposed = false;
+    const isCurrent = () =>
+      !disposed && generation.current === current && !restoreSuppressed.current;
+    if (stored.sessionId) {
+      const restore = async () => {
+        try {
+          const result = await loadLeanAiAssistantConversationAction(
+            stored.startedAt
+              ? {
+                  sessionId: stored.sessionId,
+                  conversationStartedAt: stored.startedAt,
+                }
+              : { sessionId: stored.sessionId },
+          );
+          if (!isCurrent()) return;
+          if (
+            !result.ok ||
+            !result.sessionId ||
+            result.sessionId !== stored.sessionId
+          ) {
+            clearWorkspaceSession(keys);
+            return;
+          }
+          // The action already applies the site and boundary checks; also
+          // enforce the boundary here and explicitly copy only text history.
+          const history = filterConversationAfterBoundary(
+            result.messages,
+            stored.startedAt,
+          ).map(
+            ({ id, role, content, createdAt, source, externalSources }) => ({
+              id,
+              role,
+              content,
+              createdAt,
+              source,
+              ...(externalSources?.length ? { externalSources } : {}),
+            }),
+          );
+          if (!history.length) {
+            clearWorkspaceSession(keys);
+            return;
+          }
+          sessionId.current = result.sessionId;
+          boundary.current = stored.startedAt;
+          setMessages(history);
+          setRestoredHistory(true);
+        } catch {
+          if (isCurrent()) clearWorkspaceSession(keys);
+        }
+      };
+      void restore();
+    }
+    return () => {
+      disposed = true;
+      // Ignore a late send/restore after navigating away as well.
+      generation.current++;
+    };
+  }, [view.organisationId, view.membershipId, siteUnitId]);
+
+  useEffect(() => {
     tail.current?.scrollIntoView?.({ block: "nearest" });
   }, [messages, sending, error]);
 
@@ -186,6 +267,7 @@ export function LeanAiWorkspace({
     refreshing.current = true;
     generation.current++;
     recordLinkTokens.current = [];
+    setRestoredHistory(false);
     setMessages([]);
     setSending(false);
     setError(null);
@@ -263,6 +345,16 @@ export function LeanAiWorkspace({
     pending.current = false;
     sessionId.current = null;
     boundary.current = new Date().toISOString();
+    startWorkspaceConversation(
+      workspaceConversationKeys(
+        view.organisationId,
+        view.membershipId,
+        siteUnitId,
+      ),
+      boundary.current,
+    );
+    restoreSuppressed.current = true;
+    setRestoredHistory(false);
     setMessages([]);
     setSending(false);
     setError(null);
@@ -355,6 +447,8 @@ export function LeanAiWorkspace({
       ...(turnFiles?.length ? { files: [...turnFiles] } : {}),
     };
     boundary.current = turn.startedAt;
+    restoreSuppressed.current = true;
+    setRestoredHistory(false);
     const current = generation.current;
     pending.current = true;
     setSending(true);
@@ -430,6 +524,15 @@ export function LeanAiWorkspace({
         setFileError(null);
       }
       sessionId.current = result.sessionId;
+      saveWorkspaceConversation(
+        workspaceConversationKeys(
+          view.organisationId,
+          view.membershipId,
+          siteUnitId,
+        ),
+        result.sessionId,
+        turn.startedAt,
+      );
       const replyId = `${turn.id}-answer`;
       const permissionNote = distinctWorkspacePermissionNote(
         result.envelope.message,
@@ -867,6 +970,13 @@ export function LeanAiWorkspace({
         aria-label="Workspace conversation"
       >
         <div className="mx-auto w-full max-w-[48rem] px-4 py-6 sm:px-7 sm:py-9">
+          {restoredHistory && (
+            <p className="mb-5 rounded-xl border border-border/70 bg-card p-3 text-xs leading-relaxed text-muted-foreground">
+              Earlier conversation restored. Question and proposal cards from
+              before the reload are not shown again. Ask LeanAI again to review
+              or approve a change.
+            </p>
+          )}
           {messages.length === 0 ? (
             <div className="space-y-6">
               <div>
