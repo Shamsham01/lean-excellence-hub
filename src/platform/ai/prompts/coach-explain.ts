@@ -80,6 +80,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             "suggestion.create",
             "suggestion.review",
             "suggestion.implement",
+            "suggestion.create_project",
             "recognition.award",
             "action.create",
             "action.update",
@@ -185,6 +186,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             methodology_version_id: NULLABLE_TEXT,
           }),
         ),
+        suggestion_project: nullable(strictObject({ target: NULLABLE_TEXT })),
         suggestion_implementation: nullable(
           strictObject({
             target: NULLABLE_TEXT,

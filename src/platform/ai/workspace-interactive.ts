@@ -175,6 +175,15 @@ export type WorkspaceSuggestionImplementationProposal = Omit<
   suggestion_implementation: WorkspaceSuggestionImplementationDraft;
 };
 
+export type WorkspaceSuggestionProjectProposal = Omit<
+  WorkspaceSuggestionImplementationProposal,
+  "type" | "suggestion_implementation"
+> & {
+  type: "suggestion.create_project";
+  suggestion_implementation: null;
+  suggestion_project: { target: string | null };
+};
+
 export const WORKSPACE_QUESTION_FIELDS = [
   ...WORKSPACE_SCHEDULE_QUESTION_FIELDS,
   ...SUGGESTION_REVIEW_QUESTION_FIELDS,
@@ -415,6 +424,7 @@ export function isWorkspaceDraftProposal(
 }
 
 export type WorkspaceRecordProposal =
+  | WorkspaceSuggestionProjectProposal
   | WorkspaceSuggestionImplementationProposal
   | WorkspaceRecognitionProposal
   | WorkspaceSuggestionReviewProposal
@@ -812,6 +822,9 @@ export function parseWorkspaceRecordProposal(
       "action",
       "unit",
       "why",
+      ...(Object.hasOwn(proposal, "suggestion_project")
+        ? ["suggestion_project"]
+        : []),
       ...(Object.hasOwn(proposal, "suggestion_implementation")
         ? ["suggestion_implementation"]
         : []),
@@ -830,6 +843,54 @@ export function parseWorkspaceRecordProposal(
     return undefined;
   const why = plainText(proposal.why, 600);
   if (!why) return undefined;
+  if (proposal.type === "suggestion.create_project") {
+    if (
+      [
+        "suggestion",
+        "action",
+        "unit",
+        "setup",
+        "problem_solving_case",
+        "project",
+        "schedule",
+        "suggestion_review",
+        "recognition",
+        "suggestion_implementation",
+      ].some((k) => proposal[k] !== null)
+    )
+      return undefined;
+    const d = record(proposal.suggestion_project);
+    if (!d || !exactKeys(d, ["target"])) return undefined;
+    const target =
+      d.target === null
+        ? null
+        : typeof d.target === "string" &&
+            !/[<>\p{Cc}\p{Cf}]/u.test(d.target) &&
+            !/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(d.target)
+          ? plainText(d.target, 160)
+          : undefined;
+    if (target === undefined) return undefined;
+    return {
+      type: "suggestion.create_project",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: { target },
+      why,
+    };
+  }
+  if (
+    Object.hasOwn(proposal, "suggestion_project") &&
+    proposal.suggestion_project !== null
+  )
+    return undefined;
   if (proposal.type === "suggestion.implement") {
     if (
       [
