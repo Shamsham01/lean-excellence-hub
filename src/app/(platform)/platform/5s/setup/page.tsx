@@ -1,3 +1,5 @@
+import { countVisibleStandards } from "@/lib/operational/standard-visibility";
+import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { ModuleSetupChooser } from "@/components/module-setup/module-setup-chooser";
 import { AppLink } from "@/components/ui/app-link";
 import { loadModuleSetupBuilderAccess } from "@/modules/module-setup/ai-builder/access";
@@ -16,10 +18,9 @@ export default async function FiveSSetupPage() {
     FIVE_S_PERMISSIONS.standardsManage,
   );
   const supabase = await createServerSupabaseClient();
-  const [{ count }, access] = await Promise.all([
-    supabase
-      .from("five_s_standards")
-      .select("id", { count: "exact", head: true }),
+  const { context } = await loadActiveSiteContext();
+  const [count, access] = await Promise.all([
+    countVisibleStandards(supabase, context, "five_s"),
     canManage
       ? loadModuleSetupBuilderAccess({
           managePermission: FIVE_S_PERMISSIONS.standardsManage,

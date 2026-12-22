@@ -18,7 +18,7 @@ select ok(
 select ok(
   pg_catalog.has_function_privilege(
     'authenticated',
-    'public.create_gemba_definition_draft(text, text, integer, uuid[])',
+    'public.create_gemba_definition_draft(text, text, integer, uuid[], text)',
     'execute'
   ),
   'authenticated can execute create_gemba_definition_draft'

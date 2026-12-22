@@ -3869,6 +3869,7 @@ export type Database = {
           organisation_id: string
           template_id: string
           updated_at: string
+          visibility_scope: string
         }
         Insert: {
           created_at?: string
@@ -3879,6 +3880,7 @@ export type Database = {
           organisation_id: string
           template_id: string
           updated_at?: string
+          visibility_scope?: string
         }
         Update: {
           created_at?: string
@@ -3889,6 +3891,7 @@ export type Database = {
           organisation_id?: string
           template_id?: string
           updated_at?: string
+          visibility_scope?: string
         }
         Relationships: [
           {
@@ -4170,6 +4173,7 @@ export type Database = {
           organisation_id: string
           template_id: string
           updated_at: string
+          visibility_scope: string
         }
         Insert: {
           archived_at?: string | null
@@ -4181,6 +4185,7 @@ export type Database = {
           organisation_id: string
           template_id: string
           updated_at?: string
+          visibility_scope?: string
         }
         Update: {
           archived_at?: string | null
@@ -4192,6 +4197,7 @@ export type Database = {
           organisation_id?: string
           template_id?: string
           updated_at?: string
+          visibility_scope?: string
         }
         Relationships: [
           {
@@ -14060,6 +14066,7 @@ export type Database = {
           target_display_name: string
           target_threshold_percent?: number
           target_unit_ids?: string[]
+          target_visibility_scope?: string
         }
         Returns: string
       }
@@ -14068,6 +14075,7 @@ export type Database = {
           target_declared_template_key: string
           target_definition: Json
           target_unit_ids: string[]
+          target_visibility_scope?: string
         }
         Returns: string
       }
@@ -14110,6 +14118,7 @@ export type Database = {
           target_display_name: string
           target_expected_duration_minutes?: number
           target_unit_ids?: string[]
+          target_visibility_scope?: string
         }
         Returns: string
       }
@@ -14118,6 +14127,7 @@ export type Database = {
           target_declared_template_key: string
           target_definition: Json
           target_unit_ids: string[]
+          target_visibility_scope?: string
         }
         Returns: string
       }
@@ -16306,8 +16316,16 @@ export type Database = {
         }
         Returns: boolean
       }
+      set_five_s_standard_visibility_scope: {
+        Args: { target_standard_id: string; target_visibility_scope: string }
+        Returns: boolean
+      }
       set_gemba_definition_applicable_units: {
         Args: { target_definition_id: string; target_unit_ids: string[] }
+        Returns: boolean
+      }
+      set_gemba_definition_visibility_scope: {
+        Args: { target_definition_id: string; target_visibility_scope: string }
         Returns: boolean
       }
       set_gemba_observation_linked_project: {

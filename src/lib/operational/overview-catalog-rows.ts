@@ -1,3 +1,10 @@
+import {
+  isGlobalStandard,
+  standardVisibilityBadge,
+  standardVisibleAtSite,
+  standardExecutionIds,
+} from "./standard-visibility";
+import { resolveActiveSiteScope } from "@/lib/organisation/portfolio-site-scope";
 import { startFiveSAuditFromForm } from "@/app/(platform)/platform/5s/actions";
 import { startGembaWalkFromForm } from "@/app/(platform)/platform/gemba/actions";
 import type { OperationalCatalogRow } from "@/components/operational/operational-catalog-table";
@@ -22,11 +29,12 @@ function logCatalogRowSkip(module: "5s" | "gemba", id: string, error: unknown) {
 }
 
 function catalogRowsWithUnavailableStart<
-  T extends { id: string; display_name: string },
+  T extends { id: string; display_name: string; visibility_scope?: string },
 >(items: T[], hrefPrefix: string): OperationalCatalogRow[] {
   return items.map((item) => ({
     id: item.id,
     name: item.display_name,
+    badge: standardVisibilityBadge(item.visibility_scope),
     href: `${hrefPrefix}${item.id}`,
     start: null,
     startUnavailableNote: START_UNAVAILABLE_NOTE,
@@ -35,6 +43,7 @@ function catalogRowsWithUnavailableStart<
 
 async function buildFiveSStartConfigFromContext(
   standardId: string,
+  visibilityScope: string | undefined,
   publishedVersionIds: Set<string>,
   applicabilityByStandard: Map<string, string[]>,
   unitStatusById: Map<string, string>,
@@ -59,7 +68,11 @@ async function buildFiveSStartConfigFromContext(
     unitStatusById,
   );
   const executionUnits = executionUnitsFactory(
-    applicabilitySelection.confirmedActiveIds,
+    standardExecutionIds(
+      visibilityScope,
+      applicabilitySelection.confirmedActiveIds,
+      configurationUnits.units.map((u) => u.id),
+    ),
   );
 
   return {
@@ -86,6 +99,7 @@ async function buildFiveSStartConfigFromContext(
 
 async function buildGembaStartConfigFromContext(
   definitionId: string,
+  visibilityScope: string | undefined,
   publishedVersionIds: Set<string>,
   applicabilityByDefinition: Map<string, string[]>,
   unitStatusById: Map<string, string>,
@@ -110,7 +124,11 @@ async function buildGembaStartConfigFromContext(
     unitStatusById,
   );
   const executionUnits = executionUnitsFactory(
-    applicabilitySelection.confirmedActiveIds,
+    standardExecutionIds(
+      visibilityScope,
+      applicabilitySelection.confirmedActiveIds,
+      configurationUnits.units.map((u) => u.id),
+    ),
   );
 
   return {
@@ -138,7 +156,11 @@ async function buildGembaStartConfigFromContext(
 
 export async function buildFiveSOverviewCatalogRows(
   supabase: SupabaseClient,
-  standards: Array<{ id: string; display_name: string }>,
+  standards: Array<{
+    id: string;
+    display_name: string;
+    visibility_scope?: string;
+  }>,
 ): Promise<OperationalCatalogRow[]> {
   if (standards.length === 0) {
     return [];
@@ -146,6 +168,7 @@ export async function buildFiveSOverviewCatalogRows(
 
   const standardIds = standards.map((standard) => standard.id);
   const { units, context } = await loadActiveSiteContext();
+  const scope = await resolveActiveSiteScope(supabase, context);
 
   const [versionsResult, applicabilityResult] = await Promise.all([
     supabase
@@ -165,7 +188,9 @@ export async function buildFiveSOverviewCatalogRows(
       applicability: applicabilityResult.error,
     });
     return catalogRowsWithUnavailableStart(
-      standards,
+      standards.filter(
+        (s) => scope.unitIds === null || isGlobalStandard(s.visibility_scope),
+      ),
       "/platform/5s/standards/",
     );
   }
@@ -205,9 +230,18 @@ export async function buildFiveSOverviewCatalogRows(
 
   const rows: OperationalCatalogRow[] = [];
   for (const standard of standards) {
+    if (
+      !standardVisibleAtSite(
+        standard.visibility_scope,
+        applicabilityByStandard.get(standard.id) ?? [],
+        scope.unitIds,
+      )
+    )
+      continue;
     try {
       const start = await buildFiveSStartConfigFromContext(
         standard.id,
+        standard.visibility_scope,
         publishedVersionIds,
         applicabilityByStandard,
         unitStatusById,
@@ -217,6 +251,7 @@ export async function buildFiveSOverviewCatalogRows(
       rows.push({
         id: standard.id,
         name: standard.display_name,
+        badge: standardVisibilityBadge(standard.visibility_scope),
         href: `/platform/5s/standards/${standard.id}`,
         start,
       });
@@ -225,6 +260,7 @@ export async function buildFiveSOverviewCatalogRows(
       rows.push({
         id: standard.id,
         name: standard.display_name,
+        badge: standardVisibilityBadge(standard.visibility_scope),
         href: `/platform/5s/standards/${standard.id}`,
         start: null,
         startUnavailableNote: START_UNAVAILABLE_NOTE,
@@ -237,7 +273,11 @@ export async function buildFiveSOverviewCatalogRows(
 
 export async function buildGembaOverviewCatalogRows(
   supabase: SupabaseClient,
-  definitions: Array<{ id: string; display_name: string }>,
+  definitions: Array<{
+    id: string;
+    display_name: string;
+    visibility_scope?: string;
+  }>,
 ): Promise<OperationalCatalogRow[]> {
   if (definitions.length === 0) {
     return [];
@@ -245,6 +285,7 @@ export async function buildGembaOverviewCatalogRows(
 
   const definitionIds = definitions.map((definition) => definition.id);
   const { units, context } = await loadActiveSiteContext();
+  const scope = await resolveActiveSiteScope(supabase, context);
 
   const [versionsResult, applicabilityResult] = await Promise.all([
     supabase
@@ -264,7 +305,9 @@ export async function buildGembaOverviewCatalogRows(
       applicability: applicabilityResult.error,
     });
     return catalogRowsWithUnavailableStart(
-      definitions,
+      definitions.filter(
+        (s) => scope.unitIds === null || isGlobalStandard(s.visibility_scope),
+      ),
       "/platform/gemba/definitions/",
     );
   }
@@ -304,9 +347,18 @@ export async function buildGembaOverviewCatalogRows(
 
   const rows: OperationalCatalogRow[] = [];
   for (const definition of definitions) {
+    if (
+      !standardVisibleAtSite(
+        definition.visibility_scope,
+        applicabilityByDefinition.get(definition.id) ?? [],
+        scope.unitIds,
+      )
+    )
+      continue;
     try {
       const start = await buildGembaStartConfigFromContext(
         definition.id,
+        definition.visibility_scope,
         publishedVersionIds,
         applicabilityByDefinition,
         unitStatusById,
@@ -316,6 +368,7 @@ export async function buildGembaOverviewCatalogRows(
       rows.push({
         id: definition.id,
         name: definition.display_name,
+        badge: standardVisibilityBadge(definition.visibility_scope),
         href: `/platform/gemba/definitions/${definition.id}`,
         start,
       });
@@ -324,6 +377,7 @@ export async function buildGembaOverviewCatalogRows(
       rows.push({
         id: definition.id,
         name: definition.display_name,
+        badge: standardVisibilityBadge(definition.visibility_scope),
         href: `/platform/gemba/definitions/${definition.id}`,
         start: null,
         startUnavailableNote: START_UNAVAILABLE_NOTE,
@@ -339,7 +393,7 @@ export async function loadFiveSOverviewStartablePresentation(
 ): Promise<{ topRows: OperationalCatalogRow[]; startableCount: number }> {
   const { data: standards, error } = await supabase
     .from("five_s_standards")
-    .select("id, display_name")
+    .select("id, display_name, visibility_scope")
     .order("created_at", { ascending: false });
 
   if (error) {
@@ -362,7 +416,8 @@ export async function loadGembaOverviewStartablePresentation(
 ): Promise<{ topRows: OperationalCatalogRow[]; startableCount: number }> {
   const { data: definitions, error } = await supabase
     .from("gemba_definitions")
-    .select("id, display_name")
+    .select("id, display_name, visibility_scope")
+    .is("archived_at", null)
     .order("created_at", { ascending: false });
 
   if (error) {

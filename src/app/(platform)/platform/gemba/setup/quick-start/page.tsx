@@ -12,7 +12,10 @@ import {
   filterUnitsForActiveSite,
 } from "@/modules/organisation/site-context";
 import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
-import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
+import {
+  currentMemberHasPermission,
+  currentMemberHasOrganisationScopedPermission,
+} from "@/modules/platform-shell/permissions";
 import { notFound } from "next/navigation";
 
 import { deployGembaQuickStart } from "../actions";
@@ -25,6 +28,9 @@ export default async function GembaQuickStartPage() {
     notFound();
   }
   const canManage = await currentMemberHasPermission(
+    GEMBA_PERMISSIONS.definitionsManage,
+  );
+  const canShare = await currentMemberHasOrganisationScopedPermission(
     GEMBA_PERMISSIONS.definitionsManage,
   );
   const { units, context } = await loadActiveSiteContext();
@@ -72,6 +78,7 @@ export default async function GembaQuickStartPage() {
             <DeployQuickStartForm
               action={deployGembaQuickStart}
               templateKey={template.key}
+              canShare={canShare}
               hierarchyUnits={hierarchyUnits}
               units={creationUnits.units}
               requiresSiteSelection={creationUnits.requiresSiteSelection}

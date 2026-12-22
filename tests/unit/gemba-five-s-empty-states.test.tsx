@@ -6,6 +6,7 @@ vi.mock("server-only", () => ({}));
 
 const state = vi.hoisted(() => ({
   canManage: true,
+  canShare: false,
   definitions: [] as unknown[],
   standards: [] as unknown[],
 }));
@@ -31,6 +32,9 @@ vi.mock("@/modules/workplace/access", () => ({
 
 vi.mock("@/modules/platform-shell/permissions", () => ({
   currentMemberHasPermission: vi.fn(async () => state.canManage),
+  currentMemberHasOrganisationScopedPermission: vi.fn(
+    async () => state.canShare,
+  ),
 }));
 
 vi.mock("@/modules/organisation/site-context-server", () => ({
@@ -57,6 +61,11 @@ vi.mock("@/platform/supabase/server", () => ({
     rpc: async () => ({
       data: state.definitions
         .concat(state.standards)
+        .filter(
+          (row) =>
+            state.canShare ||
+            (row as { visibility_scope?: string }).visibility_scope !== "org",
+        )
         .map((row) => (row as { id: string }).id),
       error: null,
     }),
@@ -66,13 +75,17 @@ vi.mock("@/platform/supabase/server", () => ({
           ? state.definitions
           : table === "five_s_standards"
             ? state.standards
-            : [];
+            : table === "organisation_unit_closure"
+              ? [{ descendant_unit_id: "site-1" }]
+              : [];
       const result = Promise.resolve({ data: rows, error: null });
       const builder: Record<string, unknown> = {
         select: () => builder,
         is: () => builder,
+        eq: () => builder,
+        range: () => result,
         in: () => builder,
-        order: () => result,
+        order: () => builder,
         then: result.then.bind(result),
       };
       return builder;
@@ -85,6 +98,7 @@ import FiveSStandardsPage from "@/app/(platform)/platform/5s/standards/page";
 
 beforeEach(() => {
   state.canManage = true;
+  state.canShare = false;
   state.definitions = [];
   state.standards = [];
 });
@@ -124,7 +138,8 @@ describe("Gemba definitions empty state", () => {
         gemba_definition_versions: [
           { status: "draft", version_number: 1, gemba_walks: [{ count: 0 }] },
         ],
-        gemba_definition_applicable_units: [],
+        visibility_scope: "site",
+        gemba_definition_applicable_units: [{ unit_id: "site-1" }],
       },
     ];
     render(await GembaDefinitionsPage({ searchParams: Promise.resolve({}) }));
@@ -157,7 +172,13 @@ describe("5S standards empty state", () => {
 
   it("lists standards and shows no empty state when standards exist", async () => {
     state.standards = [
-      { id: "std-1", display_name: "Packing area", description: null },
+      {
+        id: "std-1",
+        display_name: "Packing area",
+        description: null,
+        visibility_scope: "site",
+        five_s_standard_applicable_units: [{ unit_id: "site-1" }],
+      },
     ];
     render(await FiveSStandardsPage());
 
@@ -166,4 +187,31 @@ describe("5S standards empty state", () => {
       "Packing area",
     );
   });
+});
+
+it("shows only Global and own Local rows and keeps Global sharing restricted", async () => {
+  state.definitions = [
+    {
+      id: "local-other",
+      display_name: "Other site",
+      visibility_scope: "site",
+      gemba_definition_versions: [],
+      gemba_definition_applicable_units: [{ unit_id: "site-2" }],
+    },
+    {
+      id: "global",
+      display_name: "Shared walk",
+      visibility_scope: "org",
+      gemba_definition_versions: [],
+      gemba_definition_applicable_units: [],
+    },
+  ];
+  render(await GembaDefinitionsPage({ searchParams: Promise.resolve({}) }));
+  expect(screen.queryByText("Other site")).toBeNull();
+  expect(screen.getByText("Shared walk")).toBeInTheDocument();
+  expect(screen.getByTestId("gemba-definition-link-global")).toHaveTextContent(
+    "View",
+  );
+  expect(screen.getByText("Org")).toBeInTheDocument();
+  expect(screen.queryByTestId("standard-global-checkbox")).toBeNull();
 });

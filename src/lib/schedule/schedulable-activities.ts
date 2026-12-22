@@ -1,3 +1,4 @@
+import { isGlobalStandard } from "@/lib/operational/standard-visibility";
 import {
   formatApplicableUnitLabels,
   requireApplicableUnitIds,
@@ -63,7 +64,11 @@ function summarizeApplicability(
 }
 
 export function buildSchedulableFiveSOptions(
-  standards: Array<{ id: string; display_name: string }>,
+  standards: Array<{
+    id: string;
+    display_name: string;
+    visibility_scope?: string;
+  }>,
   publishedStandardIds: ReadonlySet<string>,
   applicabilityByStandard: ReadonlyMap<string, string[]>,
   unitStatusById: Map<string, string>,
@@ -77,6 +82,16 @@ export function buildSchedulableFiveSOptions(
       continue;
     }
 
+    if (isGlobalStandard(standard.visibility_scope)) {
+      if (configurationUnits.units.length > 0)
+        options.push({
+          kind: "five_s",
+          id: standard.id,
+          displayName: standard.display_name,
+          applicabilitySummary: "Available on all sites",
+        });
+      continue;
+    }
     let applicableIds: Set<string>;
     try {
       applicableIds = requireApplicableUnitIds(
@@ -111,7 +126,11 @@ export function buildSchedulableFiveSOptions(
 }
 
 export function buildSchedulableGembaOptions(
-  definitions: Array<{ id: string; display_name: string }>,
+  definitions: Array<{
+    id: string;
+    display_name: string;
+    visibility_scope?: string;
+  }>,
   publishedDefinitionIds: ReadonlySet<string>,
   applicabilityByDefinition: ReadonlyMap<string, string[]>,
   unitStatusById: Map<string, string>,
@@ -125,6 +144,16 @@ export function buildSchedulableGembaOptions(
       continue;
     }
 
+    if (isGlobalStandard(definition.visibility_scope)) {
+      if (configurationUnits.units.length > 0)
+        options.push({
+          kind: "gemba",
+          id: definition.id,
+          displayName: definition.display_name,
+          applicabilitySummary: "Available on all sites",
+        });
+      continue;
+    }
     let applicableIds: Set<string>;
     try {
       applicableIds = requireApplicableUnitIds(

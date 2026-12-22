@@ -563,14 +563,25 @@ export async function loadLeanAiSiteSetupReadiness({
             () => scoped(FIVE_S_PERMISSIONS.read),
             () =>
               inSubtree((ids) =>
-                countRows(
-                  count(
-                    "five_s_standards",
-                    "id,five_s_standard_versions!inner(id),five_s_standard_applicable_units!inner(unit_id)",
-                  )
-                    .eq("five_s_standard_versions.status", "published")
-                    .in("five_s_standard_applicable_units.unit_id", ids),
-                ),
+                Promise.all([
+                  countRows(
+                    count(
+                      "five_s_standards",
+                      "id,five_s_standard_versions!inner(id),five_s_standard_applicable_units!inner(unit_id)",
+                    )
+                      .eq("visibility_scope", "site")
+                      .eq("five_s_standard_versions.status", "published")
+                      .in("five_s_standard_applicable_units.unit_id", ids),
+                  ),
+                  countRows(
+                    count(
+                      "five_s_standards",
+                      "id,five_s_standard_versions!inner(id)",
+                    )
+                      .eq("visibility_scope", "org")
+                      .eq("five_s_standard_versions.status", "published"),
+                  ),
+                ]).then((counts) => combinedResult(counts, false)),
               ),
           );
           if ("count" in result && result.count > 0)
@@ -603,14 +614,27 @@ export async function loadLeanAiSiteSetupReadiness({
             () => scoped(GEMBA_PERMISSIONS.read),
             () =>
               inSubtree((ids) =>
-                countRows(
-                  count(
-                    "gemba_definitions",
-                    "id,gemba_definition_versions!inner(id),gemba_definition_applicable_units!inner(unit_id)",
-                  )
-                    .eq("gemba_definition_versions.status", "published")
-                    .in("gemba_definition_applicable_units.unit_id", ids),
-                ),
+                Promise.all([
+                  countRows(
+                    count(
+                      "gemba_definitions",
+                      "id,gemba_definition_versions!inner(id),gemba_definition_applicable_units!inner(unit_id)",
+                    )
+                      .eq("visibility_scope", "site")
+                      .eq("gemba_definition_versions.status", "published")
+                      .in("gemba_definition_applicable_units.unit_id", ids)
+                      .is("archived_at", null),
+                  ),
+                  countRows(
+                    count(
+                      "gemba_definitions",
+                      "id,gemba_definition_versions!inner(id)",
+                    )
+                      .eq("visibility_scope", "org")
+                      .eq("gemba_definition_versions.status", "published")
+                      .is("archived_at", null),
+                  ),
+                ]).then((counts) => combinedResult(counts, false)),
               ),
           );
           if ("count" in result && result.count > 0)

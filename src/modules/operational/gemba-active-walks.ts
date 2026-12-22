@@ -1,3 +1,7 @@
+import {
+  narrowToActiveSite,
+  type PortfolioSiteScope,
+} from "@/lib/organisation/portfolio-site-scope";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { Database } from "@/platform/supabase/database.types";
@@ -125,14 +129,16 @@ export async function findResumableGembaWalkId(
 export async function loadActiveGembaWalksForDefinitionVersions(
   supabase: SupabaseClient<Database>,
   versionIds: string[],
+  scope: PortfolioSiteScope = { unitIds: null },
 ) {
   if (versionIds.length === 0) {
     return [] as GembaActiveWalk[];
   }
 
-  const { data, error } = await supabase
-    .from("gemba_walks")
-    .select(GEMBA_ACTIVE_WALK_LIVE_SELECT)
+  const { data, error } = await narrowToActiveSite(
+    supabase.from("gemba_walks").select(GEMBA_ACTIVE_WALK_LIVE_SELECT),
+    scope,
+  )
     .eq("status", "in_progress")
     .in("definition_version_id", versionIds)
     .order("started_at", { ascending: false })

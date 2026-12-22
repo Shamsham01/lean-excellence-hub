@@ -265,6 +265,38 @@ beforeEach(() => {
   refresh.mockReset();
 });
 afterEach(() => vi.unstubAllEnvs());
+it.each(["five_s_audit.start", "gemba_walk.start"] as const)(
+  "offers Global %s on every permitted active unit for both purposes",
+  async (type) => {
+    const f = fixture(type);
+    f.tables[f.templateTable]![0]!.visibility_scope = "org";
+    f.tables[f.linkTable] = f.tables[f.linkTable]!.filter(
+      (r) => r.unit_id === f.foreignId,
+    );
+    for (const purpose of ["start", "schedule"] as const) {
+      const result = await loadShopfloorTemplates(
+        f.supabase,
+        f.organisationId,
+        f.site,
+        type === "five_s_audit.start" ? "fiveS" : "gemba",
+        purpose,
+      );
+      expect(result).toHaveLength(1);
+      expect(result[0]!.units.map((u) => u.id).sort()).toEqual(
+        [f.siteId, f.unitId].sort(),
+      );
+    }
+    permission.mockImplementation(async (_key, unit) => unit !== f.unitId);
+    const filtered = await loadShopfloorTemplates(
+      f.supabase,
+      f.organisationId,
+      f.site,
+      type === "five_s_audit.start" ? "fiveS" : "gemba",
+      "schedule",
+    );
+    expect(filtered[0]!.units.map((u) => u.id)).toEqual([f.siteId]);
+  },
+);
 describe.each(["five_s_audit.start", "gemba_walk.start"] as const)(
   "%s",
   (type) => {

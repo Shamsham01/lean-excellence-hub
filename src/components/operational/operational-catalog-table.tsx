@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/badge";
 import { AppLink } from "@/components/ui/app-link";
 import {
   OperationalCatalogStartAction,
@@ -10,6 +11,7 @@ export type OperationalCatalogRow = {
   href: string;
   start: OperationalCatalogStartActionConfig | null;
   startUnavailableNote?: string;
+  badge?: "Org" | "Site";
 };
 
 export function OperationalCatalogTable({
@@ -56,6 +58,11 @@ export function OperationalCatalogTable({
                 >
                   {row.name}
                 </AppLink>
+                {row.badge && (
+                  <Badge variant="outline" className="ml-2">
+                    {row.badge}
+                  </Badge>
+                )}
               </td>
               <td className="px-3 py-2 text-right">
                 <OperationalCatalogStartAction
