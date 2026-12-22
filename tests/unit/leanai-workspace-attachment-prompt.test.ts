@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v18");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v19");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -77,6 +77,23 @@ describe("LeanAI attachment prompt and fake provider", () => {
     );
   });
 
+  it("uses a Suggestion implementation fixture with a user-provided outcome", async () => {
+    const result = await provider.createResponse(
+      input(
+        "leanai-e2e-suggestion-implement target: IDEA-2026-0007 outcome: Installed the board.",
+      ),
+    );
+    expect(result.parsedJson).toMatchObject({
+      record_proposal: {
+        type: "suggestion.implement",
+        suggestion_implementation: {
+          target: "IDEA-2026-0007",
+          implementation_summary: null,
+          employee_outcome: "Installed the board.",
+        },
+      },
+    });
+  });
   it("uses the recognition fake fixture with user-provided text", async () => {
     const result = await provider.createResponse(
       input(

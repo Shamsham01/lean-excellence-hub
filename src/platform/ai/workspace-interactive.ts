@@ -157,10 +157,29 @@ export type WorkspaceRecognitionProposal = Omit<
   recognition: WorkspaceRecognitionDraft;
 };
 
+export const SUGGESTION_IMPLEMENTATION_QUESTION_FIELDS = [
+  "suggestion_implementation_summary",
+  "suggestion_employee_outcome",
+] as const;
+export type WorkspaceSuggestionImplementationDraft = {
+  target: string | null;
+  implementation_summary: string | null;
+  employee_outcome: string | null;
+};
+export type WorkspaceSuggestionImplementationProposal = Omit<
+  WorkspaceRecognitionProposal,
+  "type" | "recognition"
+> & {
+  type: "suggestion.implement";
+  recognition: null;
+  suggestion_implementation: WorkspaceSuggestionImplementationDraft;
+};
+
 export const WORKSPACE_QUESTION_FIELDS = [
   ...WORKSPACE_SCHEDULE_QUESTION_FIELDS,
   ...SUGGESTION_REVIEW_QUESTION_FIELDS,
   ...RECOGNITION_QUESTION_FIELDS,
+  ...SUGGESTION_IMPLEMENTATION_QUESTION_FIELDS,
   ...WORKSPACE_DRAFT_QUESTION_FIELDS,
   "programme_version_id",
   "category_id",
@@ -396,6 +415,7 @@ export function isWorkspaceDraftProposal(
 }
 
 export type WorkspaceRecordProposal =
+  | WorkspaceSuggestionImplementationProposal
   | WorkspaceRecognitionProposal
   | WorkspaceSuggestionReviewProposal
   | WorkspaceScheduleProposal
@@ -539,6 +559,7 @@ export function parseWorkspaceQuestionCard(
         ...WORKSPACE_SCHEDULE_QUESTION_FIELDS,
         ...SUGGESTION_REVIEW_QUESTION_FIELDS,
         ...RECOGNITION_QUESTION_FIELDS,
+        ...SUGGESTION_IMPLEMENTATION_QUESTION_FIELDS,
         "programme_version_id",
         "category_id",
         "priority",
@@ -791,6 +812,9 @@ export function parseWorkspaceRecordProposal(
       "action",
       "unit",
       "why",
+      ...(Object.hasOwn(proposal, "suggestion_implementation")
+        ? ["suggestion_implementation"]
+        : []),
       ...(Object.hasOwn(proposal, "recognition") ? ["recognition"] : []),
       ...(Object.hasOwn(proposal, "suggestion_review")
         ? ["suggestion_review"]
@@ -806,6 +830,68 @@ export function parseWorkspaceRecordProposal(
     return undefined;
   const why = plainText(proposal.why, 600);
   if (!why) return undefined;
+  if (proposal.type === "suggestion.implement") {
+    if (
+      [
+        "suggestion",
+        "action",
+        "unit",
+        "setup",
+        "problem_solving_case",
+        "project",
+        "schedule",
+        "suggestion_review",
+        "recognition",
+      ].some((k) => proposal[k] !== null)
+    )
+      return undefined;
+    const d = record(proposal.suggestion_implementation);
+    if (
+      !d ||
+      !exactKeys(d, ["target", "implementation_summary", "employee_outcome"])
+    )
+      return undefined;
+    const safe = (v: unknown, max: number) =>
+      v === null
+        ? null
+        : typeof v === "string" &&
+            !/[<>\p{Cc}\p{Cf}]/u.test(v) &&
+            !/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(v)
+          ? plainText(v, max)
+          : undefined;
+    const target = safe(d.target, 160),
+      implementation_summary = safe(d.implementation_summary, 500),
+      employee_outcome = safe(d.employee_outcome, 500);
+    if (
+      target === undefined ||
+      implementation_summary === undefined ||
+      employee_outcome === undefined
+    )
+      return undefined;
+    return {
+      type: "suggestion.implement",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: {
+        target,
+        implementation_summary,
+        employee_outcome,
+      },
+      why,
+    };
+  }
+  if (
+    Object.hasOwn(proposal, "suggestion_implementation") &&
+    proposal.suggestion_implementation !== null
+  )
+    return undefined;
   if (proposal.type === "recognition.award") {
     if (
       [

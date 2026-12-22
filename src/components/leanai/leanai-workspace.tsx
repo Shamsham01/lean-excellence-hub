@@ -706,19 +706,21 @@ export function LeanAiWorkspace({
               } as const
             )[result.suggestionReviewed]
           : undefined;
-        const title = reviewStatus
-          ? reviewStatus[0]
-          : result.scheduleUpdated
-            ? "Schedule " + result.scheduleUpdated
-            : result.recordType === "people_invitation" && result.warning
-              ? "Invitation created"
-              : result.recordType === "unit" && result.unitUpdated
-                ? "Site structure updated"
-                : result.recordType === "action" && result.actionUpdated
-                  ? result.multipleActions
-                    ? "Actions updated"
-                    : "Action updated"
-                  : statusTitle;
+        const title = result.suggestionImplemented
+          ? "Suggestion implemented"
+          : reviewStatus
+            ? reviewStatus[0]
+            : result.scheduleUpdated
+              ? "Schedule " + result.scheduleUpdated
+              : result.recordType === "people_invitation" && result.warning
+                ? "Invitation created"
+                : result.recordType === "unit" && result.unitUpdated
+                  ? "Site structure updated"
+                  : result.recordType === "action" && result.actionUpdated
+                    ? result.multipleActions
+                      ? "Actions updated"
+                      : "Action updated"
+                    : statusTitle;
         const description =
           result.recordType === "unit" || result.actionUpdated
             ? [result.label, result.warning].filter(Boolean).join(". ")
@@ -726,20 +728,22 @@ export function LeanAiWorkspace({
         updateProposal((proposal) => [
           {
             ...proposal,
-            settled: reviewStatus
-              ? reviewStatus[1]
-              : result.scheduleUpdated
-                ? (
-                    {
-                      updated: "Updated",
-                      deactivated: "Deactivated",
-                      reactivated: "Reactivated",
-                    } as const
-                  )[result.scheduleUpdated]
-                : (result.recordType === "unit" && result.unitUpdated) ||
-                    result.actionUpdated
-                  ? "Updated"
-                  : "Created",
+            settled: result.suggestionImplemented
+              ? "Implemented"
+              : reviewStatus
+                ? reviewStatus[1]
+                : result.scheduleUpdated
+                  ? (
+                      {
+                        updated: "Updated",
+                        deactivated: "Deactivated",
+                        reactivated: "Reactivated",
+                      } as const
+                    )[result.scheduleUpdated]
+                  : (result.recordType === "unit" && result.unitUpdated) ||
+                      result.actionUpdated
+                    ? "Updated"
+                    : "Created",
           },
           {
             id: `${card.id}-created`,
