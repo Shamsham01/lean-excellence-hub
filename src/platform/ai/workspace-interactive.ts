@@ -133,9 +133,34 @@ export type WorkspaceSuggestionReviewProposal = Omit<
   suggestion_review: WorkspaceSuggestionReviewDraft;
 };
 
+export const RECOGNITION_QUESTION_FIELDS = [
+  "recognition_recipient",
+  "recognition_type",
+  "recognition_title",
+  "recognition_message",
+  "recognition_unit",
+] as const;
+export type WorkspaceRecognitionDraft = {
+  recipient: string | null;
+  recognition_type: string | null;
+  title: string | null;
+  message: string | null;
+  unit: string | null;
+};
+export type WorkspaceRecognitionProposal = Omit<
+  WorkspaceScheduleProposal,
+  "type" | "schedule"
+> & {
+  type: "recognition.award";
+  schedule: null;
+  suggestion_review: null;
+  recognition: WorkspaceRecognitionDraft;
+};
+
 export const WORKSPACE_QUESTION_FIELDS = [
   ...WORKSPACE_SCHEDULE_QUESTION_FIELDS,
   ...SUGGESTION_REVIEW_QUESTION_FIELDS,
+  ...RECOGNITION_QUESTION_FIELDS,
   ...WORKSPACE_DRAFT_QUESTION_FIELDS,
   "programme_version_id",
   "category_id",
@@ -371,6 +396,7 @@ export function isWorkspaceDraftProposal(
 }
 
 export type WorkspaceRecordProposal =
+  | WorkspaceRecognitionProposal
   | WorkspaceSuggestionReviewProposal
   | WorkspaceScheduleProposal
   | WorkspaceScheduleUpdateProposal
@@ -485,9 +511,11 @@ export function parseWorkspaceQuestionCard(
       const option = record(entry);
       if (!option) continue;
       const maxOption =
-        field === "suggestion_reference"
+        field === "suggestion_reference" || field === "recognition_recipient"
           ? 160
-          : typeof field === "string" && field.startsWith("schedule_")
+          : typeof field === "string" &&
+              (field.startsWith("schedule_") ||
+                field.startsWith("recognition_"))
             ? 120
             : 80;
       const label = plainText(option.label, maxOption, true);
@@ -510,6 +538,7 @@ export function parseWorkspaceQuestionCard(
         ...WORKSPACE_DRAFT_QUESTION_FIELDS,
         ...WORKSPACE_SCHEDULE_QUESTION_FIELDS,
         ...SUGGESTION_REVIEW_QUESTION_FIELDS,
+        ...RECOGNITION_QUESTION_FIELDS,
         "programme_version_id",
         "category_id",
         "priority",
@@ -762,6 +791,7 @@ export function parseWorkspaceRecordProposal(
       "action",
       "unit",
       "why",
+      ...(Object.hasOwn(proposal, "recognition") ? ["recognition"] : []),
       ...(Object.hasOwn(proposal, "suggestion_review")
         ? ["suggestion_review"]
         : []),
@@ -776,6 +806,69 @@ export function parseWorkspaceRecordProposal(
     return undefined;
   const why = plainText(proposal.why, 600);
   if (!why) return undefined;
+  if (proposal.type === "recognition.award") {
+    if (
+      [
+        "suggestion",
+        "action",
+        "unit",
+        "setup",
+        "problem_solving_case",
+        "project",
+        "schedule",
+        "suggestion_review",
+      ].some((k) => proposal[k] !== null)
+    )
+      return undefined;
+    const d = record(proposal.recognition);
+    if (
+      !d ||
+      !exactKeys(d, [
+        "recipient",
+        "recognition_type",
+        "title",
+        "message",
+        "unit",
+      ])
+    )
+      return undefined;
+    const safe = (v: unknown, max: number) =>
+      v === null
+        ? null
+        : typeof v === "string" &&
+            !/[<>\p{Cc}\p{Cf}]/u.test(v) &&
+            !/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(v)
+          ? plainText(v, max)
+          : undefined;
+    const recipient = safe(d.recipient, 120),
+      recognition_type = safe(d.recognition_type, 120),
+      title = safe(d.title, 120),
+      message = safe(d.message, 500),
+      unit = safe(d.unit, 120);
+    if (
+      recipient === undefined ||
+      recognition_type === undefined ||
+      title === undefined ||
+      message === undefined ||
+      unit === undefined
+    )
+      return undefined;
+    return {
+      type: "recognition.award",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: { recipient, recognition_type, title, message, unit },
+      why,
+    };
+  }
+  if (Object.hasOwn(proposal, "recognition") && proposal.recognition !== null)
+    return undefined;
   if (proposal.type === "suggestion.review") {
     if (
       [

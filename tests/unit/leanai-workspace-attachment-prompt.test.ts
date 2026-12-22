@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v17");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v18");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -77,6 +77,23 @@ describe("LeanAI attachment prompt and fake provider", () => {
     );
   });
 
+  it("uses the recognition fake fixture with user-provided text", async () => {
+    const result = await provider.createResponse(
+      input(
+        "leanai-e2e-recognition-award recipient: Adriana title: Thank you message: Great support",
+      ),
+    );
+    expect(result.parsedJson).toMatchObject({
+      record_proposal: {
+        type: "recognition.award",
+        recognition: {
+          recipient: "Adriana",
+          title: "Thank you",
+          message: "Great support",
+        },
+      },
+    });
+  });
   it.each(["claim", "approve", "decline"])(
     "uses Suggestion review fake fixture for %s",
     async (operation) => {
