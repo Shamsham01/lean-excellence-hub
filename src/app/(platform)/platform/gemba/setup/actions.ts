@@ -79,6 +79,9 @@ export async function deployGembaQuickStart(formData: FormData) {
       target_declared_template_key: template.key,
       target_definition: definition as unknown as Json,
       target_unit_ids: unitIds,
+      ...(formData.get("visibilityScope") === "org"
+        ? { target_visibility_scope: "org" }
+        : {}),
     },
   );
   if (error || !data) {

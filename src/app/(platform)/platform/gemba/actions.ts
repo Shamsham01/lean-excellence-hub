@@ -77,6 +77,9 @@ export async function createGembaDefinition(formData: FormData) {
     target_display_name: name,
     ...(description ? { target_description: description } : {}),
     target_unit_ids: applicableUnitIds,
+    ...(formData.get("visibilityScope") === "org"
+      ? { target_visibility_scope: "org" }
+      : {}),
   });
   if (error) return { error: error.message };
   return { definitionId: data as string };

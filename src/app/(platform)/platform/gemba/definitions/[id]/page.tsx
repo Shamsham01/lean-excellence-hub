@@ -1,3 +1,14 @@
+import {
+  StandardVisibilityEditor,
+  StandardVisibilityBadge,
+} from "@/components/operational/standard-visibility-field";
+import {
+  standardVisibleAtSite,
+  isGlobalStandard,
+  standardExecutionIds,
+} from "@/lib/operational/standard-visibility";
+import { resolveActiveSiteScope } from "@/lib/organisation/portfolio-site-scope";
+import { revalidatePath } from "next/cache";
 import { notFound } from "next/navigation";
 
 import {
@@ -48,7 +59,10 @@ import {
   filterUnitsForActiveSite,
 } from "@/modules/organisation/site-context";
 import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
-import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
+import {
+  currentMemberHasPermission,
+  currentMemberHasOrganisationScopedPermission,
+} from "@/modules/platform-shell/permissions";
 import {
   loadWorkplaceRecordFallback,
   loadWorkplaceRecordView,
@@ -80,12 +94,14 @@ export default async function GembaDefinitionPage({
     Array.isArray(query.saved) ? query.saved[0] : query.saved,
   );
   const supabase = await createServerSupabaseClient();
-  const [canManage, canSchedule, definitionResult] = await Promise.all([
-    currentMemberHasPermission(GEMBA_PERMISSIONS.definitionsManage),
+  const [authorResult, canSchedule, definitionResult] = await Promise.all([
+    supabase.rpc("member_can_author_gemba_definition", {
+      target_definition_id: id,
+    }),
     currentMemberHasPermission(SCHEDULE_PERMISSIONS.manage),
     supabase
       .from("gemba_definitions")
-      .select("id, display_name, description")
+      .select("id, display_name, description, visibility_scope")
       .eq("id", id)
       .maybeSingle(),
   ]);
@@ -137,6 +153,43 @@ export default async function GembaDefinitionPage({
     applicabilityError,
     applicabilityRows,
   );
+  const scope = await resolveActiveSiteScope(supabase, context);
+  if (
+    !standardVisibleAtSite(
+      definition.visibility_scope,
+      [...applicableIds],
+      scope.unitIds,
+    )
+  )
+    notFound();
+  const canManage = !authorResult.error && authorResult.data === true;
+  const canShare = await currentMemberHasOrganisationScopedPermission(
+    GEMBA_PERMISSIONS.definitionsManage,
+  );
+  const global = isGlobalStandard(definition.visibility_scope);
+  async function saveVisibility(form: FormData) {
+    "use server";
+    const db = await createServerSupabaseClient();
+    const { error } = await db.rpc("set_gemba_definition_visibility_scope", {
+      target_definition_id: id,
+      target_visibility_scope:
+        form.get("visibilityScope") === "org" ? "org" : "site",
+    });
+    if (error)
+      return error.code === "22023" || error.code === "42501"
+        ? error.message
+        : "Visibility could not be saved. Try again.";
+    for (const path of [
+      "/platform/gemba",
+      "/platform/gemba/definitions",
+      "/platform/gemba/definitions/" + id,
+      "/platform/gemba/setup",
+      "/platform/schedule",
+      "/platform/leanai",
+    ])
+      revalidatePath(path);
+    return null;
+  }
   const mappedUnitIds = [...applicableIds];
   const [mappedUnitsResult, authoring, activeWalks] = await Promise.all([
     mappedUnitIds.length > 0
@@ -149,6 +202,7 @@ export default async function GembaDefinitionPage({
     loadActiveGembaWalksForDefinitionVersions(
       supabase,
       loadedVersions.map((version) => version.id),
+      scope,
     ),
   ]);
   const { data: mappedUnits, error: mappedUnitsError } = mappedUnitsResult;
@@ -176,7 +230,11 @@ export default async function GembaDefinitionPage({
   const executionUnits = buildApplicableSiteScopedUnitOptions(
     units,
     context,
-    applicabilitySelection.confirmedActiveIds,
+    standardExecutionIds(
+      definition.visibility_scope,
+      applicabilitySelection.confirmedActiveIds,
+      configurationUnits.units.map((u) => u.id),
+    ),
     { requireConcreteSite: true },
   );
   const applicabilityLabels = formatApplicableUnitLabels(
@@ -188,7 +246,9 @@ export default async function GembaDefinitionPage({
   );
 
   const canPublishQuestions = isTemplateAuthoringPublishReady(authoring);
-  const hasApplicableUnits = applicabilitySelection.confirmedActiveIds.size > 0;
+  const hasApplicableUnits = global
+    ? [...applicableIds].some((id) => unitStatusById.get(id) === "active")
+    : applicabilitySelection.confirmedActiveIds.size > 0;
   const canPublish = canPublishQuestions && hasApplicableUnits;
 
   const managementActions =
@@ -254,6 +314,7 @@ export default async function GembaDefinitionPage({
       />
 
       <div className="flex flex-wrap gap-2">
+        <StandardVisibilityBadge scope={definition.visibility_scope} />
         {loadedVersions.map((version) => (
           <Badge key={version.id} variant="outline">
             v{version.version_number} ·{" "}
@@ -292,7 +353,9 @@ export default async function GembaDefinitionPage({
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <p data-testid="gemba-applicable-areas">
-            {applicabilityLabels.length > 0 ? (
+            {global ? (
+              <span className="font-medium">Available on all sites</span>
+            ) : applicabilityLabels.length > 0 ? (
               <>
                 <span className="text-sm text-muted-foreground">
                   Applicable to:{" "}
@@ -308,6 +371,19 @@ export default async function GembaDefinitionPage({
               </span>
             )}
           </p>
+          {canShare && (
+            <StandardVisibilityEditor
+              key={global ? "org" : "site"}
+              global={global}
+              action={saveVisibility}
+            />
+          )}
+          {canManage && global && (
+            <p className="text-sm text-muted-foreground">
+              Keep at least one applicable unit for publication and any future
+              Local scope.
+            </p>
+          )}
           {canManage ? (
             <GembaApplicabilityEditor
               definitionId={id}
@@ -367,36 +443,38 @@ export default async function GembaDefinitionPage({
               ))
             )}
 
-            <form action={publishGembaDefinitionFromForm}>
-              <input type="hidden" name="versionId" value={draftVersion.id} />
-              <input type="hidden" name="definitionId" value={id} />
-              {!canPublishQuestions ? (
-                <p
-                  className="mb-3 text-sm text-muted-foreground"
-                  data-testid="publish-blocked-reason"
+            {canManage && (
+              <form action={publishGembaDefinitionFromForm}>
+                <input type="hidden" name="versionId" value={draftVersion.id} />
+                <input type="hidden" name="definitionId" value={id} />
+                {!canPublishQuestions ? (
+                  <p
+                    className="mb-3 text-sm text-muted-foreground"
+                    data-testid="publish-blocked-reason"
+                  >
+                    Add at least one walk prompt before publishing this
+                    definition.
+                  </p>
+                ) : null}
+                {canPublishQuestions && !hasApplicableUnits ? (
+                  <p
+                    className="mb-3 text-sm text-muted-foreground"
+                    data-testid="publish-blocked-reason"
+                  >
+                    Assign at least one applicable area before publishing this
+                    definition.
+                  </p>
+                ) : null}
+                <Button
+                  type="submit"
+                  className="min-h-11"
+                  disabled={!canPublish}
+                  data-testid="publish-gemba-definition"
                 >
-                  Add at least one walk prompt before publishing this
-                  definition.
-                </p>
-              ) : null}
-              {canPublishQuestions && !hasApplicableUnits ? (
-                <p
-                  className="mb-3 text-sm text-muted-foreground"
-                  data-testid="publish-blocked-reason"
-                >
-                  Assign at least one applicable area before publishing this
-                  definition.
-                </p>
-              ) : null}
-              <Button
-                type="submit"
-                className="min-h-11"
-                disabled={!canPublish}
-                data-testid="publish-gemba-definition"
-              >
-                Publish definition
-              </Button>
-            </form>
+                  Publish definition
+                </Button>
+              </form>
+            )}
           </CardContent>
         </Card>
       ) : publishedVersion ? (

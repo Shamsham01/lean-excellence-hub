@@ -1,6 +1,6 @@
 begin;
 
-select plan(62);
+select plan(85);
 
 insert into auth.users (
   id, email, email_confirmed_at, created_at, updated_at,
@@ -967,5 +967,45 @@ select ok(
   'anon cannot execute add_five_s_question'
 );
 
+
+-- Scope changes are not a backfill: all earlier catalogue records are Local.
+select is((select visibility_scope from public.five_s_standards where id=(select id from site_scope_ids where key='site_a_standard')), 'site', 'existing 5S defaults to Local');
+select is((select visibility_scope from public.gemba_definitions where id=(select id from site_scope_ids where key='site_b_gemba')), 'site', 'existing Gemba defaults to Local');
+select ok(public.set_five_s_standard_visibility_scope((select id from site_scope_ids where key='cross_site_standard'),'org'), 'owner can share 5S');
+select ok(public.set_gemba_definition_visibility_scope((select id from site_scope_ids where key='site_b_gemba'),'org'), 'owner can share Gemba');
+select lives_ok(format('select public.start_five_s_audit(%L::uuid,%L::uuid)',(select id from site_scope_ids where key='cross_site_standard'),(select id from site_scope_ids where key='site_a')), 'Global 5S applies to an unmapped active site unit');
+select lives_ok(format('select public.start_gemba_walk(%L::uuid,%L::uuid)',(select id from site_scope_ids where key='site_b_gemba'),(select id from site_scope_ids where key='area_a')), 'Global Gemba applies across sites');
+insert into site_scope_ids(key,id)
+select 'global_schedule',public.create_schedule_definition(
+ (select id from site_scope_ids where key='site_b_gemba'),
+ 'Global Gemba schedule',
+ (select id from site_scope_ids where key='area_a'),
+ (select id from site_scope_ids where key='owner_membership'),
+ '{"frequency":"daily","interval":1}'::jsonb,current_date,true
+);
+select ok((select id from site_scope_ids where key='global_schedule') is not null, 'Global schedule uses an unmapped other-site unit');
+select throws_ok(format('select public.set_gemba_definition_visibility_scope(%L::uuid,''site'')',(select id from site_scope_ids where key='site_b_gemba')), '22023','Deactivate or move schedules on other sites before making this standard site-only.','Global cannot become Local while another site has an active schedule');
+select ok(public.deactivate_schedule_definition((select id from site_scope_ids where key='global_schedule')), 'owner deactivates cross-site schedule');
+select ok(public.set_gemba_definition_visibility_scope((select id from site_scope_ids where key='site_b_gemba'),'site'), 'owner can make Gemba Local after deactivating schedule');
+
+insert into site_scope_ids(key,id)
+select 'global_empty',public.create_five_s_standard_draft('Shared empty draft',null,90,null,'org');
+select is((select visibility_scope from public.five_s_standards where id=(select id from site_scope_ids where key='global_empty')), 'org','org manager can create Global with explicit scope');
+select ok(public.set_five_s_standard_visibility_scope((select id from site_scope_ids where key='site_a_standard'),'org'), 'owner promotes originally site-A-only standard');
+reset role;
+select ok(not private.five_s_standard_has_active_applicable_unit((select id from site_scope_ids where key='organisation'),(select id from site_scope_ids where key='global_empty')),'Global publication still requires active applicability');
+select ok(private.five_s_standard_applies_to_unit((select id from site_scope_ids where key='organisation'),(select id from site_scope_ids where key='cross_site_standard'),(select id from site_scope_ids where key='site_b')),'Global 5S applies to Site B itself');
+select ok(not private.five_s_standard_applies_to_unit((select id from site_scope_ids where key='organisation'),(select id from site_scope_ids where key='site_b_standard'),(select id from site_scope_ids where key='area_a')),'Local 5S remains exact-unit scoped');
+select ok(not private.gemba_definition_applies_to_unit((select id from site_scope_ids where key='organisation'),(select id from site_scope_ids where key='site_b_gemba'),(select id from site_scope_ids where key='area_a')),'Local Gemba no longer applies on other site');
+set local role authenticated;
+-- A site-scoped manager cannot promote or author a Global standard.
+select set_config('request.jwt.claims','{"sub":"f1000000-0000-0000-0000-000000000002","role":"authenticated","session_id":"f2000000-0000-0000-0000-000000000002","email":"site-scope-manager@example.test"}',true);
+select ok(public.switch_organisation((select id from site_scope_ids where key='organisation')), 'manager selects organisation');
+select is(public.member_can_author_five_s_standard((select id from site_scope_ids where key='cross_site_standard')),false,'site manager cannot author Global standard');
+select is(public.member_can_author_five_s_standard((select id from site_scope_ids where key='site_a_standard')),false,'site manager loses authoring even with only own-site mappings when promoted');
+select throws_ok(format('select public.set_five_s_standard_visibility_scope(%L::uuid,''site'')',(select id from site_scope_ids where key='cross_site_standard')),'42501','Organisation-wide management permission is required to change visibility','site manager cannot change Global to Local');
+select throws_ok(format('select public.create_five_s_standard_draft(''Blocked Global'',null,90,array[%L::uuid],''org'')',(select id from site_scope_ids where key='area_a')),'42501','Organisation-wide management permission is required to create a Global standard','site manager cannot create Global 5S');
+select throws_ok(format('select public.create_gemba_definition_draft(''Blocked Global'',null,30,array[%L::uuid],''org'')',(select id from site_scope_ids where key='area_a')),'42501','Organisation-wide management permission is required to create a Global standard','site manager cannot create Global Gemba');
+select lives_ok(format('select public.start_five_s_audit(%L::uuid,%L::uuid)',(select id from site_scope_ids where key='cross_site_standard'),(select id from site_scope_ids where key='site_a')), 'site manager can start shared audit on own-site unit');
 select * from finish();
 rollback;

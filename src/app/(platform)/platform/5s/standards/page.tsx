@@ -1,3 +1,12 @@
+import {
+  StandardVisibilityField,
+  StandardVisibilityBadge,
+} from "@/components/operational/standard-visibility-field";
+import {
+  standardVisibleAtSite,
+  isGlobalStandard,
+} from "@/lib/operational/standard-visibility";
+import { resolveActiveSiteScope } from "@/lib/organisation/portfolio-site-scope";
 import { ClipboardList } from "lucide-react";
 import { redirect } from "next/navigation";
 
@@ -19,7 +28,10 @@ import {
 } from "@/modules/organisation/site-context";
 import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { FIVE_S_PERMISSIONS } from "@/modules/operational/permissions";
-import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
+import {
+  currentMemberHasPermission,
+  currentMemberHasOrganisationScopedPermission,
+} from "@/modules/platform-shell/permissions";
 import { loadWorkplaceModuleView } from "@/modules/workplace/access";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 
@@ -37,7 +49,9 @@ export default async function FiveSStandardsPage() {
     currentMemberHasPermission(FIVE_S_PERMISSIONS.standardsManage),
     supabase
       .from("five_s_standards")
-      .select("id, display_name, description, created_at")
+      .select(
+        "id, display_name, description, created_at, visibility_scope, five_s_standard_applicable_units(unit_id)",
+      )
       .order("created_at", { ascending: false }),
   ]);
   const { data: loadedStandards, error: standardsError } = standardsResult;
@@ -69,13 +83,22 @@ export default async function FiveSStandardsPage() {
   }
 
   const authorableIdSet = new Set(authorableIds ?? []);
-  const standards = canManage
-    ? (loadedStandards ?? []).filter((standard) =>
-        authorableIdSet.has(standard.id),
-      )
-    : (loadedStandards ?? []);
-
   const { units, context } = await loadActiveSiteContext();
+  const scope = await resolveActiveSiteScope(supabase, context);
+  const canShare = await currentMemberHasOrganisationScopedPermission(
+    FIVE_S_PERMISSIONS.standardsManage,
+  );
+  const standards = (loadedStandards ?? []).filter(
+    (row) =>
+      standardVisibleAtSite(
+        row.visibility_scope,
+        row.five_s_standard_applicable_units.map((a) => a.unit_id),
+        scope.unitIds,
+      ) &&
+      (!canManage ||
+        isGlobalStandard(row.visibility_scope) ||
+        authorableIdSet.has(row.id)),
+  );
   const creationUnits = buildSiteScopedUnitOptions(units, context, {
     requireConcreteSite: true,
   });
@@ -156,6 +179,7 @@ export default async function FiveSStandardsPage() {
                 </p>
               </div>
               <FiveSScoringScaleFields idPrefix="create-scoring-scale" saved />
+              <StandardVisibilityField allowed={canShare} />
               <CompactApplicableUnitsField
                 hierarchyUnits={hierarchyUnits}
                 options={creationUnits.units}
@@ -203,7 +227,10 @@ export default async function FiveSStandardsPage() {
               className="rounded-md border border-border px-4 py-3 hover:bg-surface"
               data-testid={`five-s-standard-link-${s.id}`}
             >
-              <p className="font-medium">{s.display_name}</p>
+              <p className="font-medium">
+                {s.display_name}
+                <StandardVisibilityBadge scope={s.visibility_scope} />
+              </p>
               {s.description ? (
                 <p className="text-sm text-muted-foreground">{s.description}</p>
               ) : null}

@@ -109,7 +109,11 @@ function setup({
   };
   const filters: Array<[string, string, unknown]> = [];
   const from = vi.fn((table: string) => {
-    let matching = [...(tables[table] ?? [])];
+    let matching = [...(tables[table] ?? [])].map((row) =>
+      table === "five_s_standards" || table === "gemba_definitions"
+        ? { visibility_scope: "site", archived_at: null, ...row }
+        : row,
+    );
     let head = false;
     let single = false;
     const builder = {
@@ -119,6 +123,10 @@ function setup({
       },
       eq: (column: string, value: unknown) => {
         filters.push([table, column, value]);
+        matching = matching.filter((row) => row[column] === value);
+        return builder;
+      },
+      is: (column: string, value: unknown) => {
         matching = matching.filter((row) => row[column] === value);
         return builder;
       },
@@ -413,6 +421,39 @@ describe("LeanAI per-site setup readiness", () => {
     expect(scoped).toHaveBeenCalledWith("hierarchy.read", siteA);
   });
 
+  it("recognises published Global catalogues without local applicability", async () => {
+    const { load } = setup({
+      rows: {
+        five_s_standards: [
+          orgRow({
+            visibility_scope: "org",
+            "five_s_standard_versions.status": "published",
+            "five_s_standard_applicable_units.unit_id": childB,
+          }),
+        ],
+        gemba_definitions: [
+          orgRow({
+            visibility_scope: "org",
+            "gemba_definition_versions.status": "published",
+            "gemba_definition_applicable_units.unit_id": childB,
+          }),
+        ],
+      },
+    });
+    const result = await load({ unitIds: [siteA, childA] });
+    if (!("mode" in result) || result.mode !== "site")
+      throw new Error("Expected site");
+    expect(result.steps.find((s) => s.key === "site_five_s")).toMatchObject({
+      count: 1,
+      status: "ready",
+      canApplyInChat: false,
+    });
+    expect(result.steps.find((s) => s.key === "site_gemba")).toMatchObject({
+      count: 1,
+      status: "ready",
+      canApplyInChat: false,
+    });
+  });
   it("recognises configured selected-site data, exact mappings and org-wide programmes", async () => {
     const { load, from } = setup({
       people: { total_count: 2 },

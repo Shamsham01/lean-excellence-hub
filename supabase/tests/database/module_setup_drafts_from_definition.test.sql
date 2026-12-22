@@ -228,12 +228,12 @@ select is(
 select ok(
   not pg_catalog.has_function_privilege(
     'anon',
-    'public.create_five_s_standard_draft_from_definition(text, jsonb, uuid[])',
+    'public.create_five_s_standard_draft_from_definition(text, jsonb, uuid[], text)',
     'EXECUTE'
   )
   and not pg_catalog.has_function_privilege(
     'anon',
-    'public.create_gemba_definition_draft_from_definition(text, jsonb, uuid[])',
+    'public.create_gemba_definition_draft_from_definition(text, jsonb, uuid[], text)',
     'EXECUTE'
   ),
   'anon cannot execute module setup draft writers'

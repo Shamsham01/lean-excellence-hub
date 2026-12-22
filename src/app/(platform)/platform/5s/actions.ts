@@ -86,6 +86,9 @@ export async function createFiveSStandard(formData: FormData) {
     ...(description ? { target_description: description } : {}),
     target_threshold_percent: Number(formData.get("threshold") ?? 90),
     target_unit_ids: applicableUnitIds,
+    ...(formData.get("visibilityScope") === "org"
+      ? { target_visibility_scope: "org" }
+      : {}),
   });
 
   if (error) return { error: error.message };

@@ -115,11 +115,35 @@ export async function loadShopfloorTemplates(
       );
     }
   }
+  const globalIds =
+    units.length === 0
+      ? []
+      : kind === "fiveS"
+        ? await pages((from, to) =>
+            supabase
+              .from("five_s_standards")
+              .select("id")
+              .eq("organisation_id", organisationId)
+              .eq("visibility_scope", "org")
+              .order("id")
+              .range(from, to),
+          )
+        : await pages((from, to) =>
+            supabase
+              .from("gemba_definitions")
+              .select("id")
+              .eq("organisation_id", organisationId)
+              .eq("visibility_scope", "org")
+              .is("archived_at", null)
+              .order("id")
+              .range(from, to),
+          );
+  const globalIdSet = new Set(globalIds.map((t) => t.id));
   const candidates = units.filter(
     (u) =>
       safeFrameworkLabel(u.name) &&
       u.name.length <= 120 &&
-      applicability.some((a) => a.unitId === u.id),
+      (globalIdSet.size > 0 || applicability.some((a) => a.unitId === u.id)),
   );
   const permitted: typeof candidates = [];
   for (let i = 0; i < candidates.length; i += 20) {
@@ -140,11 +164,12 @@ export async function loadShopfloorTemplates(
     permitted.push(...batch.filter((u) => u !== null));
   }
   const templateIds = [
-    ...new Set(
-      applicability
+    ...new Set([
+      ...(permitted.length ? globalIdSet : []),
+      ...applicability
         .filter((a) => permitted.some((u) => u.id === a.unitId))
         .map((a) => a.templateId),
-    ),
+    ]),
   ];
   const templates: { id: string; display_name: string }[] = [];
   const versions: { id: string; templateId: string; version_number: number }[] =
@@ -219,8 +244,12 @@ export async function loadShopfloorTemplates(
           ? `${t.display_name} (Version ${t.version})`
           : t.display_name,
       units: permitted
-        .filter((u) =>
-          applicability.some((a) => a.templateId === t.id && a.unitId === u.id),
+        .filter(
+          (u) =>
+            globalIdSet.has(t.id) ||
+            applicability.some(
+              (a) => a.templateId === t.id && a.unitId === u.id,
+            ),
         )
         .sort(
           (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),

@@ -16,7 +16,7 @@ export async function loadActivityScheduleUnitOptions(
   const supabase = await createServerSupabaseClient();
   const { data: fiveS, error: fiveSError } = await supabase
     .from("five_s_standards")
-    .select("id")
+    .select("id, visibility_scope")
     .eq("id", activityResourceId)
     .maybeSingle();
 
@@ -29,6 +29,7 @@ export async function loadActivityScheduleUnitOptions(
   }
 
   if (fiveS) {
+    if (fiveS.visibility_scope === "org") return { units };
     const { data: applicabilityRows, error: applicabilityError } =
       await supabase
         .from("five_s_standard_applicable_units")
@@ -59,7 +60,7 @@ export async function loadActivityScheduleUnitOptions(
 
   const { data: gemba, error: gembaError } = await supabase
     .from("gemba_definitions")
-    .select("id")
+    .select("id, visibility_scope")
     .eq("id", activityResourceId)
     .maybeSingle();
 
@@ -71,7 +72,7 @@ export async function loadActivityScheduleUnitOptions(
     };
   }
 
-  if (!gemba) {
+  if (!gemba || gemba.visibility_scope === "org") {
     return { units };
   }
 

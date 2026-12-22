@@ -165,3 +165,36 @@ describe("schedulable activities", () => {
     ]);
   });
 });
+
+it("includes published Global standards/definitions even without local mappings", () => {
+  const global = [
+    { id: "shared", display_name: "Shared", visibility_scope: "org" },
+  ];
+  for (const build of [
+    buildSchedulableFiveSOptions,
+    buildSchedulableGembaOptions,
+  ]) {
+    expect(
+      build(
+        global,
+        new Set(["shared"]),
+        new Map(),
+        unitStatusById,
+        configurationUnits,
+        hierarchyUnits,
+      ),
+    ).toMatchObject([
+      { id: "shared", applicabilitySummary: "Available on all sites" },
+    ]);
+    expect(
+      build(
+        global,
+        new Set(),
+        new Map(),
+        unitStatusById,
+        configurationUnits,
+        hierarchyUnits,
+      ),
+    ).toEqual([]);
+  }
+});

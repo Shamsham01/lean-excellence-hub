@@ -7,7 +7,10 @@ import {
   filterUnitsForActiveSite,
 } from "@/modules/organisation/site-context";
 import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
-import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
+import {
+  currentMemberHasPermission,
+  currentMemberHasOrganisationScopedPermission,
+} from "@/modules/platform-shell/permissions";
 import { formatFiveSScaleRange } from "@/modules/5s/scoring-scale";
 import {
   fiveSQuestionTypeLabel,
@@ -27,6 +30,9 @@ export default async function FiveSQuickStartPage() {
     notFound();
   }
   const canManage = await currentMemberHasPermission(
+    FIVE_S_PERMISSIONS.standardsManage,
+  );
+  const canShare = await currentMemberHasOrganisationScopedPermission(
     FIVE_S_PERMISSIONS.standardsManage,
   );
   const { units, context } = await loadActiveSiteContext();
@@ -79,6 +85,7 @@ export default async function FiveSQuickStartPage() {
             <DeployQuickStartForm
               action={deployFiveSQuickStart}
               templateKey={template.key}
+              canShare={canShare}
               hierarchyUnits={hierarchyUnits}
               units={creationUnits.units}
               requiresSiteSelection={creationUnits.requiresSiteSelection}

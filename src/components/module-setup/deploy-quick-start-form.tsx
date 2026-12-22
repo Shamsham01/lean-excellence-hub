@@ -1,5 +1,6 @@
 "use client";
 
+import { StandardVisibilityField } from "@/components/operational/standard-visibility-field";
 import { useState, useTransition } from "react";
 
 import { CompactApplicableUnitsField } from "@/components/organisation/compact-applicable-units-field";
@@ -17,6 +18,7 @@ type DeployQuickStartFormProps = {
   units: UnitSelectOption[];
   requiresSiteSelection: boolean;
   showThreshold: boolean;
+  canShare?: boolean;
   defaultThreshold?: number;
 };
 
@@ -27,6 +29,7 @@ export function DeployQuickStartForm({
   units,
   requiresSiteSelection,
   showThreshold,
+  canShare = false,
   defaultThreshold,
 }: DeployQuickStartFormProps) {
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +69,7 @@ export function DeployQuickStartForm({
           </p>
         </div>
       ) : null}
+      <StandardVisibilityField allowed={canShare} />
       <CompactApplicableUnitsField
         hierarchyUnits={hierarchyUnits}
         options={units}

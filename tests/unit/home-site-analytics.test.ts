@@ -7,6 +7,7 @@ import { loadPlatformHomeAnalytics } from "@/modules/platform-analytics/home";
 import {
   homeAttentionOverviewArgs,
   homeOverdueActionsCountQuery,
+  homeRecentAssessmentsQuery,
 } from "@/modules/platform-analytics/home-site-scope";
 import type { HomeVisibility } from "@/modules/platform-shell/home-sections";
 import type { ActiveSiteContext } from "@/modules/organisation/site-context";
@@ -285,5 +286,35 @@ describe("home attention site scope", () => {
     expect(homeAttentionOverviewArgs(siteContext("legacy"))).toEqual({});
     expect(allCapture.rpcBody("get_suggestions_overview")).toEqual({});
     expect(allCapture.rpcBody("get_benefits_overview")).toEqual({});
+  });
+});
+
+describe("home recent assessments site scope", () => {
+  it("reads the three latest assessments within the active site subtree", async () => {
+    const { supabase, query } = captureQueries();
+    await homeRecentAssessmentsQuery(supabase, scope);
+
+    const params = query("maturity_assessments");
+    expect(params.get("site_unit_id")).toBe(`in.(${siteId},${descendantId})`);
+    expect(params.get("select")).toBe("id,status,assessment_type");
+    expect(params.get("order")).toBe("updated_at.desc");
+    expect(params.get("limit")).toBe("3");
+  });
+
+  it("leaves recent assessments unscoped in all sites and legacy", async () => {
+    const { supabase, query } = captureQueries();
+    await homeRecentAssessmentsQuery(supabase, { unitIds: null });
+
+    const params = query("maturity_assessments");
+    expect(params.has("site_unit_id")).toBe(false);
+    expect(params.get("order")).toBe("updated_at.desc");
+    expect(params.get("limit")).toBe("3");
+  });
+
+  it("matches no recent assessments for an unresolved site", async () => {
+    const { supabase, query } = captureQueries();
+    await homeRecentAssessmentsQuery(supabase, { unitIds: [] });
+
+    expect(query("maturity_assessments").get("site_unit_id")).toBe("in.()");
   });
 });

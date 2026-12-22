@@ -1,3 +1,14 @@
+import {
+  StandardVisibilityEditor,
+  StandardVisibilityBadge,
+} from "@/components/operational/standard-visibility-field";
+import {
+  standardVisibleAtSite,
+  isGlobalStandard,
+  standardExecutionIds,
+} from "@/lib/operational/standard-visibility";
+import { resolveActiveSiteScope } from "@/lib/organisation/portfolio-site-scope";
+import { revalidatePath } from "next/cache";
 import { notFound } from "next/navigation";
 
 import {
@@ -52,7 +63,10 @@ import {
   filterUnitsForActiveSite,
 } from "@/modules/organisation/site-context";
 import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
-import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
+import {
+  currentMemberHasPermission,
+  currentMemberHasOrganisationScopedPermission,
+} from "@/modules/platform-shell/permissions";
 import {
   loadWorkplaceRecordFallback,
   loadWorkplaceRecordView,
@@ -89,13 +103,15 @@ export default async function FiveSStandardDetailPage({
     Array.isArray(query.saved) ? query.saved[0] : query.saved,
   );
   const supabase = await createServerSupabaseClient();
-  const [canManage, canSchedule, { data: standard, error: standardError }] =
+  const [authorResult, canSchedule, { data: standard, error: standardError }] =
     await Promise.all([
-      currentMemberHasPermission(FIVE_S_PERMISSIONS.standardsManage),
+      supabase.rpc("member_can_author_five_s_standard", {
+        target_standard_id: id,
+      }),
       currentMemberHasPermission(SCHEDULE_PERMISSIONS.manage),
       supabase
         .from("five_s_standards")
-        .select("id, display_name, description")
+        .select("id, display_name, description, visibility_scope")
         .eq("id", id)
         .maybeSingle(),
     ]);
@@ -144,6 +160,43 @@ export default async function FiveSStandardDetailPage({
     applicabilityError,
     applicabilityRows,
   );
+  const scope = await resolveActiveSiteScope(supabase, context);
+  if (
+    !standardVisibleAtSite(
+      standard.visibility_scope,
+      [...applicableIds],
+      scope.unitIds,
+    )
+  )
+    notFound();
+  const canManage = !authorResult.error && authorResult.data === true;
+  const canShare = await currentMemberHasOrganisationScopedPermission(
+    FIVE_S_PERMISSIONS.standardsManage,
+  );
+  const global = isGlobalStandard(standard.visibility_scope);
+  async function saveVisibility(form: FormData) {
+    "use server";
+    const db = await createServerSupabaseClient();
+    const { error } = await db.rpc("set_five_s_standard_visibility_scope", {
+      target_standard_id: id,
+      target_visibility_scope:
+        form.get("visibilityScope") === "org" ? "org" : "site",
+    });
+    if (error)
+      return error.code === "22023" || error.code === "42501"
+        ? error.message
+        : "Visibility could not be saved. Try again.";
+    for (const path of [
+      "/platform/5s",
+      "/platform/5s/standards",
+      "/platform/5s/standards/" + id,
+      "/platform/5s/setup",
+      "/platform/schedule",
+      "/platform/leanai",
+    ])
+      revalidatePath(path);
+    return null;
+  }
   const mappedUnitIds = [...applicableIds];
   const [{ data: mappedUnits, error: mappedUnitsError }, authoring] =
     await Promise.all([
@@ -182,7 +235,11 @@ export default async function FiveSStandardDetailPage({
   const executionUnits = buildApplicableSiteScopedUnitOptions(
     units,
     context,
-    applicabilitySelection.confirmedActiveIds,
+    standardExecutionIds(
+      standard.visibility_scope,
+      applicabilitySelection.confirmedActiveIds,
+      configurationUnits.units.map((u) => u.id),
+    ),
     { requireConcreteSite: true },
   );
   const applicabilityLabels = formatApplicableUnitLabels(
@@ -194,7 +251,9 @@ export default async function FiveSStandardDetailPage({
   );
 
   const canPublishQuestions = isTemplateAuthoringPublishReady(authoring);
-  const hasApplicableUnits = applicabilitySelection.confirmedActiveIds.size > 0;
+  const hasApplicableUnits = global
+    ? [...applicableIds].some((id) => unitStatusById.get(id) === "active")
+    : applicabilitySelection.confirmedActiveIds.size > 0;
   const draftScale = parseFiveSScoringScale(draftVersion?.scoring_scale);
   const publishedScale = parseFiveSScoringScale(
     publishedVersion?.scoring_scale,
@@ -278,6 +337,7 @@ export default async function FiveSStandardDetailPage({
       />
 
       <div className="flex flex-wrap gap-2">
+        <StandardVisibilityBadge scope={standard.visibility_scope} />
         {loadedVersions.map((version) => (
           <Badge key={version.id} variant="outline">
             v{version.version_number} · {version.status}
@@ -300,7 +360,9 @@ export default async function FiveSStandardDetailPage({
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <p data-testid="five-s-applicable-areas">
-            {applicabilityLabels.length > 0 ? (
+            {global ? (
+              <span className="font-medium">Available on all sites</span>
+            ) : applicabilityLabels.length > 0 ? (
               <>
                 <span className="text-sm text-muted-foreground">
                   Applicable to:{" "}
@@ -316,6 +378,19 @@ export default async function FiveSStandardDetailPage({
               </span>
             )}
           </p>
+          {canShare && (
+            <StandardVisibilityEditor
+              key={global ? "org" : "site"}
+              global={global}
+              action={saveVisibility}
+            />
+          )}
+          {canManage && global && (
+            <p className="text-sm text-muted-foreground">
+              Keep at least one applicable unit for publication and any future
+              Local scope.
+            </p>
+          )}
           {canManage ? (
             <FiveSApplicabilityEditor
               standardId={id}
@@ -413,44 +488,46 @@ export default async function FiveSStandardDetailPage({
               ))
             )}
 
-            <form action={publishFiveSStandardFromForm}>
-              <input type="hidden" name="versionId" value={draftVersion.id} />
-              <input type="hidden" name="standardId" value={id} />
-              {!canPublishQuestions ? (
-                <p
-                  className="mb-3 text-sm text-muted-foreground"
-                  data-testid="publish-blocked-reason"
+            {canManage && (
+              <form action={publishFiveSStandardFromForm}>
+                <input type="hidden" name="versionId" value={draftVersion.id} />
+                <input type="hidden" name="standardId" value={id} />
+                {!canPublishQuestions ? (
+                  <p
+                    className="mb-3 text-sm text-muted-foreground"
+                    data-testid="publish-blocked-reason"
+                  >
+                    Add at least one audit question before publishing this
+                    standard.
+                  </p>
+                ) : null}
+                {canPublishQuestions && !hasApplicableUnits ? (
+                  <p
+                    className="mb-3 text-sm text-muted-foreground"
+                    data-testid="publish-blocked-reason"
+                  >
+                    Assign at least one applicable area before publishing this
+                    standard.
+                  </p>
+                ) : null}
+                {canPublishQuestions && hasApplicableUnits && !scaleReady ? (
+                  <p
+                    className="mb-3 text-sm text-muted-foreground"
+                    data-testid="publish-blocked-reason"
+                  >
+                    Save a scoring scale before publishing scored questions.
+                  </p>
+                ) : null}
+                <Button
+                  type="submit"
+                  className="min-h-11"
+                  disabled={!canPublish}
+                  data-testid="publish-five-s-standard"
                 >
-                  Add at least one audit question before publishing this
-                  standard.
-                </p>
-              ) : null}
-              {canPublishQuestions && !hasApplicableUnits ? (
-                <p
-                  className="mb-3 text-sm text-muted-foreground"
-                  data-testid="publish-blocked-reason"
-                >
-                  Assign at least one applicable area before publishing this
-                  standard.
-                </p>
-              ) : null}
-              {canPublishQuestions && hasApplicableUnits && !scaleReady ? (
-                <p
-                  className="mb-3 text-sm text-muted-foreground"
-                  data-testid="publish-blocked-reason"
-                >
-                  Save a scoring scale before publishing scored questions.
-                </p>
-              ) : null}
-              <Button
-                type="submit"
-                className="min-h-11"
-                disabled={!canPublish}
-                data-testid="publish-five-s-standard"
-              >
-                Publish standard
-              </Button>
-            </form>
+                  Publish standard
+                </Button>
+              </form>
+            )}
           </CardContent>
         </Card>
       ) : publishedVersion ? (

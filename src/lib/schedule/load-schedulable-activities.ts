@@ -33,11 +33,12 @@ export async function loadSchedulableActivities(): Promise<{
   const [fiveSResult, gembaResult] = await Promise.all([
     supabase
       .from("five_s_standards")
-      .select("id, display_name")
+      .select("id, display_name, visibility_scope")
       .order("display_name", { ascending: true }),
     supabase
       .from("gemba_definitions")
-      .select("id, display_name")
+      .select("id, display_name, visibility_scope")
+      .is("archived_at", null)
       .order("display_name", { ascending: true }),
   ]);
 

@@ -17,6 +17,7 @@ import { loadPlatformHomeAnalytics } from "@/modules/platform-analytics/home";
 import {
   homeAttentionOverviewArgs,
   homeOverdueActionsCountQuery,
+  homeRecentAssessmentsQuery,
 } from "@/modules/platform-analytics/home-site-scope";
 import { createServerSupabaseClient } from "@/platform/supabase/server";
 import { AppLink } from "@/components/ui/app-link";
@@ -173,11 +174,7 @@ export default async function PlatformHomePage({
       ? homeOverdueActionsCountQuery(supabase, scope, nowIso)
       : { count: null },
     home.recentAssessments
-      ? supabase
-          .from("maturity_assessments")
-          .select("id, status, assessment_type")
-          .order("updated_at", { ascending: false })
-          .limit(3)
+      ? homeRecentAssessmentsQuery(supabase, scope)
       : { data: null },
     home.templates
       ? supabase.from("templates").select("id", { count: "exact", head: true })

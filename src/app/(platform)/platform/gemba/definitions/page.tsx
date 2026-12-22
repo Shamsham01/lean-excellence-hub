@@ -1,3 +1,12 @@
+import {
+  StandardVisibilityField,
+  StandardVisibilityBadge,
+} from "@/components/operational/standard-visibility-field";
+import {
+  standardVisibleAtSite,
+  isGlobalStandard,
+} from "@/lib/operational/standard-visibility";
+import { resolveActiveSiteScope } from "@/lib/organisation/portfolio-site-scope";
 import { Footprints } from "lucide-react";
 
 import { DefinitionForm } from "@/components/gemba/definition-form";
@@ -42,7 +51,10 @@ import { loadActiveSiteContext } from "@/modules/organisation/site-context-serve
 
 import { GEMBA_PERMISSIONS } from "@/modules/operational/permissions";
 
-import { currentMemberHasPermission } from "@/modules/platform-shell/permissions";
+import {
+  currentMemberHasPermission,
+  currentMemberHasOrganisationScopedPermission,
+} from "@/modules/platform-shell/permissions";
 
 import { loadWorkplaceModuleView } from "@/modules/workplace/access";
 
@@ -79,7 +91,7 @@ export default async function GembaDefinitionsPage({
       .from("gemba_definitions")
 
       .select(
-        "id, display_name, gemba_definition_versions(status, version_number, gemba_walks(count)), gemba_definition_applicable_units(unit_id)",
+        "id, display_name, visibility_scope, gemba_definition_versions(status, version_number, gemba_walks(count)), gemba_definition_applicable_units(unit_id)",
       )
 
       .is("archived_at", null)
@@ -123,14 +135,22 @@ export default async function GembaDefinitionsPage({
 
   const authorableIdSet = new Set(authorableIds ?? []);
 
-  const definitions = canManage
-    ? (loadedDefinitions ?? []).filter((definition) =>
-        authorableIdSet.has(definition.id),
-      )
-    : (loadedDefinitions ?? []);
-
   const { units, context } = await loadActiveSiteContext();
-
+  const scope = await resolveActiveSiteScope(supabase, context);
+  const canShare = await currentMemberHasOrganisationScopedPermission(
+    GEMBA_PERMISSIONS.definitionsManage,
+  );
+  const definitions = (loadedDefinitions ?? []).filter(
+    (row) =>
+      standardVisibleAtSite(
+        row.visibility_scope,
+        row.gemba_definition_applicable_units.map((a) => a.unit_id),
+        scope.unitIds,
+      ) &&
+      (!canManage ||
+        isGlobalStandard(row.visibility_scope) ||
+        authorableIdSet.has(row.id)),
+  );
   const creationUnits = buildSiteScopedUnitOptions(units, context, {
     requireConcreteSite: true,
   });
@@ -139,15 +159,16 @@ export default async function GembaDefinitionsPage({
     requireConcreteSite: true,
   });
 
-  const { data: schedules, error: scheduleError } = canManage
-    ? await supabase
-        .from("schedule_definitions")
-        .select("activity_resource_id")
-        .in(
-          "activity_resource_id",
-          definitions.map((d) => d.id),
-        )
-    : { data: [], error: null };
+  const { data: schedules, error: scheduleError } =
+    canManage && definitions.length > 0
+      ? await supabase
+          .from("schedule_definitions")
+          .select("activity_resource_id")
+          .in(
+            "activity_resource_id",
+            definitions.map((d) => d.id),
+          )
+      : { data: [], error: null };
 
   if (scheduleError)
     return (
@@ -232,6 +253,7 @@ export default async function GembaDefinitionsPage({
               value={context.activeSiteId ?? ""}
             />
 
+            <StandardVisibilityField allowed={canShare} />
             <Button className="min-h-11" disabled={!context.activeSiteId}>
               Deploy standard template
             </Button>
@@ -295,6 +317,7 @@ export default async function GembaDefinitionsPage({
                 />
               </div>
 
+              <StandardVisibilityField allowed={canShare} />
               <CompactApplicableUnitsField
                 hierarchyUnits={hierarchyUnits}
 
@@ -381,34 +404,41 @@ export default async function GembaDefinitionsPage({
                             className="inline-flex min-h-11 items-center font-medium"
                           >
                             {d.display_name}
-                          </AppLink>{" "}
+                          </AppLink>
+                          <StandardVisibilityBadge scope={d.visibility_scope} />{" "}
                           <span className="text-muted-foreground">
                             {latest?.status}
                           </span>
                         </td>
 
-                        <td>{areas.join(", ") || "—"}</td>
+                        <td>
+                          {isGlobalStandard(d.visibility_scope)
+                            ? "Available on all sites"
+                            : areas.join(", ") || "—"}
+                        </td>
                         <td>
                           <Button variant="ghost" className="min-h-11" asChild>
                             <AppLink
                               href={`/platform/gemba/definitions/${d.id}`}
                               data-testid={`gemba-definition-link-${d.id}`}
                             >
-                              {canManage ? "Edit" : "View"}
+                              {authorableIdSet.has(d.id) ? "Edit" : "View"}
                             </AppLink>
                           </Button>
                         </td>
 
                         {canManage && (
                           <td>
-                            <DefinitionForm
-                              action={remove.bind(null, d.id)}
-                              confirmation={`${removal} "${d.display_name}"?`}
-                            >
-                              <Button variant="outline" className="min-h-11">
-                                {removal}
-                              </Button>
-                            </DefinitionForm>
+                            {authorableIdSet.has(d.id) && (
+                              <DefinitionForm
+                                action={remove.bind(null, d.id)}
+                                confirmation={`${removal} "${d.display_name}"?`}
+                              >
+                                <Button variant="outline" className="min-h-11">
+                                  {removal}
+                                </Button>
+                              </DefinitionForm>
+                            )}
                           </td>
                         )}
                       </tr>

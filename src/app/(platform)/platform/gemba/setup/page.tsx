@@ -1,3 +1,5 @@
+import { countVisibleStandards } from "@/lib/operational/standard-visibility";
+import { loadActiveSiteContext } from "@/modules/organisation/site-context-server";
 import { ModuleSetupChooser } from "@/components/module-setup/module-setup-chooser";
 import { AppLink } from "@/components/ui/app-link";
 import { loadModuleSetupBuilderAccess } from "@/modules/module-setup/ai-builder/access";
@@ -16,11 +18,9 @@ export default async function GembaSetupPage() {
     GEMBA_PERMISSIONS.definitionsManage,
   );
   const supabase = await createServerSupabaseClient();
-  const [{ count }, access] = await Promise.all([
-    supabase
-      .from("gemba_definitions")
-      .select("id", { count: "exact", head: true })
-      .is("archived_at", null),
+  const { context } = await loadActiveSiteContext();
+  const [count, access] = await Promise.all([
+    countVisibleStandards(supabase, context, "gemba"),
     canManage
       ? loadModuleSetupBuilderAccess({
           managePermission: GEMBA_PERMISSIONS.definitionsManage,
