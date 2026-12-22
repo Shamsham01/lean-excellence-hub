@@ -880,6 +880,70 @@ describe("LeanAI Workspace", () => {
       created.getByRole("link", { name: "Open suggestion" }),
     ).toHaveAttribute("href", "/platform/suggestions/suggestion-id");
   });
+  it("renders linked Project approval and status link", async () => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        record_proposal: {
+          type: "suggestion.create_project",
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: null,
+          problem_solving_case: null,
+          project: null,
+          schedule: null,
+          suggestion_review: null,
+          recognition: null,
+          suggestion_implementation: null,
+          suggestion_project: { target: "IDEA-0007" },
+          why: "Create project",
+        },
+      },
+      recordApproval: {
+        turnId: "turn",
+        proposalKey: "key",
+        token: "signed",
+        preview: {
+          title: "Create CI Project from Suggestion for Packing",
+          target: "CI Projects",
+          changes: [{ label: "Status", value: "Draft" }],
+          note: "The Project is created as a draft and linked to the Suggestion. Open it to complete the charter.",
+        },
+      },
+    });
+    apply.mockResolvedValueOnce({
+      ok: true,
+      recordType: "project",
+      label: "PROJ-0007",
+      href: "/platform/projects/project-id",
+    });
+    mount();
+    await ask(
+      "Create a project from IDEA-0007.",
+      "Create CI Project from Suggestion for Packing",
+    );
+    expect(apply).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Nothing is saved until you click Approve & Create."),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "The Project is created as a draft and linked to the Suggestion. Open it to complete the charter.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Approve & Create" }),
+    );
+    const created = within(
+      await screen.findByRole("region", { name: "CI Project draft created" }),
+    );
+    expect(
+      created.getByRole("link", { name: "Open CI Project" }),
+    ).toHaveAttribute("href", "/platform/projects/project-id");
+  });
   it.each([
     ["claimed", "Suggestion claimed"],
     ["review_started", "Suggestion review started"],
