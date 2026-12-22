@@ -202,9 +202,7 @@ export function groundWorkspaceQuestionCard(
       field?.startsWith("schedule_") ||
       field?.startsWith("suggestion_review_") ||
       field === "suggestion_reference" ||
-      field === "suggestion_employee_feedback" ||
-      field === "suggestion_impact" ||
-      field === "suggestion_effort"
+      field === "suggestion_employee_feedback"
     ) {
       questions.push({
         ...question,

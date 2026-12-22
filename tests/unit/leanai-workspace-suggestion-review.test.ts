@@ -92,6 +92,10 @@ function fixture(overrides: Partial<WorkspaceSuggestionReviewDraft> = {}) {
   const history: Record<string, unknown>[] = [];
   let allowed = true;
   const permissions = () => ({
+    is_active_reviewer: reviewer?.member_id === member,
+    can_assign: false,
+    can_delegate: false,
+    delegation_authority: null,
     can_claim: allowed && row.status === "submitted" && !reviewer,
     can_begin_review:
       allowed &&
@@ -104,7 +108,21 @@ function fixture(overrides: Partial<WorkspaceSuggestionReviewDraft> = {}) {
   });
   const context = () =>
     ({
-      suggestion: { ...row },
+      suggestion: {
+        ...row,
+        problem_or_opportunity: null,
+        proposed_idea: null,
+        category_name: null,
+        programme_name: null,
+        origin_unit_name: null,
+        submitted_at: null,
+        created_at: row.updated_at,
+        parked_at: null,
+        parked_rationale: null,
+      },
+      pending_approver: null,
+      task_owner: null,
+      eligible_reviewers: [],
       reviewer,
       permissions: permissions(),
     }) as SuggestionReviewContext;
@@ -130,54 +148,63 @@ function fixture(overrides: Partial<WorkspaceSuggestionReviewDraft> = {}) {
     row.status = value;
     row.updated_at = date;
   }
-  const rpc = vi.fn(async (name: string, args: Record<string, unknown>) => {
-    if (name === "get_suggestion_review_context")
-      return { data: context(), error: null };
-    if (name === "get_suggestion_review_queue")
-      return { data: { items: all }, error: null };
-    if (name === "claim_suggestion_for_review") {
-      setReviewer();
-      return { data: randomUUID(), error: null };
-    }
-    if (name === "begin_suggestion_review") {
-      status("under_review");
+  const rpc = vi.fn(
+    async (
+      name: string,
+      args: Record<string, unknown>,
+    ): Promise<{
+      data: unknown;
+      error: { code: string; message: string } | null;
+    }> => {
+      if (name === "get_suggestion_review_context")
+        return { data: context(), error: null };
+      if (name === "get_suggestion_review_queue")
+        return { data: { items: all }, error: null };
+      if (name === "claim_suggestion_for_review") {
+        setReviewer();
+        return { data: randomUUID(), error: null };
+      }
+      if (name === "begin_suggestion_review") {
+        status("under_review");
+        return { data: true, error: null };
+      }
+      const decision = (
+        {
+          approve_suggestion: "accept",
+          decline_suggestion: "reject",
+          park_suggestion: "park",
+          record_suggestion_review: "needs_more_information",
+        } as Record<string, string>
+      )[name];
+      if (!decision) throw Error(name);
+      reviews.unshift({
+        id: randomUUID(),
+        organisation_id: orgId,
+        suggestion_id: id,
+        reviewer_membership_id: member,
+        decision,
+        impact_level: args.target_impact_level,
+        effort_level: args.target_effort_level,
+        rationale: args.target_rationale,
+        employee_feedback: args.target_employee_feedback,
+        implementation_recommendation:
+          args.target_implementation_recommendation ?? null,
+        created_at: new Date(Date.now() + 1).toISOString(),
+      });
+      if (decision !== "needs_more_information")
+        status(
+          (
+            {
+              accept: "accepted",
+              reject: "rejected",
+              park: "parked",
+            } as Record<string, string>
+          )[decision]!,
+        );
+      if (decision === "accept" || decision === "reject") reviewer = null;
       return { data: true, error: null };
-    }
-    const decision = (
-      {
-        approve_suggestion: "accept",
-        decline_suggestion: "reject",
-        park_suggestion: "park",
-        record_suggestion_review: "needs_more_information",
-      } as Record<string, string>
-    )[name];
-    if (!decision) throw Error(name);
-    reviews.unshift({
-      id: randomUUID(),
-      organisation_id: orgId,
-      suggestion_id: id,
-      reviewer_membership_id: member,
-      decision,
-      impact_level: args.target_impact_level,
-      effort_level: args.target_effort_level,
-      rationale: args.target_rationale,
-      employee_feedback: args.target_employee_feedback,
-      implementation_recommendation:
-        args.target_implementation_recommendation ?? null,
-      created_at: new Date(Date.now() + 1).toISOString(),
-    });
-    if (decision !== "needs_more_information")
-      status(
-        (
-          { accept: "accepted", reject: "rejected", park: "parked" } as Record<
-            string,
-            string
-          >
-        )[decision]!,
-      );
-    if (decision === "accept" || decision === "reject") reviewer = null;
-    return { data: true, error: null };
-  });
+    },
+  );
   const from = vi.fn((table: string) => {
     let data: Record<string, unknown>[] =
       table === "improvement_suggestions"
