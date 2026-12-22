@@ -7,7 +7,10 @@ import {
 } from "@/app/(platform)/platform/leanai/assistant/apply-proposal";
 import { prepareWorkspaceSetupProposal } from "@/app/(platform)/platform/leanai/assistant/setup-proposal";
 import { groundWorkspaceQuestionCard } from "@/modules/leanai-context/workspace/form-grounding";
-import { loadShopfloorStartOptions } from "@/modules/leanai-context/workspace/shopfloor-start-options";
+import {
+  loadShopfloorStartOptions,
+  loadShopfloorTemplates,
+} from "@/modules/leanai-context/workspace/shopfloor-start-options";
 import {
   parseWorkspaceQuestionCard,
   parseWorkspaceRecordProposal,
@@ -265,6 +268,45 @@ afterEach(() => vi.unstubAllEnvs());
 describe.each(["five_s_audit.start", "gemba_walk.start"] as const)(
   "%s",
   (type) => {
+    it("loads only published, applicable and readable schedule units without perform permission", async () => {
+      const f = fixture(type);
+      permission.mockImplementation(async (p: string) => p.endsWith(".read"));
+      gate.mockResolvedValue({
+        ok: false,
+        error: "Activity start not entitled",
+      });
+      const kind = type === "five_s_audit.start" ? "fiveS" : "gemba";
+      expect(
+        await loadShopfloorTemplates(
+          f.supabase,
+          f.organisationId,
+          f.site,
+          kind,
+          "schedule",
+        ),
+      ).toMatchObject([
+        { id: f.templateId, units: [{ id: f.unitId, name: "Packing" }] },
+      ]);
+      expect(
+        await loadShopfloorTemplates(
+          f.supabase,
+          f.organisationId,
+          f.site,
+          kind,
+        ),
+      ).toEqual([]);
+      f.tables[f.versionTable]![0]!.status = "draft";
+      expect(
+        await loadShopfloorTemplates(
+          f.supabase,
+          f.organisationId,
+          f.site,
+          kind,
+          "schedule",
+        ),
+      ).toEqual([]);
+    });
+
     it("strictly parses nullable template and one unit label only", () => {
       const p = proposal(type);
       expect(parseWorkspaceRecordProposal(p)).toMatchObject(p);

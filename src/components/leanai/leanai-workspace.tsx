@@ -596,6 +596,10 @@ export function LeanAiWorkspace({
             {
               ...proposal,
               error: result.message,
+              ...("scheduleHref" in result &&
+              result.scheduleHref === "/platform/schedule"
+                ? { scheduleHref: result.scheduleHref }
+                : {}),
               ...("shopfloorHref" in result &&
               (result.shopfloorHref === "/platform/5s" ||
                 result.shopfloorHref === "/platform/gemba")
@@ -646,6 +650,7 @@ export function LeanAiWorkspace({
           ],
           suggestion: ["Suggestion submitted", "Open suggestion"],
           action: ["Action created", "Open action"],
+          schedule: ["Schedule created", "Open schedule"],
           unit: ["Areas created", "Open organisation structure"],
           suggestion_categories: [
             "Suggestion categories created",

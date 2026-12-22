@@ -658,6 +658,9 @@ function fakeWorkspaceInteractiveResponse(
   );
   const asksHierarchy = request === "leanai-e2e-hierarchy";
   const asksUnitUpdate = request === "leanai-e2e-unit-update";
+  const scheduleKind = /^leanai-e2e-schedule-create (five-s|gemba)$/.exec(
+    request,
+  )?.[1];
   const asksActionUpdate = /^leanai-e2e-action-update (done|reschedule)$/.exec(
     request,
   )?.[1];
@@ -668,6 +671,7 @@ function fakeWorkspaceInteractiveResponse(
     !asksHierarchy &&
     !asksUnitUpdate &&
     !asksActionUpdate &&
+    !scheduleKind &&
     !asksAssessment &&
     !assessmentAnswer &&
     !draftKind &&
@@ -840,6 +844,34 @@ function fakeWorkspaceInteractiveResponse(
         ],
       };
     }
+  } else if (scheduleKind) {
+    message = "Review the weekly schedule.";
+    recordProposal = {
+      type: "schedule.create",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      schedule: {
+        activity_kind: scheduleKind === "five-s" ? "five_s" : "gemba",
+        activity: null,
+        unit: null,
+        title: "LeanAI weekly schedule",
+        frequency: "weekly",
+        interval: null,
+        weekdays: ["monday"],
+        monthly_day: null,
+        start_date: new Date(Date.now() + 7 * 86400000)
+          .toISOString()
+          .slice(0, 10),
+        local_time: "09:00",
+        all_day: false,
+        end_date: null,
+        owner: null,
+        description: null,
+      },
+      why: "Create a recurring schedule after approval.",
+    };
   } else if (asksActionUpdate) {
     if (!workspaceKnowledge?.actionUpdateInChat) return null;
     message = "Review the requested Action update.";
@@ -1398,7 +1430,12 @@ function fakeWorkspaceInteractiveResponse(
       proposal: null,
       question_card: questionCard,
       record_proposal: recordProposal
-        ? { problem_solving_case: null, project: null, ...recordProposal }
+        ? {
+            problem_solving_case: null,
+            project: null,
+            schedule: null,
+            ...recordProposal,
+          }
         : null,
     },
     toolCalls: [],

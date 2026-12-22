@@ -597,6 +597,74 @@ describe("LeanAI Workspace", () => {
     );
   });
 
+  it("renders schedule-specific approval and opens the created schedule", async () => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        record_proposal: {
+          type: "schedule.create",
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: null,
+          problem_solving_case: null,
+          project: null,
+          schedule: {
+            activity_kind: "five_s",
+            activity: "Workplace 5S",
+            unit: "Line 2",
+            title: null,
+            frequency: "weekly",
+            interval: null,
+            weekdays: ["monday"],
+            monthly_day: null,
+            start_date: "2099-01-04",
+            local_time: "09:00",
+            all_day: false,
+            end_date: null,
+            owner: null,
+            description: null,
+          },
+          why: "Weekly audit",
+        },
+      },
+      recordApproval: {
+        turnId: "turn",
+        proposalKey: "key",
+        token: "signed",
+        preview: {
+          title: "Review new schedule",
+          target: "Schedule",
+          changes: [{ label: "Repeats", value: "Weekly on monday" }],
+        },
+      },
+    });
+    apply.mockResolvedValueOnce({
+      ok: true,
+      recordType: "schedule",
+      label: "Workplace 5S",
+      href: "/platform/schedule/schedule-id",
+    });
+    mount();
+    await ask("Schedule weekly 5S.", "Review new schedule");
+    const button = await screen.findByRole("button", {
+      name: "Approve & Schedule",
+    });
+    expect(apply).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Nothing is saved until you click Approve & Schedule."),
+    ).toBeVisible();
+    fireEvent.click(button);
+    const created = within(
+      await screen.findByRole("region", { name: "Schedule created" }),
+    );
+    expect(
+      created.getByRole("link", { name: "Open schedule" }),
+    ).toHaveAttribute("href", "/platform/schedule/schedule-id");
+  });
+
   it("renders Action update approval and direct status link", async () => {
     send.mockResolvedValueOnce({
       ...reply,

@@ -185,6 +185,16 @@ export function groundWorkspaceQuestionCard(
         );
       continue;
     }
+    // Schedule catalogues are resolved by the schedule preparer (no model options or IDs).
+    if (field?.startsWith("schedule_")) {
+      questions.push({
+        ...question,
+        prompt: question.prompt.replace(uuidInText, "").trim(),
+        options: [],
+        allow_custom: true,
+      });
+      continue;
+    }
     if (field === "action_status") {
       questions.push({
         ...question,

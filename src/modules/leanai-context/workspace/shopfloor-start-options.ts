@@ -52,16 +52,18 @@ export async function loadShopfloorTemplates(
   organisationId: string,
   site: ActiveSiteContext,
   kind: ShopfloorKind,
+  purpose: "start" | "schedule" = "start",
 ): Promise<ShopfloorTemplate[]> {
   const selected =
     site.mode === "site" && site.sites.find((s) => s.id === site.activeSiteId);
   if (
     !selected ||
-    !(await assertPlanModuleWrite(shopfloorModule(kind))).ok ||
-    !(await currentMemberHasScopedPermission(
-      shopfloorModule(kind) + ".read",
-      selected.id,
-    ))
+    (purpose === "start" &&
+      (!(await assertPlanModuleWrite(shopfloorModule(kind))).ok ||
+        !(await currentMemberHasScopedPermission(
+          shopfloorModule(kind) + ".read",
+          selected.id,
+        ))))
   )
     return [];
   const scope = await resolveActiveSiteScope(supabase, site, organisationId);
@@ -126,7 +128,9 @@ export async function loadShopfloorTemplates(
         .slice(i, i + 20)
         .map(async (u) =>
           (await currentMemberHasScopedPermission(
-            shopfloorPermission(kind),
+            purpose === "schedule"
+              ? shopfloorModule(kind) + ".read"
+              : shopfloorPermission(kind),
             u.id,
           ))
             ? u
@@ -210,6 +214,7 @@ export async function loadShopfloorTemplates(
       versionId: t.versionId,
       version: t.version,
       label:
+        purpose === "start" &&
         published.filter((p) => p.display_name === t.display_name).length > 1
           ? `${t.display_name} (Version ${t.version})`
           : t.display_name,

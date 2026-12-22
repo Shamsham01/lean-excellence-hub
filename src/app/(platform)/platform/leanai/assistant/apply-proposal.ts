@@ -38,6 +38,10 @@ import {
   type ActionUpdatePlan,
   type ActionUpdateProgress,
 } from "./action-update-plan";
+import {
+  applyWorkspaceScheduleCreate,
+  type ScheduleCreatePlan,
+} from "./schedule-create-plan";
 import { createWorkspaceUnits } from "./unit-proposal";
 
 export { prepareWorkspaceUnitProposal } from "./unit-proposal";
@@ -77,6 +81,7 @@ export type Created = {
     | "ci_project_methodology"
     | "suggestion"
     | "action"
+    | "schedule"
     | "unit"
     | "suggestion_categories"
     | "suggestion_programme"
@@ -112,6 +117,7 @@ export type ApplyWorkspaceProposalResult =
       setupRetryToken?: string;
       assessmentHref?: string;
       shopfloorHref?: string;
+      scheduleHref?: string;
     };
 
 function digest(
@@ -150,12 +156,22 @@ export function signWorkspaceApproval(
     unitPlan?: UnitHierarchyPlan;
     unitUpdatePlan?: UnitUpdatePlan;
     actionUpdatePlan?: ActionUpdatePlan;
+    scheduleCreatePlan?: ScheduleCreatePlan;
     setupPlan?: SetupPlan;
   },
 ): string | null {
   const proposal = parseWorkspaceRecordProposal(binding.proposal);
   if (!proposal) return null;
   const expiresAt = Date.now() + TTL_MS;
+  if (proposal.type === "schedule.create") {
+    if (!options?.scheduleCreatePlan) return null;
+    return signPayloadToken(
+      { ...binding, proposal },
+      expiresAt,
+      "schedule/create",
+      options.scheduleCreatePlan,
+    );
+  }
   if (proposal.type === "action.update") {
     if (!options?.actionUpdatePlan) return null;
     return signPayloadToken(
@@ -415,6 +431,10 @@ export async function applyValidatedWorkspaceProposal({
     proposal.type === "action.update"
       ? readPayloadToken(binding, input.approvalToken, "action/update", 64000)
       : null;
+  const scheduleToken =
+    proposal.type === "schedule.create"
+      ? readPayloadToken(binding, input.approvalToken, "schedule/create", 16000)
+      : null;
   const setupPurpose = isWorkspaceSetupProposal(proposal)
     ? `setup/${proposal.type}`
     : null;
@@ -427,15 +447,17 @@ export async function applyValidatedWorkspaceProposal({
       )
     : null;
   const expiresAt =
-    proposal.type === "action.update"
-      ? actionUpdateToken?.expiresAt
-      : proposal.type === "unit.update"
-        ? updateToken?.expiresAt
-        : setupPurpose
-          ? setupToken?.expiresAt
-          : proposal.type === "unit.create"
-            ? (hierarchyToken?.expiresAt ?? unitToken?.expiresAt)
-            : verifyToken(binding, input.approvalToken);
+    proposal.type === "schedule.create"
+      ? scheduleToken?.expiresAt
+      : proposal.type === "action.update"
+        ? actionUpdateToken?.expiresAt
+        : proposal.type === "unit.update"
+          ? updateToken?.expiresAt
+          : setupPurpose
+            ? setupToken?.expiresAt
+            : proposal.type === "unit.create"
+              ? (hierarchyToken?.expiresAt ?? unitToken?.expiresAt)
+              : verifyToken(binding, input.approvalToken);
   if (!expiresAt)
     return {
       ok: false,
@@ -550,6 +572,43 @@ export async function applyValidatedWorkspaceProposal({
     return { ok: false, message: "This proposal is still being saved." };
   inFlight.add(key);
   try {
+    if (proposal.type === "schedule.create") {
+      const receipt = receipts.get(key);
+      if (receipt?.result && receipt.expiresAt > Date.now())
+        return { ...receipt.result, alreadyCreated: true };
+      const plan = scheduleToken?.values as ScheduleCreatePlan | undefined;
+      if (
+        !plan ||
+        !uuid.safeParse(plan.activityResourceId).success ||
+        !uuid.safeParse(plan.unitId).success ||
+        !uuid.safeParse(plan.ownerMembershipId).success
+      )
+        return {
+          ok: false,
+          message: "This schedule proposal is invalid. Request a new proposal.",
+        };
+      const applied = await applyWorkspaceScheduleCreate(
+        { supabase, site, organisationId, membershipId, proposal },
+        plan,
+        Math.max(plan.preparedAt, expiresAt - TTL_MS),
+      );
+      if (!applied.ok)
+        return {
+          ok: false,
+          message: applied.message,
+          scheduleHref: "/platform/schedule",
+        };
+      const result: Created = { ...applied, recordType: "schedule" };
+      remember(key, { expiresAt, result });
+      for (const path of [
+        "/platform/schedule",
+        result.href,
+        "/platform",
+        "/platform/leanai",
+      ])
+        revalidatePath(path);
+      return result;
+    }
     if (isWorkspaceSetupProposal(proposal)) {
       const plan = setupToken?.values as SetupPlan | undefined;
       if (plan?.type !== proposal.type)

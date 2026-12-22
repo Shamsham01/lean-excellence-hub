@@ -82,6 +82,7 @@ import {
   WORKSPACE_ACTION_PRIORITIES,
 } from "@/platform/ai/workspace-interactive";
 import { actionStatusLabel, actionPriorityLabel } from "@/lib/actions/status";
+import { prepareWorkspaceScheduleCreate } from "./schedule-create-plan";
 import { prepareWorkspaceActionUpdate } from "./action-update-plan";
 import { prepareWorkspaceUnitUpdate } from "./unit-update-plan";
 import {
@@ -975,48 +976,56 @@ export async function sendLeanAiAssistantMessage(
                   organisationName: view.organisation.name,
                   proposal: record_proposal,
                 })
-              : record_proposal.type === "action.update"
-                ? await prepareWorkspaceActionUpdate({
+              : record_proposal.type === "schedule.create"
+                ? await prepareWorkspaceScheduleCreate({
                     supabase,
                     site: site.context,
                     organisationId: view.organisationId,
                     membershipId: view.membershipId,
                     proposal: record_proposal,
                   })
-                : record_proposal.type === "unit.update"
-                  ? await prepareWorkspaceUnitUpdate({
+                : record_proposal.type === "action.update"
+                  ? await prepareWorkspaceActionUpdate({
                       supabase,
                       site: site.context,
                       organisationId: view.organisationId,
+                      membershipId: view.membershipId,
                       proposal: record_proposal,
                     })
-                  : record_proposal.type === "unit.create"
-                    ? await prepareWorkspaceUnitProposal({
+                  : record_proposal.type === "unit.update"
+                    ? await prepareWorkspaceUnitUpdate({
                         supabase,
                         site: site.context,
                         organisationId: view.organisationId,
                         proposal: record_proposal,
                       })
-                    : (() => {
-                        const validated = validateWorkspaceRecordProposal(
-                          record_proposal,
-                          formOptions,
-                        );
-                        if (!validated.ok) return validated;
-                        const suggestion =
-                          record_proposal.type === "suggestion.create";
-                        return {
-                          ok: true as const,
-                          codes: undefined,
-                          preview: {
-                            title:
-                              "Review new " +
-                              (suggestion ? "suggestion" : "action"),
-                            target: suggestion ? "Suggestions" : "Actions",
-                            changes: validated.rows,
-                          },
-                        };
-                      })();
+                    : record_proposal.type === "unit.create"
+                      ? await prepareWorkspaceUnitProposal({
+                          supabase,
+                          site: site.context,
+                          organisationId: view.organisationId,
+                          proposal: record_proposal,
+                        })
+                      : (() => {
+                          const validated = validateWorkspaceRecordProposal(
+                            record_proposal,
+                            formOptions,
+                          );
+                          if (!validated.ok) return validated;
+                          const suggestion =
+                            record_proposal.type === "suggestion.create";
+                          return {
+                            ok: true as const,
+                            codes: undefined,
+                            preview: {
+                              title:
+                                "Review new " +
+                                (suggestion ? "suggestion" : "action"),
+                              target: suggestion ? "Suggestions" : "Actions",
+                              changes: validated.rows,
+                            },
+                          };
+                        })();
           if (!valid.ok) {
             notes.push(valid.message);
             if ("questionCard" in valid && valid.questionCard) {
@@ -1028,6 +1037,7 @@ export async function sendLeanAiAssistantMessage(
             if ("href" in valid && typeof valid.href === "string") {
               const labels: Record<string, string> = {
                 "/platform/actions": "Open actions",
+                "/platform/schedule": "Open schedules",
                 "/platform/5s": "Open 5S audits",
                 "/platform/5s/setup": "Set up 5S",
                 "/platform/gemba": "Open Gemba walks",
@@ -1056,12 +1066,21 @@ export async function sendLeanAiAssistantMessage(
                 /^\/platform\/projects\/methodologies\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(
                   valid.href,
                 );
-              const permittedRoute = methodologyEditor
-                ? "/platform/projects/methodologies"
-                : valid.href;
-              const label = methodologyEditor
-                ? "Open CI methodology editor"
-                : labels[valid.href];
+              const scheduleDetail =
+                record_proposal.type === "schedule.create" &&
+                /^\/platform\/schedule\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(
+                  valid.href,
+                );
+              const permittedRoute = scheduleDetail
+                ? "/platform/schedule"
+                : methodologyEditor
+                  ? "/platform/projects/methodologies"
+                  : valid.href;
+              const label = scheduleDetail
+                ? "Open schedule"
+                : methodologyEditor
+                  ? "Open CI methodology editor"
+                  : labels[valid.href];
               if (
                 label &&
                 (!(
@@ -1069,7 +1088,8 @@ export async function sendLeanAiAssistantMessage(
                   methodologyProposal ||
                   record_proposal.type === "unit.create" ||
                   record_proposal.type === "unit.update" ||
-                  record_proposal.type === "action.update"
+                  record_proposal.type === "action.update" ||
+                  record_proposal.type === "schedule.create"
                 ) ||
                   workspaceReplyRoutes?.some(
                     (route) => route.route === permittedRoute,
@@ -1103,17 +1123,19 @@ export async function sendLeanAiAssistantMessage(
                 siteUnitId,
                 siteMode: site.context.mode,
               },
-              "actionUpdatePlan" in valid && valid.actionUpdatePlan
-                ? { actionUpdatePlan: valid.actionUpdatePlan }
-                : "unitUpdatePlan" in valid && valid.unitUpdatePlan
-                  ? { unitUpdatePlan: valid.unitUpdatePlan }
-                  : "unitPlan" in valid && valid.unitPlan
-                    ? { unitPlan: valid.unitPlan }
-                    : "plan" in valid
-                      ? { setupPlan: valid.plan }
-                      : "codes" in valid && valid.codes
-                        ? { unitCodes: valid.codes }
-                        : undefined,
+              "scheduleCreatePlan" in valid && valid.scheduleCreatePlan
+                ? { scheduleCreatePlan: valid.scheduleCreatePlan }
+                : "actionUpdatePlan" in valid && valid.actionUpdatePlan
+                  ? { actionUpdatePlan: valid.actionUpdatePlan }
+                  : "unitUpdatePlan" in valid && valid.unitUpdatePlan
+                    ? { unitUpdatePlan: valid.unitUpdatePlan }
+                    : "unitPlan" in valid && valid.unitPlan
+                      ? { unitPlan: valid.unitPlan }
+                      : "plan" in valid
+                        ? { setupPlan: valid.plan }
+                        : "codes" in valid && valid.codes
+                          ? { unitCodes: valid.codes }
+                          : undefined,
             );
             if (token) {
               if (

@@ -80,6 +80,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             "suggestion.create",
             "action.create",
             "action.update",
+            "schedule.create",
             "unit.create",
             "unit.update",
             "problem_solving_case.create",
@@ -178,6 +179,44 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             expected_impact_summary: NULLABLE_TEXT,
             priority: nullable({ type: "string", enum: PROJECT_PRIORITIES }),
             methodology_version_id: NULLABLE_TEXT,
+          }),
+        ),
+        schedule: nullable(
+          strictObject({
+            activity_kind: nullable({
+              type: "string",
+              enum: ["five_s", "gemba"],
+            }),
+            activity: NULLABLE_TEXT,
+            unit: NULLABLE_TEXT,
+            title: NULLABLE_TEXT,
+            frequency: nullable({
+              type: "string",
+              enum: ["once", "daily", "weekly", "biweekly", "monthly"],
+            }),
+            interval: { type: ["integer", "null"] },
+            weekdays: nullable({
+              type: "array",
+              items: {
+                type: "string",
+                enum: [
+                  "monday",
+                  "tuesday",
+                  "wednesday",
+                  "thursday",
+                  "friday",
+                  "saturday",
+                  "sunday",
+                ],
+              },
+            }),
+            monthly_day: { type: ["integer", "null"] },
+            start_date: NULLABLE_TEXT,
+            local_time: NULLABLE_TEXT,
+            all_day: { type: ["boolean", "null"] },
+            end_date: NULLABLE_TEXT,
+            owner: NULLABLE_TEXT,
+            description: NULLABLE_TEXT,
           }),
         ),
         setup: nullable(
