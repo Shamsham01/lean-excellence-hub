@@ -42,6 +42,9 @@ export const WORKSPACE_SCHEDULE_QUESTION_FIELDS = [
   "schedule_time",
   "schedule_owner",
   "schedule_title",
+  "schedule_target",
+  "schedule_operation",
+  "schedule_change",
 ] as const;
 export const WORKSPACE_SCHEDULE_FREQUENCIES = [
   "once",
@@ -76,6 +79,21 @@ export type WorkspaceScheduleProposal = {
   project: null;
   schedule: WorkspaceScheduleDraft;
   why: string;
+};
+
+export type WorkspaceScheduleUpdateDraft = WorkspaceScheduleDraft & {
+  operation: "update" | "deactivate" | "reactivate" | null;
+  target: string | null;
+  target_unit: string | null;
+  clear_end_date: boolean;
+  clear_description: boolean;
+};
+export type WorkspaceScheduleUpdateProposal = Omit<
+  WorkspaceScheduleProposal,
+  "type" | "schedule"
+> & {
+  type: "schedule.update";
+  schedule: WorkspaceScheduleUpdateDraft;
 };
 
 export const WORKSPACE_QUESTION_FIELDS = [
@@ -316,6 +334,7 @@ export function isWorkspaceDraftProposal(
 
 export type WorkspaceRecordProposal =
   | WorkspaceScheduleProposal
+  | WorkspaceScheduleUpdateProposal
   | WorkspaceDraftProposal
   | WorkspaceSetupProposal
   | WorkspaceUnitProposal
@@ -710,7 +729,11 @@ export function parseWorkspaceRecordProposal(
     return undefined;
   const why = plainText(proposal.why, 600);
   if (!why) return undefined;
-  if (proposal.type === "schedule.create") {
+  if (
+    proposal.type === "schedule.create" ||
+    proposal.type === "schedule.update"
+  ) {
+    const updating = proposal.type === "schedule.update";
     if (
       [
         "suggestion",
@@ -740,6 +763,15 @@ export function parseWorkspaceRecordProposal(
         "end_date",
         "owner",
         "description",
+        ...(updating
+          ? [
+              "operation",
+              "target",
+              "target_unit",
+              "clear_end_date",
+              "clear_description",
+            ]
+          : []),
       ])
     )
       return undefined;
@@ -818,13 +850,16 @@ export function parseWorkspaceRecordProposal(
       (frequency === "once" && interval !== null) ||
       (frequency === "biweekly" && interval !== null && interval !== 2) ||
       (weekdays !== null &&
+        !(updating && frequency === null) &&
         frequency !== "weekly" &&
         frequency !== "biweekly") ||
-      (monthly_day !== null && frequency !== "monthly")
+      (monthly_day !== null &&
+        frequency !== "monthly" &&
+        !(updating && frequency === null))
     )
       return undefined;
-    return {
-      type: "schedule.create",
+    const parsed = {
+      type: "schedule.create" as const,
       suggestion: null,
       action: null,
       unit: null,
@@ -848,6 +883,56 @@ export function parseWorkspaceRecordProposal(
         description,
       },
       why,
+    };
+    if (!updating) return parsed;
+    const operation =
+      schedule.operation === null
+        ? null
+        : (["update", "deactivate", "reactivate"] as const).find(
+            (v) => v === schedule.operation,
+          );
+    const target = safe(schedule.target, 160),
+      target_unit = safe(schedule.target_unit, 120);
+    const clear_end_date = schedule.clear_end_date,
+      clear_description = schedule.clear_description;
+    if (
+      operation === undefined ||
+      target === undefined ||
+      target_unit === undefined ||
+      typeof clear_end_date !== "boolean" ||
+      typeof clear_description !== "boolean" ||
+      (clear_end_date && end_date !== null) ||
+      (clear_description && description !== null) ||
+      ((operation === "deactivate" || operation === "reactivate") &&
+        ([
+          unit,
+          title,
+          frequency,
+          interval,
+          weekdays,
+          monthly_day,
+          start_date,
+          local_time,
+          all_day,
+          end_date,
+          owner,
+          description,
+        ].some((v) => v !== null) ||
+          clear_end_date ||
+          clear_description))
+    )
+      return undefined;
+    return {
+      ...parsed,
+      type: "schedule.update",
+      schedule: {
+        ...parsed.schedule,
+        operation,
+        target,
+        target_unit,
+        clear_end_date,
+        clear_description,
+      },
     };
   }
   if (Object.hasOwn(proposal, "schedule") && proposal.schedule !== null)

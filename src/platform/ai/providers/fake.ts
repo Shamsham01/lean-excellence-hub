@@ -658,6 +658,10 @@ function fakeWorkspaceInteractiveResponse(
   );
   const asksHierarchy = request === "leanai-e2e-hierarchy";
   const asksUnitUpdate = request === "leanai-e2e-unit-update";
+  const scheduleUpdate =
+    /^leanai-e2e-schedule-update (edit|deactivate|reactivate)$/.exec(
+      request,
+    )?.[1];
   const scheduleKind = /^leanai-e2e-schedule-create (five-s|gemba)$/.exec(
     request,
   )?.[1];
@@ -672,6 +676,7 @@ function fakeWorkspaceInteractiveResponse(
     !asksUnitUpdate &&
     !asksActionUpdate &&
     !scheduleKind &&
+    !scheduleUpdate &&
     !asksAssessment &&
     !assessmentAnswer &&
     !draftKind &&
@@ -844,6 +849,40 @@ function fakeWorkspaceInteractiveResponse(
         ],
       };
     }
+  } else if (scheduleUpdate) {
+    message = "Review the schedule change.";
+    recordProposal = {
+      type: "schedule.update",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      schedule: {
+        operation:
+          scheduleUpdate === "edit"
+            ? "update"
+            : (scheduleUpdate as "deactivate" | "reactivate"),
+        target: "LeanAI weekly schedule",
+        target_unit: null,
+        activity_kind: null,
+        activity: null,
+        unit: null,
+        title: null,
+        frequency: scheduleUpdate === "edit" ? "weekly" : null,
+        interval: null,
+        weekdays: scheduleUpdate === "edit" ? ["tuesday"] : null,
+        monthly_day: null,
+        start_date: null,
+        local_time: null,
+        all_day: null,
+        end_date: null,
+        owner: null,
+        description: null,
+        clear_end_date: false,
+        clear_description: false,
+      },
+      why: "Change the existing schedule after approval.",
+    };
   } else if (scheduleKind) {
     message = "Review the weekly schedule.";
     recordProposal = {

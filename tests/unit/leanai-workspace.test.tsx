@@ -665,6 +665,88 @@ describe("LeanAI Workspace", () => {
     ).toHaveAttribute("href", "/platform/schedule/schedule-id");
   });
 
+  it.each(["updated", "deactivated", "reactivated"])(
+    "renders schedule update status %s",
+    async (state) => {
+      send.mockResolvedValueOnce({
+        ...reply,
+        envelope: {
+          ...reply.envelope,
+          proposal: null,
+          record_proposal: {
+            type: "schedule.update",
+            suggestion: null,
+            action: null,
+            unit: null,
+            setup: null,
+            problem_solving_case: null,
+            project: null,
+            schedule: {
+              operation:
+                state === "updated"
+                  ? "update"
+                  : state === "deactivated"
+                    ? "deactivate"
+                    : "reactivate",
+              target: "Weekly 5S",
+              target_unit: null,
+              clear_end_date: false,
+              clear_description: false,
+              activity_kind: "five_s",
+              activity: "Workplace 5S",
+              unit: null,
+              title: null,
+              frequency: null,
+              interval: null,
+              weekdays: null,
+              monthly_day: null,
+              start_date: null,
+              local_time: null,
+              all_day: null,
+              end_date: null,
+              owner: null,
+              description: null,
+            },
+            why: "Weekly audit",
+          },
+        },
+        recordApproval: {
+          turnId: "turn",
+          proposalKey: "key",
+          token: "signed",
+          preview: {
+            title: "Review new schedule",
+            target: "Schedule",
+            changes: [{ label: "Repeats", value: "Weekly on monday" }],
+          },
+        },
+      });
+      apply.mockResolvedValueOnce({
+        ok: true,
+        recordType: "schedule",
+        scheduleUpdated: state,
+        label: "Workplace 5S",
+        href: "/platform/schedule/schedule-id",
+      });
+      mount();
+      await ask("Schedule weekly 5S.", "Review new schedule");
+      const button = await screen.findByRole("button", {
+        name: "Approve & Update",
+      });
+      expect(apply).not.toHaveBeenCalled();
+      expect(
+        screen.getByText("Nothing is saved until you click Approve & Update."),
+      ).toBeVisible();
+      fireEvent.click(button);
+      const created = within(
+        await screen.findByRole("region", { name: "Schedule " + state }),
+      );
+      expect(
+        created.getByRole("link", { name: "Open schedule" }),
+      ).toHaveAttribute("href", "/platform/schedule/schedule-id");
+    },
+  );
+
   it("renders Action update approval and direct status link", async () => {
     send.mockResolvedValueOnce({
       ...reply,
