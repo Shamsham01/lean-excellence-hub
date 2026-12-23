@@ -1015,6 +1015,79 @@ describe("LeanAI Workspace", () => {
       "/platform/actions/action-id",
     );
   });
+  it("renders Project Action approval and status link", async () => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        record_proposal: {
+          type: "project.create_action",
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: null,
+          problem_solving_case: null,
+          project: null,
+          schedule: null,
+          suggestion_review: null,
+          recognition: null,
+          suggestion_implementation: null,
+          suggestion_project: null,
+          suggestion_action: null,
+          project_benefit: null,
+          project_action: {
+            target: "PROJ-2026-0007",
+            title: "Fit guard",
+            description: null,
+            due_date: null,
+          },
+          why: "Create action",
+        },
+      },
+      recordApproval: {
+        turnId: "turn",
+        proposalKey: "key",
+        token: "signed",
+        preview: {
+          title: "Create Action for CI Project for Packing",
+          target: "Actions",
+          changes: [{ label: "Status", value: "Open" }],
+          note: "The Action is created inside the CI Project. Open it to assign an owner, add labels, a checklist or evidence.",
+        },
+      },
+    });
+    apply.mockResolvedValueOnce({
+      ok: true,
+      recordType: "action",
+      label: "ACT-0007",
+      href: "/platform/actions/action-id",
+    });
+    mount();
+    await ask(
+      "Create an action for PROJ-2026-0007: Fit guard.",
+      "Create Action for CI Project for Packing",
+    );
+    expect(apply).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Nothing is saved until you click Approve & Create."),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "The Action is created inside the CI Project. Open it to assign an owner, add labels, a checklist or evidence.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Approve & Create" }),
+    );
+    const created = within(
+      await screen.findByRole("region", { name: "Action created" }),
+    );
+    expect(created.getByRole("link", { name: "Open action" })).toHaveAttribute(
+      "href",
+      "/platform/actions/action-id",
+    );
+  });
   it("renders linked Benefit approval and status link", async () => {
     send.mockResolvedValueOnce({
       ...reply,

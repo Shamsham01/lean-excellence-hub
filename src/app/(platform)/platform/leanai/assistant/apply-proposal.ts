@@ -1,4 +1,8 @@
 import {
+  applyWorkspaceProjectAction,
+  type ProjectActionPlan,
+} from "./project-action-plan";
+import {
   applyWorkspaceProjectBenefit,
   type ProjectBenefitPlan,
 } from "./project-benefit-plan";
@@ -199,6 +203,7 @@ export function signWorkspaceApproval(
     scheduleCreatePlan?: ScheduleCreatePlan;
     scheduleUpdatePlan?: ScheduleUpdatePlan;
     suggestionReviewPlan?: SuggestionReviewPlan;
+    projectActionPlan?: ProjectActionPlan;
     projectBenefitPlan?: ProjectBenefitPlan;
     suggestionActionPlan?: SuggestionActionPlan;
     suggestionProjectPlan?: SuggestionProjectPlan;
@@ -210,6 +215,15 @@ export function signWorkspaceApproval(
   const proposal = parseWorkspaceRecordProposal(binding.proposal);
   if (!proposal) return null;
   const expiresAt = Date.now() + TTL_MS;
+  if (proposal.type === "project.create_action") {
+    if (!options?.projectActionPlan) return null;
+    return signPayloadToken(
+      { ...binding, proposal },
+      expiresAt,
+      "project/action",
+      options.projectActionPlan,
+    );
+  }
   if (proposal.type === "project.create_benefit") {
     if (!options?.projectBenefitPlan) return null;
     return signPayloadToken(
@@ -541,6 +555,10 @@ export async function applyValidatedWorkspaceProposal({
     proposal.type === "action.update"
       ? readPayloadToken(binding, input.approvalToken, "action/update", 64000)
       : null;
+  const projectActionToken =
+    proposal.type === "project.create_action"
+      ? readPayloadToken(binding, input.approvalToken, "project/action", 64000)
+      : null;
   const projectBenefitToken =
     proposal.type === "project.create_benefit"
       ? readPayloadToken(binding, input.approvalToken, "project/benefit", 64000)
@@ -610,32 +628,34 @@ export async function applyValidatedWorkspaceProposal({
       )
     : null;
   const expiresAt =
-    proposal.type === "project.create_benefit"
-      ? projectBenefitToken?.expiresAt
-      : proposal.type === "suggestion.create_action"
-        ? suggestionActionToken?.expiresAt
-        : proposal.type === "suggestion.create_project"
-          ? suggestionProjectToken?.expiresAt
-          : proposal.type === "suggestion.implement"
-            ? suggestionImplementToken?.expiresAt
-            : proposal.type === "recognition.award"
-              ? recognitionAwardToken?.expiresAt
-              : proposal.type === "suggestion.review"
-                ? suggestionReviewToken?.expiresAt
-                : proposal.type === "schedule.update"
-                  ? scheduleUpdateToken?.expiresAt
-                  : proposal.type === "schedule.create"
-                    ? scheduleToken?.expiresAt
-                    : proposal.type === "action.update"
-                      ? actionUpdateToken?.expiresAt
-                      : proposal.type === "unit.update"
-                        ? updateToken?.expiresAt
-                        : setupPurpose
-                          ? setupToken?.expiresAt
-                          : proposal.type === "unit.create"
-                            ? (hierarchyToken?.expiresAt ??
-                              unitToken?.expiresAt)
-                            : verifyToken(binding, input.approvalToken);
+    proposal.type === "project.create_action"
+      ? projectActionToken?.expiresAt
+      : proposal.type === "project.create_benefit"
+        ? projectBenefitToken?.expiresAt
+        : proposal.type === "suggestion.create_action"
+          ? suggestionActionToken?.expiresAt
+          : proposal.type === "suggestion.create_project"
+            ? suggestionProjectToken?.expiresAt
+            : proposal.type === "suggestion.implement"
+              ? suggestionImplementToken?.expiresAt
+              : proposal.type === "recognition.award"
+                ? recognitionAwardToken?.expiresAt
+                : proposal.type === "suggestion.review"
+                  ? suggestionReviewToken?.expiresAt
+                  : proposal.type === "schedule.update"
+                    ? scheduleUpdateToken?.expiresAt
+                    : proposal.type === "schedule.create"
+                      ? scheduleToken?.expiresAt
+                      : proposal.type === "action.update"
+                        ? actionUpdateToken?.expiresAt
+                        : proposal.type === "unit.update"
+                          ? updateToken?.expiresAt
+                          : setupPurpose
+                            ? setupToken?.expiresAt
+                            : proposal.type === "unit.create"
+                              ? (hierarchyToken?.expiresAt ??
+                                unitToken?.expiresAt)
+                              : verifyToken(binding, input.approvalToken);
   if (!expiresAt)
     return {
       ok: false,
@@ -750,6 +770,35 @@ export async function applyValidatedWorkspaceProposal({
     return { ok: false, message: "This proposal is still being saved." };
   inFlight.add(key);
   try {
+    if (proposal.type === "project.create_action") {
+      const receipt = receipts.get(key);
+      if (receipt?.result && receipt.expiresAt > Date.now())
+        return { ...receipt.result, alreadyCreated: true };
+      const plan = projectActionToken?.values as ProjectActionPlan | undefined;
+      if (!plan || !uuid.safeParse(plan.projectId).success)
+        return {
+          ok: false,
+          message:
+            "This CI Project proposal is invalid. Request a new proposal.",
+        };
+      const applied = await applyWorkspaceProjectAction(
+        { supabase, site, organisationId, membershipId, proposal },
+        plan,
+      );
+      if (!applied.ok) return applied;
+      const result: Created = { ...applied, recordType: "action" };
+      remember(key, { expiresAt, result });
+      for (const path of [
+        "/platform/projects",
+        "/platform/projects/" + plan.projectId,
+        "/platform/actions",
+        "/platform/actions/" + result.id,
+        "/platform",
+        "/platform/leanai",
+      ])
+        revalidatePath(path);
+      return result;
+    }
     if (proposal.type === "project.create_benefit") {
       const receipt = receipts.get(key);
       if (receipt?.result && receipt.expiresAt > Date.now())

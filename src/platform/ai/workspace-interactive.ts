@@ -218,6 +218,19 @@ export type WorkspaceProjectBenefitProposal = Omit<
     description: string | null;
   };
 };
+export type WorkspaceProjectActionProposal = Omit<
+  WorkspaceProjectBenefitProposal,
+  "type" | "project_benefit"
+> & {
+  type: "project.create_action";
+  project_benefit: null;
+  project_action: {
+    target: string | null;
+    title: string | null;
+    description: string | null;
+    due_date: string | null;
+  };
+};
 export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
   "project_reference",
   "benefit_class",
@@ -465,6 +478,7 @@ export function isWorkspaceDraftProposal(
 }
 
 export type WorkspaceRecordProposal =
+  | WorkspaceProjectActionProposal
   | WorkspaceProjectBenefitProposal
   | WorkspaceSuggestionActionProposal
   | WorkspaceSuggestionProjectProposal
@@ -868,6 +882,7 @@ export function parseWorkspaceRecordProposal(
       "action",
       "unit",
       "why",
+      ...(Object.hasOwn(proposal, "project_action") ? ["project_action"] : []),
       ...(Object.hasOwn(proposal, "project_benefit")
         ? ["project_benefit"]
         : []),
@@ -895,6 +910,71 @@ export function parseWorkspaceRecordProposal(
     return undefined;
   const why = plainText(proposal.why, 600);
   if (!why) return undefined;
+  if (proposal.type === "project.create_action") {
+    if (
+      [
+        "suggestion",
+        "action",
+        "unit",
+        "setup",
+        "problem_solving_case",
+        "project",
+        "schedule",
+        "suggestion_review",
+        "recognition",
+        "suggestion_implementation",
+        "suggestion_project",
+        "suggestion_action",
+        "project_benefit",
+      ].some((k) => proposal[k] !== null)
+    )
+      return undefined;
+    const d = record(proposal.project_action);
+    if (!d || !exactKeys(d, ["target", "title", "description", "due_date"]))
+      return undefined;
+    const safe = (v: unknown, max: number) =>
+      v === null
+        ? null
+        : typeof v === "string" &&
+            !/[<>\p{Cc}\p{Cf}]/u.test(v) &&
+            !/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(v)
+          ? plainText(v.trim(), max)
+          : undefined;
+    const target = safe(d.target, 160),
+      title = safe(d.title, 200),
+      description = safe(d.description, 500),
+      due_date = d.due_date === null ? null : isoDate(d.due_date);
+    if (
+      target === undefined ||
+      title === undefined ||
+      description === undefined ||
+      due_date === undefined
+    )
+      return undefined;
+    return {
+      type: "project.create_action",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: { target, title, description, due_date },
+      why,
+    };
+  }
+  if (
+    Object.hasOwn(proposal, "project_action") &&
+    proposal.project_action !== null
+  )
+    return undefined;
   if (proposal.type === "project.create_benefit") {
     if (
       [
