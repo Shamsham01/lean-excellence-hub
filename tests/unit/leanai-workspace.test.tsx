@@ -944,6 +944,77 @@ describe("LeanAI Workspace", () => {
       created.getByRole("link", { name: "Open CI Project" }),
     ).toHaveAttribute("href", "/platform/projects/project-id");
   });
+  it("renders linked Action approval and status link", async () => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        record_proposal: {
+          type: "suggestion.create_action",
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: null,
+          problem_solving_case: null,
+          project: null,
+          schedule: null,
+          suggestion_review: null,
+          recognition: null,
+          suggestion_implementation: null,
+          suggestion_project: null,
+          suggestion_action: {
+            target: "IDEA-0007",
+            title: null,
+            description: null,
+            due_date: null,
+          },
+          why: "Create action",
+        },
+      },
+      recordApproval: {
+        turnId: "turn",
+        proposalKey: "key",
+        token: "signed",
+        preview: {
+          title: "Create Action for Suggestion for Packing",
+          target: "Actions",
+          changes: [{ label: "Status", value: "Open" }],
+          note: "The Action is linked to the Suggestion. Open it to assign an owner, add labels or a checklist.",
+        },
+      },
+    });
+    apply.mockResolvedValueOnce({
+      ok: true,
+      recordType: "action",
+      label: "ACT-0007",
+      href: "/platform/actions/action-id",
+    });
+    mount();
+    await ask(
+      "Create an action for IDEA-0007.",
+      "Create Action for Suggestion for Packing",
+    );
+    expect(apply).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Nothing is saved until you click Approve & Create."),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "The Action is linked to the Suggestion. Open it to assign an owner, add labels or a checklist.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Approve & Create" }),
+    );
+    const created = within(
+      await screen.findByRole("region", { name: "Action created" }),
+    );
+    expect(created.getByRole("link", { name: "Open action" })).toHaveAttribute(
+      "href",
+      "/platform/actions/action-id",
+    );
+  });
   it.each([
     ["claimed", "Suggestion claimed"],
     ["review_started", "Suggestion review started"],
