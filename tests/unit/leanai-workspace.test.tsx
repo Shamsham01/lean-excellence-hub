@@ -1015,6 +1015,79 @@ describe("LeanAI Workspace", () => {
       "/platform/actions/action-id",
     );
   });
+  it("renders linked Benefit approval and status link", async () => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        record_proposal: {
+          type: "project.create_benefit",
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: null,
+          problem_solving_case: null,
+          project: null,
+          schedule: null,
+          suggestion_review: null,
+          recognition: null,
+          suggestion_implementation: null,
+          suggestion_project: null,
+          suggestion_action: null,
+          project_benefit: {
+            target: "PROJ-2026-0007",
+            benefit_class: "financial",
+            benefit_type: "cost_avoidance",
+            title: null,
+            description: null,
+          },
+          why: "Create benefit",
+        },
+      },
+      recordApproval: {
+        turnId: "turn",
+        proposalKey: "key",
+        token: "signed",
+        preview: {
+          title: "Create Benefit for CI Project for Packing",
+          target: "Benefits",
+          changes: [{ label: "Status", value: "Draft" }],
+          note: "The Benefit is linked to the CI Project as its primary source. Open the Benefit to complete the baseline and forecast.",
+        },
+      },
+    });
+    apply.mockResolvedValueOnce({
+      ok: true,
+      recordType: "benefit",
+      label: "Guard saving",
+      href: "/platform/benefits/benefit-id",
+    });
+    mount();
+    await ask(
+      "Create a financial Benefit for PROJ-2026-0007.",
+      "Create Benefit for CI Project for Packing",
+    );
+    expect(apply).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Nothing is saved until you click Approve & Create."),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "The Benefit is linked to the CI Project as its primary source. Open the Benefit to complete the baseline and forecast.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Approve & Create" }),
+    );
+    const created = within(
+      await screen.findByRole("region", { name: "Benefit draft created" }),
+    );
+    expect(created.getByRole("link", { name: "Open Benefit" })).toHaveAttribute(
+      "href",
+      "/platform/benefits/benefit-id",
+    );
+  });
   it.each([
     ["claimed", "Suggestion claimed"],
     ["review_started", "Suggestion review started"],

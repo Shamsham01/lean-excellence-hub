@@ -1,3 +1,9 @@
+import {
+  FINANCIAL_TYPES,
+  NON_FINANCIAL_TYPES,
+  type FinancialType,
+  type NonFinancialType,
+} from "@/lib/benefits/classification";
 import { WEEKDAY_OPTIONS } from "@/lib/schedule/recurrence";
 import { CI_METHODOLOGY_STARTERS } from "@/modules/leanai-context/workspace/ci-methodology-starters";
 import {
@@ -198,7 +204,28 @@ export type WorkspaceSuggestionActionProposal = Omit<
   };
 };
 
+export type WorkspaceProjectBenefitProposal = Omit<
+  WorkspaceSuggestionActionProposal,
+  "type" | "suggestion_action"
+> & {
+  type: "project.create_benefit";
+  suggestion_action: null;
+  project_benefit: {
+    target: string | null;
+    benefit_class: "financial" | "non_financial" | null;
+    benefit_type: FinancialType | NonFinancialType | null;
+    title: string | null;
+    description: string | null;
+  };
+};
+export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
+  "project_reference",
+  "benefit_class",
+  "benefit_type",
+] as const;
+
 export const WORKSPACE_QUESTION_FIELDS = [
+  ...WORKSPACE_BENEFIT_QUESTION_FIELDS,
   ...WORKSPACE_SCHEDULE_QUESTION_FIELDS,
   ...SUGGESTION_REVIEW_QUESTION_FIELDS,
   ...RECOGNITION_QUESTION_FIELDS,
@@ -438,6 +465,7 @@ export function isWorkspaceDraftProposal(
 }
 
 export type WorkspaceRecordProposal =
+  | WorkspaceProjectBenefitProposal
   | WorkspaceSuggestionActionProposal
   | WorkspaceSuggestionProjectProposal
   | WorkspaceSuggestionImplementationProposal
@@ -556,7 +584,9 @@ export function parseWorkspaceQuestionCard(
       const option = record(entry);
       if (!option) continue;
       const maxOption =
-        field === "suggestion_reference" || field === "recognition_recipient"
+        field === "suggestion_reference" ||
+        field === "project_reference" ||
+        field === "recognition_recipient"
           ? 160
           : typeof field === "string" &&
               (field.startsWith("schedule_") ||
@@ -585,6 +615,7 @@ export function parseWorkspaceQuestionCard(
         ...SUGGESTION_REVIEW_QUESTION_FIELDS,
         ...RECOGNITION_QUESTION_FIELDS,
         ...SUGGESTION_IMPLEMENTATION_QUESTION_FIELDS,
+        ...WORKSPACE_BENEFIT_QUESTION_FIELDS,
         "programme_version_id",
         "category_id",
         "priority",
@@ -837,6 +868,9 @@ export function parseWorkspaceRecordProposal(
       "action",
       "unit",
       "why",
+      ...(Object.hasOwn(proposal, "project_benefit")
+        ? ["project_benefit"]
+        : []),
       ...(Object.hasOwn(proposal, "suggestion_action")
         ? ["suggestion_action"]
         : []),
@@ -861,6 +895,94 @@ export function parseWorkspaceRecordProposal(
     return undefined;
   const why = plainText(proposal.why, 600);
   if (!why) return undefined;
+  if (proposal.type === "project.create_benefit") {
+    if (
+      [
+        "suggestion",
+        "action",
+        "unit",
+        "setup",
+        "problem_solving_case",
+        "project",
+        "schedule",
+        "suggestion_review",
+        "recognition",
+        "suggestion_implementation",
+        "suggestion_project",
+        "suggestion_action",
+      ].some((k) => proposal[k] !== null)
+    )
+      return undefined;
+    const d = record(proposal.project_benefit);
+    if (
+      !d ||
+      !exactKeys(d, [
+        "target",
+        "benefit_class",
+        "benefit_type",
+        "title",
+        "description",
+      ])
+    )
+      return undefined;
+    const safe = (v: unknown, max: number) =>
+      v === null
+        ? null
+        : typeof v === "string" &&
+            !/[<>\p{Cc}\p{Cf}]/u.test(v) &&
+            !/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(v)
+          ? plainText(v.trim(), max)
+          : undefined;
+    const target = safe(d.target, 160),
+      title = safe(d.title, 200),
+      description = safe(d.description, 1000);
+    const cls = d.benefit_class;
+    if (cls !== null && cls !== "financial" && cls !== "non_financial")
+      return undefined;
+    const types =
+      cls === "financial"
+        ? FINANCIAL_TYPES
+        : cls === "non_financial"
+          ? NON_FINANCIAL_TYPES
+          : [...FINANCIAL_TYPES, ...NON_FINANCIAL_TYPES];
+    const benefit_type =
+      d.benefit_type === null ? null : types.find((t) => t === d.benefit_type);
+    if (
+      target === undefined ||
+      title === undefined ||
+      description === undefined ||
+      benefit_type === undefined
+    )
+      return undefined;
+    return {
+      type: "project.create_benefit",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: {
+        target,
+        benefit_class: cls,
+        benefit_type,
+        title,
+        description,
+      },
+      why,
+    };
+  }
+  if (
+    Object.hasOwn(proposal, "project_benefit") &&
+    proposal.project_benefit !== null
+  )
+    return undefined;
   if (proposal.type === "suggestion.create_action") {
     if (
       [

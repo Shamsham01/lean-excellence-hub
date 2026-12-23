@@ -94,6 +94,13 @@ vi.mock(
     applyWorkspaceSuggestionAction: vi.fn(),
   }),
 );
+vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/project-benefit-plan",
+  () => ({
+    prepareWorkspaceProjectBenefit: vi.fn(),
+    applyWorkspaceProjectBenefit: vi.fn(),
+  }),
+);
 function siteContext(mode: "site" | "all", activeSiteId: string | null) {
   return {
     units: [],
@@ -614,6 +621,29 @@ describe("dedicated workspace action", () => {
       why: "Create action",
     },
     {
+      type: "project.create_benefit",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: {
+        target: "PROJ-2026-0007",
+        benefit_class: "financial",
+        benefit_type: null,
+        title: null,
+        description: null,
+      },
+      why: "Create benefit",
+    },
+    {
       type: "suggestion.review",
       suggestion: null,
       action: null,
@@ -938,6 +968,30 @@ describe("dedicated workspace action", () => {
     });
     expect(prepareWorkspaceSuggestionAction).not.toHaveBeenCalled();
   });
+  it("refuses a linked Benefit text proposal in a read-only trial", async () => {
+    const { send } = await attachmentDraftTurn(blockedProposals[4]!, false);
+    const { loadCurrentOrganisationTrial } =
+      await import("@/modules/trial/load");
+    const { prepareWorkspaceProjectBenefit } =
+      await import("@/app/(platform)/platform/leanai/assistant/project-benefit-plan");
+    vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+      active: true,
+      daysLeft: 0,
+      expiresAt: "2026-12-18T00:00:00Z",
+      leanAiCreditCap: 0,
+      nextStep: null,
+      planCode: "trial",
+      readOnly: true,
+      setup: [],
+      siteLimit: 1,
+      status: "expired",
+    });
+    expect(await send()).toMatchObject({
+      ok: true,
+      envelope: { message: expect.stringContaining("read-only") },
+    });
+    expect(prepareWorkspaceProjectBenefit).not.toHaveBeenCalled();
+  });
   it("blocks a Problem Solving attachment proposal during a read-only trial", async () => {
     const { prepareWorkspaceDraftProposal, send } =
       await attachmentDraftTurn(caseProposal);
@@ -1188,6 +1242,7 @@ describe("dedicated workspace action", () => {
     "suggestion.implement",
     "suggestion.create_project",
     "suggestion.create_action",
+    "project.create_benefit",
     "suggestion.review",
     "action.update",
     "unit.update",
@@ -1254,7 +1309,8 @@ describe("dedicated workspace action", () => {
             type === "recognition.award" ||
             type === "suggestion.implement" ||
             type === "suggestion.create_project" ||
-            type === "suggestion.create_action"
+            type === "suggestion.create_action" ||
+            type === "project.create_benefit"
               ? null
               : {
                   names: null,
@@ -1288,6 +1344,25 @@ describe("dedicated workspace action", () => {
                   reviewer_notes: null,
                   employee_feedback: null,
                   implementation_recommendation: null,
+                },
+              }
+            : {}),
+          ...(type === "project.create_benefit"
+            ? {
+                schedule: null,
+                suggestion_review: null,
+                recognition: null,
+                problem_solving_case: null,
+                project: null,
+                suggestion_implementation: null,
+                suggestion_project: null,
+                suggestion_action: null,
+                project_benefit: {
+                  target: "PROJ-2026-0007",
+                  benefit_class: "financial",
+                  benefit_type: null,
+                  title: null,
+                  description: null,
                 },
               }
             : {}),

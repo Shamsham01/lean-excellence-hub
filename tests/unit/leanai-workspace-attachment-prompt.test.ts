@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v21");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v22");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -77,6 +77,25 @@ describe("LeanAI attachment prompt and fake provider", () => {
     );
   });
 
+  it("uses a linked Benefit fixture", async () => {
+    const result = await provider.createResponse(
+      input(
+        "leanai-e2e-project-create-benefit target: PROJ-2026-0007 class: financial",
+      ),
+    );
+    expect(result.parsedJson).toMatchObject({
+      record_proposal: {
+        type: "project.create_benefit",
+        project_benefit: {
+          target: "PROJ-2026-0007",
+          benefit_class: "financial",
+          benefit_type: null,
+          title: null,
+          description: null,
+        },
+      },
+    });
+  });
   it("uses a linked Action fixture with a Suggestion reference", async () => {
     const result = await provider.createResponse(
       input("leanai-e2e-suggestion-create-action target: IDEA-2026-0007"),

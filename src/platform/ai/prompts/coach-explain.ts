@@ -1,3 +1,7 @@
+import {
+  FINANCIAL_TYPES,
+  NON_FINANCIAL_TYPES,
+} from "@/lib/benefits/classification";
 import { PRIORITIES, SEVERITIES } from "@/lib/problem-solving/status";
 import { PROJECT_PRIORITIES } from "@/lib/projects/status";
 import { createHash } from "node:crypto";
@@ -82,6 +86,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             "suggestion.implement",
             "suggestion.create_project",
             "suggestion.create_action",
+            "project.create_benefit",
             "recognition.award",
             "action.create",
             "action.update",
@@ -185,6 +190,21 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             expected_impact_summary: NULLABLE_TEXT,
             priority: nullable({ type: "string", enum: PROJECT_PRIORITIES }),
             methodology_version_id: NULLABLE_TEXT,
+          }),
+        ),
+        project_benefit: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            benefit_class: nullable({
+              type: "string",
+              enum: ["financial", "non_financial"],
+            }),
+            benefit_type: nullable({
+              type: "string",
+              enum: [...FINANCIAL_TYPES, ...NON_FINANCIAL_TYPES],
+            }),
+            title: NULLABLE_TEXT,
+            description: NULLABLE_TEXT,
           }),
         ),
         suggestion_action: nullable(

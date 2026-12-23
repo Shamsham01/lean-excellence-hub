@@ -658,6 +658,10 @@ function fakeWorkspaceInteractiveResponse(
   );
   const asksHierarchy = request === "leanai-e2e-hierarchy";
   const asksUnitUpdate = request === "leanai-e2e-unit-update";
+  const projectBenefit =
+    /^leanai-e2e-project-create-benefit(?: target: (.*?))?(?: class: (financial|non_financial))?$/.exec(
+      request,
+    );
   const suggestionAction =
     /^leanai-e2e-suggestion-create-action(?: target: (.*))?$/.exec(request);
   const suggestionProject =
@@ -694,6 +698,7 @@ function fakeWorkspaceInteractiveResponse(
     !scheduleKind &&
     !scheduleUpdate &&
     !suggestionReview &&
+    !projectBenefit &&
     !suggestionAction &&
     !suggestionProject &&
     !suggestionImplement &&
@@ -870,6 +875,31 @@ function fakeWorkspaceInteractiveResponse(
         ],
       };
     }
+  } else if (projectBenefit) {
+    message = "Review linked Benefit draft.";
+    recordProposal = {
+      type: "project.create_benefit",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: {
+        target: projectBenefit[1] ?? null,
+        benefit_class: projectBenefit[2] ?? null,
+        benefit_type: null,
+        title: null,
+        description: null,
+      },
+      why: "Create Benefit draft after approval.",
+    };
   } else if (suggestionAction) {
     message = "Review the linked Action.";
     recordProposal = {
@@ -1602,6 +1632,7 @@ function fakeWorkspaceInteractiveResponse(
             suggestion_implementation: null,
             suggestion_project: null,
             suggestion_action: null,
+            project_benefit: null,
             ...recordProposal,
           }
         : null,
