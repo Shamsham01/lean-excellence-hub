@@ -1,4 +1,8 @@
 import {
+  applyWorkspaceSuggestionAction,
+  type SuggestionActionPlan,
+} from "./suggestion-action-plan";
+import {
   applyWorkspaceSuggestionProject,
   type SuggestionProjectPlan,
 } from "./suggestion-project-plan";
@@ -190,6 +194,7 @@ export function signWorkspaceApproval(
     scheduleCreatePlan?: ScheduleCreatePlan;
     scheduleUpdatePlan?: ScheduleUpdatePlan;
     suggestionReviewPlan?: SuggestionReviewPlan;
+    suggestionActionPlan?: SuggestionActionPlan;
     suggestionProjectPlan?: SuggestionProjectPlan;
     suggestionImplementPlan?: SuggestionImplementPlan;
     recognitionAwardPlan?: RecognitionAwardPlan;
@@ -199,6 +204,15 @@ export function signWorkspaceApproval(
   const proposal = parseWorkspaceRecordProposal(binding.proposal);
   if (!proposal) return null;
   const expiresAt = Date.now() + TTL_MS;
+  if (proposal.type === "suggestion.create_action") {
+    if (!options?.suggestionActionPlan) return null;
+    return signPayloadToken(
+      { ...binding, proposal },
+      expiresAt,
+      "suggestion/action",
+      options.suggestionActionPlan,
+    );
+  }
   if (proposal.type === "suggestion.create_project") {
     if (!options?.suggestionProjectPlan) return null;
     return signPayloadToken(
@@ -512,6 +526,15 @@ export async function applyValidatedWorkspaceProposal({
     proposal.type === "action.update"
       ? readPayloadToken(binding, input.approvalToken, "action/update", 64000)
       : null;
+  const suggestionActionToken =
+    proposal.type === "suggestion.create_action"
+      ? readPayloadToken(
+          binding,
+          input.approvalToken,
+          "suggestion/action",
+          32000,
+        )
+      : null;
   const suggestionProjectToken =
     proposal.type === "suggestion.create_project"
       ? readPayloadToken(
@@ -568,27 +591,29 @@ export async function applyValidatedWorkspaceProposal({
       )
     : null;
   const expiresAt =
-    proposal.type === "suggestion.create_project"
-      ? suggestionProjectToken?.expiresAt
-      : proposal.type === "suggestion.implement"
-        ? suggestionImplementToken?.expiresAt
-        : proposal.type === "recognition.award"
-          ? recognitionAwardToken?.expiresAt
-          : proposal.type === "suggestion.review"
-            ? suggestionReviewToken?.expiresAt
-            : proposal.type === "schedule.update"
-              ? scheduleUpdateToken?.expiresAt
-              : proposal.type === "schedule.create"
-                ? scheduleToken?.expiresAt
-                : proposal.type === "action.update"
-                  ? actionUpdateToken?.expiresAt
-                  : proposal.type === "unit.update"
-                    ? updateToken?.expiresAt
-                    : setupPurpose
-                      ? setupToken?.expiresAt
-                      : proposal.type === "unit.create"
-                        ? (hierarchyToken?.expiresAt ?? unitToken?.expiresAt)
-                        : verifyToken(binding, input.approvalToken);
+    proposal.type === "suggestion.create_action"
+      ? suggestionActionToken?.expiresAt
+      : proposal.type === "suggestion.create_project"
+        ? suggestionProjectToken?.expiresAt
+        : proposal.type === "suggestion.implement"
+          ? suggestionImplementToken?.expiresAt
+          : proposal.type === "recognition.award"
+            ? recognitionAwardToken?.expiresAt
+            : proposal.type === "suggestion.review"
+              ? suggestionReviewToken?.expiresAt
+              : proposal.type === "schedule.update"
+                ? scheduleUpdateToken?.expiresAt
+                : proposal.type === "schedule.create"
+                  ? scheduleToken?.expiresAt
+                  : proposal.type === "action.update"
+                    ? actionUpdateToken?.expiresAt
+                    : proposal.type === "unit.update"
+                      ? updateToken?.expiresAt
+                      : setupPurpose
+                        ? setupToken?.expiresAt
+                        : proposal.type === "unit.create"
+                          ? (hierarchyToken?.expiresAt ?? unitToken?.expiresAt)
+                          : verifyToken(binding, input.approvalToken);
   if (!expiresAt)
     return {
       ok: false,
@@ -703,6 +728,36 @@ export async function applyValidatedWorkspaceProposal({
     return { ok: false, message: "This proposal is still being saved." };
   inFlight.add(key);
   try {
+    if (proposal.type === "suggestion.create_action") {
+      const receipt = receipts.get(key);
+      if (receipt?.result && receipt.expiresAt > Date.now())
+        return { ...receipt.result, alreadyCreated: true };
+      const plan = suggestionActionToken?.values as
+        SuggestionActionPlan | undefined;
+      if (!plan || !uuid.safeParse(plan.suggestionId).success)
+        return {
+          ok: false,
+          message:
+            "This Suggestion proposal is invalid. Request a new proposal.",
+        };
+      const applied = await applyWorkspaceSuggestionAction(
+        { supabase, site, organisationId, membershipId, proposal },
+        plan,
+      );
+      if (!applied.ok) return applied;
+      const result: Created = { ...applied, recordType: "action" };
+      remember(key, { expiresAt, result });
+      for (const path of [
+        "/platform/suggestions",
+        "/platform/suggestions/" + plan.suggestionId,
+        "/platform/actions",
+        "/platform/actions/" + result.id,
+        "/platform",
+        "/platform/leanai",
+      ])
+        revalidatePath(path);
+      return result;
+    }
     if (proposal.type === "suggestion.create_project") {
       const receipt = receipts.get(key);
       if (receipt?.result && receipt.expiresAt > Date.now())

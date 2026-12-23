@@ -658,6 +658,8 @@ function fakeWorkspaceInteractiveResponse(
   );
   const asksHierarchy = request === "leanai-e2e-hierarchy";
   const asksUnitUpdate = request === "leanai-e2e-unit-update";
+  const suggestionAction =
+    /^leanai-e2e-suggestion-create-action(?: target: (.*))?$/.exec(request);
   const suggestionProject =
     /^leanai-e2e-suggestion-create-project(?: target: (.*))?$/.exec(request);
   const suggestionImplement =
@@ -692,6 +694,7 @@ function fakeWorkspaceInteractiveResponse(
     !scheduleKind &&
     !scheduleUpdate &&
     !suggestionReview &&
+    !suggestionAction &&
     !suggestionProject &&
     !suggestionImplement &&
     !recognitionAward &&
@@ -867,6 +870,29 @@ function fakeWorkspaceInteractiveResponse(
         ],
       };
     }
+  } else if (suggestionAction) {
+    message = "Review the linked Action.";
+    recordProposal = {
+      type: "suggestion.create_action",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: {
+        target: suggestionAction[1] ?? null,
+        title: null,
+        description: null,
+        due_date: null,
+      },
+      why: "Create linked Action after approval.",
+    };
   } else if (suggestionProject) {
     message = "Review the linked Project draft.";
     recordProposal = {
@@ -1575,6 +1601,7 @@ function fakeWorkspaceInteractiveResponse(
             recognition: null,
             suggestion_implementation: null,
             suggestion_project: null,
+            suggestion_action: null,
             ...recordProposal,
           }
         : null,
