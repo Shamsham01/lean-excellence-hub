@@ -94,6 +94,10 @@ vi.mock(
     applyWorkspaceSuggestionAction: vi.fn(),
   }),
 );
+vi.mock("@/app/(platform)/platform/leanai/assistant/containment-plan", () => ({
+  prepareWorkspaceContainment: vi.fn(),
+  applyWorkspaceContainment: vi.fn(),
+}));
 vi.mock(
   "@/app/(platform)/platform/leanai/assistant/standalone-benefit-plan",
   () => ({
@@ -706,6 +710,30 @@ describe("dedicated workspace action", () => {
       why: "Create standalone benefit",
     },
     {
+      type: "problem_solving.create_containment",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: {
+        target: "PS-0007",
+        rationale: null,
+        description: null,
+      },
+      why: "Create containment",
+    },
+    {
       type: "suggestion.review",
       suggestion: null,
       action: null,
@@ -1102,6 +1130,30 @@ describe("dedicated workspace action", () => {
     });
     expect(prepareWorkspaceStandaloneBenefit).not.toHaveBeenCalled();
   });
+  it("refuses a containment text proposal in a read-only trial", async () => {
+    const { send } = await attachmentDraftTurn(blockedProposals[7]!, false);
+    const { loadCurrentOrganisationTrial } =
+      await import("@/modules/trial/load");
+    const { prepareWorkspaceContainment } =
+      await import("@/app/(platform)/platform/leanai/assistant/containment-plan");
+    vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+      active: true,
+      daysLeft: 0,
+      expiresAt: "2026-12-18T00:00:00Z",
+      leanAiCreditCap: 0,
+      nextStep: null,
+      planCode: "trial",
+      readOnly: true,
+      setup: [],
+      siteLimit: 1,
+      status: "expired",
+    });
+    expect(await send()).toMatchObject({
+      ok: true,
+      envelope: { message: expect.stringContaining("read-only") },
+    });
+    expect(prepareWorkspaceContainment).not.toHaveBeenCalled();
+  });
   it("blocks a Problem Solving attachment proposal during a read-only trial", async () => {
     const { prepareWorkspaceDraftProposal, send } =
       await attachmentDraftTurn(caseProposal);
@@ -1355,6 +1407,7 @@ describe("dedicated workspace action", () => {
     "project.create_benefit",
     "project.create_action",
     "benefit.create_standalone",
+    "problem_solving.create_containment",
     "suggestion.review",
     "action.update",
     "unit.update",
@@ -1424,7 +1477,8 @@ describe("dedicated workspace action", () => {
             type === "suggestion.create_action" ||
             type === "project.create_benefit" ||
             type === "project.create_action" ||
-            type === "benefit.create_standalone"
+            type === "benefit.create_standalone" ||
+            type === "problem_solving.create_containment"
               ? null
               : {
                   names: null,
@@ -1516,6 +1570,26 @@ describe("dedicated workspace action", () => {
                   benefit_class: "financial",
                   benefit_type: null,
                   title: null,
+                  description: null,
+                },
+              }
+            : {}),
+          ...(type === "problem_solving.create_containment"
+            ? {
+                schedule: null,
+                suggestion_review: null,
+                recognition: null,
+                problem_solving_case: null,
+                project: null,
+                suggestion_implementation: null,
+                suggestion_project: null,
+                suggestion_action: null,
+                project_benefit: null,
+                project_action: null,
+                standalone_benefit: null,
+                containment: {
+                  target: "PS-0007",
+                  rationale: null,
                   description: null,
                 },
               }

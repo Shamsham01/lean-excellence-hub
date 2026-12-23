@@ -746,6 +746,10 @@ export function LeanAiWorkspace({
           ].slice(0, 4);
         }
         const recordStatus = {
+          problem_solving_containment: [
+            "Containment added",
+            "Open Problem Solving case",
+          ],
           problem_solving_case: [
             "Problem Solving case draft created",
             "Open Problem Solving case",
