@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v22");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v23");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -77,6 +77,24 @@ describe("LeanAI attachment prompt and fake provider", () => {
     );
   });
 
+  it("uses a Project Action fixture", async () => {
+    const result = await provider.createResponse(
+      input(
+        "leanai-e2e-project-create-action target: PROJ-2026-0007 title: Fit guard",
+      ),
+    );
+    expect(result.parsedJson).toMatchObject({
+      record_proposal: {
+        type: "project.create_action",
+        project_action: {
+          target: "PROJ-2026-0007",
+          title: "Fit guard",
+          description: null,
+          due_date: null,
+        },
+      },
+    });
+  });
   it("uses a linked Benefit fixture", async () => {
     const result = await provider.createResponse(
       input(
