@@ -86,6 +86,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             "suggestion.implement",
             "suggestion.create_project",
             "suggestion.create_action",
+            "benefit.create_standalone",
             "project.create_action",
             "project.create_benefit",
             "recognition.award",
@@ -199,6 +200,21 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             title: NULLABLE_TEXT,
             description: NULLABLE_TEXT,
             due_date: NULLABLE_TEXT,
+          }),
+        ),
+        standalone_benefit: nullable(
+          strictObject({
+            unit: NULLABLE_TEXT,
+            benefit_class: nullable({
+              type: "string",
+              enum: ["financial", "non_financial"],
+            }),
+            benefit_type: nullable({
+              type: "string",
+              enum: [...FINANCIAL_TYPES, ...NON_FINANCIAL_TYPES],
+            }),
+            title: NULLABLE_TEXT,
+            description: NULLABLE_TEXT,
           }),
         ),
         project_benefit: nullable(

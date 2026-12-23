@@ -95,6 +95,13 @@ vi.mock(
   }),
 );
 vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/standalone-benefit-plan",
+  () => ({
+    prepareWorkspaceStandaloneBenefit: vi.fn(),
+    applyWorkspaceStandaloneBenefit: vi.fn(),
+  }),
+);
+vi.mock(
   "@/app/(platform)/platform/leanai/assistant/project-action-plan",
   () => ({
     prepareWorkspaceProjectAction: vi.fn(),
@@ -674,6 +681,31 @@ describe("dedicated workspace action", () => {
       why: "Create project action",
     },
     {
+      type: "benefit.create_standalone",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: {
+        unit: null,
+        benefit_class: "financial",
+        benefit_type: null,
+        title: null,
+        description: null,
+      },
+      why: "Create standalone benefit",
+    },
+    {
       type: "suggestion.review",
       suggestion: null,
       action: null,
@@ -1046,6 +1078,30 @@ describe("dedicated workspace action", () => {
     });
     expect(prepareWorkspaceProjectAction).not.toHaveBeenCalled();
   });
+  it("refuses a standalone Benefit text proposal in a read-only trial", async () => {
+    const { send } = await attachmentDraftTurn(blockedProposals[6]!, false);
+    const { loadCurrentOrganisationTrial } =
+      await import("@/modules/trial/load");
+    const { prepareWorkspaceStandaloneBenefit } =
+      await import("@/app/(platform)/platform/leanai/assistant/standalone-benefit-plan");
+    vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+      active: true,
+      daysLeft: 0,
+      expiresAt: "2026-12-18T00:00:00Z",
+      leanAiCreditCap: 0,
+      nextStep: null,
+      planCode: "trial",
+      readOnly: true,
+      setup: [],
+      siteLimit: 1,
+      status: "expired",
+    });
+    expect(await send()).toMatchObject({
+      ok: true,
+      envelope: { message: expect.stringContaining("read-only") },
+    });
+    expect(prepareWorkspaceStandaloneBenefit).not.toHaveBeenCalled();
+  });
   it("blocks a Problem Solving attachment proposal during a read-only trial", async () => {
     const { prepareWorkspaceDraftProposal, send } =
       await attachmentDraftTurn(caseProposal);
@@ -1298,6 +1354,7 @@ describe("dedicated workspace action", () => {
     "suggestion.create_action",
     "project.create_benefit",
     "project.create_action",
+    "benefit.create_standalone",
     "suggestion.review",
     "action.update",
     "unit.update",
@@ -1366,7 +1423,8 @@ describe("dedicated workspace action", () => {
             type === "suggestion.create_project" ||
             type === "suggestion.create_action" ||
             type === "project.create_benefit" ||
-            type === "project.create_action"
+            type === "project.create_action" ||
+            type === "benefit.create_standalone"
               ? null
               : {
                   names: null,
@@ -1436,6 +1494,27 @@ describe("dedicated workspace action", () => {
                 project_action: {
                   target: "PROJ-2026-0007",
                   due_date: null,
+                  title: null,
+                  description: null,
+                },
+              }
+            : {}),
+          ...(type === "benefit.create_standalone"
+            ? {
+                schedule: null,
+                suggestion_review: null,
+                recognition: null,
+                problem_solving_case: null,
+                project: null,
+                suggestion_implementation: null,
+                suggestion_project: null,
+                suggestion_action: null,
+                project_benefit: null,
+                project_action: null,
+                standalone_benefit: {
+                  unit: null,
+                  benefit_class: "financial",
+                  benefit_type: null,
                   title: null,
                   description: null,
                 },
