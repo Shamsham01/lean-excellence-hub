@@ -751,6 +751,7 @@ export function LeanAiWorkspace({
             "Open Problem Solving case",
           ],
           project: ["CI Project draft created", "Open CI Project"],
+          benefit: ["Benefit draft created", "Open Benefit"],
           ci_project_methodology: [
             "CI methodology published",
             "Open CI methodology",
