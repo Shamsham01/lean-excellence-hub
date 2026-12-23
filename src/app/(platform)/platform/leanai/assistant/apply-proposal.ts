@@ -1,4 +1,8 @@
 import {
+  applyWorkspaceStandaloneBenefit,
+  type StandaloneBenefitPlan,
+} from "./standalone-benefit-plan";
+import {
   applyWorkspaceProjectAction,
   type ProjectActionPlan,
 } from "./project-action-plan";
@@ -203,6 +207,7 @@ export function signWorkspaceApproval(
     scheduleCreatePlan?: ScheduleCreatePlan;
     scheduleUpdatePlan?: ScheduleUpdatePlan;
     suggestionReviewPlan?: SuggestionReviewPlan;
+    standaloneBenefitPlan?: StandaloneBenefitPlan;
     projectActionPlan?: ProjectActionPlan;
     projectBenefitPlan?: ProjectBenefitPlan;
     suggestionActionPlan?: SuggestionActionPlan;
@@ -215,6 +220,15 @@ export function signWorkspaceApproval(
   const proposal = parseWorkspaceRecordProposal(binding.proposal);
   if (!proposal) return null;
   const expiresAt = Date.now() + TTL_MS;
+  if (proposal.type === "benefit.create_standalone") {
+    if (!options?.standaloneBenefitPlan) return null;
+    return signPayloadToken(
+      { ...binding, proposal },
+      expiresAt,
+      "benefit/standalone",
+      options.standaloneBenefitPlan,
+    );
+  }
   if (proposal.type === "project.create_action") {
     if (!options?.projectActionPlan) return null;
     return signPayloadToken(
@@ -555,6 +569,15 @@ export async function applyValidatedWorkspaceProposal({
     proposal.type === "action.update"
       ? readPayloadToken(binding, input.approvalToken, "action/update", 64000)
       : null;
+  const standaloneBenefitToken =
+    proposal.type === "benefit.create_standalone"
+      ? readPayloadToken(
+          binding,
+          input.approvalToken,
+          "benefit/standalone",
+          64000,
+        )
+      : null;
   const projectActionToken =
     proposal.type === "project.create_action"
       ? readPayloadToken(binding, input.approvalToken, "project/action", 64000)
@@ -628,34 +651,36 @@ export async function applyValidatedWorkspaceProposal({
       )
     : null;
   const expiresAt =
-    proposal.type === "project.create_action"
-      ? projectActionToken?.expiresAt
-      : proposal.type === "project.create_benefit"
-        ? projectBenefitToken?.expiresAt
-        : proposal.type === "suggestion.create_action"
-          ? suggestionActionToken?.expiresAt
-          : proposal.type === "suggestion.create_project"
-            ? suggestionProjectToken?.expiresAt
-            : proposal.type === "suggestion.implement"
-              ? suggestionImplementToken?.expiresAt
-              : proposal.type === "recognition.award"
-                ? recognitionAwardToken?.expiresAt
-                : proposal.type === "suggestion.review"
-                  ? suggestionReviewToken?.expiresAt
-                  : proposal.type === "schedule.update"
-                    ? scheduleUpdateToken?.expiresAt
-                    : proposal.type === "schedule.create"
-                      ? scheduleToken?.expiresAt
-                      : proposal.type === "action.update"
-                        ? actionUpdateToken?.expiresAt
-                        : proposal.type === "unit.update"
-                          ? updateToken?.expiresAt
-                          : setupPurpose
-                            ? setupToken?.expiresAt
-                            : proposal.type === "unit.create"
-                              ? (hierarchyToken?.expiresAt ??
-                                unitToken?.expiresAt)
-                              : verifyToken(binding, input.approvalToken);
+    proposal.type === "benefit.create_standalone"
+      ? standaloneBenefitToken?.expiresAt
+      : proposal.type === "project.create_action"
+        ? projectActionToken?.expiresAt
+        : proposal.type === "project.create_benefit"
+          ? projectBenefitToken?.expiresAt
+          : proposal.type === "suggestion.create_action"
+            ? suggestionActionToken?.expiresAt
+            : proposal.type === "suggestion.create_project"
+              ? suggestionProjectToken?.expiresAt
+              : proposal.type === "suggestion.implement"
+                ? suggestionImplementToken?.expiresAt
+                : proposal.type === "recognition.award"
+                  ? recognitionAwardToken?.expiresAt
+                  : proposal.type === "suggestion.review"
+                    ? suggestionReviewToken?.expiresAt
+                    : proposal.type === "schedule.update"
+                      ? scheduleUpdateToken?.expiresAt
+                      : proposal.type === "schedule.create"
+                        ? scheduleToken?.expiresAt
+                        : proposal.type === "action.update"
+                          ? actionUpdateToken?.expiresAt
+                          : proposal.type === "unit.update"
+                            ? updateToken?.expiresAt
+                            : setupPurpose
+                              ? setupToken?.expiresAt
+                              : proposal.type === "unit.create"
+                                ? (hierarchyToken?.expiresAt ??
+                                  unitToken?.expiresAt)
+                                : verifyToken(binding, input.approvalToken);
   if (!expiresAt)
     return {
       ok: false,
@@ -770,6 +795,34 @@ export async function applyValidatedWorkspaceProposal({
     return { ok: false, message: "This proposal is still being saved." };
   inFlight.add(key);
   try {
+    if (proposal.type === "benefit.create_standalone") {
+      const receipt = receipts.get(key);
+      if (receipt?.result && receipt.expiresAt > Date.now())
+        return { ...receipt.result, alreadyCreated: true };
+      const plan = standaloneBenefitToken?.values as
+        StandaloneBenefitPlan | undefined;
+      if (!plan || !uuid.safeParse(plan.siteId).success)
+        return {
+          ok: false,
+          message:
+            "This standalone Benefit proposal is invalid. Request a new proposal.",
+        };
+      const applied = await applyWorkspaceStandaloneBenefit(
+        { supabase, site, organisationId, membershipId, proposal },
+        plan,
+      );
+      if (!applied.ok) return applied;
+      const result: Created = { ...applied, recordType: "benefit" };
+      remember(key, { expiresAt, result });
+      for (const path of [
+        "/platform/benefits",
+        "/platform/benefits/" + result.id,
+        "/platform",
+        "/platform/leanai",
+      ])
+        revalidatePath(path);
+      return result;
+    }
     if (proposal.type === "project.create_action") {
       const receipt = receipts.get(key);
       if (receipt?.result && receipt.expiresAt > Date.now())

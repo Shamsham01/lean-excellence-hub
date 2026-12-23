@@ -231,6 +231,20 @@ export type WorkspaceProjectActionProposal = Omit<
     due_date: string | null;
   };
 };
+export type WorkspaceStandaloneBenefitProposal = Omit<
+  WorkspaceProjectActionProposal,
+  "type" | "project_action"
+> & {
+  type: "benefit.create_standalone";
+  project_action: null;
+  standalone_benefit: {
+    title: string | null;
+    description: string | null;
+    benefit_class: "financial" | "non_financial" | null;
+    benefit_type: FinancialType | NonFinancialType | null;
+    unit: string | null;
+  };
+};
 export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
   "project_reference",
   "benefit_class",
@@ -478,6 +492,7 @@ export function isWorkspaceDraftProposal(
 }
 
 export type WorkspaceRecordProposal =
+  | WorkspaceStandaloneBenefitProposal
   | WorkspaceProjectActionProposal
   | WorkspaceProjectBenefitProposal
   | WorkspaceSuggestionActionProposal
@@ -882,6 +897,9 @@ export function parseWorkspaceRecordProposal(
       "action",
       "unit",
       "why",
+      ...(Object.hasOwn(proposal, "standalone_benefit")
+        ? ["standalone_benefit"]
+        : []),
       ...(Object.hasOwn(proposal, "project_action") ? ["project_action"] : []),
       ...(Object.hasOwn(proposal, "project_benefit")
         ? ["project_benefit"]
@@ -910,6 +928,98 @@ export function parseWorkspaceRecordProposal(
     return undefined;
   const why = plainText(proposal.why, 600);
   if (!why) return undefined;
+  if (proposal.type === "benefit.create_standalone") {
+    if (
+      [
+        "suggestion",
+        "action",
+        "unit",
+        "setup",
+        "problem_solving_case",
+        "project",
+        "schedule",
+        "suggestion_review",
+        "recognition",
+        "suggestion_implementation",
+        "suggestion_project",
+        "suggestion_action",
+        "project_benefit",
+        "project_action",
+      ].some((k) => proposal[k] !== null)
+    )
+      return undefined;
+    const d = record(proposal.standalone_benefit);
+    if (
+      !d ||
+      !exactKeys(d, [
+        "unit",
+        "benefit_class",
+        "benefit_type",
+        "title",
+        "description",
+      ])
+    )
+      return undefined;
+    const safe = (v: unknown, max: number) =>
+      v === null
+        ? null
+        : typeof v === "string" &&
+            !/[<>\p{Cc}\p{Cf}]/u.test(v) &&
+            !/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(v)
+          ? plainText(v.trim(), max)
+          : undefined;
+    const unit = safe(d.unit, 160),
+      title = safe(d.title, 200),
+      description = safe(d.description, 1000);
+    const cls = d.benefit_class;
+    if (cls !== null && cls !== "financial" && cls !== "non_financial")
+      return undefined;
+    const types =
+      cls === "financial"
+        ? FINANCIAL_TYPES
+        : cls === "non_financial"
+          ? NON_FINANCIAL_TYPES
+          : [...FINANCIAL_TYPES, ...NON_FINANCIAL_TYPES];
+    const benefit_type =
+      d.benefit_type === null ? null : types.find((t) => t === d.benefit_type);
+    if (
+      unit === undefined ||
+      title === undefined ||
+      description === undefined ||
+      benefit_type === undefined
+    )
+      return undefined;
+    return {
+      type: "benefit.create_standalone",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: {
+        unit,
+        benefit_class: cls,
+        benefit_type,
+        title,
+        description,
+      },
+      why,
+    };
+  }
+  if (
+    Object.hasOwn(proposal, "standalone_benefit") &&
+    proposal.standalone_benefit !== null
+  )
+    return undefined;
   if (proposal.type === "project.create_action") {
     if (
       [

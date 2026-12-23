@@ -658,6 +658,10 @@ function fakeWorkspaceInteractiveResponse(
   );
   const asksHierarchy = request === "leanai-e2e-hierarchy";
   const asksUnitUpdate = request === "leanai-e2e-unit-update";
+  const standaloneBenefit =
+    /^leanai-e2e-standalone-benefit(?: class: (financial|non_financial))?(?: title: (.*))?$/.exec(
+      request,
+    );
   const projectAction =
     /^leanai-e2e-project-create-action(?: target: (.*?))?(?: title: (.*))?$/.exec(
       request,
@@ -702,6 +706,7 @@ function fakeWorkspaceInteractiveResponse(
     !scheduleKind &&
     !scheduleUpdate &&
     !suggestionReview &&
+    !standaloneBenefit &&
     !projectAction &&
     !projectBenefit &&
     !suggestionAction &&
@@ -880,6 +885,33 @@ function fakeWorkspaceInteractiveResponse(
         ],
       };
     }
+  } else if (standaloneBenefit) {
+    message = "Review standalone Benefit.";
+    recordProposal = {
+      type: "benefit.create_standalone",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: {
+        benefit_class: standaloneBenefit[1] ?? null,
+        benefit_type: null,
+        unit: null,
+        title: standaloneBenefit[2] ?? null,
+        description: null,
+      },
+      why: "Create standalone Benefit after approval.",
+    };
   } else if (projectAction) {
     message = "Review linked Action.";
     recordProposal = {
@@ -1662,6 +1694,7 @@ function fakeWorkspaceInteractiveResponse(
             suggestion_implementation: null,
             suggestion_project: null,
             suggestion_action: null,
+            standalone_benefit: null,
             project_action: null,
             project_benefit: null,
             ...recordProposal,

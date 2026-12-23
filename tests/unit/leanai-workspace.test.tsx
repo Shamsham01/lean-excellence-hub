@@ -1229,6 +1229,81 @@ describe("LeanAI Workspace", () => {
       created.getByRole("link", { name: "Open suggestion" }),
     ).toHaveAttribute("href", "/platform/suggestions/suggestion-id");
   });
+  it("renders standalone Benefit approval and status link", async () => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        record_proposal: {
+          type: "benefit.create_standalone",
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: null,
+          problem_solving_case: null,
+          project: null,
+          schedule: null,
+          suggestion_review: null,
+          recognition: null,
+          suggestion_implementation: null,
+          suggestion_project: null,
+          suggestion_action: null,
+          project_action: null,
+          project_benefit: null,
+          standalone_benefit: {
+            unit: null,
+            benefit_class: "financial",
+            benefit_type: "cost_avoidance",
+            title: "Reduce scrap",
+            description: null,
+          },
+          why: "Create benefit",
+        },
+      },
+      recordApproval: {
+        turnId: "turn",
+        proposalKey: "key",
+        token: "signed",
+        preview: {
+          title: "Create standalone Benefit for Packing",
+          target: "Benefits",
+          changes: [{ label: "Status", value: "Draft" }],
+          note: "The Benefit is created as a standalone draft. Open it to change the unit, owner or category and to complete the baseline and forecast.",
+        },
+      },
+    });
+    apply.mockResolvedValueOnce({
+      ok: true,
+      recordType: "benefit",
+      label: "Reduce scrap",
+      href: "/platform/benefits/benefit-id",
+    });
+    mount();
+    await ask(
+      "Create a standalone financial Benefit called Reduce scrap.",
+      "Create standalone Benefit for Packing",
+    );
+    expect(apply).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Nothing is saved until you click Approve & Create."),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "The Benefit is created as a standalone draft. Open it to change the unit, owner or category and to complete the baseline and forecast.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Approve & Create" }),
+    );
+    const created = within(
+      await screen.findByRole("region", { name: "Benefit draft created" }),
+    );
+    expect(created.getByRole("link", { name: "Open Benefit" })).toHaveAttribute(
+      "href",
+      "/platform/benefits/benefit-id",
+    );
+  });
   it("renders Action update approval and direct status link", async () => {
     send.mockResolvedValueOnce({
       ...reply,

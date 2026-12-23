@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v23");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v24");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -77,6 +77,25 @@ describe("LeanAI attachment prompt and fake provider", () => {
     );
   });
 
+  it("uses a standalone Benefit fixture", async () => {
+    const result = await provider.createResponse(
+      input(
+        "leanai-e2e-standalone-benefit class: financial title: Reduce scrap",
+      ),
+    );
+    expect(result.parsedJson).toMatchObject({
+      record_proposal: {
+        type: "benefit.create_standalone",
+        standalone_benefit: {
+          title: "Reduce scrap",
+          description: null,
+          benefit_class: "financial",
+          benefit_type: null,
+          unit: null,
+        },
+      },
+    });
+  });
   it("uses a Project Action fixture", async () => {
     const result = await provider.createResponse(
       input(
