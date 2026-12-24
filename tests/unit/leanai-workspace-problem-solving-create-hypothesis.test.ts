@@ -251,6 +251,14 @@ describe("problem_solving.create_hypothesis", () => {
       }),
     ).toBeUndefined();
   });
+  it("does not expose raw UUIDs in case label previews", async () => {
+    const f = fixture();
+    const rawId = randomUUID();
+    f.row.title = "Filler reference " + rawId;
+    const result = await prepareWorkspaceHypothesis(f.c);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(JSON.stringify(result.preview)).not.toContain(rawId);
+  });
   it("keeps case draft parsing unchanged and permits long numbered options", () => {
     const draft = {
       type: "problem_solving_case.create",

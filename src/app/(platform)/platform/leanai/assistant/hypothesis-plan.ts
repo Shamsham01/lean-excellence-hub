@@ -317,7 +317,11 @@ export async function prepareWorkspaceHypothesis(
     const plan: HypothesisPlan = {
       siteId: site.id,
       caseId: row.id,
-      caseLabel: label(row),
+      caseLabel:
+        label(row)
+          .replace(/[<>\p{Cc}\p{Cf}]/gu, "")
+          .replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, "")
+          .trim() || "Problem Solving case",
       status: row.status,
       updatedAt: row.updated_at,
       unitId: row.organisation_unit_id,
