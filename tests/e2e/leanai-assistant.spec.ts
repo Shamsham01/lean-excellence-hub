@@ -2367,4 +2367,94 @@ test("LeanAI creates Problem Solving and CI Project drafts only on approval", as
       updated_at: ps.data.updated_at,
     });
   });
+  await test.step("Add unverified current condition item to the created case only after approval", async () => {
+    const ps = await owner
+      .from("problem_solving_cases")
+      .select("id,status,updated_at")
+      .eq("organisation_id", fixture.organisationId)
+      .eq("title", "Step 8 packing defect")
+      .single();
+    if (ps.error) throw ps.error;
+    const statement = "Filler seal leaks during start-up";
+    const readItems = async () => {
+      const result = await owner
+        .from("problem_solving_current_condition_items")
+        .select(
+          "id,statement,category,status,created_by_membership_id,verified_at,supersedes_item_id",
+        )
+        .eq("case_id", ps.data.id);
+      if (result.error) throw result.error;
+      return result.data;
+    };
+    await ask("leanai-e2e-problem-solving-create-current-condition-item");
+    await expect(
+      workspace
+        .getByText(
+          "Which Problem Solving case is this current condition item for?",
+          {
+            exact: true,
+          },
+        )
+        .last(),
+    ).toBeVisible({ timeout: 45000 });
+    await ask(
+      "leanai-e2e-problem-solving-create-current-condition-item target: Step 8 packing defect",
+    );
+    await expect(
+      workspace
+        .getByText("Which current condition category?", { exact: true })
+        .last(),
+    ).toBeVisible({ timeout: 45000 });
+    await ask(
+      "leanai-e2e-problem-solving-create-current-condition-item target: Step 8 packing defect category: observation",
+    );
+    await expect(
+      workspace
+        .getByText("What current condition statement should be added?", {
+          exact: true,
+        })
+        .last(),
+    ).toBeVisible({ timeout: 45000 });
+    await ask(
+      "leanai-e2e-problem-solving-create-current-condition-item target: Step 8 packing defect category: observation statement: " +
+        statement,
+    );
+    const approve = workspace.getByRole("button", {
+      name: "Approve & Create",
+      exact: true,
+    });
+    await expect(approve).toBeEnabled({ timeout: 45000 });
+    expect(await readItems()).toEqual([]);
+    await approve.click();
+    const created = workspace.getByRole("region", {
+      name: "Current condition item added",
+    });
+    await expect(
+      created.getByRole("link", { name: "Open Problem Solving case" }),
+    ).toHaveAttribute("href", "/platform/problem-solving/" + ps.data.id, {
+      timeout: 30000,
+    });
+    const saved = await readItems();
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({
+      statement,
+      category: "observation",
+      status: "active",
+      created_by_membership_id: memberId,
+      verified_at: null,
+      supersedes_item_id: null,
+    });
+    await expect(approve).toHaveCount(0);
+    expect(await readItems()).toEqual(saved);
+    const after = await owner
+      .from("problem_solving_cases")
+      .select("status,updated_at")
+      .eq("id", ps.data.id)
+      .single();
+    expect(after.error).toBeNull();
+    expect(after.data).toMatchObject({
+      status: ps.data.status,
+      updated_at: ps.data.updated_at,
+    });
+  });
 });

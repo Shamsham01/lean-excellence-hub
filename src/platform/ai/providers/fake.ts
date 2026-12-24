@@ -1,3 +1,4 @@
+import { CURRENT_CONDITION_CATEGORIES } from "@/lib/problem-solving/types";
 import { COMMON_UNIT_TYPES } from "@/modules/organisation/unit-types";
 import { MATURITY_FRAMEWORK_BUILDER_FORMAT_NAME } from "@/platform/ai/prompts/maturity-framework-builder";
 import { fakeMaturityBuilderResponse } from "@/platform/ai/providers/fake-maturity-builder";
@@ -658,6 +659,10 @@ function fakeWorkspaceInteractiveResponse(
   );
   const asksHierarchy = request === "leanai-e2e-hierarchy";
   const asksUnitUpdate = request === "leanai-e2e-unit-update";
+  const currentConditionItem =
+    /^leanai-e2e-problem-solving-create-current-condition-item(?: target: (.*?))?(?: category: (observation|measured_fact|recorded_fact|assumption|constraint_context))?(?: statement: (.*))?$/.exec(
+      request,
+    );
   const containment =
     /^leanai-e2e-problem-solving-create-containment(?: target: (.*?))?(?: description: (.*))?$/.exec(
       request,
@@ -710,6 +715,7 @@ function fakeWorkspaceInteractiveResponse(
     !scheduleKind &&
     !scheduleUpdate &&
     !suggestionReview &&
+    !currentConditionItem &&
     !containment &&
     !standaloneBenefit &&
     !projectAction &&
@@ -890,6 +896,34 @@ function fakeWorkspaceInteractiveResponse(
         ],
       };
     }
+  } else if (currentConditionItem) {
+    message = "Review current condition item.";
+    recordProposal = {
+      type: "problem_solving.create_current_condition_item",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: {
+        target: currentConditionItem[1] ?? null,
+        category: (currentConditionItem[2] ?? null) as
+          (typeof CURRENT_CONDITION_CATEGORIES)[number] | null,
+        statement: currentConditionItem[3] ?? null,
+      },
+      why: "Add current condition item after approval.",
+    };
   } else if (containment) {
     message = "Review proposed containment.";
     recordProposal = {
@@ -1725,6 +1759,7 @@ function fakeWorkspaceInteractiveResponse(
             suggestion_implementation: null,
             suggestion_project: null,
             suggestion_action: null,
+            current_condition_item: null,
             containment: null,
             standalone_benefit: null,
             project_action: null,

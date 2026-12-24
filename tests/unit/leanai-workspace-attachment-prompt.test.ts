@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v25");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v26");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -90,6 +90,23 @@ describe("LeanAI attachment prompt and fake provider", () => {
           target: "PS-0007",
           description: "Quarantine the batch",
           rationale: null,
+        },
+      },
+    });
+  });
+  it("uses a current condition item fixture", async () => {
+    const result = await provider.createResponse(
+      input(
+        "leanai-e2e-problem-solving-create-current-condition-item target: PS-0007 category: observation statement: Seal leaks",
+      ),
+    );
+    expect(result.parsedJson).toMatchObject({
+      record_proposal: {
+        type: "problem_solving.create_current_condition_item",
+        current_condition_item: {
+          target: "PS-0007",
+          category: "observation",
+          statement: "Seal leaks",
         },
       },
     });
