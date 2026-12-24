@@ -1,3 +1,4 @@
+import { CURRENT_CONDITION_CATEGORIES } from "@/lib/problem-solving/types";
 import {
   FINANCIAL_TYPES,
   NON_FINANCIAL_TYPES,
@@ -87,6 +88,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             "suggestion.create_project",
             "suggestion.create_action",
             "problem_solving.create_containment",
+            "problem_solving.create_current_condition_item",
             "benefit.create_standalone",
             "project.create_action",
             "project.create_benefit",
@@ -201,6 +203,16 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             title: NULLABLE_TEXT,
             description: NULLABLE_TEXT,
             due_date: NULLABLE_TEXT,
+          }),
+        ),
+        current_condition_item: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            category: nullable({
+              type: "string",
+              enum: CURRENT_CONDITION_CATEGORIES,
+            }),
+            statement: NULLABLE_TEXT,
           }),
         ),
         containment: nullable(

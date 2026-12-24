@@ -746,6 +746,10 @@ export function LeanAiWorkspace({
           ].slice(0, 4);
         }
         const recordStatus = {
+          problem_solving_current_condition_item: [
+            "Current condition item added",
+            "Open Problem Solving case",
+          ],
           problem_solving_containment: [
             "Containment added",
             "Open Problem Solving case",

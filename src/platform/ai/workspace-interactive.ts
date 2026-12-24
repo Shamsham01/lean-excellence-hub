@@ -1,3 +1,4 @@
+import { CURRENT_CONDITION_CATEGORIES } from "@/lib/problem-solving/types";
 import {
   FINANCIAL_TYPES,
   NON_FINANCIAL_TYPES,
@@ -257,6 +258,18 @@ export type WorkspaceContainmentProposal = Omit<
     rationale: string | null;
   };
 };
+export type WorkspaceCurrentConditionItemProposal = Omit<
+  WorkspaceContainmentProposal,
+  "type" | "containment"
+> & {
+  type: "problem_solving.create_current_condition_item";
+  containment: null;
+  current_condition_item: {
+    target: string | null;
+    category: (typeof CURRENT_CONDITION_CATEGORIES)[number] | null;
+    statement: string | null;
+  };
+};
 export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
   "project_reference",
   "benefit_class",
@@ -266,6 +279,8 @@ export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
 export const WORKSPACE_QUESTION_FIELDS = [
   "case_reference",
   "containment_description",
+  "current_condition_category",
+  "current_condition_statement",
   ...WORKSPACE_BENEFIT_QUESTION_FIELDS,
   ...WORKSPACE_SCHEDULE_QUESTION_FIELDS,
   ...SUGGESTION_REVIEW_QUESTION_FIELDS,
@@ -506,6 +521,7 @@ export function isWorkspaceDraftProposal(
 }
 
 export type WorkspaceRecordProposal =
+  | WorkspaceCurrentConditionItemProposal
   | WorkspaceContainmentProposal
   | WorkspaceStandaloneBenefitProposal
   | WorkspaceProjectActionProposal
@@ -913,6 +929,9 @@ export function parseWorkspaceRecordProposal(
       "action",
       "unit",
       "why",
+      ...(Object.hasOwn(proposal, "current_condition_item")
+        ? ["current_condition_item"]
+        : []),
       ...(Object.hasOwn(proposal, "containment") ? ["containment"] : []),
       ...(Object.hasOwn(proposal, "standalone_benefit")
         ? ["standalone_benefit"]
@@ -945,6 +964,78 @@ export function parseWorkspaceRecordProposal(
     return undefined;
   const why = plainText(proposal.why, 600);
   if (!why) return undefined;
+  if (proposal.type === "problem_solving.create_current_condition_item") {
+    if (
+      [
+        "suggestion",
+        "action",
+        "unit",
+        "setup",
+        "problem_solving_case",
+        "project",
+        "schedule",
+        "suggestion_review",
+        "recognition",
+        "suggestion_implementation",
+        "suggestion_project",
+        "suggestion_action",
+        "project_benefit",
+        "project_action",
+        "standalone_benefit",
+        "containment",
+      ].some((k) => proposal[k] !== null)
+    )
+      return undefined;
+    const d = record(proposal.current_condition_item);
+    if (!d || !exactKeys(d, ["target", "category", "statement"]))
+      return undefined;
+    const safe = (v: unknown, max: number) =>
+      v === null
+        ? null
+        : typeof v === "string" &&
+            !/[<>\p{Cc}\p{Cf}]/u.test(v) &&
+            !/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(v)
+          ? plainText(v.trim(), max)
+          : undefined;
+    const target = safe(d.target, 160),
+      statement = safe(d.statement, 2000),
+      category =
+        d.category === null
+          ? null
+          : CURRENT_CONDITION_CATEGORIES.find((v) => v === d.category);
+    if (
+      target === undefined ||
+      statement === undefined ||
+      category === undefined
+    )
+      return undefined;
+    return {
+      type: "problem_solving.create_current_condition_item",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: { target, category, statement },
+      why,
+    };
+  }
+  if (
+    Object.hasOwn(proposal, "current_condition_item") &&
+    proposal.current_condition_item !== null
+  )
+    return undefined;
   if (proposal.type === "problem_solving.create_containment") {
     if (
       [
