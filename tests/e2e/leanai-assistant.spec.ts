@@ -2457,4 +2457,84 @@ test("LeanAI creates Problem Solving and CI Project drafts only on approval", as
       updated_at: ps.data.updated_at,
     });
   });
+  await test.step("Add proposed hypothesis to the created case only after approval", async () => {
+    const ps = await owner
+      .from("problem_solving_cases")
+      .select("id,status,updated_at")
+      .eq("organisation_id", fixture.organisationId)
+      .eq("title", "Step 8 packing defect")
+      .single();
+    if (ps.error) throw ps.error;
+    const statement = "Worn seal may cause leakage";
+    const readItems = async () => {
+      const result = await owner
+        .from("problem_solving_hypotheses")
+        .select(
+          "id,statement,category,status,created_by_membership_id,verified_at,parent_hypothesis_id,rationale",
+        )
+        .eq("problem_solving_case_id", ps.data.id);
+      if (result.error) throw result.error;
+      return result.data;
+    };
+    await ask("leanai-e2e-problem-solving-create-hypothesis");
+    await expect(
+      workspace
+        .getByText("Which Problem Solving case is this hypothesis for?", {
+          exact: true,
+        })
+        .last(),
+    ).toBeVisible({ timeout: 45000 });
+    await ask(
+      "leanai-e2e-problem-solving-create-hypothesis target: Step 8 packing defect",
+    );
+    await expect(
+      workspace
+        .getByText("What hypothesis statement should be added?", {
+          exact: true,
+        })
+        .last(),
+    ).toBeVisible({ timeout: 45000 });
+    await ask(
+      "leanai-e2e-problem-solving-create-hypothesis target: Step 8 packing defect statement: " +
+        statement,
+    );
+    const approve = workspace.getByRole("button", {
+      name: "Approve & Create",
+      exact: true,
+    });
+    await expect(approve).toBeEnabled({ timeout: 45000 });
+    expect(await readItems()).toEqual([]);
+    await approve.click();
+    const created = workspace.getByRole("region", {
+      name: "Hypothesis added",
+    });
+    await expect(
+      created.getByRole("link", { name: "Open Problem Solving case" }),
+    ).toHaveAttribute("href", "/platform/problem-solving/" + ps.data.id, {
+      timeout: 30000,
+    });
+    const saved = await readItems();
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({
+      statement,
+      category: null,
+      rationale: null,
+      status: "proposed",
+      created_by_membership_id: memberId,
+      verified_at: null,
+      parent_hypothesis_id: null,
+    });
+    await expect(approve).toHaveCount(0);
+    expect(await readItems()).toEqual(saved);
+    const after = await owner
+      .from("problem_solving_cases")
+      .select("status,updated_at")
+      .eq("id", ps.data.id)
+      .single();
+    expect(after.error).toBeNull();
+    expect(after.data).toMatchObject({
+      status: ps.data.status,
+      updated_at: ps.data.updated_at,
+    });
+  });
 });

@@ -1453,6 +1453,84 @@ describe("LeanAI Workspace", () => {
       created.getByRole("link", { name: "Open Problem Solving case" }),
     ).toHaveAttribute("href", "/platform/problem-solving/case-id");
   });
+  it("renders hypothesis approval and status link", async () => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        record_proposal: {
+          type: "problem_solving.create_hypothesis",
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: null,
+          problem_solving_case: null,
+          project: null,
+          schedule: null,
+          suggestion_review: null,
+          recognition: null,
+          suggestion_implementation: null,
+          suggestion_project: null,
+          suggestion_action: null,
+          project_action: null,
+          project_benefit: null,
+          standalone_benefit: null,
+          containment: null,
+          current_condition_item: null,
+          hypothesis: {
+            target: "PS-0007",
+            category: null,
+            rationale: null,
+            statement: "Seal leaks",
+          },
+          why: "Create benefit",
+        },
+      },
+      recordApproval: {
+        turnId: "turn",
+        proposalKey: "key",
+        token: "signed",
+        preview: {
+          title: "Add hypothesis to PS-0007 for Packing",
+          target: "Problem Solving",
+          changes: [{ label: "Status", value: "Proposed" }],
+          note: "The hypothesis is added as proposed, without a parent.",
+        },
+      },
+    });
+    apply.mockResolvedValueOnce({
+      ok: true,
+      recordType: "problem_solving_hypothesis",
+      label: "Seal leaks",
+      href: "/platform/problem-solving/case-id",
+    });
+    mount();
+    await ask(
+      "Add hypothesis to PS-0007: Seal leaks.",
+      "Add hypothesis to PS-0007 for Packing",
+    );
+    expect(apply).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Nothing is saved until you click Approve & Create."),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "The hypothesis is added as proposed, without a parent.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Approve & Create" }),
+    );
+    const created = within(
+      await screen.findByRole("region", {
+        name: "Hypothesis added",
+      }),
+    );
+    expect(
+      created.getByRole("link", { name: "Open Problem Solving case" }),
+    ).toHaveAttribute("href", "/platform/problem-solving/case-id");
+  });
   it("renders Action update approval and direct status link", async () => {
     send.mockResolvedValueOnce({
       ...reply,

@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v26");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v27");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -106,6 +106,25 @@ describe("LeanAI attachment prompt and fake provider", () => {
         current_condition_item: {
           target: "PS-0007",
           category: "observation",
+          statement: "Seal leaks",
+        },
+      },
+    });
+  });
+  it("uses a hypothesis fixture", async () => {
+    const result = await provider.createResponse(
+      input(
+        "leanai-e2e-problem-solving-create-hypothesis target: PS-0007 statement: Seal leaks",
+      ),
+    );
+    expect(result.parsedJson).toMatchObject({
+      record_proposal: {
+        type: "problem_solving.create_hypothesis",
+        current_condition_item: null,
+        hypothesis: {
+          target: "PS-0007",
+          category: null,
+          rationale: null,
           statement: "Seal leaks",
         },
       },

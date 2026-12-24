@@ -659,6 +659,10 @@ function fakeWorkspaceInteractiveResponse(
   );
   const asksHierarchy = request === "leanai-e2e-hierarchy";
   const asksUnitUpdate = request === "leanai-e2e-unit-update";
+  const hypothesis =
+    /^leanai-e2e-problem-solving-create-hypothesis(?: target: (.*?))?(?: statement: (.*))?$/.exec(
+      request,
+    );
   const currentConditionItem =
     /^leanai-e2e-problem-solving-create-current-condition-item(?: target: (.*?))?(?: category: (observation|measured_fact|recorded_fact|assumption|constraint_context))?(?: statement: (.*))?$/.exec(
       request,
@@ -715,6 +719,7 @@ function fakeWorkspaceInteractiveResponse(
     !scheduleKind &&
     !scheduleUpdate &&
     !suggestionReview &&
+    !hypothesis &&
     !currentConditionItem &&
     !containment &&
     !standaloneBenefit &&
@@ -896,6 +901,35 @@ function fakeWorkspaceInteractiveResponse(
         ],
       };
     }
+  } else if (hypothesis) {
+    message = "Review proposed hypothesis.";
+    recordProposal = {
+      type: "problem_solving.create_hypothesis",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: {
+        target: hypothesis[1] ?? null,
+        statement: hypothesis[2] ?? null,
+        category: null,
+        rationale: null,
+      },
+      why: "Add hypothesis after approval.",
+    };
   } else if (currentConditionItem) {
     message = "Review current condition item.";
     recordProposal = {
@@ -1759,6 +1793,7 @@ function fakeWorkspaceInteractiveResponse(
             suggestion_implementation: null,
             suggestion_project: null,
             suggestion_action: null,
+            hypothesis: null,
             current_condition_item: null,
             containment: null,
             standalone_benefit: null,
