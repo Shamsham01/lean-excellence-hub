@@ -245,6 +245,18 @@ export type WorkspaceStandaloneBenefitProposal = Omit<
     unit: string | null;
   };
 };
+export type WorkspaceContainmentProposal = Omit<
+  WorkspaceStandaloneBenefitProposal,
+  "type" | "standalone_benefit"
+> & {
+  type: "problem_solving.create_containment";
+  standalone_benefit: null;
+  containment: {
+    target: string | null;
+    description: string | null;
+    rationale: string | null;
+  };
+};
 export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
   "project_reference",
   "benefit_class",
@@ -252,6 +264,8 @@ export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
 ] as const;
 
 export const WORKSPACE_QUESTION_FIELDS = [
+  "case_reference",
+  "containment_description",
   ...WORKSPACE_BENEFIT_QUESTION_FIELDS,
   ...WORKSPACE_SCHEDULE_QUESTION_FIELDS,
   ...SUGGESTION_REVIEW_QUESTION_FIELDS,
@@ -492,6 +506,7 @@ export function isWorkspaceDraftProposal(
 }
 
 export type WorkspaceRecordProposal =
+  | WorkspaceContainmentProposal
   | WorkspaceStandaloneBenefitProposal
   | WorkspaceProjectActionProposal
   | WorkspaceProjectBenefitProposal
@@ -615,6 +630,7 @@ export function parseWorkspaceQuestionCard(
       const maxOption =
         field === "suggestion_reference" ||
         field === "project_reference" ||
+        field === "case_reference" ||
         field === "recognition_recipient"
           ? 160
           : typeof field === "string" &&
@@ -897,6 +913,7 @@ export function parseWorkspaceRecordProposal(
       "action",
       "unit",
       "why",
+      ...(Object.hasOwn(proposal, "containment") ? ["containment"] : []),
       ...(Object.hasOwn(proposal, "standalone_benefit")
         ? ["standalone_benefit"]
         : []),
@@ -928,6 +945,70 @@ export function parseWorkspaceRecordProposal(
     return undefined;
   const why = plainText(proposal.why, 600);
   if (!why) return undefined;
+  if (proposal.type === "problem_solving.create_containment") {
+    if (
+      [
+        "suggestion",
+        "action",
+        "unit",
+        "setup",
+        "problem_solving_case",
+        "project",
+        "schedule",
+        "suggestion_review",
+        "recognition",
+        "suggestion_implementation",
+        "suggestion_project",
+        "suggestion_action",
+        "project_benefit",
+        "project_action",
+        "standalone_benefit",
+      ].some((k) => proposal[k] !== null)
+    )
+      return undefined;
+    const d = record(proposal.containment);
+    if (!d || !exactKeys(d, ["target", "description", "rationale"]))
+      return undefined;
+    const safe = (v: unknown, max: number) =>
+      v === null
+        ? null
+        : typeof v === "string" &&
+            !/[<>\p{Cc}\p{Cf}]/u.test(v) &&
+            !/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(v)
+          ? plainText(v.trim(), max)
+          : undefined;
+    const target = safe(d.target, 160),
+      description = safe(d.description, 2000),
+      rationale = safe(d.rationale, 2000);
+    if (
+      target === undefined ||
+      description === undefined ||
+      rationale === undefined
+    )
+      return undefined;
+    return {
+      type: "problem_solving.create_containment",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: { target, description, rationale },
+      why,
+    };
+  }
+  if (Object.hasOwn(proposal, "containment") && proposal.containment !== null)
+    return undefined;
   if (proposal.type === "benefit.create_standalone") {
     if (
       [

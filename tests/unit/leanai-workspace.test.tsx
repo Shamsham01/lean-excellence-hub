@@ -1304,6 +1304,79 @@ describe("LeanAI Workspace", () => {
       "/platform/benefits/benefit-id",
     );
   });
+  it("renders containment approval and status link", async () => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        record_proposal: {
+          type: "problem_solving.create_containment",
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: null,
+          problem_solving_case: null,
+          project: null,
+          schedule: null,
+          suggestion_review: null,
+          recognition: null,
+          suggestion_implementation: null,
+          suggestion_project: null,
+          suggestion_action: null,
+          project_action: null,
+          project_benefit: null,
+          standalone_benefit: null,
+          containment: {
+            target: "PS-0007",
+            description: "Quarantine the batch",
+            rationale: null,
+          },
+          why: "Create benefit",
+        },
+      },
+      recordApproval: {
+        turnId: "turn",
+        proposalKey: "key",
+        token: "signed",
+        preview: {
+          title: "Add containment to PS-0007 for Packing",
+          target: "Problem Solving",
+          changes: [{ label: "Status", value: "Proposed" }],
+          note: "The containment is added as proposed. Open the case to release it or raise a linked Action.",
+        },
+      },
+    });
+    apply.mockResolvedValueOnce({
+      ok: true,
+      recordType: "problem_solving_containment",
+      label: "Quarantine the batch",
+      href: "/platform/problem-solving/case-id",
+    });
+    mount();
+    await ask(
+      "Add containment to PS-0007: Quarantine the batch.",
+      "Add containment to PS-0007 for Packing",
+    );
+    expect(apply).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Nothing is saved until you click Approve & Create."),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "The containment is added as proposed. Open the case to release it or raise a linked Action.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Approve & Create" }),
+    );
+    const created = within(
+      await screen.findByRole("region", { name: "Containment added" }),
+    );
+    expect(
+      created.getByRole("link", { name: "Open Problem Solving case" }),
+    ).toHaveAttribute("href", "/platform/problem-solving/case-id");
+  });
   it("renders Action update approval and direct status link", async () => {
     send.mockResolvedValueOnce({
       ...reply,

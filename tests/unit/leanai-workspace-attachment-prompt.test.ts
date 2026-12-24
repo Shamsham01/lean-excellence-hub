@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v24");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v25");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -77,6 +77,23 @@ describe("LeanAI attachment prompt and fake provider", () => {
     );
   });
 
+  it("uses a containment fixture", async () => {
+    const result = await provider.createResponse(
+      input(
+        "leanai-e2e-problem-solving-create-containment target: PS-0007 description: Quarantine the batch",
+      ),
+    );
+    expect(result.parsedJson).toMatchObject({
+      record_proposal: {
+        type: "problem_solving.create_containment",
+        containment: {
+          target: "PS-0007",
+          description: "Quarantine the batch",
+          rationale: null,
+        },
+      },
+    });
+  });
   it("uses a standalone Benefit fixture", async () => {
     const result = await provider.createResponse(
       input(

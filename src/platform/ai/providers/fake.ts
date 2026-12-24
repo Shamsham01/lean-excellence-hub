@@ -658,6 +658,10 @@ function fakeWorkspaceInteractiveResponse(
   );
   const asksHierarchy = request === "leanai-e2e-hierarchy";
   const asksUnitUpdate = request === "leanai-e2e-unit-update";
+  const containment =
+    /^leanai-e2e-problem-solving-create-containment(?: target: (.*?))?(?: description: (.*))?$/.exec(
+      request,
+    );
   const standaloneBenefit =
     /^leanai-e2e-standalone-benefit(?: class: (financial|non_financial))?(?: title: (.*))?$/.exec(
       request,
@@ -706,6 +710,7 @@ function fakeWorkspaceInteractiveResponse(
     !scheduleKind &&
     !scheduleUpdate &&
     !suggestionReview &&
+    !containment &&
     !standaloneBenefit &&
     !projectAction &&
     !projectBenefit &&
@@ -885,6 +890,32 @@ function fakeWorkspaceInteractiveResponse(
         ],
       };
     }
+  } else if (containment) {
+    message = "Review proposed containment.";
+    recordProposal = {
+      type: "problem_solving.create_containment",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: {
+        target: containment[1] ?? null,
+        description: containment[2] ?? null,
+        rationale: null,
+      },
+      why: "Add containment after approval.",
+    };
   } else if (standaloneBenefit) {
     message = "Review standalone Benefit.";
     recordProposal = {
@@ -1694,6 +1725,7 @@ function fakeWorkspaceInteractiveResponse(
             suggestion_implementation: null,
             suggestion_project: null,
             suggestion_action: null,
+            containment: null,
             standalone_benefit: null,
             project_action: null,
             project_benefit: null,

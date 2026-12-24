@@ -2185,7 +2185,7 @@ test("LeanAI creates Problem Solving and CI Project drafts only on approval", as
   page,
 }) => {
   test.skip(!hasSupabaseE2e, "Requires local Supabase");
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   const fixture = await ensureSkillsAuthoringOrganisation({
     aiSubscription: true,
     uniqueOwner: true,
@@ -2294,4 +2294,77 @@ test("LeanAI creates Problem Solving and CI Project drafts only on approval", as
       expect(assignment.data.membership_id).toBe(memberId);
     }
   }
+  await test.step("Add proposed containment to the created case only after approval", async () => {
+    const ps = await owner
+      .from("problem_solving_cases")
+      .select("id,status,updated_at")
+      .eq("organisation_id", fixture.organisationId)
+      .eq("title", "Step 8 packing defect")
+      .single();
+    if (ps.error) throw ps.error;
+    const description = "Quarantine the affected batch";
+    const readContainments = async () => {
+      const result = await owner
+        .from("problem_solving_containments")
+        .select("id,description,rationale,status,created_by_membership_id")
+        .eq("problem_solving_case_id", ps.data.id);
+      if (result.error) throw result.error;
+      return result.data;
+    };
+    await ask("leanai-e2e-problem-solving-create-containment");
+    await expect(
+      workspace
+        .getByText("Which Problem Solving case is this containment for?", {
+          exact: true,
+        })
+        .last(),
+    ).toBeVisible({ timeout: 45000 });
+    await ask(
+      "leanai-e2e-problem-solving-create-containment target: Step 8 packing defect",
+    );
+    await expect(
+      workspace
+        .getByText("What containment should be added?", { exact: true })
+        .last(),
+    ).toBeVisible({ timeout: 45000 });
+    await ask(
+      "leanai-e2e-problem-solving-create-containment target: Step 8 packing defect description: " +
+        description,
+    );
+    const approve = workspace.getByRole("button", {
+      name: "Approve & Create",
+      exact: true,
+    });
+    await expect(approve).toBeEnabled({ timeout: 45000 });
+    expect(await readContainments()).toEqual([]);
+    await approve.click();
+    const created = workspace.getByRole("region", {
+      name: "Containment added",
+    });
+    await expect(
+      created.getByRole("link", { name: "Open Problem Solving case" }),
+    ).toHaveAttribute("href", "/platform/problem-solving/" + ps.data.id, {
+      timeout: 30000,
+    });
+    const saved = await readContainments();
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({
+      description,
+      rationale: null,
+      status: "proposed",
+      created_by_membership_id: memberId,
+    });
+    await expect(approve).toHaveCount(0);
+    expect(await readContainments()).toEqual(saved);
+    const after = await owner
+      .from("problem_solving_cases")
+      .select("status,updated_at")
+      .eq("id", ps.data.id)
+      .single();
+    expect(after.error).toBeNull();
+    expect(after.data).toMatchObject({
+      status: ps.data.status,
+      updated_at: ps.data.updated_at,
+    });
+  });
 });
