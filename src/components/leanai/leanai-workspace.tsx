@@ -754,6 +754,10 @@ export function LeanAiWorkspace({
             "Case activated",
             "Open Problem Solving case",
           ],
+          problem_solving_stage_move: [
+            "Stage moved",
+            "Open Problem Solving case",
+          ],
           problem_solving_countermeasure: [
             "Countermeasure added",
             "Open Problem Solving case",
@@ -847,6 +851,7 @@ export function LeanAiWorkspace({
                     : statusTitle;
         const description =
           result.recordType === "unit" ||
+          result.recordType === "problem_solving_stage_move" ||
           result.recordType === "problem_solving_case_activation" ||
           result.actionUpdated
             ? [result.label, result.warning].filter(Boolean).join(". ")
@@ -855,24 +860,27 @@ export function LeanAiWorkspace({
           {
             ...proposal,
             settled:
-              result.recordType === "problem_solving_case_activation"
-                ? "Activated"
-                : result.suggestionImplemented
-                  ? "Implemented"
-                  : reviewStatus
-                    ? reviewStatus[1]
-                    : result.scheduleUpdated
-                      ? (
-                          {
-                            updated: "Updated",
-                            deactivated: "Deactivated",
-                            reactivated: "Reactivated",
-                          } as const
-                        )[result.scheduleUpdated]
-                      : (result.recordType === "unit" && result.unitUpdated) ||
-                          result.actionUpdated
-                        ? "Updated"
-                        : "Created",
+              result.recordType === "problem_solving_stage_move"
+                ? "Updated"
+                : result.recordType === "problem_solving_case_activation"
+                  ? "Activated"
+                  : result.suggestionImplemented
+                    ? "Implemented"
+                    : reviewStatus
+                      ? reviewStatus[1]
+                      : result.scheduleUpdated
+                        ? (
+                            {
+                              updated: "Updated",
+                              deactivated: "Deactivated",
+                              reactivated: "Reactivated",
+                            } as const
+                          )[result.scheduleUpdated]
+                        : (result.recordType === "unit" &&
+                              result.unitUpdated) ||
+                            result.actionUpdated
+                          ? "Updated"
+                          : "Created",
           },
           {
             id: `${card.id}-created`,
