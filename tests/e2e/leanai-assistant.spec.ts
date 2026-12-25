@@ -2185,7 +2185,7 @@ test("LeanAI creates Problem Solving and CI Project drafts only on approval", as
   page,
 }) => {
   test.skip(!hasSupabaseE2e, "Requires local Supabase");
-  test.setTimeout(240_000);
+  test.setTimeout(360_000);
   const fixture = await ensureSkillsAuthoringOrganisation({
     aiSubscription: true,
     uniqueOwner: true,
@@ -2536,5 +2536,123 @@ test("LeanAI creates Problem Solving and CI Project drafts only on approval", as
       status: ps.data.status,
       updated_at: ps.data.updated_at,
     });
+  });
+  await test.step("Reject draft countermeasure then add proposed countermeasure to the activated case only after approval", async () => {
+    const ps = await owner
+      .from("problem_solving_cases")
+      .select("id,status,method_version_id")
+      .eq("organisation_id", fixture.organisationId)
+      .eq("title", "Step 8 packing defect")
+      .single();
+    if (ps.error) throw ps.error;
+    const title = "Replace the worn seal";
+    const readItems = async () => {
+      const result = await owner
+        .from("problem_solving_countermeasures")
+        .select(
+          "id,title,description,rationale,status,proposed_by_membership_id",
+        )
+        .eq("problem_solving_case_id", ps.data.id);
+      if (result.error) throw result.error;
+      return result.data;
+    };
+    await ask(
+      "leanai-e2e-problem-solving-create-countermeasure target: Step 8 packing defect title: " +
+        title,
+    );
+    await expect(
+      workspace
+        .getByText(
+          /Only an active Problem Solving case can accept countermeasures/,
+        )
+        .last(),
+    ).toBeVisible({ timeout: 45000 });
+    expect(await readItems()).toEqual([]);
+    const approve = workspace.getByRole("button", {
+      name: "Approve & Create",
+      exact: true,
+    });
+    await expect(approve).toHaveCount(0);
+    // Explicit fixture activation via product RPC, not chat, to exercise the
+    // active-only gate. This is the disposable E2E database.
+    if (!ps.data.method_version_id) {
+      const provision = await owner.rpc(
+        "ensure_problem_solving_methods_provisioned",
+      );
+      if (provision.error) throw provision.error;
+    }
+    let methods = owner
+      .from("problem_solving_method_versions")
+      .select("method_id")
+      .eq("organisation_id", fixture.organisationId);
+    methods = ps.data.method_version_id
+      ? methods.eq("id", ps.data.method_version_id)
+      : methods.eq("status", "published");
+    const method = await methods.order("id").limit(1).single();
+    if (method.error) throw method.error;
+    const activation = await owner.rpc("activate_problem_solving_case", {
+      target_case_id: ps.data.id,
+      target_method_id: method.data.method_id,
+    });
+    if (activation.error) throw activation.error;
+    expect(activation.data).toBe(true);
+    const before = await owner
+      .from("problem_solving_cases")
+      .select("status,updated_at,current_method_stage_id")
+      .eq("id", ps.data.id)
+      .single();
+    if (before.error) throw before.error;
+    expect(before.data.status).toBe("active");
+    await ask("leanai-e2e-problem-solving-create-countermeasure");
+    await expect(
+      workspace
+        .getByText("Which Problem Solving case is this countermeasure for?", {
+          exact: true,
+        })
+        .last(),
+    ).toBeVisible({ timeout: 45000 });
+    await ask(
+      "leanai-e2e-problem-solving-create-countermeasure target: Step 8 packing defect",
+    );
+    await expect(
+      workspace
+        .getByText("What countermeasure title should be added?", {
+          exact: true,
+        })
+        .last(),
+    ).toBeVisible({ timeout: 45000 });
+    await ask(
+      "leanai-e2e-problem-solving-create-countermeasure target: Step 8 packing defect title: " +
+        title,
+    );
+    await expect(approve).toBeEnabled({ timeout: 45000 });
+    expect(await readItems()).toEqual([]);
+    await approve.click();
+    const created = workspace.getByRole("region", {
+      name: "Countermeasure added",
+    });
+    await expect(
+      created.getByRole("link", { name: "Open Problem Solving case" }),
+    ).toHaveAttribute("href", "/platform/problem-solving/" + ps.data.id, {
+      timeout: 30000,
+    });
+    const saved = await readItems();
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({
+      title,
+      description: null,
+      rationale: null,
+      status: "proposed",
+      proposed_by_membership_id: memberId,
+    });
+    await expect(approve).toHaveCount(0);
+    expect(await readItems()).toEqual(saved);
+    const after = await owner
+      .from("problem_solving_cases")
+      .select("status,updated_at,current_method_stage_id")
+      .eq("id", ps.data.id)
+      .single();
+    expect(after.error).toBeNull();
+    expect(after.data).toEqual(before.data);
   });
 });

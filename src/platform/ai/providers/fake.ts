@@ -663,6 +663,10 @@ function fakeWorkspaceInteractiveResponse(
     /^leanai-e2e-problem-solving-create-hypothesis(?: target: (.*?))?(?: statement: (.*))?$/.exec(
       request,
     );
+  const countermeasure =
+    /^leanai-e2e-problem-solving-create-countermeasure(?: target: (.*?))?(?: title: (.*?))?(?: description: (.*?))?(?: rationale: (.*))?$/.exec(
+      request,
+    );
   const currentConditionItem =
     /^leanai-e2e-problem-solving-create-current-condition-item(?: target: (.*?))?(?: category: (observation|measured_fact|recorded_fact|assumption|constraint_context))?(?: statement: (.*))?$/.exec(
       request,
@@ -720,6 +724,7 @@ function fakeWorkspaceInteractiveResponse(
     !scheduleUpdate &&
     !suggestionReview &&
     !hypothesis &&
+    !countermeasure &&
     !currentConditionItem &&
     !containment &&
     !standaloneBenefit &&
@@ -929,6 +934,36 @@ function fakeWorkspaceInteractiveResponse(
         rationale: null,
       },
       why: "Add hypothesis after approval.",
+    };
+  } else if (countermeasure) {
+    message = "Review countermeasure.";
+    recordProposal = {
+      type: "problem_solving.create_countermeasure",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: {
+        target: countermeasure[1] ?? null,
+        title: countermeasure[2] ?? null,
+        description: countermeasure[3] ?? null,
+        rationale: countermeasure[4] ?? null,
+      },
+      why: "Add countermeasure after approval.",
     };
   } else if (currentConditionItem) {
     message = "Review current condition item.";
@@ -1794,6 +1829,7 @@ function fakeWorkspaceInteractiveResponse(
             suggestion_project: null,
             suggestion_action: null,
             hypothesis: null,
+            countermeasure: null,
             current_condition_item: null,
             containment: null,
             standalone_benefit: null,

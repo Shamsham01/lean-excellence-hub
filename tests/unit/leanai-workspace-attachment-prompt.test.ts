@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v27");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v28");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -107,6 +107,24 @@ describe("LeanAI attachment prompt and fake provider", () => {
           target: "PS-0007",
           category: "observation",
           statement: "Seal leaks",
+        },
+      },
+    });
+  });
+  it("uses a countermeasure fixture", async () => {
+    const result = await provider.createResponse(
+      input(
+        "leanai-e2e-problem-solving-create-countermeasure target: PS-0007 title: Replace seal description: Install spare rationale: Prevent leaks",
+      ),
+    );
+    expect(result.parsedJson).toMatchObject({
+      record_proposal: {
+        type: "problem_solving.create_countermeasure",
+        countermeasure: {
+          target: "PS-0007",
+          title: "Replace seal",
+          description: "Install spare",
+          rationale: "Prevent leaks",
         },
       },
     });
