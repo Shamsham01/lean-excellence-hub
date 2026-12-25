@@ -1522,6 +1522,80 @@ describe("LeanAI Workspace", () => {
       created.getByRole("link", { name: "Open Problem Solving case" }),
     ).toHaveAttribute("href", "/platform/problem-solving/case-id");
   });
+  it("renders stage move approval and status link", async () => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        record_proposal: {
+          type: "problem_solving.move_stage",
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: null,
+          problem_solving_case: null,
+          project: null,
+          schedule: null,
+          suggestion_review: null,
+          recognition: null,
+          suggestion_implementation: null,
+          suggestion_project: null,
+          suggestion_action: null,
+          project_action: null,
+          project_benefit: null,
+          standalone_benefit: null,
+          containment: null,
+          current_condition_item: null,
+          hypothesis: null,
+          countermeasure: null,
+          case_activation: null,
+          stage_move: { target: "PS-0007", stage: "Analyze" },
+          why: "Create benefit",
+        },
+      },
+      recordApproval: {
+        turnId: "turn",
+        proposalKey: "key",
+        token: "signed",
+        preview: {
+          title: "Move stage to PS-0007 for Packing",
+          target: "Problem Solving",
+          changes: [{ label: "Status", value: "Proposed" }],
+          note: "The case stage changes only after approval.",
+        },
+      },
+    });
+    apply.mockResolvedValueOnce({
+      ok: true,
+      recordType: "problem_solving_stage_move",
+      label: "Analyze",
+      href: "/platform/problem-solving/case-id",
+    });
+    mount();
+    await ask(
+      "Move stage to PS-0007: Analyze.",
+      "Move stage to PS-0007 for Packing",
+    );
+    expect(apply).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Nothing is saved until you click Approve & Update."),
+    ).toBeVisible();
+    expect(
+      screen.getByText("The case stage changes only after approval."),
+    ).toBeVisible();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Approve & Update" }),
+    );
+    const created = within(
+      await screen.findByRole("region", {
+        name: "Stage moved",
+      }),
+    );
+    expect(
+      created.getByRole("link", { name: "Open Problem Solving case" }),
+    ).toHaveAttribute("href", "/platform/problem-solving/case-id");
+  });
   it("renders countermeasure approval and status link", async () => {
     send.mockResolvedValueOnce({
       ...reply,

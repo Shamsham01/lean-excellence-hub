@@ -667,6 +667,10 @@ function fakeWorkspaceInteractiveResponse(
     /^leanai-e2e-problem-solving-activate(?: target: (.*?))?(?: method: (.*))?$/.exec(
       request,
     );
+  const stageMove =
+    /^leanai-e2e-problem-solving-move-stage(?: target: (.*?))?(?: stage: (.*))?$/.exec(
+      request,
+    );
   const countermeasure =
     /^leanai-e2e-problem-solving-create-countermeasure(?: target: (.*?))?(?: title: (.*?))?(?: description: (.*?))?(?: rationale: (.*))?$/.exec(
       request,
@@ -729,6 +733,7 @@ function fakeWorkspaceInteractiveResponse(
     !suggestionReview &&
     !hypothesis &&
     !caseActivation &&
+    !stageMove &&
     !countermeasure &&
     !currentConditionItem &&
     !containment &&
@@ -968,6 +973,33 @@ function fakeWorkspaceInteractiveResponse(
         method: caseActivation[2] ?? null,
       },
       why: "Activate case after approval.",
+    };
+  } else if (stageMove) {
+    message = "Review stage move.";
+    recordProposal = {
+      type: "problem_solving.move_stage",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: null,
+      case_activation: null,
+      stage_move: { target: stageMove[1] ?? null, stage: stageMove[2] ?? null },
+      why: "Move stage after approval.",
     };
   } else if (countermeasure) {
     message = "Review countermeasure.";
@@ -1863,6 +1895,7 @@ function fakeWorkspaceInteractiveResponse(
             suggestion_project: null,
             suggestion_action: null,
             hypothesis: null,
+            stage_move: null,
             countermeasure: null,
             case_activation: null,
             current_condition_item: null,

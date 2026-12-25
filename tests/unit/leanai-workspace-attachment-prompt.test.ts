@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v29");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v30");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -120,6 +120,19 @@ describe("LeanAI attachment prompt and fake provider", () => {
         type: "problem_solving.activate_case",
         case_activation: { target: "PS-0007", method: "A3" },
         countermeasure: null,
+      },
+    });
+  });
+  it("uses a stage move fixture", async () => {
+    const result = await provider.createResponse(
+      input(
+        "leanai-e2e-problem-solving-move-stage target: PS-0007 stage: Analyze",
+      ),
+    );
+    expect(result.parsedJson).toMatchObject({
+      record_proposal: {
+        type: "problem_solving.move_stage",
+        stage_move: { target: "PS-0007", stage: "Analyze" },
       },
     });
   });
