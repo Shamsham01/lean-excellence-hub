@@ -110,6 +110,13 @@ vi.mock("@/app/(platform)/platform/leanai/assistant/stage-move-plan", () => ({
   applyWorkspaceStageMove: vi.fn(),
 }));
 vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/problem-solving-action-plan",
+  () => ({
+    prepareWorkspaceProblemSolvingAction: vi.fn(),
+    applyWorkspaceProblemSolvingAction: vi.fn(),
+  }),
+);
+vi.mock(
   "@/app/(platform)/platform/leanai/assistant/countermeasure-plan",
   () => ({
     prepareWorkspaceCountermeasure: vi.fn(),
@@ -1023,6 +1030,42 @@ describe("dedicated workspace action", () => {
       stage_move: { target: "PS-0007", stage: null },
       why: "Move stage",
     },
+    {
+      type: "problem_solving.create_action",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: null,
+      case_activation: null,
+      stage_move: null,
+      problem_solving_action: {
+        target: "PS-0007",
+        title: null,
+        description: null,
+        expected_result: null,
+        context_role: null,
+        linked_item: null,
+        priority: null,
+        due_date: null,
+        assignee: null,
+      },
+      why: "Add linked action",
+    },
   ];
   async function attachmentDraftTurn(
     proposal: WorkspaceRecordProposal,
@@ -1363,6 +1406,33 @@ describe("dedicated workspace action", () => {
     });
     expect(prepareWorkspaceStageMove).not.toHaveBeenCalled();
   });
+  it("refuses a linked action text proposal in a read-only trial", async () => {
+    const { send } = await attachmentDraftTurn(
+      blockedProposals.find((p) => p.type === "problem_solving.create_action")!,
+      false,
+    );
+    const { loadCurrentOrganisationTrial } =
+      await import("@/modules/trial/load");
+    const { prepareWorkspaceProblemSolvingAction } =
+      await import("@/app/(platform)/platform/leanai/assistant/problem-solving-action-plan");
+    vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+      active: true,
+      daysLeft: 0,
+      expiresAt: "2026-12-18T00:00:00Z",
+      leanAiCreditCap: 0,
+      nextStep: null,
+      planCode: "trial",
+      readOnly: true,
+      setup: [],
+      siteLimit: 1,
+      status: "expired",
+    });
+    expect(await send()).toMatchObject({
+      ok: true,
+      envelope: { message: expect.stringContaining("read-only") },
+    });
+    expect(prepareWorkspaceProblemSolvingAction).not.toHaveBeenCalled();
+  });
   it("refuses a countermeasure text proposal in a read-only trial", async () => {
     const { send } = await attachmentDraftTurn(
       blockedProposals.find(
@@ -1698,6 +1768,7 @@ describe("dedicated workspace action", () => {
     "benefit.create_standalone",
     "problem_solving.create_containment",
     "problem_solving.create_current_condition_item",
+    "problem_solving.create_action",
     "problem_solving.create_countermeasure",
     "problem_solving.move_stage",
     "problem_solving.activate_case",
@@ -1774,6 +1845,7 @@ describe("dedicated workspace action", () => {
             type === "benefit.create_standalone" ||
             type === "problem_solving.create_containment" ||
             type === "problem_solving.move_stage" ||
+            type === "problem_solving.create_action" ||
             type === "problem_solving.create_countermeasure" ||
             type === "problem_solving.activate_case" ||
             type === "problem_solving.create_current_condition_item" ||
@@ -1933,6 +2005,38 @@ describe("dedicated workspace action", () => {
                 countermeasure: null,
                 case_activation: null,
                 stage_move: { target: "PS-0007", stage: null },
+              }
+            : {}),
+          ...(type === "problem_solving.create_action"
+            ? {
+                schedule: null,
+                suggestion_review: null,
+                recognition: null,
+                problem_solving_case: null,
+                project: null,
+                suggestion_implementation: null,
+                suggestion_project: null,
+                suggestion_action: null,
+                project_benefit: null,
+                project_action: null,
+                standalone_benefit: null,
+                containment: null,
+                current_condition_item: null,
+                hypothesis: null,
+                countermeasure: null,
+                case_activation: null,
+                stage_move: null,
+                problem_solving_action: {
+                  target: "PS-0007",
+                  title: null,
+                  description: null,
+                  expected_result: null,
+                  context_role: null,
+                  linked_item: null,
+                  priority: null,
+                  due_date: null,
+                  assignee: null,
+                },
               }
             : {}),
           ...(type === "problem_solving.create_countermeasure"
