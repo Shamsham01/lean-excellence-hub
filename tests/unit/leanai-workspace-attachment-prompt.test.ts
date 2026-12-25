@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v30");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v31");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -133,6 +133,32 @@ describe("LeanAI attachment prompt and fake provider", () => {
       record_proposal: {
         type: "problem_solving.move_stage",
         stage_move: { target: "PS-0007", stage: "Analyze" },
+      },
+    });
+  });
+  it("uses a linked Problem Solving action fixture, preserving prior payload keys", async () => {
+    const result = await provider.createResponse(
+      input(
+        "leanai-e2e-problem-solving-create-action target: PS-0007 role: containment item: Inspect filler title: Replace seal",
+      ),
+    );
+    expect(result.parsedJson).toMatchObject({
+      record_proposal: {
+        type: "problem_solving.create_action",
+        case_activation: null,
+        stage_move: null,
+        countermeasure: null,
+        problem_solving_action: {
+          target: "PS-0007",
+          context_role: "containment",
+          linked_item: "Inspect filler",
+          title: "Replace seal",
+          description: null,
+          expected_result: null,
+          priority: null,
+          due_date: null,
+          assignee: null,
+        },
       },
     });
   });

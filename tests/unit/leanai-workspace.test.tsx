@@ -1596,6 +1596,94 @@ describe("LeanAI Workspace", () => {
       created.getByRole("link", { name: "Open Problem Solving case" }),
     ).toHaveAttribute("href", "/platform/problem-solving/case-id");
   });
+  it("renders linked action approval and status link", async () => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        record_proposal: {
+          type: "problem_solving.create_action",
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: null,
+          problem_solving_case: null,
+          project: null,
+          schedule: null,
+          suggestion_review: null,
+          recognition: null,
+          suggestion_implementation: null,
+          suggestion_project: null,
+          suggestion_action: null,
+          project_action: null,
+          project_benefit: null,
+          standalone_benefit: null,
+          containment: null,
+          current_condition_item: null,
+          hypothesis: null,
+          countermeasure: null,
+          case_activation: null,
+          stage_move: null,
+          problem_solving_action: {
+            target: "PS-0007",
+            title: "Replace seal",
+            description: null,
+            expected_result: null,
+            context_role: null,
+            linked_item: null,
+            priority: null,
+            due_date: null,
+            assignee: null,
+          },
+          why: "Create linked action",
+        },
+      },
+      recordApproval: {
+        turnId: "turn",
+        proposalKey: "key",
+        token: "signed",
+        preview: {
+          title: "Add linked action to PS-0007 for Packing",
+          target: "Problem Solving",
+          changes: [{ label: "Status", value: "Open" }],
+          note: "The action will be linked to the selected item; the case status and stage remain unchanged.",
+        },
+      },
+    });
+    apply.mockResolvedValueOnce({
+      ok: true,
+      recordType: "problem_solving_action",
+      label: "Replace seal",
+      href: "/platform/actions/action-id",
+    });
+    mount();
+    await ask(
+      "Add linked action to PS-0007: Replace seal.",
+      "Add linked action to PS-0007 for Packing",
+    );
+    expect(apply).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Nothing is saved until you click Approve & Create."),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "The action will be linked to the selected item; the case status and stage remain unchanged.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Approve & Create" }),
+    );
+    const created = within(
+      await screen.findByRole("region", {
+        name: "Problem Solving action created",
+      }),
+    );
+    expect(created.getByRole("link", { name: "Open action" })).toHaveAttribute(
+      "href",
+      "/platform/actions/action-id",
+    );
+  });
   it("renders countermeasure approval and status link", async () => {
     send.mockResolvedValueOnce({
       ...reply,

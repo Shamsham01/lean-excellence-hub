@@ -315,6 +315,24 @@ export type WorkspaceStageMoveProposal = Omit<
   case_activation: null;
   stage_move: { target: string | null; stage: string | null };
 };
+export type WorkspaceProblemSolvingActionProposal = Omit<
+  WorkspaceStageMoveProposal,
+  "type" | "stage_move"
+> & {
+  type: "problem_solving.create_action";
+  stage_move: null;
+  problem_solving_action: {
+    target: string | null;
+    context_role: "containment" | "countermeasure" | "sustainment" | null;
+    linked_item: string | null;
+    title: string | null;
+    description: string | null;
+    expected_result: string | null;
+    priority: WorkspaceActionPriority | null;
+    due_date: string | null;
+    assignee: string | null;
+  };
+};
 export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
   "project_reference",
   "benefit_class",
@@ -328,6 +346,8 @@ export const WORKSPACE_QUESTION_FIELDS = [
   "containment_description",
   "current_condition_category",
   "countermeasure_title",
+  "ps_action_context",
+  "ps_action_item",
   "current_condition_statement",
   "hypothesis_statement",
   ...WORKSPACE_BENEFIT_QUESTION_FIELDS,
@@ -572,6 +592,7 @@ export function isWorkspaceDraftProposal(
 export type WorkspaceRecordProposal =
   | WorkspaceHypothesisProposal
   | WorkspaceStageMoveProposal
+  | WorkspaceProblemSolvingActionProposal
   | WorkspaceCountermeasureProposal
   | WorkspaceCaseActivationProposal
   | WorkspaceCurrentConditionItemProposal
@@ -989,6 +1010,9 @@ export function parseWorkspaceRecordProposal(
       ...(Object.hasOwn(proposal, "case_activation")
         ? ["case_activation"]
         : []),
+      ...(Object.hasOwn(proposal, "problem_solving_action")
+        ? ["problem_solving_action"]
+        : []),
       ...(Object.hasOwn(proposal, "countermeasure") ? ["countermeasure"] : []),
       ...(Object.hasOwn(proposal, "current_condition_item")
         ? ["current_condition_item"]
@@ -1025,6 +1049,128 @@ export function parseWorkspaceRecordProposal(
     return undefined;
   const why = plainText(proposal.why, 600);
   if (!why) return undefined;
+  if (proposal.type === "problem_solving.create_action") {
+    if (
+      [
+        "suggestion",
+        "action",
+        "unit",
+        "setup",
+        "problem_solving_case",
+        "project",
+        "schedule",
+        "suggestion_review",
+        "recognition",
+        "suggestion_implementation",
+        "suggestion_project",
+        "suggestion_action",
+        "project_benefit",
+        "project_action",
+        "standalone_benefit",
+        "containment",
+        "current_condition_item",
+        "hypothesis",
+        "countermeasure",
+        "case_activation",
+        "stage_move",
+      ].some((k) => proposal[k] !== null)
+    )
+      return undefined;
+    const d = record(proposal.problem_solving_action);
+    if (
+      !d ||
+      !exactKeys(d, [
+        "target",
+        "context_role",
+        "linked_item",
+        "title",
+        "description",
+        "expected_result",
+        "priority",
+        "due_date",
+        "assignee",
+      ])
+    )
+      return undefined;
+    const safe = (v: unknown, max: number) =>
+      v === null
+        ? null
+        : typeof v === "string" &&
+            !/[<>\p{Cc}\p{Cf}]/u.test(v) &&
+            !/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(v)
+          ? plainText(v.trim(), max)
+          : undefined;
+    const target = safe(d.target, 160),
+      title = safe(d.title, 200),
+      description = safe(d.description, 4000),
+      expected_result = safe(d.expected_result, 2000),
+      linked_item = safe(d.linked_item, 2000),
+      assignee = safe(d.assignee, 160),
+      context_role =
+        d.context_role === null
+          ? null
+          : (["containment", "countermeasure", "sustainment"] as const).find(
+              (v) => v === d.context_role,
+            ),
+      priority =
+        d.priority === null
+          ? null
+          : WORKSPACE_ACTION_PRIORITIES.find((v) => v === d.priority),
+      due_date = d.due_date === null ? null : isoDate(d.due_date);
+    if (
+      target === undefined ||
+      title === undefined ||
+      description === undefined ||
+      expected_result === undefined ||
+      linked_item === undefined ||
+      assignee === undefined ||
+      context_role === undefined ||
+      priority === undefined ||
+      due_date === undefined
+    )
+      return undefined;
+    return {
+      type: "problem_solving.create_action",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: null,
+      case_activation: null,
+      stage_move: null,
+      problem_solving_action: {
+        target,
+        context_role,
+        linked_item,
+        title,
+        description,
+        expected_result,
+        priority,
+        due_date,
+        assignee,
+      },
+      why,
+    };
+  }
+  if (
+    Object.hasOwn(proposal, "problem_solving_action") &&
+    proposal.problem_solving_action !== null
+  )
+    return undefined;
   if (proposal.type === "problem_solving.move_stage") {
     if (
       [
