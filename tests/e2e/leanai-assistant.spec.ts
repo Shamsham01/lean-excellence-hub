@@ -2537,6 +2537,85 @@ test("LeanAI creates Problem Solving and CI Project drafts only on approval", as
       updated_at: ps.data.updated_at,
     });
   });
+  await test.step("Activate a separate draft case only after approval", async () => {
+    const provision = await owner.rpc(
+      "ensure_problem_solving_methods_provisioned",
+    );
+    if (provision.error) throw provision.error;
+    const version = await owner
+      .from("problem_solving_method_versions")
+      .select("id,method_id")
+      .eq("organisation_id", fixture.organisationId)
+      .eq("status", "published")
+      .order("id")
+      .limit(1)
+      .single();
+    if (version.error) throw version.error;
+    const method = await owner
+      .from("problem_solving_methods")
+      .select("name")
+      .eq("id", version.data.method_id)
+      .single();
+    if (method.error) throw method.error;
+    const first = await owner
+      .from("problem_solving_method_stages")
+      .select("id,title")
+      .eq("method_version_id", version.data.id)
+      .order("display_order")
+      .limit(1)
+      .single();
+    if (first.error) throw first.error;
+    const title = "Step 27 activation fixture";
+    const draft = await owner.rpc("create_problem_solving_case_draft", {
+      target_title: title,
+      target_organisation_unit_id: site.data.id,
+      target_method_version_id: version.data.id,
+    });
+    if (draft.error) throw draft.error;
+    const read = async () => {
+      const result = await owner
+        .from("problem_solving_cases")
+        .select("status,method_version_id,current_method_stage_id,activated_at")
+        .eq("id", draft.data)
+        .single();
+      if (result.error) throw result.error;
+      return result.data;
+    };
+    await ask("leanai-e2e-problem-solving-activate target: " + title);
+    await expect(
+      workspace
+        .getByText("Which Problem Solving method should this case use?", {
+          exact: true,
+        })
+        .last(),
+    ).toBeVisible({ timeout: 45000 });
+    await ask(
+      "leanai-e2e-problem-solving-activate target: " +
+        title +
+        " method: " +
+        method.data.name,
+    );
+    const approve = workspace.getByRole("button", {
+      name: "Approve & Update",
+      exact: true,
+    });
+    await expect(approve).toBeEnabled({ timeout: 45000 });
+    expect((await read()).status).toBe("draft");
+    await approve.click();
+    const card = workspace.getByRole("region", { name: "Case activated" });
+    await expect(
+      card.getByRole("link", { name: "Open Problem Solving case" }),
+    ).toHaveAttribute("href", "/platform/problem-solving/" + draft.data, {
+      timeout: 30000,
+    });
+    expect(await read()).toMatchObject({
+      status: "active",
+      method_version_id: version.data.id,
+      current_method_stage_id: first.data.id,
+      activated_at: expect.any(String),
+    });
+    await expect(approve).toHaveCount(0);
+  });
   await test.step("Reject draft countermeasure then add proposed countermeasure to the activated case only after approval", async () => {
     const ps = await owner
       .from("problem_solving_cases")

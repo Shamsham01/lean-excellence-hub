@@ -99,6 +99,13 @@ vi.mock("@/app/(platform)/platform/leanai/assistant/containment-plan", () => ({
   applyWorkspaceContainment: vi.fn(),
 }));
 vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/case-activation-plan",
+  () => ({
+    prepareWorkspaceCaseActivation: vi.fn(),
+    applyWorkspaceCaseActivation: vi.fn(),
+  }),
+);
+vi.mock(
   "@/app/(platform)/platform/leanai/assistant/countermeasure-plan",
   () => ({
     prepareWorkspaceCountermeasure: vi.fn(),
@@ -963,6 +970,30 @@ describe("dedicated workspace action", () => {
       },
       why: "Add countermeasure",
     },
+    {
+      type: "problem_solving.activate_case",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: null,
+      case_activation: { target: "PS-0007", method: null },
+      why: "Activate case",
+    },
   ];
   async function attachmentDraftTurn(
     proposal: WorkspaceRecordProposal,
@@ -1305,6 +1336,33 @@ describe("dedicated workspace action", () => {
     });
     expect(prepareWorkspaceCountermeasure).not.toHaveBeenCalled();
   });
+  it("refuses a case activation text proposal in a read-only trial", async () => {
+    const { send } = await attachmentDraftTurn(
+      blockedProposals.find((p) => p.type === "problem_solving.activate_case")!,
+      false,
+    );
+    const { loadCurrentOrganisationTrial } =
+      await import("@/modules/trial/load");
+    const { prepareWorkspaceCaseActivation } =
+      await import("@/app/(platform)/platform/leanai/assistant/case-activation-plan");
+    vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+      active: true,
+      daysLeft: 0,
+      expiresAt: "2026-12-18T00:00:00Z",
+      leanAiCreditCap: 0,
+      nextStep: null,
+      planCode: "trial",
+      readOnly: true,
+      setup: [],
+      siteLimit: 1,
+      status: "expired",
+    });
+    expect(await send()).toMatchObject({
+      ok: true,
+      envelope: { message: expect.stringContaining("read-only") },
+    });
+    expect(prepareWorkspaceCaseActivation).not.toHaveBeenCalled();
+  });
   it("refuses a hypothesis text proposal in a read-only trial", async () => {
     const { send } = await attachmentDraftTurn(blockedProposals[9]!, false);
     const { loadCurrentOrganisationTrial } =
@@ -1585,6 +1643,7 @@ describe("dedicated workspace action", () => {
     "problem_solving.create_containment",
     "problem_solving.create_current_condition_item",
     "problem_solving.create_countermeasure",
+    "problem_solving.activate_case",
     "problem_solving.create_hypothesis",
     "suggestion.review",
     "action.update",
@@ -1658,6 +1717,7 @@ describe("dedicated workspace action", () => {
             type === "benefit.create_standalone" ||
             type === "problem_solving.create_containment" ||
             type === "problem_solving.create_countermeasure" ||
+            type === "problem_solving.activate_case" ||
             type === "problem_solving.create_current_condition_item" ||
             type === "problem_solving.create_hypothesis"
               ? null
@@ -1818,6 +1878,26 @@ describe("dedicated workspace action", () => {
                   description: null,
                   rationale: null,
                 },
+              }
+            : {}),
+          ...(type === "problem_solving.activate_case"
+            ? {
+                schedule: null,
+                suggestion_review: null,
+                recognition: null,
+                problem_solving_case: null,
+                project: null,
+                suggestion_implementation: null,
+                suggestion_project: null,
+                suggestion_action: null,
+                project_benefit: null,
+                project_action: null,
+                standalone_benefit: null,
+                containment: null,
+                current_condition_item: null,
+                hypothesis: null,
+                countermeasure: null,
+                case_activation: { target: "PS-0007", method: null },
               }
             : {}),
           ...(type === "problem_solving.create_hypothesis"
