@@ -3,6 +3,10 @@ import {
   type HypothesisPlan,
 } from "./hypothesis-plan";
 import {
+  applyWorkspaceCaseActivation,
+  type CaseActivationPlan,
+} from "./case-activation-plan";
+import {
   applyWorkspaceCountermeasure,
   type CountermeasurePlan,
 } from "./countermeasure-plan";
@@ -129,6 +133,7 @@ export type Created = {
   ok: true;
   recordType:
     | "problem_solving_hypothesis"
+    | "problem_solving_case_activation"
     | "problem_solving_countermeasure"
     | "problem_solving_current_condition_item"
     | "problem_solving_containment"
@@ -228,6 +233,7 @@ export function signWorkspaceApproval(
     scheduleUpdatePlan?: ScheduleUpdatePlan;
     suggestionReviewPlan?: SuggestionReviewPlan;
     hypothesisPlan?: HypothesisPlan;
+    caseActivationPlan?: CaseActivationPlan;
     countermeasurePlan?: CountermeasurePlan;
     currentConditionItemPlan?: CurrentConditionItemPlan;
     containmentPlan?: ContainmentPlan;
@@ -251,6 +257,15 @@ export function signWorkspaceApproval(
       expiresAt,
       "problem_solving/hypothesis",
       options.hypothesisPlan,
+    );
+  }
+  if (proposal.type === "problem_solving.activate_case") {
+    if (!options?.caseActivationPlan) return null;
+    return signPayloadToken(
+      { ...binding, proposal },
+      expiresAt,
+      "problem_solving/activate_case",
+      options.caseActivationPlan,
     );
   }
   if (proposal.type === "problem_solving.create_countermeasure") {
@@ -638,6 +653,15 @@ export async function applyValidatedWorkspaceProposal({
           64000,
         )
       : null;
+  const caseActivationToken =
+    proposal.type === "problem_solving.activate_case"
+      ? readPayloadToken(
+          binding,
+          input.approvalToken,
+          "problem_solving/activate_case",
+          64000,
+        )
+      : null;
   const countermeasureToken =
     proposal.type === "problem_solving.create_countermeasure"
       ? readPayloadToken(
@@ -747,47 +771,49 @@ export async function applyValidatedWorkspaceProposal({
       )
     : null;
   const expiresAt =
-    proposal.type === "problem_solving.create_countermeasure"
-      ? countermeasureToken?.expiresAt
-      : proposal.type === "problem_solving.create_hypothesis"
-        ? hypothesisToken?.expiresAt
-        : proposal.type === "problem_solving.create_current_condition_item"
-          ? currentConditionItemToken?.expiresAt
-          : proposal.type === "problem_solving.create_containment"
-            ? containmentToken?.expiresAt
-            : proposal.type === "benefit.create_standalone"
-              ? standaloneBenefitToken?.expiresAt
-              : proposal.type === "project.create_action"
-                ? projectActionToken?.expiresAt
-                : proposal.type === "project.create_benefit"
-                  ? projectBenefitToken?.expiresAt
-                  : proposal.type === "suggestion.create_action"
-                    ? suggestionActionToken?.expiresAt
-                    : proposal.type === "suggestion.create_project"
-                      ? suggestionProjectToken?.expiresAt
-                      : proposal.type === "suggestion.implement"
-                        ? suggestionImplementToken?.expiresAt
-                        : proposal.type === "recognition.award"
-                          ? recognitionAwardToken?.expiresAt
-                          : proposal.type === "suggestion.review"
-                            ? suggestionReviewToken?.expiresAt
-                            : proposal.type === "schedule.update"
-                              ? scheduleUpdateToken?.expiresAt
-                              : proposal.type === "schedule.create"
-                                ? scheduleToken?.expiresAt
-                                : proposal.type === "action.update"
-                                  ? actionUpdateToken?.expiresAt
-                                  : proposal.type === "unit.update"
-                                    ? updateToken?.expiresAt
-                                    : setupPurpose
-                                      ? setupToken?.expiresAt
-                                      : proposal.type === "unit.create"
-                                        ? (hierarchyToken?.expiresAt ??
-                                          unitToken?.expiresAt)
-                                        : verifyToken(
-                                            binding,
-                                            input.approvalToken,
-                                          );
+    proposal.type === "problem_solving.activate_case"
+      ? caseActivationToken?.expiresAt
+      : proposal.type === "problem_solving.create_countermeasure"
+        ? countermeasureToken?.expiresAt
+        : proposal.type === "problem_solving.create_hypothesis"
+          ? hypothesisToken?.expiresAt
+          : proposal.type === "problem_solving.create_current_condition_item"
+            ? currentConditionItemToken?.expiresAt
+            : proposal.type === "problem_solving.create_containment"
+              ? containmentToken?.expiresAt
+              : proposal.type === "benefit.create_standalone"
+                ? standaloneBenefitToken?.expiresAt
+                : proposal.type === "project.create_action"
+                  ? projectActionToken?.expiresAt
+                  : proposal.type === "project.create_benefit"
+                    ? projectBenefitToken?.expiresAt
+                    : proposal.type === "suggestion.create_action"
+                      ? suggestionActionToken?.expiresAt
+                      : proposal.type === "suggestion.create_project"
+                        ? suggestionProjectToken?.expiresAt
+                        : proposal.type === "suggestion.implement"
+                          ? suggestionImplementToken?.expiresAt
+                          : proposal.type === "recognition.award"
+                            ? recognitionAwardToken?.expiresAt
+                            : proposal.type === "suggestion.review"
+                              ? suggestionReviewToken?.expiresAt
+                              : proposal.type === "schedule.update"
+                                ? scheduleUpdateToken?.expiresAt
+                                : proposal.type === "schedule.create"
+                                  ? scheduleToken?.expiresAt
+                                  : proposal.type === "action.update"
+                                    ? actionUpdateToken?.expiresAt
+                                    : proposal.type === "unit.update"
+                                      ? updateToken?.expiresAt
+                                      : setupPurpose
+                                        ? setupToken?.expiresAt
+                                        : proposal.type === "unit.create"
+                                          ? (hierarchyToken?.expiresAt ??
+                                            unitToken?.expiresAt)
+                                          : verifyToken(
+                                              binding,
+                                              input.approvalToken,
+                                            );
   if (!expiresAt)
     return {
       ok: false,
@@ -921,6 +947,37 @@ export async function applyValidatedWorkspaceProposal({
       const result: Created = {
         ...applied,
         recordType: "problem_solving_hypothesis",
+      };
+      remember(key, { expiresAt, result });
+      for (const path of [
+        "/platform/problem-solving",
+        "/platform/problem-solving/" + plan.caseId,
+        "/platform",
+        "/platform/leanai",
+      ])
+        revalidatePath(path);
+      return result;
+    }
+    if (proposal.type === "problem_solving.activate_case") {
+      const receipt = receipts.get(key);
+      if (receipt?.result && receipt.expiresAt > Date.now())
+        return { ...receipt.result, alreadyCreated: true };
+      const plan = caseActivationToken?.values as
+        CaseActivationPlan | undefined;
+      if (!plan || !uuid.safeParse(plan.caseId).success)
+        return {
+          ok: false,
+          message:
+            "This case activation proposal is invalid. Request a new proposal.",
+        };
+      const applied = await applyWorkspaceCaseActivation(
+        { supabase, site, organisationId, membershipId, proposal },
+        plan,
+      );
+      if (!applied.ok) return applied;
+      const result: Created = {
+        ...applied,
+        recordType: "problem_solving_case_activation",
       };
       remember(key, { expiresAt, result });
       for (const path of [

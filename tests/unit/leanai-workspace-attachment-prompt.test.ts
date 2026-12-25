@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v28");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v29");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -108,6 +108,18 @@ describe("LeanAI attachment prompt and fake provider", () => {
           category: "observation",
           statement: "Seal leaks",
         },
+      },
+    });
+  });
+  it("uses a case activation fixture", async () => {
+    const result = await provider.createResponse(
+      input("leanai-e2e-problem-solving-activate target: PS-0007 method: A3"),
+    );
+    expect(result.parsedJson).toMatchObject({
+      record_proposal: {
+        type: "problem_solving.activate_case",
+        case_activation: { target: "PS-0007", method: "A3" },
+        countermeasure: null,
       },
     });
   });

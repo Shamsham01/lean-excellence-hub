@@ -296,6 +296,17 @@ export type WorkspaceCountermeasureProposal = Omit<
     rationale: string | null;
   };
 };
+export type WorkspaceCaseActivationProposal = Omit<
+  WorkspaceCountermeasureProposal,
+  "type" | "countermeasure"
+> & {
+  type: "problem_solving.activate_case";
+  countermeasure: null;
+  case_activation: {
+    target: string | null;
+    method: string | null;
+  };
+};
 export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
   "project_reference",
   "benefit_class",
@@ -304,6 +315,7 @@ export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
 
 export const WORKSPACE_QUESTION_FIELDS = [
   "case_reference",
+  "case_activation_method",
   "containment_description",
   "current_condition_category",
   "countermeasure_title",
@@ -551,6 +563,7 @@ export function isWorkspaceDraftProposal(
 export type WorkspaceRecordProposal =
   | WorkspaceHypothesisProposal
   | WorkspaceCountermeasureProposal
+  | WorkspaceCaseActivationProposal
   | WorkspaceCurrentConditionItemProposal
   | WorkspaceContainmentProposal
   | WorkspaceStandaloneBenefitProposal
@@ -677,6 +690,7 @@ export function parseWorkspaceQuestionCard(
         field === "suggestion_reference" ||
         field === "project_reference" ||
         field === "case_reference" ||
+        field === "case_activation_method" ||
         field === "recognition_recipient"
           ? 160
           : typeof field === "string" &&
@@ -960,6 +974,9 @@ export function parseWorkspaceRecordProposal(
       "unit",
       "why",
       ...(Object.hasOwn(proposal, "hypothesis") ? ["hypothesis"] : []),
+      ...(Object.hasOwn(proposal, "case_activation")
+        ? ["case_activation"]
+        : []),
       ...(Object.hasOwn(proposal, "countermeasure") ? ["countermeasure"] : []),
       ...(Object.hasOwn(proposal, "current_condition_item")
         ? ["current_condition_item"]
@@ -996,6 +1013,74 @@ export function parseWorkspaceRecordProposal(
     return undefined;
   const why = plainText(proposal.why, 600);
   if (!why) return undefined;
+  if (proposal.type === "problem_solving.activate_case") {
+    if (
+      [
+        "suggestion",
+        "action",
+        "unit",
+        "setup",
+        "problem_solving_case",
+        "project",
+        "schedule",
+        "suggestion_review",
+        "recognition",
+        "suggestion_implementation",
+        "suggestion_project",
+        "suggestion_action",
+        "project_benefit",
+        "project_action",
+        "standalone_benefit",
+        "containment",
+        "current_condition_item",
+        "hypothesis",
+        "countermeasure",
+      ].some((k) => proposal[k] !== null)
+    )
+      return undefined;
+    const d = record(proposal.case_activation);
+    if (!d || !exactKeys(d, ["target", "method"])) return undefined;
+    const safe = (v: unknown, max: number) =>
+      v === null
+        ? null
+        : typeof v === "string" &&
+            !/[<>\p{Cc}\p{Cf}]/u.test(v) &&
+            !/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(v)
+          ? plainText(v.trim(), max)
+          : undefined;
+    const target = safe(d.target, 160),
+      method = safe(d.method, 160);
+    if (target === undefined || method === undefined) return undefined;
+    return {
+      type: "problem_solving.activate_case",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: null,
+      case_activation: { target, method },
+      why,
+    };
+  }
+  if (
+    Object.hasOwn(proposal, "case_activation") &&
+    proposal.case_activation !== null
+  )
+    return undefined;
   if (proposal.type === "problem_solving.create_countermeasure") {
     if (
       [
