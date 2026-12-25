@@ -750,6 +750,10 @@ export function LeanAiWorkspace({
             "Hypothesis added",
             "Open Problem Solving case",
           ],
+          problem_solving_countermeasure: [
+            "Countermeasure added",
+            "Open Problem Solving case",
+          ],
           problem_solving_current_condition_item: [
             "Current condition item added",
             "Open Problem Solving case",

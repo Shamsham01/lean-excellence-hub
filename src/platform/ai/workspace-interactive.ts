@@ -283,6 +283,19 @@ export type WorkspaceHypothesisProposal = Omit<
     rationale: string | null;
   };
 };
+export type WorkspaceCountermeasureProposal = Omit<
+  WorkspaceHypothesisProposal,
+  "type" | "hypothesis"
+> & {
+  type: "problem_solving.create_countermeasure";
+  hypothesis: null;
+  countermeasure: {
+    target: string | null;
+    title: string | null;
+    description: string | null;
+    rationale: string | null;
+  };
+};
 export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
   "project_reference",
   "benefit_class",
@@ -293,6 +306,7 @@ export const WORKSPACE_QUESTION_FIELDS = [
   "case_reference",
   "containment_description",
   "current_condition_category",
+  "countermeasure_title",
   "current_condition_statement",
   "hypothesis_statement",
   ...WORKSPACE_BENEFIT_QUESTION_FIELDS,
@@ -536,6 +550,7 @@ export function isWorkspaceDraftProposal(
 
 export type WorkspaceRecordProposal =
   | WorkspaceHypothesisProposal
+  | WorkspaceCountermeasureProposal
   | WorkspaceCurrentConditionItemProposal
   | WorkspaceContainmentProposal
   | WorkspaceStandaloneBenefitProposal
@@ -945,6 +960,7 @@ export function parseWorkspaceRecordProposal(
       "unit",
       "why",
       ...(Object.hasOwn(proposal, "hypothesis") ? ["hypothesis"] : []),
+      ...(Object.hasOwn(proposal, "countermeasure") ? ["countermeasure"] : []),
       ...(Object.hasOwn(proposal, "current_condition_item")
         ? ["current_condition_item"]
         : []),
@@ -980,6 +996,81 @@ export function parseWorkspaceRecordProposal(
     return undefined;
   const why = plainText(proposal.why, 600);
   if (!why) return undefined;
+  if (proposal.type === "problem_solving.create_countermeasure") {
+    if (
+      [
+        "suggestion",
+        "action",
+        "unit",
+        "setup",
+        "problem_solving_case",
+        "project",
+        "schedule",
+        "suggestion_review",
+        "recognition",
+        "suggestion_implementation",
+        "suggestion_project",
+        "suggestion_action",
+        "project_benefit",
+        "project_action",
+        "standalone_benefit",
+        "containment",
+        "current_condition_item",
+        "hypothesis",
+      ].some((k) => proposal[k] !== null)
+    )
+      return undefined;
+    const d = record(proposal.countermeasure);
+    if (!d || !exactKeys(d, ["target", "title", "description", "rationale"]))
+      return undefined;
+    const safe = (v: unknown, max: number) =>
+      v === null
+        ? null
+        : typeof v === "string" &&
+            !/[<>\p{Cc}\p{Cf}]/u.test(v) &&
+            !/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(v)
+          ? plainText(v.trim(), max)
+          : undefined;
+    const target = safe(d.target, 160),
+      title = safe(d.title, 200),
+      description = safe(d.description, 8000),
+      rationale = safe(d.rationale, 4000);
+    if (
+      target === undefined ||
+      title === undefined ||
+      description === undefined ||
+      rationale === undefined
+    )
+      return undefined;
+    return {
+      type: "problem_solving.create_countermeasure",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: { target, title, description, rationale },
+      why,
+    };
+  }
+  if (
+    Object.hasOwn(proposal, "countermeasure") &&
+    proposal.countermeasure !== null
+  )
+    return undefined;
   if (proposal.type === "problem_solving.create_hypothesis") {
     if (
       [

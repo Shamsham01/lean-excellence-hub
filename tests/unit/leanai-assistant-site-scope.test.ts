@@ -99,6 +99,13 @@ vi.mock("@/app/(platform)/platform/leanai/assistant/containment-plan", () => ({
   applyWorkspaceContainment: vi.fn(),
 }));
 vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/countermeasure-plan",
+  () => ({
+    prepareWorkspaceCountermeasure: vi.fn(),
+    applyWorkspaceCountermeasure: vi.fn(),
+  }),
+);
+vi.mock(
   "@/app/(platform)/platform/leanai/assistant/current-condition-item-plan",
   () => ({
     prepareWorkspaceCurrentConditionItem: vi.fn(),
@@ -928,6 +935,34 @@ describe("dedicated workspace action", () => {
       },
       why: "Prepare the catalogue",
     },
+    {
+      type: "problem_solving.create_countermeasure",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: {
+        target: "PS-0007",
+        title: null,
+        description: null,
+        rationale: null,
+      },
+      why: "Add countermeasure",
+    },
   ];
   async function attachmentDraftTurn(
     proposal: WorkspaceRecordProposal,
@@ -1241,6 +1276,35 @@ describe("dedicated workspace action", () => {
     });
     expect(prepareWorkspaceCurrentConditionItem).not.toHaveBeenCalled();
   });
+  it("refuses a countermeasure text proposal in a read-only trial", async () => {
+    const { send } = await attachmentDraftTurn(
+      blockedProposals.find(
+        (p) => p.type === "problem_solving.create_countermeasure",
+      )!,
+      false,
+    );
+    const { loadCurrentOrganisationTrial } =
+      await import("@/modules/trial/load");
+    const { prepareWorkspaceCountermeasure } =
+      await import("@/app/(platform)/platform/leanai/assistant/countermeasure-plan");
+    vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+      active: true,
+      daysLeft: 0,
+      expiresAt: "2026-12-18T00:00:00Z",
+      leanAiCreditCap: 0,
+      nextStep: null,
+      planCode: "trial",
+      readOnly: true,
+      setup: [],
+      siteLimit: 1,
+      status: "expired",
+    });
+    expect(await send()).toMatchObject({
+      ok: true,
+      envelope: { message: expect.stringContaining("read-only") },
+    });
+    expect(prepareWorkspaceCountermeasure).not.toHaveBeenCalled();
+  });
   it("refuses a hypothesis text proposal in a read-only trial", async () => {
     const { send } = await attachmentDraftTurn(blockedProposals[9]!, false);
     const { loadCurrentOrganisationTrial } =
@@ -1520,6 +1584,7 @@ describe("dedicated workspace action", () => {
     "benefit.create_standalone",
     "problem_solving.create_containment",
     "problem_solving.create_current_condition_item",
+    "problem_solving.create_countermeasure",
     "problem_solving.create_hypothesis",
     "suggestion.review",
     "action.update",
@@ -1592,6 +1657,7 @@ describe("dedicated workspace action", () => {
             type === "project.create_action" ||
             type === "benefit.create_standalone" ||
             type === "problem_solving.create_containment" ||
+            type === "problem_solving.create_countermeasure" ||
             type === "problem_solving.create_current_condition_item" ||
             type === "problem_solving.create_hypothesis"
               ? null
@@ -1727,6 +1793,30 @@ describe("dedicated workspace action", () => {
                   target: "PS-0007",
                   category: null,
                   statement: null,
+                },
+              }
+            : {}),
+          ...(type === "problem_solving.create_countermeasure"
+            ? {
+                schedule: null,
+                suggestion_review: null,
+                recognition: null,
+                problem_solving_case: null,
+                project: null,
+                suggestion_implementation: null,
+                suggestion_project: null,
+                suggestion_action: null,
+                project_benefit: null,
+                project_action: null,
+                standalone_benefit: null,
+                containment: null,
+                current_condition_item: null,
+                hypothesis: null,
+                countermeasure: {
+                  target: "PS-0007",
+                  title: null,
+                  description: null,
+                  rationale: null,
                 },
               }
             : {}),

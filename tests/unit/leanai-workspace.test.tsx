@@ -1453,6 +1453,85 @@ describe("LeanAI Workspace", () => {
       created.getByRole("link", { name: "Open Problem Solving case" }),
     ).toHaveAttribute("href", "/platform/problem-solving/case-id");
   });
+  it("renders countermeasure approval and status link", async () => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        record_proposal: {
+          type: "problem_solving.create_countermeasure",
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: null,
+          problem_solving_case: null,
+          project: null,
+          schedule: null,
+          suggestion_review: null,
+          recognition: null,
+          suggestion_implementation: null,
+          suggestion_project: null,
+          suggestion_action: null,
+          project_action: null,
+          project_benefit: null,
+          standalone_benefit: null,
+          containment: null,
+          current_condition_item: null,
+          hypothesis: null,
+          countermeasure: {
+            target: "PS-0007",
+            title: "Replace seal",
+            description: null,
+            rationale: null,
+          },
+          why: "Create benefit",
+        },
+      },
+      recordApproval: {
+        turnId: "turn",
+        proposalKey: "key",
+        token: "signed",
+        preview: {
+          title: "Add countermeasure to PS-0007 for Packing",
+          target: "Problem Solving",
+          changes: [{ label: "Status", value: "Proposed" }],
+          note: "The countermeasure is added as proposed; the case status and stage are unchanged.",
+        },
+      },
+    });
+    apply.mockResolvedValueOnce({
+      ok: true,
+      recordType: "problem_solving_countermeasure",
+      label: "Replace seal",
+      href: "/platform/problem-solving/case-id",
+    });
+    mount();
+    await ask(
+      "Add countermeasure to PS-0007: Replace seal.",
+      "Add countermeasure to PS-0007 for Packing",
+    );
+    expect(apply).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Nothing is saved until you click Approve & Create."),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "The countermeasure is added as proposed; the case status and stage are unchanged.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Approve & Create" }),
+    );
+    const created = within(
+      await screen.findByRole("region", {
+        name: "Countermeasure added",
+      }),
+    );
+    expect(
+      created.getByRole("link", { name: "Open Problem Solving case" }),
+    ).toHaveAttribute("href", "/platform/problem-solving/case-id");
+  });
   it("renders hypothesis approval and status link", async () => {
     send.mockResolvedValueOnce({
       ...reply,
