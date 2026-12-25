@@ -89,6 +89,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             "suggestion.create_action",
             "problem_solving.create_containment",
             "problem_solving.create_current_condition_item",
+            "problem_solving.create_hypothesis",
             "benefit.create_standalone",
             "project.create_action",
             "project.create_benefit",
@@ -203,6 +204,14 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             title: NULLABLE_TEXT,
             description: NULLABLE_TEXT,
             due_date: NULLABLE_TEXT,
+          }),
+        ),
+        hypothesis: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            statement: NULLABLE_TEXT,
+            category: NULLABLE_TEXT,
+            rationale: NULLABLE_TEXT,
           }),
         ),
         current_condition_item: nullable(

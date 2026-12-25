@@ -105,6 +105,10 @@ vi.mock(
     applyWorkspaceCurrentConditionItem: vi.fn(),
   }),
 );
+vi.mock("@/app/(platform)/platform/leanai/assistant/hypothesis-plan", () => ({
+  prepareWorkspaceHypothesis: vi.fn(),
+  applyWorkspaceHypothesis: vi.fn(),
+}));
 vi.mock(
   "@/app/(platform)/platform/leanai/assistant/standalone-benefit-plan",
   () => ({
@@ -766,6 +770,33 @@ describe("dedicated workspace action", () => {
       why: "Create containment",
     },
     {
+      type: "problem_solving.create_hypothesis",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: {
+        target: "PS-0007",
+        category: null,
+        rationale: null,
+        statement: null,
+      },
+      why: "Create containment",
+    },
+    {
       type: "suggestion.review",
       suggestion: null,
       action: null,
@@ -1210,6 +1241,30 @@ describe("dedicated workspace action", () => {
     });
     expect(prepareWorkspaceCurrentConditionItem).not.toHaveBeenCalled();
   });
+  it("refuses a hypothesis text proposal in a read-only trial", async () => {
+    const { send } = await attachmentDraftTurn(blockedProposals[9]!, false);
+    const { loadCurrentOrganisationTrial } =
+      await import("@/modules/trial/load");
+    const { prepareWorkspaceHypothesis } =
+      await import("@/app/(platform)/platform/leanai/assistant/hypothesis-plan");
+    vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+      active: true,
+      daysLeft: 0,
+      expiresAt: "2026-12-18T00:00:00Z",
+      leanAiCreditCap: 0,
+      nextStep: null,
+      planCode: "trial",
+      readOnly: true,
+      setup: [],
+      siteLimit: 1,
+      status: "expired",
+    });
+    expect(await send()).toMatchObject({
+      ok: true,
+      envelope: { message: expect.stringContaining("read-only") },
+    });
+    expect(prepareWorkspaceHypothesis).not.toHaveBeenCalled();
+  });
   it("blocks a Problem Solving attachment proposal during a read-only trial", async () => {
     const { prepareWorkspaceDraftProposal, send } =
       await attachmentDraftTurn(caseProposal);
@@ -1465,6 +1520,7 @@ describe("dedicated workspace action", () => {
     "benefit.create_standalone",
     "problem_solving.create_containment",
     "problem_solving.create_current_condition_item",
+    "problem_solving.create_hypothesis",
     "suggestion.review",
     "action.update",
     "unit.update",
@@ -1536,7 +1592,8 @@ describe("dedicated workspace action", () => {
             type === "project.create_action" ||
             type === "benefit.create_standalone" ||
             type === "problem_solving.create_containment" ||
-            type === "problem_solving.create_current_condition_item"
+            type === "problem_solving.create_current_condition_item" ||
+            type === "problem_solving.create_hypothesis"
               ? null
               : {
                   names: null,
@@ -1669,6 +1726,29 @@ describe("dedicated workspace action", () => {
                 current_condition_item: {
                   target: "PS-0007",
                   category: null,
+                  statement: null,
+                },
+              }
+            : {}),
+          ...(type === "problem_solving.create_hypothesis"
+            ? {
+                schedule: null,
+                suggestion_review: null,
+                recognition: null,
+                problem_solving_case: null,
+                project: null,
+                suggestion_implementation: null,
+                suggestion_project: null,
+                suggestion_action: null,
+                project_benefit: null,
+                project_action: null,
+                standalone_benefit: null,
+                containment: null,
+                current_condition_item: null,
+                hypothesis: {
+                  target: "PS-0007",
+                  category: null,
+                  rationale: null,
                   statement: null,
                 },
               }
