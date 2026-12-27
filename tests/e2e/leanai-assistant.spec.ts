@@ -2785,4 +2785,65 @@ test("LeanAI creates Problem Solving and CI Project drafts only on approval", as
     });
     await expect(approve).toHaveCount(0);
   });
+  await test.step("Create a linked Problem Solving action only after approval", async () => {
+    const ps = await owner
+      .from("problem_solving_cases")
+      .select("id,status,current_method_stage_id")
+      .eq("organisation_id", fixture.organisationId)
+      .eq("title", "Step 8 packing defect")
+      .single();
+    if (ps.error) throw ps.error;
+    const parent = await owner
+      .from("problem_solving_countermeasures")
+      .select("id,title")
+      .eq("problem_solving_case_id", ps.data.id)
+      .eq("title", "Replace the worn seal")
+      .single();
+    if (parent.error) throw parent.error;
+    const readLinks = async () => {
+      const r = await owner
+        .from("problem_solving_action_context")
+        .select(
+          "action_id,context_role,countermeasure_id,containment_id,sustainment_item_id",
+        )
+        .eq("problem_solving_case_id", ps.data.id);
+      if (r.error) throw r.error;
+      return r.data;
+    };
+    const before = await readLinks();
+    await ask(
+      "leanai-e2e-problem-solving-create-action target: Step 8 packing defect role: countermeasure item: Replace the worn seal title: Arrange seal replacement",
+    );
+    const approve = workspace.getByRole("button", {
+      name: "Approve & Create",
+      exact: true,
+    });
+    await expect(approve).toBeEnabled({ timeout: 45000 });
+    expect(await readLinks()).toEqual(before);
+    await approve.click();
+    await expect(
+      workspace.getByRole("region", { name: "Problem Solving action created" }),
+    ).toBeVisible({ timeout: 30000 });
+    const after = await readLinks();
+    expect(after).toHaveLength(before.length + 1);
+    const link = after.find(
+      (x) => !before.some((y) => x.action_id === y.action_id),
+    )!;
+    expect(link).toMatchObject({
+      context_role: "countermeasure",
+      countermeasure_id: parent.data.id,
+      containment_id: null,
+      sustainment_item_id: null,
+    });
+    const action = await owner
+      .from("actions")
+      .select("title,priority")
+      .eq("id", link.action_id)
+      .single();
+    expect(action.data).toMatchObject({
+      title: "Arrange seal replacement",
+      priority: "normal",
+    });
+    await expect(approve).toHaveCount(0);
+  });
 });

@@ -758,6 +758,12 @@ export function LeanAiWorkspace({
             "Stage moved",
             "Open Problem Solving case",
           ],
+          problem_solving_action: [
+            "Problem Solving action created",
+            result.href.startsWith("/platform/actions/")
+              ? "Open action"
+              : "Open Problem Solving case",
+          ],
           problem_solving_countermeasure: [
             "Countermeasure added",
             "Open Problem Solving case",
