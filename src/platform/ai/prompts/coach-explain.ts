@@ -89,6 +89,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             "suggestion.create_action",
             "problem_solving.create_containment",
             "problem_solving.move_stage",
+            "problem_solving.create_action",
             "problem_solving.create_countermeasure",
             "problem_solving.activate_case",
             "problem_solving.create_current_condition_item",
@@ -222,6 +223,25 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
         ),
         stage_move: nullable(
           strictObject({ target: NULLABLE_TEXT, stage: NULLABLE_TEXT }),
+        ),
+        problem_solving_action: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            context_role: nullable({
+              type: "string",
+              enum: ["containment", "countermeasure", "sustainment"],
+            }),
+            linked_item: NULLABLE_TEXT,
+            title: NULLABLE_TEXT,
+            description: NULLABLE_TEXT,
+            expected_result: NULLABLE_TEXT,
+            priority: nullable({
+              type: "string",
+              enum: ["low", "normal", "high", "urgent"],
+            }),
+            due_date: NULLABLE_TEXT,
+            assignee: NULLABLE_TEXT,
+          }),
         ),
         countermeasure: nullable(
           strictObject({

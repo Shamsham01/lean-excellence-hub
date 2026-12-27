@@ -86,6 +86,7 @@ import { prepareWorkspaceRecognitionAward } from "./recognition-award-plan";
 import { prepareWorkspaceHypothesis } from "./hypothesis-plan";
 import { prepareWorkspaceCaseActivation } from "./case-activation-plan";
 import { prepareWorkspaceStageMove } from "./stage-move-plan";
+import { prepareWorkspaceProblemSolvingAction } from "./problem-solving-action-plan";
 import { prepareWorkspaceCountermeasure } from "./countermeasure-plan";
 import { prepareWorkspaceCurrentConditionItem } from "./current-condition-item-plan";
 import { prepareWorkspaceContainment } from "./containment-plan";
@@ -1047,9 +1048,8 @@ export async function sendLeanAiAssistantMessage(
                             message,
                           ],
                         })
-                      : record_proposal.type ===
-                          "problem_solving.create_countermeasure"
-                        ? await prepareWorkspaceCountermeasure({
+                      : record_proposal.type === "problem_solving.create_action"
+                        ? await prepareWorkspaceProblemSolvingAction({
                             supabase,
                             site: site.context,
                             organisationId: view.organisationId,
@@ -1063,8 +1063,8 @@ export async function sendLeanAiAssistantMessage(
                             ],
                           })
                         : record_proposal.type ===
-                            "problem_solving.create_current_condition_item"
-                          ? await prepareWorkspaceCurrentConditionItem({
+                            "problem_solving.create_countermeasure"
+                          ? await prepareWorkspaceCountermeasure({
                               supabase,
                               site: site.context,
                               organisationId: view.organisationId,
@@ -1078,8 +1078,8 @@ export async function sendLeanAiAssistantMessage(
                               ],
                             })
                           : record_proposal.type ===
-                              "problem_solving.create_containment"
-                            ? await prepareWorkspaceContainment({
+                              "problem_solving.create_current_condition_item"
+                            ? await prepareWorkspaceCurrentConditionItem({
                                 supabase,
                                 site: site.context,
                                 organisationId: view.organisationId,
@@ -1093,8 +1093,8 @@ export async function sendLeanAiAssistantMessage(
                                 ],
                               })
                             : record_proposal.type ===
-                                "benefit.create_standalone"
-                              ? await prepareWorkspaceStandaloneBenefit({
+                                "problem_solving.create_containment"
+                              ? await prepareWorkspaceContainment({
                                   supabase,
                                   site: site.context,
                                   organisationId: view.organisationId,
@@ -1107,8 +1107,9 @@ export async function sendLeanAiAssistantMessage(
                                     message,
                                   ],
                                 })
-                              : record_proposal.type === "project.create_action"
-                                ? await prepareWorkspaceProjectAction({
+                              : record_proposal.type ===
+                                  "benefit.create_standalone"
+                                ? await prepareWorkspaceStandaloneBenefit({
                                     supabase,
                                     site: site.context,
                                     organisationId: view.organisationId,
@@ -1122,18 +1123,23 @@ export async function sendLeanAiAssistantMessage(
                                     ],
                                   })
                                 : record_proposal.type ===
-                                    "project.create_benefit"
-                                  ? await prepareWorkspaceProjectBenefit({
+                                    "project.create_action"
+                                  ? await prepareWorkspaceProjectAction({
                                       supabase,
                                       site: site.context,
                                       organisationId: view.organisationId,
                                       membershipId: view.membershipId,
                                       proposal: record_proposal,
-                                      userTexts: [message],
+                                      userTexts: [
+                                        ...conversationHistory
+                                          .filter((m) => m.role === "user")
+                                          .map((m) => m.content),
+                                        message,
+                                      ],
                                     })
                                   : record_proposal.type ===
-                                      "suggestion.create_action"
-                                    ? await prepareWorkspaceSuggestionAction({
+                                      "project.create_benefit"
+                                    ? await prepareWorkspaceProjectBenefit({
                                         supabase,
                                         site: site.context,
                                         organisationId: view.organisationId,
@@ -1142,20 +1148,18 @@ export async function sendLeanAiAssistantMessage(
                                         userTexts: [message],
                                       })
                                     : record_proposal.type ===
-                                        "suggestion.create_project"
-                                      ? await prepareWorkspaceSuggestionProject(
-                                          {
-                                            supabase,
-                                            site: site.context,
-                                            organisationId: view.organisationId,
-                                            membershipId: view.membershipId,
-                                            proposal: record_proposal,
-                                            userTexts: [message],
-                                          },
-                                        )
+                                        "suggestion.create_action"
+                                      ? await prepareWorkspaceSuggestionAction({
+                                          supabase,
+                                          site: site.context,
+                                          organisationId: view.organisationId,
+                                          membershipId: view.membershipId,
+                                          proposal: record_proposal,
+                                          userTexts: [message],
+                                        })
                                       : record_proposal.type ===
-                                          "suggestion.implement"
-                                        ? await prepareWorkspaceSuggestionImplement(
+                                          "suggestion.create_project"
+                                        ? await prepareWorkspaceSuggestionProject(
                                             {
                                               supabase,
                                               site: site.context,
@@ -1163,19 +1167,12 @@ export async function sendLeanAiAssistantMessage(
                                                 view.organisationId,
                                               membershipId: view.membershipId,
                                               proposal: record_proposal,
-                                              userTexts: [
-                                                ...conversationHistory
-                                                  .filter(
-                                                    (m) => m.role === "user",
-                                                  )
-                                                  .map((m) => m.content),
-                                                message,
-                                              ],
+                                              userTexts: [message],
                                             },
                                           )
                                         : record_proposal.type ===
-                                            "suggestion.review"
-                                          ? await prepareWorkspaceSuggestionReview(
+                                            "suggestion.implement"
+                                          ? await prepareWorkspaceSuggestionImplement(
                                               {
                                                 supabase,
                                                 site: site.context,
@@ -1194,8 +1191,8 @@ export async function sendLeanAiAssistantMessage(
                                               },
                                             )
                                           : record_proposal.type ===
-                                              "schedule.update"
-                                            ? await prepareWorkspaceScheduleUpdate(
+                                              "suggestion.review"
+                                            ? await prepareWorkspaceSuggestionReview(
                                                 {
                                                   supabase,
                                                   site: site.context,
@@ -1204,11 +1201,20 @@ export async function sendLeanAiAssistantMessage(
                                                   membershipId:
                                                     view.membershipId,
                                                   proposal: record_proposal,
+                                                  userTexts: [
+                                                    ...conversationHistory
+                                                      .filter(
+                                                        (m) =>
+                                                          m.role === "user",
+                                                      )
+                                                      .map((m) => m.content),
+                                                    message,
+                                                  ],
                                                 },
                                               )
                                             : record_proposal.type ===
-                                                "schedule.create"
-                                              ? await prepareWorkspaceScheduleCreate(
+                                                "schedule.update"
+                                              ? await prepareWorkspaceScheduleUpdate(
                                                   {
                                                     supabase,
                                                     site: site.context,
@@ -1220,8 +1226,8 @@ export async function sendLeanAiAssistantMessage(
                                                   },
                                                 )
                                               : record_proposal.type ===
-                                                  "action.update"
-                                                ? await prepareWorkspaceActionUpdate(
+                                                  "schedule.create"
+                                                ? await prepareWorkspaceScheduleCreate(
                                                     {
                                                       supabase,
                                                       site: site.context,
@@ -1233,20 +1239,22 @@ export async function sendLeanAiAssistantMessage(
                                                     },
                                                   )
                                                 : record_proposal.type ===
-                                                    "unit.update"
-                                                  ? await prepareWorkspaceUnitUpdate(
+                                                    "action.update"
+                                                  ? await prepareWorkspaceActionUpdate(
                                                       {
                                                         supabase,
                                                         site: site.context,
                                                         organisationId:
                                                           view.organisationId,
+                                                        membershipId:
+                                                          view.membershipId,
                                                         proposal:
                                                           record_proposal,
                                                       },
                                                     )
                                                   : record_proposal.type ===
-                                                      "unit.create"
-                                                    ? await prepareWorkspaceUnitProposal(
+                                                      "unit.update"
+                                                    ? await prepareWorkspaceUnitUpdate(
                                                         {
                                                           supabase,
                                                           site: site.context,
@@ -1256,34 +1264,46 @@ export async function sendLeanAiAssistantMessage(
                                                             record_proposal,
                                                         },
                                                       )
-                                                    : (() => {
-                                                        const validated =
-                                                          validateWorkspaceRecordProposal(
-                                                            record_proposal,
-                                                            formOptions,
-                                                          );
-                                                        if (!validated.ok)
-                                                          return validated;
-                                                        const suggestion =
-                                                          record_proposal.type ===
-                                                          "suggestion.create";
-                                                        return {
-                                                          ok: true as const,
-                                                          codes: undefined,
-                                                          preview: {
-                                                            title:
-                                                              "Review new " +
-                                                              (suggestion
-                                                                ? "suggestion"
-                                                                : "action"),
-                                                            target: suggestion
-                                                              ? "Suggestions"
-                                                              : "Actions",
-                                                            changes:
-                                                              validated.rows,
+                                                    : record_proposal.type ===
+                                                        "unit.create"
+                                                      ? await prepareWorkspaceUnitProposal(
+                                                          {
+                                                            supabase,
+                                                            site: site.context,
+                                                            organisationId:
+                                                              view.organisationId,
+                                                            proposal:
+                                                              record_proposal,
                                                           },
-                                                        };
-                                                      })();
+                                                        )
+                                                      : (() => {
+                                                          const validated =
+                                                            validateWorkspaceRecordProposal(
+                                                              record_proposal,
+                                                              formOptions,
+                                                            );
+                                                          if (!validated.ok)
+                                                            return validated;
+                                                          const suggestion =
+                                                            record_proposal.type ===
+                                                            "suggestion.create";
+                                                          return {
+                                                            ok: true as const,
+                                                            codes: undefined,
+                                                            preview: {
+                                                              title:
+                                                                "Review new " +
+                                                                (suggestion
+                                                                  ? "suggestion"
+                                                                  : "action"),
+                                                              target: suggestion
+                                                                ? "Suggestions"
+                                                                : "Actions",
+                                                              changes:
+                                                                validated.rows,
+                                                            },
+                                                          };
+                                                        })();
           if (!valid.ok) {
             notes.push(valid.message);
             if ("questionCard" in valid && valid.questionCard) {
@@ -1428,102 +1448,110 @@ export async function sendLeanAiAssistantMessage(
                   ? { hypothesisPlan: valid.hypothesisPlan }
                   : "stageMovePlan" in valid && valid.stageMovePlan
                     ? { stageMovePlan: valid.stageMovePlan }
-                    : "countermeasurePlan" in valid && valid.countermeasurePlan
-                      ? { countermeasurePlan: valid.countermeasurePlan }
-                      : "currentConditionItemPlan" in valid &&
-                          valid.currentConditionItemPlan
-                        ? {
-                            currentConditionItemPlan:
-                              valid.currentConditionItemPlan,
-                          }
-                        : "containmentPlan" in valid && valid.containmentPlan
-                          ? { containmentPlan: valid.containmentPlan }
-                          : "standaloneBenefitPlan" in valid &&
-                              valid.standaloneBenefitPlan
-                            ? {
-                                standaloneBenefitPlan:
-                                  valid.standaloneBenefitPlan,
-                              }
-                            : "projectActionPlan" in valid &&
-                                valid.projectActionPlan
-                              ? { projectActionPlan: valid.projectActionPlan }
-                              : "projectBenefitPlan" in valid &&
-                                  valid.projectBenefitPlan
-                                ? {
-                                    projectBenefitPlan:
-                                      valid.projectBenefitPlan,
-                                  }
-                                : "suggestionActionPlan" in valid &&
-                                    valid.suggestionActionPlan
+                    : "problemSolvingActionPlan" in valid &&
+                        valid.problemSolvingActionPlan
+                      ? {
+                          problemSolvingActionPlan:
+                            valid.problemSolvingActionPlan,
+                        }
+                      : "countermeasurePlan" in valid &&
+                          valid.countermeasurePlan
+                        ? { countermeasurePlan: valid.countermeasurePlan }
+                        : "currentConditionItemPlan" in valid &&
+                            valid.currentConditionItemPlan
+                          ? {
+                              currentConditionItemPlan:
+                                valid.currentConditionItemPlan,
+                            }
+                          : "containmentPlan" in valid && valid.containmentPlan
+                            ? { containmentPlan: valid.containmentPlan }
+                            : "standaloneBenefitPlan" in valid &&
+                                valid.standaloneBenefitPlan
+                              ? {
+                                  standaloneBenefitPlan:
+                                    valid.standaloneBenefitPlan,
+                                }
+                              : "projectActionPlan" in valid &&
+                                  valid.projectActionPlan
+                                ? { projectActionPlan: valid.projectActionPlan }
+                                : "projectBenefitPlan" in valid &&
+                                    valid.projectBenefitPlan
                                   ? {
-                                      suggestionActionPlan:
-                                        valid.suggestionActionPlan,
+                                      projectBenefitPlan:
+                                        valid.projectBenefitPlan,
                                     }
-                                  : "suggestionProjectPlan" in valid &&
-                                      valid.suggestionProjectPlan
+                                  : "suggestionActionPlan" in valid &&
+                                      valid.suggestionActionPlan
                                     ? {
-                                        suggestionProjectPlan:
-                                          valid.suggestionProjectPlan,
+                                        suggestionActionPlan:
+                                          valid.suggestionActionPlan,
                                       }
-                                    : "suggestionImplementPlan" in valid &&
-                                        valid.suggestionImplementPlan
+                                    : "suggestionProjectPlan" in valid &&
+                                        valid.suggestionProjectPlan
                                       ? {
-                                          suggestionImplementPlan:
-                                            valid.suggestionImplementPlan,
+                                          suggestionProjectPlan:
+                                            valid.suggestionProjectPlan,
                                         }
-                                      : "recognitionAwardPlan" in valid &&
-                                          valid.recognitionAwardPlan
+                                      : "suggestionImplementPlan" in valid &&
+                                          valid.suggestionImplementPlan
                                         ? {
-                                            recognitionAwardPlan:
-                                              valid.recognitionAwardPlan,
+                                            suggestionImplementPlan:
+                                              valid.suggestionImplementPlan,
                                           }
-                                        : "suggestionReviewPlan" in valid &&
-                                            valid.suggestionReviewPlan
+                                        : "recognitionAwardPlan" in valid &&
+                                            valid.recognitionAwardPlan
                                           ? {
-                                              suggestionReviewPlan:
-                                                valid.suggestionReviewPlan,
+                                              recognitionAwardPlan:
+                                                valid.recognitionAwardPlan,
                                             }
-                                          : "scheduleUpdatePlan" in valid &&
-                                              valid.scheduleUpdatePlan
+                                          : "suggestionReviewPlan" in valid &&
+                                              valid.suggestionReviewPlan
                                             ? {
-                                                scheduleUpdatePlan:
-                                                  valid.scheduleUpdatePlan,
+                                                suggestionReviewPlan:
+                                                  valid.suggestionReviewPlan,
                                               }
-                                            : "scheduleCreatePlan" in valid &&
-                                                valid.scheduleCreatePlan
+                                            : "scheduleUpdatePlan" in valid &&
+                                                valid.scheduleUpdatePlan
                                               ? {
-                                                  scheduleCreatePlan:
-                                                    valid.scheduleCreatePlan,
+                                                  scheduleUpdatePlan:
+                                                    valid.scheduleUpdatePlan,
                                                 }
-                                              : "actionUpdatePlan" in valid &&
-                                                  valid.actionUpdatePlan
+                                              : "scheduleCreatePlan" in valid &&
+                                                  valid.scheduleCreatePlan
                                                 ? {
-                                                    actionUpdatePlan:
-                                                      valid.actionUpdatePlan,
+                                                    scheduleCreatePlan:
+                                                      valid.scheduleCreatePlan,
                                                   }
-                                                : "unitUpdatePlan" in valid &&
-                                                    valid.unitUpdatePlan
+                                                : "actionUpdatePlan" in valid &&
+                                                    valid.actionUpdatePlan
                                                   ? {
-                                                      unitUpdatePlan:
-                                                        valid.unitUpdatePlan,
+                                                      actionUpdatePlan:
+                                                        valid.actionUpdatePlan,
                                                     }
-                                                  : "unitPlan" in valid &&
-                                                      valid.unitPlan
+                                                  : "unitUpdatePlan" in valid &&
+                                                      valid.unitUpdatePlan
                                                     ? {
-                                                        unitPlan:
-                                                          valid.unitPlan,
+                                                        unitUpdatePlan:
+                                                          valid.unitUpdatePlan,
                                                       }
-                                                    : "plan" in valid
+                                                    : "unitPlan" in valid &&
+                                                        valid.unitPlan
                                                       ? {
-                                                          setupPlan: valid.plan,
+                                                          unitPlan:
+                                                            valid.unitPlan,
                                                         }
-                                                      : "codes" in valid &&
-                                                          valid.codes
+                                                      : "plan" in valid
                                                         ? {
-                                                            unitCodes:
-                                                              valid.codes,
+                                                            setupPlan:
+                                                              valid.plan,
                                                           }
-                                                        : undefined,
+                                                        : "codes" in valid &&
+                                                            valid.codes
+                                                          ? {
+                                                              unitCodes:
+                                                                valid.codes,
+                                                            }
+                                                          : undefined,
             );
             if (token) {
               if (

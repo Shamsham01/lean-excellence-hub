@@ -671,6 +671,10 @@ function fakeWorkspaceInteractiveResponse(
     /^leanai-e2e-problem-solving-move-stage(?: target: (.*?))?(?: stage: (.*))?$/.exec(
       request,
     );
+  const psAction =
+    /^leanai-e2e-problem-solving-create-action(?: target: (.*?))?(?: role: (containment|countermeasure|sustainment))?(?: item: (.*?))?(?: title: (.*))?$/.exec(
+      request,
+    );
   const countermeasure =
     /^leanai-e2e-problem-solving-create-countermeasure(?: target: (.*?))?(?: title: (.*?))?(?: description: (.*?))?(?: rationale: (.*))?$/.exec(
       request,
@@ -734,6 +738,7 @@ function fakeWorkspaceInteractiveResponse(
     !hypothesis &&
     !caseActivation &&
     !stageMove &&
+    !psAction &&
     !countermeasure &&
     !currentConditionItem &&
     !containment &&
@@ -1000,6 +1005,44 @@ function fakeWorkspaceInteractiveResponse(
       case_activation: null,
       stage_move: { target: stageMove[1] ?? null, stage: stageMove[2] ?? null },
       why: "Move stage after approval.",
+    };
+  } else if (psAction) {
+    message = "Review linked action.";
+    recordProposal = {
+      type: "problem_solving.create_action",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: null,
+      case_activation: null,
+      stage_move: null,
+      problem_solving_action: {
+        target: psAction[1] ?? null,
+        context_role: psAction[2] ?? null,
+        linked_item: psAction[3] ?? null,
+        title: psAction[4] ?? null,
+        description: null,
+        expected_result: null,
+        priority: null,
+        due_date: null,
+        assignee: null,
+      },
+      why: "Create linked action after approval.",
     };
   } else if (countermeasure) {
     message = "Review countermeasure.";
@@ -1897,6 +1940,7 @@ function fakeWorkspaceInteractiveResponse(
             hypothesis: null,
             stage_move: null,
             countermeasure: null,
+            problem_solving_action: null,
             case_activation: null,
             current_condition_item: null,
             containment: null,
