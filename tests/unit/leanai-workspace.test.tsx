@@ -1453,6 +1453,75 @@ describe("LeanAI Workspace", () => {
       created.getByRole("link", { name: "Open Problem Solving case" }),
     ).toHaveAttribute("href", "/platform/problem-solving/case-id");
   });
+  it("renders case activation approval and status link", async () => {
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        record_proposal: {
+          type: "problem_solving.activate_case",
+          suggestion: null,
+          action: null,
+          unit: null,
+          setup: null,
+          problem_solving_case: null,
+          project: null,
+          schedule: null,
+          suggestion_review: null,
+          recognition: null,
+          suggestion_implementation: null,
+          suggestion_project: null,
+          suggestion_action: null,
+          project_action: null,
+          project_benefit: null,
+          standalone_benefit: null,
+          containment: null,
+          current_condition_item: null,
+          hypothesis: null,
+          countermeasure: null,
+          case_activation: { target: "PS-0007", method: "A3" },
+          why: "Create benefit",
+        },
+      },
+      recordApproval: {
+        turnId: "turn",
+        proposalKey: "key",
+        token: "signed",
+        preview: {
+          title: "Activate PS-0007 for Packing",
+          target: "Problem Solving",
+          changes: [{ label: "Status", value: "Active" }],
+          note: "The case will become active.",
+        },
+      },
+    });
+    apply.mockResolvedValueOnce({
+      ok: true,
+      recordType: "problem_solving_case_activation",
+      label: "A3 · Define",
+      href: "/platform/problem-solving/case-id",
+    });
+    mount();
+    await ask("Activate PS-0007 using A3.", "Activate PS-0007 for Packing");
+    expect(apply).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Nothing is saved until you click Approve & Update."),
+    ).toBeVisible();
+    expect(screen.getByText("The case will become active.")).toBeVisible();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Approve & Update" }),
+    );
+    const created = within(
+      await screen.findByRole("region", {
+        name: "Case activated",
+      }),
+    );
+    expect(created.getByText("A3 · Define")).toBeVisible();
+    expect(
+      created.getByRole("link", { name: "Open Problem Solving case" }),
+    ).toHaveAttribute("href", "/platform/problem-solving/case-id");
+  });
   it("renders countermeasure approval and status link", async () => {
     send.mockResolvedValueOnce({
       ...reply,

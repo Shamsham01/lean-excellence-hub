@@ -663,6 +663,10 @@ function fakeWorkspaceInteractiveResponse(
     /^leanai-e2e-problem-solving-create-hypothesis(?: target: (.*?))?(?: statement: (.*))?$/.exec(
       request,
     );
+  const caseActivation =
+    /^leanai-e2e-problem-solving-activate(?: target: (.*?))?(?: method: (.*))?$/.exec(
+      request,
+    );
   const countermeasure =
     /^leanai-e2e-problem-solving-create-countermeasure(?: target: (.*?))?(?: title: (.*?))?(?: description: (.*?))?(?: rationale: (.*))?$/.exec(
       request,
@@ -724,6 +728,7 @@ function fakeWorkspaceInteractiveResponse(
     !scheduleUpdate &&
     !suggestionReview &&
     !hypothesis &&
+    !caseActivation &&
     !countermeasure &&
     !currentConditionItem &&
     !containment &&
@@ -934,6 +939,35 @@ function fakeWorkspaceInteractiveResponse(
         rationale: null,
       },
       why: "Add hypothesis after approval.",
+    };
+  } else if (caseActivation) {
+    message = "Review case activation.";
+    recordProposal = {
+      type: "problem_solving.activate_case",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: null,
+      case_activation: {
+        target: caseActivation[1] ?? null,
+        method: caseActivation[2] ?? null,
+      },
+      why: "Activate case after approval.",
     };
   } else if (countermeasure) {
     message = "Review countermeasure.";
@@ -1830,6 +1864,7 @@ function fakeWorkspaceInteractiveResponse(
             suggestion_action: null,
             hypothesis: null,
             countermeasure: null,
+            case_activation: null,
             current_condition_item: null,
             containment: null,
             standalone_benefit: null,
