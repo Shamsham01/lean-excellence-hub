@@ -307,6 +307,14 @@ export type WorkspaceCaseActivationProposal = Omit<
     method: string | null;
   };
 };
+export type WorkspaceStageMoveProposal = Omit<
+  WorkspaceCaseActivationProposal,
+  "type" | "case_activation"
+> & {
+  type: "problem_solving.move_stage";
+  case_activation: null;
+  stage_move: { target: string | null; stage: string | null };
+};
 export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
   "project_reference",
   "benefit_class",
@@ -314,6 +322,7 @@ export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
 ] as const;
 
 export const WORKSPACE_QUESTION_FIELDS = [
+  "case_stage",
   "case_reference",
   "case_activation_method",
   "containment_description",
@@ -562,6 +571,7 @@ export function isWorkspaceDraftProposal(
 
 export type WorkspaceRecordProposal =
   | WorkspaceHypothesisProposal
+  | WorkspaceStageMoveProposal
   | WorkspaceCountermeasureProposal
   | WorkspaceCaseActivationProposal
   | WorkspaceCurrentConditionItemProposal
@@ -690,6 +700,7 @@ export function parseWorkspaceQuestionCard(
         field === "suggestion_reference" ||
         field === "project_reference" ||
         field === "case_reference" ||
+        field === "case_stage" ||
         field === "case_activation_method" ||
         field === "recognition_recipient"
           ? 160
@@ -973,6 +984,7 @@ export function parseWorkspaceRecordProposal(
       "action",
       "unit",
       "why",
+      ...(Object.hasOwn(proposal, "stage_move") ? ["stage_move"] : []),
       ...(Object.hasOwn(proposal, "hypothesis") ? ["hypothesis"] : []),
       ...(Object.hasOwn(proposal, "case_activation")
         ? ["case_activation"]
@@ -1013,6 +1025,73 @@ export function parseWorkspaceRecordProposal(
     return undefined;
   const why = plainText(proposal.why, 600);
   if (!why) return undefined;
+  if (proposal.type === "problem_solving.move_stage") {
+    if (
+      [
+        "suggestion",
+        "action",
+        "unit",
+        "setup",
+        "problem_solving_case",
+        "project",
+        "schedule",
+        "suggestion_review",
+        "recognition",
+        "suggestion_implementation",
+        "suggestion_project",
+        "suggestion_action",
+        "project_benefit",
+        "project_action",
+        "standalone_benefit",
+        "containment",
+        "current_condition_item",
+        "hypothesis",
+        "countermeasure",
+        "case_activation",
+      ].some((k) => proposal[k] !== null)
+    )
+      return undefined;
+    const d = record(proposal.stage_move);
+    if (!d || !exactKeys(d, ["target", "stage"])) return undefined;
+    const safe = (v: unknown, max: number) =>
+      v === null
+        ? null
+        : typeof v === "string" &&
+            !/[<>\p{Cc}\p{Cf}]/u.test(v) &&
+            !/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(v)
+          ? plainText(v.trim(), max)
+          : undefined;
+    const target = safe(d.target, 160),
+      stage = safe(d.stage, 160);
+    if (target === undefined || stage === undefined) return undefined;
+    return {
+      type: "problem_solving.move_stage",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: null,
+      case_activation: null,
+      stage_move: { target, stage },
+      why,
+    };
+  }
+  if (Object.hasOwn(proposal, "stage_move") && proposal.stage_move !== null)
+    return undefined;
   if (proposal.type === "problem_solving.activate_case") {
     if (
       [

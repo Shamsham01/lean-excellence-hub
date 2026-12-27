@@ -2734,4 +2734,55 @@ test("LeanAI creates Problem Solving and CI Project drafts only on approval", as
     expect(after.error).toBeNull();
     expect(after.data).toEqual(before.data);
   });
+  await test.step("Move an active case stage only after approval", async () => {
+    const ps = await owner
+      .from("problem_solving_cases")
+      .select("id,status,method_version_id,current_method_stage_id")
+      .eq("organisation_id", fixture.organisationId)
+      .eq("title", "Step 8 packing defect")
+      .single();
+    if (ps.error || !ps.data.method_version_id)
+      throw Error("Missing pinned case");
+    const stages = await owner
+      .from("problem_solving_method_stages")
+      .select("id,title")
+      .eq("method_version_id", ps.data.method_version_id)
+      .order("display_order");
+    if (stages.error) throw stages.error;
+    const next = stages.data.find(
+      (r) => r.id !== ps.data.current_method_stage_id,
+    );
+    if (!next) throw Error("Missing second stage");
+    await ask(
+      "leanai-e2e-problem-solving-move-stage target: Step 8 packing defect stage: " +
+        next.title,
+    );
+    const approve = workspace.getByRole("button", {
+      name: "Approve & Update",
+      exact: true,
+    });
+    await expect(approve).toBeVisible();
+    const before = await owner
+      .from("problem_solving_cases")
+      .select("current_method_stage_id")
+      .eq("id", ps.data.id)
+      .single();
+    expect(before.data?.current_method_stage_id).toEqual(
+      ps.data.current_method_stage_id,
+    );
+    await approve.click();
+    await expect(
+      workspace.getByRole("region", { name: "Stage moved" }),
+    ).toBeVisible();
+    const after = await owner
+      .from("problem_solving_cases")
+      .select("current_method_stage_id,status")
+      .eq("id", ps.data.id)
+      .single();
+    expect(after.data).toEqual({
+      current_method_stage_id: next.id,
+      status: "active",
+    });
+    await expect(approve).toHaveCount(0);
+  });
 });
