@@ -333,6 +333,78 @@ export type WorkspaceProblemSolvingActionProposal = Omit<
     assignee: string | null;
   };
 };
+type WorkspaceHypothesisTestBase = Omit<
+  WorkspaceProblemSolvingActionProposal,
+  "type" | "problem_solving_action"
+> & { problem_solving_action: null };
+
+export type WorkspaceHypothesisTestCreateProposal =
+  WorkspaceHypothesisTestBase & {
+    type: "problem_solving.create_hypothesis_test";
+    hypothesis_test_create: {
+      target: string | null;
+      hypothesis: string | null;
+      test_question: string | null;
+      expected_result: string | null;
+      method: string | null;
+      owner: string | null;
+      planned_date: string | null;
+    };
+    hypothesis_test_complete?: null;
+    hypothesis_test_cancel?: null;
+  };
+export type WorkspaceHypothesisTestCompleteProposal =
+  WorkspaceHypothesisTestBase & {
+    type: "problem_solving.complete_hypothesis_test";
+    hypothesis_test_create?: null;
+    hypothesis_test_complete: {
+      target: string | null;
+      hypothesis: string | null;
+      test: string | null;
+      actual_result: string | null;
+      conclusion: "supports" | "refutes" | "inconclusive" | null;
+    };
+    hypothesis_test_cancel?: null;
+  };
+export type WorkspaceHypothesisTestCancelProposal =
+  WorkspaceHypothesisTestBase & {
+    type: "problem_solving.cancel_hypothesis_test";
+    hypothesis_test_create?: null;
+    hypothesis_test_complete?: null;
+    hypothesis_test_cancel: {
+      target: string | null;
+      hypothesis: string | null;
+      test: string | null;
+      reason: string | null;
+    };
+  };
+export type WorkspaceHypothesisTestProposal =
+  | WorkspaceHypothesisTestCreateProposal
+  | WorkspaceHypothesisTestCompleteProposal
+  | WorkspaceHypothesisTestCancelProposal;
+
+export function isWorkspaceHypothesisTestProposal(
+  proposal: WorkspaceRecordProposal,
+): proposal is WorkspaceHypothesisTestProposal {
+  return (
+    proposal.type === "problem_solving.create_hypothesis_test" ||
+    proposal.type === "problem_solving.complete_hypothesis_test" ||
+    proposal.type === "problem_solving.cancel_hypothesis_test"
+  );
+}
+
+export const WORKSPACE_HYPOTHESIS_TEST_QUESTION_FIELDS = [
+  "hypothesis_test_hypothesis",
+  "hypothesis_test_question",
+  "hypothesis_test_expected_result",
+  "hypothesis_test_method",
+  "hypothesis_test_owner",
+  "hypothesis_test_planned_date",
+  "hypothesis_test_target",
+  "hypothesis_test_actual_result",
+  "hypothesis_test_conclusion",
+  "hypothesis_test_cancel_reason",
+] as const;
 export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
   "project_reference",
   "benefit_class",
@@ -340,6 +412,7 @@ export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
 ] as const;
 
 export const WORKSPACE_QUESTION_FIELDS = [
+  ...WORKSPACE_HYPOTHESIS_TEST_QUESTION_FIELDS,
   "case_stage",
   "case_reference",
   "case_activation_method",
@@ -590,6 +663,7 @@ export function isWorkspaceDraftProposal(
 }
 
 export type WorkspaceRecordProposal =
+  | WorkspaceHypothesisTestProposal
   | WorkspaceHypothesisProposal
   | WorkspaceStageMoveProposal
   | WorkspaceProblemSolvingActionProposal
@@ -718,6 +792,7 @@ export function parseWorkspaceQuestionCard(
       const option = record(entry);
       if (!option) continue;
       const maxOption =
+        (typeof field === "string" && field.startsWith("hypothesis_test_")) ||
         field === "suggestion_reference" ||
         field === "project_reference" ||
         field === "case_reference" ||
@@ -1005,6 +1080,11 @@ export function parseWorkspaceRecordProposal(
       "action",
       "unit",
       "why",
+      ...[
+        "hypothesis_test_create",
+        "hypothesis_test_complete",
+        "hypothesis_test_cancel",
+      ].filter((k) => Object.hasOwn(proposal, k)),
       ...(Object.hasOwn(proposal, "stage_move") ? ["stage_move"] : []),
       ...(Object.hasOwn(proposal, "hypothesis") ? ["hypothesis"] : []),
       ...(Object.hasOwn(proposal, "case_activation")
@@ -1049,6 +1129,164 @@ export function parseWorkspaceRecordProposal(
     return undefined;
   const why = plainText(proposal.why, 600);
   if (!why) return undefined;
+  const testKeys = [
+    "hypothesis_test_create",
+    "hypothesis_test_complete",
+    "hypothesis_test_cancel",
+  ] as const;
+  const testTypes = [
+    "problem_solving.create_hypothesis_test",
+    "problem_solving.complete_hypothesis_test",
+    "problem_solving.cancel_hypothesis_test",
+  ] as const;
+  const testIndex = testTypes.findIndex((v) => v === proposal.type);
+  if (testIndex >= 0) {
+    const selectedKey = testKeys[testIndex]!;
+    const baseKeys = [
+      "suggestion",
+      "action",
+      "unit",
+      "setup",
+      "problem_solving_case",
+      "project",
+      "schedule",
+      "suggestion_review",
+      "recognition",
+      "suggestion_implementation",
+      "suggestion_project",
+      "suggestion_action",
+      "project_benefit",
+      "project_action",
+      "standalone_benefit",
+      "containment",
+      "current_condition_item",
+      "hypothesis",
+      "countermeasure",
+      "case_activation",
+      "stage_move",
+      "problem_solving_action",
+    ] as const;
+    if (
+      baseKeys.some((k) => proposal[k] !== null) ||
+      testKeys.some(
+        (k) =>
+          k !== selectedKey &&
+          Object.hasOwn(proposal, k) &&
+          proposal[k] !== null,
+      )
+    )
+      return undefined;
+    const d = record(proposal[selectedKey]);
+    if (!d) return undefined;
+    const base = {
+      ...Object.fromEntries(baseKeys.map((k) => [k, null])),
+      ...Object.fromEntries(
+        testKeys
+          .filter((k) => k !== selectedKey && Object.hasOwn(proposal, k))
+          .map((k) => [k, null]),
+      ),
+      why,
+    };
+    const safe = (v: unknown, max: number) =>
+      v === null
+        ? null
+        : typeof v === "string" &&
+            !/[<>\p{Cc}\p{Cf}]/u.test(v) &&
+            !/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(v) &&
+            v.trim().length > 0 &&
+            v.trim().length <= max
+          ? v.trim()
+          : undefined;
+    const target = safe(d.target, 160);
+    const hypothesis = safe(d.hypothesis, 2000);
+    if (target === undefined || hypothesis === undefined) return undefined;
+    if (testIndex === 0) {
+      if (
+        !exactKeys(d, [
+          "target",
+          "hypothesis",
+          "test_question",
+          "expected_result",
+          "method",
+          "owner",
+          "planned_date",
+        ])
+      )
+        return undefined;
+      const test_question = safe(d.test_question, 2000);
+      const expected_result = safe(d.expected_result, 2000);
+      const method = safe(d.method, 4000);
+      const owner = safe(d.owner, 160);
+      const planned_date =
+        d.planned_date === null ? null : isoDate(d.planned_date);
+      if (
+        test_question === undefined ||
+        expected_result === undefined ||
+        method === undefined ||
+        owner === undefined ||
+        planned_date === undefined
+      )
+        return undefined;
+      return {
+        ...base,
+        type: testTypes[0],
+        hypothesis_test_create: {
+          target,
+          hypothesis,
+          test_question,
+          expected_result,
+          method,
+          owner,
+          planned_date,
+        },
+      } as WorkspaceHypothesisTestCreateProposal;
+    }
+    const test = safe(d.test, 2000);
+    if (test === undefined) return undefined;
+    if (testIndex === 1) {
+      if (
+        !exactKeys(d, [
+          "target",
+          "hypothesis",
+          "test",
+          "actual_result",
+          "conclusion",
+        ])
+      )
+        return undefined;
+      const actual_result = safe(d.actual_result, 4000);
+      const conclusion =
+        d.conclusion === null
+          ? null
+          : (["supports", "refutes", "inconclusive"] as const).find(
+              (v) => v === d.conclusion,
+            );
+      if (actual_result === undefined || conclusion === undefined)
+        return undefined;
+      return {
+        ...base,
+        type: testTypes[1],
+        hypothesis_test_complete: {
+          target,
+          hypothesis,
+          test,
+          actual_result,
+          conclusion,
+        },
+      } as WorkspaceHypothesisTestCompleteProposal;
+    }
+    if (!exactKeys(d, ["target", "hypothesis", "test", "reason"]))
+      return undefined;
+    const reason = safe(d.reason, 2000);
+    if (reason === undefined) return undefined;
+    return {
+      ...base,
+      type: testTypes[2],
+      hypothesis_test_cancel: { target, hypothesis, test, reason },
+    } as WorkspaceHypothesisTestCancelProposal;
+  }
+  if (testKeys.some((k) => Object.hasOwn(proposal, k) && proposal[k] !== null))
+    return undefined;
   if (proposal.type === "problem_solving.create_action") {
     if (
       [

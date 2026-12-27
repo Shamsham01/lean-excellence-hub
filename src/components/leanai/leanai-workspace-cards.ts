@@ -86,15 +86,22 @@ export function workspaceReplyCards(
       note:
         envelope.record_proposal.type === "schedule.create"
           ? "Nothing is saved until you click Approve & Schedule."
-          : envelope.record_proposal.type === "problem_solving.move_stage" ||
-              envelope.record_proposal.type === "unit.update" ||
-              envelope.record_proposal.type === "action.update" ||
-              envelope.record_proposal.type === "schedule.update" ||
-              envelope.record_proposal.type === "suggestion.review" ||
-              envelope.record_proposal.type === "suggestion.implement" ||
-              envelope.record_proposal.type === "problem_solving.activate_case"
-            ? "Nothing is saved until you click Approve & Update."
-            : "Nothing is saved until you click Approve & Create.",
+          : envelope.record_proposal.type ===
+              "problem_solving.cancel_hypothesis_test"
+            ? "Nothing is saved until you click Approve & Cancel Test."
+            : envelope.record_proposal.type ===
+                  "problem_solving.complete_hypothesis_test" ||
+                envelope.record_proposal.type ===
+                  "problem_solving.move_stage" ||
+                envelope.record_proposal.type === "unit.update" ||
+                envelope.record_proposal.type === "action.update" ||
+                envelope.record_proposal.type === "schedule.update" ||
+                envelope.record_proposal.type === "suggestion.review" ||
+                envelope.record_proposal.type === "suggestion.implement" ||
+                envelope.record_proposal.type ===
+                  "problem_solving.activate_case"
+              ? "Nothing is saved until you click Approve & Update."
+              : "Nothing is saved until you click Approve & Create.",
       ...(preview.note ? { why: preview.note } : {}),
       approval: {
         ...credentials,
