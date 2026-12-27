@@ -671,6 +671,10 @@ function fakeWorkspaceInteractiveResponse(
     /^leanai-e2e-problem-solving-move-stage(?: target: (.*?))?(?: stage: (.*))?$/.exec(
       request,
     );
+  const hypothesisTest =
+    /^leanai-e2e-ps-hypothesis-test-(create|complete|cancel)(?: (.*))?$/.exec(
+      request,
+    );
   const psAction =
     /^leanai-e2e-problem-solving-create-action(?: target: (.*?))?(?: role: (containment|countermeasure|sustainment))?(?: item: (.*?))?(?: title: (.*))?$/.exec(
       request,
@@ -739,6 +743,7 @@ function fakeWorkspaceInteractiveResponse(
     !caseActivation &&
     !stageMove &&
     !psAction &&
+    !hypothesisTest &&
     !countermeasure &&
     !currentConditionItem &&
     !containment &&
@@ -1006,6 +1011,82 @@ function fakeWorkspaceInteractiveResponse(
       stage_move: { target: stageMove[1] ?? null, stage: stageMove[2] ?? null },
       why: "Move stage after approval.",
     };
+  } else if (hypothesisTest) {
+    message = "Review hypothesis test.";
+    const op = hypothesisTest[1];
+    const args =
+      hypothesisTest[2]?.split("|").map((v) => v.trim() || null) ?? [];
+    const common = {
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: null,
+      case_activation: null,
+      stage_move: null,
+      problem_solving_action: null,
+      hypothesis_test_create: null,
+      hypothesis_test_complete: null,
+      hypothesis_test_cancel: null,
+      why: "Save hypothesis test after approval.",
+    };
+    const target = args[0] ?? null,
+      hypothesis = args[1] ?? null;
+    if (op === "create") {
+      recordProposal = {
+        ...common,
+        type: "problem_solving.create_hypothesis_test",
+        hypothesis_test_create: {
+          target,
+          hypothesis,
+          test_question: args[2] ?? null,
+          expected_result: args[3] ?? null,
+          method: args[4] ?? null,
+          owner: args[5] ?? null,
+          planned_date: args[6] ?? null,
+        },
+      };
+    } else if (op === "complete") {
+      recordProposal = {
+        ...common,
+        type: "problem_solving.complete_hypothesis_test",
+        hypothesis_test_complete: {
+          target,
+          hypothesis,
+          test: args[2] ?? null,
+          actual_result: args[3] ?? null,
+          conclusion:
+            (["supports", "refutes", "inconclusive"] as const).find(
+              (v) => v === args[4],
+            ) ?? null,
+        },
+      };
+    } else {
+      recordProposal = {
+        ...common,
+        type: "problem_solving.cancel_hypothesis_test",
+        hypothesis_test_cancel: {
+          target,
+          hypothesis,
+          test: args[2] ?? null,
+          reason: args[3] ?? null,
+        },
+      };
+    }
   } else if (psAction) {
     message = "Review linked action.";
     recordProposal = {
@@ -1941,6 +2022,9 @@ function fakeWorkspaceInteractiveResponse(
             stage_move: null,
             countermeasure: null,
             problem_solving_action: null,
+            hypothesis_test_create: null,
+            hypothesis_test_complete: null,
+            hypothesis_test_cancel: null,
             case_activation: null,
             current_condition_item: null,
             containment: null,

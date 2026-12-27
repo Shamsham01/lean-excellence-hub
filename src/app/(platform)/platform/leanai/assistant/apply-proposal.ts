@@ -1,3 +1,8 @@
+import {
+  applyWorkspaceHypothesisTest,
+  validateHypothesisTestReceipt,
+  type HypothesisTestPlan,
+} from "./hypothesis-test-plan";
 import { applyWorkspaceStageMove, type StageMovePlan } from "./stage-move-plan";
 import {
   applyWorkspaceHypothesis,
@@ -64,6 +69,7 @@ import {
   parseWorkspaceRecordProposal,
   isWorkspaceSetupProposal,
   isWorkspaceDraftProposal,
+  isWorkspaceHypothesisTestProposal,
   type WorkspaceRecordProposal,
 } from "@/platform/ai/workspace-interactive";
 import type { Database } from "@/platform/supabase/database.types";
@@ -137,6 +143,9 @@ export type ApplyWorkspaceProposalInput = {
 export type Created = {
   ok: true;
   recordType:
+    | "problem_solving_hypothesis_test_created"
+    | "problem_solving_hypothesis_test_completed"
+    | "problem_solving_hypothesis_test_cancelled"
     | "problem_solving_hypothesis"
     | "problem_solving_case_activation"
     | "problem_solving_stage_move"
@@ -240,6 +249,7 @@ export function signWorkspaceApproval(
     scheduleUpdatePlan?: ScheduleUpdatePlan;
     suggestionReviewPlan?: SuggestionReviewPlan;
     hypothesisPlan?: HypothesisPlan;
+    hypothesisTestPlan?: HypothesisTestPlan;
     caseActivationPlan?: CaseActivationPlan;
     stageMovePlan?: StageMovePlan;
     problemSolvingActionPlan?: ProblemSolvingActionPlan;
@@ -259,6 +269,20 @@ export function signWorkspaceApproval(
   const proposal = parseWorkspaceRecordProposal(binding.proposal);
   if (!proposal) return null;
   const expiresAt = Date.now() + TTL_MS;
+  if (isWorkspaceHypothesisTestProposal(proposal)) {
+    if (
+      !options?.hypothesisTestPlan ||
+      proposal.type !==
+        `problem_solving.${options.hypothesisTestPlan.operation}_hypothesis_test`
+    )
+      return null;
+    return signPayloadToken(
+      { ...binding, proposal },
+      expiresAt,
+      proposal.type.replace(".", "/"),
+      options.hypothesisTestPlan,
+    );
+  }
   if (proposal.type === "problem_solving.create_hypothesis") {
     if (!options?.hypothesisPlan) return null;
     return signPayloadToken(
@@ -671,6 +695,14 @@ export async function applyValidatedWorkspaceProposal({
     proposal.type === "action.update"
       ? readPayloadToken(binding, input.approvalToken, "action/update", 64000)
       : null;
+  const hypothesisTestToken = isWorkspaceHypothesisTestProposal(proposal)
+    ? readPayloadToken(
+        binding,
+        input.approvalToken,
+        proposal.type.replace(".", "/"),
+        64000,
+      )
+    : null;
   const hypothesisToken =
     proposal.type === "problem_solving.create_hypothesis"
       ? readPayloadToken(
@@ -815,8 +847,9 @@ export async function applyValidatedWorkspaceProposal({
         64_000,
       )
     : null;
-  const expiresAt =
-    proposal.type === "problem_solving.create_action"
+  const expiresAt = isWorkspaceHypothesisTestProposal(proposal)
+    ? hypothesisTestToken?.expiresAt
+    : proposal.type === "problem_solving.create_action"
       ? problemSolvingActionToken?.expiresAt
       : proposal.type === "problem_solving.move_stage"
         ? stageMoveToken?.expiresAt
@@ -973,11 +1006,66 @@ export async function applyValidatedWorkspaceProposal({
     membershipId,
     input.sessionId,
     input.proposalKey,
+    ...(isWorkspaceHypothesisTestProposal(proposal)
+      ? [input.approvalToken]
+      : []),
   ]);
   if (inFlight.has(key))
     return { ok: false, message: "This proposal is still being saved." };
   inFlight.add(key);
   try {
+    if (isWorkspaceHypothesisTestProposal(proposal)) {
+      const plan = hypothesisTestToken?.values as
+        HypothesisTestPlan | undefined;
+      if (
+        !plan ||
+        !uuid.safeParse(plan.caseId).success ||
+        !uuid.safeParse(plan.hypothesisId).success ||
+        proposal.type !== `problem_solving.${plan.operation}_hypothesis_test`
+      )
+        return {
+          ok: false,
+          message:
+            "This hypothesis test proposal is invalid. Request a new proposal.",
+        };
+      const context = {
+        supabase,
+        site,
+        organisationId,
+        membershipId,
+        proposal,
+      };
+      const receipt = receipts.get(key);
+      if (receipt?.result && receipt.expiresAt > Date.now()) {
+        const allowed = await validateHypothesisTestReceipt(
+          context,
+          plan,
+          receipt.result.id,
+        );
+        if (!allowed.ok) return allowed;
+        return { ...receipt.result, alreadyCreated: true };
+      }
+      const applied = await applyWorkspaceHypothesisTest(context, plan);
+      if (!applied.ok) return applied;
+      const result: Created = {
+        ...applied,
+        recordType:
+          plan.operation === "create"
+            ? "problem_solving_hypothesis_test_created"
+            : plan.operation === "complete"
+              ? "problem_solving_hypothesis_test_completed"
+              : "problem_solving_hypothesis_test_cancelled",
+      };
+      remember(key, { expiresAt, result });
+      for (const path of [
+        "/platform/problem-solving",
+        "/platform/problem-solving/" + plan.caseId,
+        "/platform",
+        "/platform/leanai",
+      ])
+        revalidatePath(path);
+      return result;
+    }
     if (proposal.type === "problem_solving.create_hypothesis") {
       const receipt = receipts.get(key);
       if (receipt?.result && receipt.expiresAt > Date.now())

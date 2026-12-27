@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v31");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v32");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -162,6 +162,60 @@ describe("LeanAI attachment prompt and fake provider", () => {
       },
     });
   });
+  it.each([
+    [
+      "create",
+      "PS-0007|Seal leaks|Does seal fail?|Yes|Inspect seal",
+      "hypothesis_test_create",
+      {
+        target: "PS-0007",
+        hypothesis: "Seal leaks",
+        test_question: "Does seal fail?",
+        expected_result: "Yes",
+        method: "Inspect seal",
+        owner: null,
+        planned_date: null,
+      },
+    ],
+    [
+      "complete",
+      "PS-0007|Seal leaks|Does seal fail?|No leaks|refutes",
+      "hypothesis_test_complete",
+      {
+        target: "PS-0007",
+        hypothesis: "Seal leaks",
+        test: "Does seal fail?",
+        actual_result: "No leaks",
+        conclusion: "refutes",
+      },
+    ],
+    [
+      "cancel",
+      "PS-0007|Seal leaks|Does seal fail?|No time",
+      "hypothesis_test_cancel",
+      {
+        target: "PS-0007",
+        hypothesis: "Seal leaks",
+        test: "Does seal fail?",
+        reason: "No time",
+      },
+    ],
+  ])(
+    "uses the %s hypothesis test fixture",
+    async (op, args, payload, expected) => {
+      const result = await provider.createResponse(
+        input("leanai-e2e-ps-hypothesis-test-" + op + " " + args),
+      );
+      expect(result.parsedJson).toMatchObject({
+        record_proposal: {
+          type: "problem_solving." + op + "_hypothesis_test",
+          hypothesis: null,
+          problem_solving_action: null,
+          [String(payload)]: expected,
+        },
+      });
+    },
+  );
   it("uses a countermeasure fixture", async () => {
     const result = await provider.createResponse(
       input(

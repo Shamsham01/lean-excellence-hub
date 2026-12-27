@@ -2847,3 +2847,246 @@ test("LeanAI creates Problem Solving and CI Project drafts only on approval", as
     await expect(approve).toHaveCount(0);
   });
 });
+
+test("LeanAI plans, completes and cancels hypothesis tests only after approval", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires local Supabase");
+  test.setTimeout(180_000);
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const settings = await owner.rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  if (settings.error) throw settings.error;
+  const membership = await owner.rpc("list_my_eligible_organisations");
+  if (membership.error) throw membership.error;
+  const memberId = (
+    membership.data as Array<{ organisation_id: string; membership_id: string }>
+  ).find((m) => m.organisation_id === fixture.organisationId)?.membership_id;
+  expect(memberId).toBeTruthy();
+  const site = await owner
+    .from("organisation_units")
+    .select("id")
+    .eq("organisation_id", fixture.organisationId)
+    .eq("name", fixture.siteName)
+    .eq("unit_type", "site")
+    .single();
+  if (site.error) throw site.error;
+  const caseTitle = "Step 28 seal leak";
+  const draft = await owner.rpc("create_problem_solving_case_draft", {
+    target_title: caseTitle,
+    target_organisation_unit_id: site.data.id,
+  });
+  if (draft.error) throw draft.error;
+  const caseId = draft.data;
+  const statement = "Seal wear increases leakage";
+  const otherStatement = "Incorrect torque causes leakage";
+  const hypothesis = await owner.rpc("create_hypothesis", {
+    target_problem_solving_case_id: caseId,
+    target_statement: statement,
+  });
+  if (hypothesis.error) throw hypothesis.error;
+  const other = await owner.rpc("create_hypothesis", {
+    target_problem_solving_case_id: caseId,
+    target_statement: otherStatement,
+  });
+  if (other.error) throw other.error;
+  const cancelQuestion = "Does adjusting torque prevent leakage?";
+  const seededPending = await owner.rpc("create_hypothesis_test", {
+    target_hypothesis_id: other.data,
+    target_test_question: cancelQuestion,
+    target_expected_result: "No leakage at correct torque",
+    target_method: "Compare torque settings",
+  });
+  if (seededPending.error) throw seededPending.error;
+  const readTests = async () => {
+    const result = await owner
+      .from("problem_solving_hypothesis_tests")
+      .select(
+        "id,hypothesis_id,problem_solving_case_id,test_question,expected_result,method,owner_membership_id,created_by_membership_id,planned_date,completed_date,completed_by_membership_id,actual_result,conclusion,cancelled_at,cancelled_by_membership_id,cancelled_reason,voided_at",
+      )
+      .eq("organisation_id", fixture.organisationId)
+      .eq("problem_solving_case_id", caseId)
+      .order("id");
+    if (result.error) throw result.error;
+    return result.data;
+  };
+  const readHypothesis = async (id: string) => {
+    const result = await owner
+      .from("problem_solving_hypotheses")
+      .select("status")
+      .eq("id", id)
+      .single();
+    if (result.error) throw result.error;
+    return result.data.status;
+  };
+  const readCase = async () => {
+    const result = await owner
+      .from("problem_solving_cases")
+      .select("status,current_method_stage_id")
+      .eq("id", caseId)
+      .single();
+    if (result.error) throw result.error;
+    return result.data;
+  };
+  const caseBefore = await readCase();
+  expect(caseBefore.status).toBe("draft");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  const workspace = page.getByTestId("leanai-workspace");
+  const scope = workspace.getByTestId("leanai-workspace-scope");
+  if ((await scope.textContent())?.trim() !== fixture.siteName)
+    await selectPlatformActiveSite(page, fixture.siteName);
+  await expect(scope).toHaveText(fixture.siteName);
+  const ask = async (message: string) => {
+    await workspace.getByRole("textbox", { name: "Ask LeanAI" }).fill(message);
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+  };
+  const question = "Does replacing the seal stop leakage?";
+  const expectedResult = "Leakage stops";
+  const method = "Observe ten starts";
+  const actualResult = "No leakage observed in ten starts";
+  const cancellationReason = "Torque equipment unavailable";
+  let createdId: string;
+  await test.step("Plan one test after approval without changing the other pending test", async () => {
+    const before = await readTests();
+    expect(before).toHaveLength(1);
+    expect(await readHypothesis(hypothesis.data)).toBe("proposed");
+    await ask(
+      "leanai-e2e-ps-hypothesis-test-create " +
+        [caseTitle, statement, question, expectedResult, method].join("|"),
+    );
+    const approve = workspace.getByRole("button", {
+      name: "Approve & Create",
+      exact: true,
+    });
+    await expect(approve).toBeEnabled({ timeout: 45000 });
+    expect(await readTests()).toEqual(before);
+    expect(await readHypothesis(hypothesis.data)).toBe("proposed");
+    await approve.click();
+    const card = workspace.getByRole("region", {
+      name: "Hypothesis test created",
+    });
+    await expect(
+      card.getByRole("link", { name: "Open Problem Solving case" }),
+    ).toHaveAttribute("href", "/platform/problem-solving/" + caseId, {
+      timeout: 30000,
+    });
+    const after = await readTests();
+    expect(after).toHaveLength(2);
+    const created = after.find((row) => row.hypothesis_id === hypothesis.data);
+    expect(created).toBeTruthy();
+    createdId = created!.id;
+    expect(created).toMatchObject({
+      hypothesis_id: hypothesis.data,
+      problem_solving_case_id: caseId,
+      test_question: question,
+      expected_result: expectedResult,
+      method,
+      owner_membership_id: memberId,
+      created_by_membership_id: memberId,
+      planned_date: null,
+      completed_date: null,
+      cancelled_at: null,
+      voided_at: null,
+    });
+    expect(await readHypothesis(hypothesis.data)).toBe("testing");
+    expect(after.find((row) => row.id === seededPending.data)).toEqual(
+      before[0],
+    );
+    await expect(approve).toHaveCount(0);
+    expect(await readTests()).toEqual(after);
+  });
+
+  await test.step("Record the result of only the selected pending test", async () => {
+    const before = await readTests();
+    await ask(
+      "leanai-e2e-ps-hypothesis-test-complete " +
+        [caseTitle, statement, question, actualResult, "supports"].join("|"),
+    );
+    const approve = workspace.getByRole("button", {
+      name: "Approve & Update",
+      exact: true,
+    });
+    await expect(approve).toBeEnabled({ timeout: 45000 });
+    expect(await readTests()).toEqual(before);
+    await approve.click();
+    const card = workspace.getByRole("region", {
+      name: "Hypothesis test completed",
+    });
+    await expect(
+      card.getByRole("link", { name: "Open Problem Solving case" }),
+    ).toHaveAttribute("href", "/platform/problem-solving/" + caseId, {
+      timeout: 30000,
+    });
+    const after = await readTests();
+    expect(after).toHaveLength(2);
+    expect(after.find((row) => row.id === createdId)).toMatchObject({
+      actual_result: actualResult,
+      conclusion: "supports",
+      completed_date: expect.any(String),
+      completed_by_membership_id: memberId,
+      cancelled_at: null,
+      voided_at: null,
+    });
+    expect(after.find((row) => row.id === seededPending.data)).toEqual(
+      before.find((row) => row.id === seededPending.data),
+    );
+    expect(await readHypothesis(hypothesis.data)).toBe("testing");
+    await expect(approve).toHaveCount(0);
+    expect(await readTests()).toEqual(after);
+  });
+
+  await test.step("Cancel the other pending test without deleting or completing it", async () => {
+    const before = await readTests();
+    await ask(
+      "leanai-e2e-ps-hypothesis-test-cancel " +
+        [caseTitle, otherStatement, cancelQuestion, cancellationReason].join(
+          "|",
+        ),
+    );
+    const approve = workspace.getByRole("button", {
+      name: "Approve & Cancel Test",
+      exact: true,
+    });
+    await expect(approve).toBeEnabled({ timeout: 45000 });
+    expect(await readTests()).toEqual(before);
+    await approve.click();
+    const card = workspace.getByRole("region", {
+      name: "Hypothesis test cancelled",
+    });
+    await expect(
+      card.getByRole("link", { name: "Open Problem Solving case" }),
+    ).toHaveAttribute("href", "/platform/problem-solving/" + caseId, {
+      timeout: 30000,
+    });
+    const after = await readTests();
+    expect(after).toHaveLength(2);
+    expect(after.find((row) => row.id === seededPending.data)).toMatchObject({
+      cancelled_at: expect.any(String),
+      cancelled_by_membership_id: memberId,
+      cancelled_reason: cancellationReason,
+      completed_date: null,
+      actual_result: null,
+      conclusion: null,
+      voided_at: null,
+    });
+    expect(after.find((row) => row.id === createdId)).toEqual(
+      before.find((row) => row.id === createdId),
+    );
+    expect(await readHypothesis(other.data)).toBe("testing");
+    await expect(approve).toHaveCount(0);
+    expect(await readTests()).toEqual(after);
+  });
+  expect(await readCase()).toEqual(caseBefore);
+});

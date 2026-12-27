@@ -130,6 +130,14 @@ vi.mock(
     applyWorkspaceCurrentConditionItem: vi.fn(),
   }),
 );
+vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/hypothesis-test-plan",
+  () => ({
+    prepareWorkspaceHypothesisTest: vi.fn(),
+    applyWorkspaceHypothesisTest: vi.fn(),
+    validateHypothesisTestReceipt: vi.fn(),
+  }),
+);
 vi.mock("@/app/(platform)/platform/leanai/assistant/hypothesis-plan", () => ({
   prepareWorkspaceHypothesis: vi.fn(),
   applyWorkspaceHypothesis: vi.fn(),
@@ -600,6 +608,114 @@ describe("dedicated workspace action", () => {
       truncated: false,
     },
   ];
+  const hypothesisTestProposals: WorkspaceRecordProposal[] = [
+    {
+      type: "problem_solving.create_hypothesis_test",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: null,
+      case_activation: null,
+      stage_move: null,
+      problem_solving_action: null,
+      why: "Hypothesis test",
+      hypothesis_test_create: {
+        target: "PS-0007",
+        hypothesis: null,
+        test_question: null,
+        expected_result: null,
+        method: null,
+        owner: null,
+        planned_date: null,
+      },
+      hypothesis_test_complete: null,
+      hypothesis_test_cancel: null,
+    },
+    {
+      type: "problem_solving.complete_hypothesis_test",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: null,
+      case_activation: null,
+      stage_move: null,
+      problem_solving_action: null,
+      why: "Hypothesis test",
+      hypothesis_test_create: null,
+      hypothesis_test_complete: {
+        target: "PS-0007",
+        hypothesis: null,
+        test: null,
+        actual_result: null,
+        conclusion: null,
+      },
+      hypothesis_test_cancel: null,
+    },
+    {
+      type: "problem_solving.cancel_hypothesis_test",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: null,
+      case_activation: null,
+      stage_move: null,
+      problem_solving_action: null,
+      why: "Hypothesis test",
+      hypothesis_test_create: null,
+      hypothesis_test_complete: null,
+      hypothesis_test_cancel: {
+        target: "PS-0007",
+        hypothesis: null,
+        test: null,
+        reason: null,
+      },
+    },
+  ];
   const blockedProposals: WorkspaceRecordProposal[] = [
     {
       type: "recognition.award",
@@ -1066,6 +1182,7 @@ describe("dedicated workspace action", () => {
       },
       why: "Add linked action",
     },
+    ...hypothesisTestProposals,
   ];
   async function attachmentDraftTurn(
     proposal: WorkspaceRecordProposal,
@@ -1163,6 +1280,51 @@ describe("dedicated workspace action", () => {
     },
   );
 
+  it.each(hypothesisTestProposals)(
+    "blocks read-only preparation for $type",
+    async (proposal) => {
+      const { send } = await attachmentDraftTurn(proposal, false);
+      const { loadCurrentOrganisationTrial } =
+        await import("@/modules/trial/load");
+      const { prepareWorkspaceHypothesisTest } =
+        await import("@/app/(platform)/platform/leanai/assistant/hypothesis-test-plan");
+      vi.mocked(prepareWorkspaceHypothesisTest).mockClear();
+      vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+        active: true,
+        daysLeft: 0,
+        expiresAt: "2026-12-18T00:00:00Z",
+        leanAiCreditCap: 0,
+        nextStep: null,
+        planCode: "trial",
+        readOnly: true,
+        setup: [],
+        siteLimit: 1,
+        status: "expired",
+      });
+      expect(await send()).toMatchObject({
+        ok: true,
+        envelope: { message: expect.stringContaining("read-only") },
+      });
+      expect(prepareWorkspaceHypothesisTest).not.toHaveBeenCalled();
+    },
+  );
+  it.each(hypothesisTestProposals)(
+    "blocks unavailable LeanAI before preparing $type",
+    async (proposal) => {
+      const { send } = await attachmentDraftTurn(proposal, false);
+      const { assessCoachAiEligibility } =
+        await import("@/modules/leanai-context/coach/eligibility");
+      vi.mocked(assessCoachAiEligibility).mockResolvedValueOnce({
+        ok: false,
+        reason: "subscription_inactive",
+        message: "Subscription inactive",
+      });
+      expect(await send()).toMatchObject({
+        ok: false,
+        reason: "subscription_inactive",
+      });
+    },
+  );
   it("refuses a recognition text proposal in a read-only trial", async () => {
     const { send } = await attachmentDraftTurn(blockedProposals[0]!, false);
     const { loadCurrentOrganisationTrial } =
@@ -1758,6 +1920,56 @@ describe("dedicated workspace action", () => {
     );
   });
 
+  it.each(hypothesisTestProposals)(
+    "blocks read-only approval for $type",
+    async (proposal) => {
+      const mocks = await setup(false);
+      const { loadCurrentOrganisationTrial } =
+        await import("@/modules/trial/load");
+      vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+        active: true,
+        daysLeft: 0,
+        expiresAt: "2026-12-18T00:00:00Z",
+        leanAiCreditCap: 0,
+        nextStep: null,
+        planCode: "trial",
+        readOnly: true,
+        setup: [],
+        siteLimit: 1,
+        status: "expired",
+      });
+      const input = {
+        proposal,
+        sessionId: "c74eb5fe-39ed-447d-9645-68dd0964f568",
+        turnId: "5e51b962-50ad-44ed-98cb-a6bebf51539a",
+        proposalKey: "43feaced-839e-4ca7-982e-b8f6f36e275a",
+        approvalToken: "untrusted",
+        expectedWorkspaceScope: {
+          organisationId: "org-a",
+          membershipId: "mem-a",
+          siteMode: "site" as const,
+          siteUnitId: "site-current",
+        },
+      };
+      expect(await mocks.applyLeanAiProposalAction(input)).toMatchObject({
+        ok: false,
+        message: "This trial workspace is read-only.",
+      });
+      expect(rpc).not.toHaveBeenCalled();
+      const { assessCoachAiEligibility } =
+        await import("@/modules/leanai-context/coach/eligibility");
+      vi.mocked(assessCoachAiEligibility).mockResolvedValueOnce({
+        ok: false,
+        reason: "subscription_inactive",
+        message: "Subscription inactive",
+      });
+      expect(await mocks.applyLeanAiProposalAction(input)).toMatchObject({
+        ok: false,
+        message: "Subscription inactive",
+      });
+      expect(rpc).not.toHaveBeenCalled();
+    },
+  );
   it.each([
     "recognition.award",
     "suggestion.implement",

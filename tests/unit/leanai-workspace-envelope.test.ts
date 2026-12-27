@@ -71,6 +71,38 @@ describe("workspace structured envelope", () => {
     }
   });
 
+  it("exposes all three hypothesis test payloads without changing older signed proposals", () => {
+    const schema =
+      COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA.properties.record_proposal.anyOf[1];
+    const testTypes = [
+      ["create", "hypothesis_test_create"],
+      ["complete", "hypothesis_test_complete"],
+      ["cancel", "hypothesis_test_cancel"],
+    ] as const;
+    for (const [operation, key] of testTypes) {
+      expect(schema.properties.type.enum).toContain(
+        "problem_solving." + operation + "_hypothesis_test",
+      );
+      expect(schema.required).toContain(key);
+      expect(schema.properties[key].anyOf[0]).toEqual({ type: "null" });
+      expect(schema.properties[key].anyOf[1].additionalProperties).toBe(false);
+    }
+    for (const legacy of [proposal, action, unit]) {
+      expect(
+        parseWorkspaceRecordProposal({
+          ...legacy,
+          hypothesis_test_create: null,
+          hypothesis_test_complete: null,
+          hypothesis_test_cancel: null,
+        }),
+      ).toEqual(parseWorkspaceRecordProposal(legacy));
+      for (const [, key] of testTypes)
+        expect(
+          parseWorkspaceRecordProposal({ ...legacy, [key]: {} }),
+        ).toBeUndefined();
+    }
+  });
+
   it("sanitises questions and drafts and ignores fields outside workspace", () => {
     const raw = {
       message: "Bodmin Bakery",

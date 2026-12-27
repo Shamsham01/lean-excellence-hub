@@ -90,6 +90,9 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             "problem_solving.create_containment",
             "problem_solving.move_stage",
             "problem_solving.create_action",
+            "problem_solving.create_hypothesis_test",
+            "problem_solving.complete_hypothesis_test",
+            "problem_solving.cancel_hypothesis_test",
             "problem_solving.create_countermeasure",
             "problem_solving.activate_case",
             "problem_solving.create_current_condition_item",
@@ -223,6 +226,37 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
         ),
         stage_move: nullable(
           strictObject({ target: NULLABLE_TEXT, stage: NULLABLE_TEXT }),
+        ),
+        hypothesis_test_create: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            hypothesis: NULLABLE_TEXT,
+            test_question: NULLABLE_TEXT,
+            expected_result: NULLABLE_TEXT,
+            method: NULLABLE_TEXT,
+            owner: NULLABLE_TEXT,
+            planned_date: NULLABLE_TEXT,
+          }),
+        ),
+        hypothesis_test_complete: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            hypothesis: NULLABLE_TEXT,
+            test: NULLABLE_TEXT,
+            actual_result: NULLABLE_TEXT,
+            conclusion: nullable({
+              type: "string",
+              enum: ["supports", "refutes", "inconclusive"],
+            }),
+          }),
+        ),
+        hypothesis_test_cancel: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            hypothesis: NULLABLE_TEXT,
+            test: NULLABLE_TEXT,
+            reason: NULLABLE_TEXT,
+          }),
         ),
         problem_solving_action: nullable(
           strictObject({

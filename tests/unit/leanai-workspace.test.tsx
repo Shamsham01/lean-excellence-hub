@@ -1596,6 +1596,123 @@ describe("LeanAI Workspace", () => {
       created.getByRole("link", { name: "Open Problem Solving case" }),
     ).toHaveAttribute("href", "/platform/problem-solving/case-id");
   });
+  it.each([
+    [
+      "create",
+      "Approve & Create",
+      "Hypothesis test created",
+      "problem_solving_hypothesis_test_created",
+    ],
+    [
+      "complete",
+      "Approve & Update",
+      "Hypothesis test completed",
+      "problem_solving_hypothesis_test_completed",
+    ],
+    [
+      "cancel",
+      "Approve & Cancel Test",
+      "Hypothesis test cancelled",
+      "problem_solving_hypothesis_test_cancelled",
+    ],
+  ])(
+    "renders hypothesis test %s approval and status",
+    async (operation, button, title, recordType) => {
+      const payload =
+        operation === "create"
+          ? {
+              target: "PS-0007",
+              hypothesis: "Seal leaks",
+              test_question: "Check seal",
+              expected_result: "Dry",
+              method: "Inspect",
+              owner: null,
+              planned_date: null,
+            }
+          : operation === "complete"
+            ? {
+                target: "PS-0007",
+                hypothesis: "Seal leaks",
+                test: "Check seal",
+                actual_result: "Wet",
+                conclusion: "supports",
+              }
+            : {
+                target: "PS-0007",
+                hypothesis: "Seal leaks",
+                test: "Check seal",
+                reason: "No equipment",
+              };
+      send.mockResolvedValueOnce({
+        ...reply,
+        envelope: {
+          ...reply.envelope,
+          proposal: null,
+          record_proposal: {
+            type: `problem_solving.${operation}_hypothesis_test`,
+            suggestion: null,
+            action: null,
+            unit: null,
+            setup: null,
+            problem_solving_case: null,
+            project: null,
+            schedule: null,
+            suggestion_review: null,
+            recognition: null,
+            suggestion_implementation: null,
+            suggestion_project: null,
+            suggestion_action: null,
+            project_benefit: null,
+            project_action: null,
+            standalone_benefit: null,
+            containment: null,
+            current_condition_item: null,
+            hypothesis: null,
+            countermeasure: null,
+            case_activation: null,
+            stage_move: null,
+            problem_solving_action: null,
+            hypothesis_test_create: operation === "create" ? payload : null,
+            hypothesis_test_complete: operation === "complete" ? payload : null,
+            hypothesis_test_cancel: operation === "cancel" ? payload : null,
+            why: "Test a hypothesis",
+          },
+        },
+        recordApproval: {
+          turnId: "turn",
+          proposalKey: "key",
+          token: "signed",
+          preview: {
+            title: "Hypothesis test approval",
+            target: "Problem Solving",
+            changes: [{ label: "Test", value: "Check seal" }],
+          },
+        },
+      });
+      apply.mockResolvedValueOnce({
+        ok: true,
+        recordType,
+        label:
+          operation === "complete" ? "Check seal · Supports" : "Check seal",
+        href: "/platform/problem-solving/case-id",
+      });
+      mount();
+      await ask("Hypothesis test on PS-0007", "Hypothesis test approval");
+      expect(apply).not.toHaveBeenCalled();
+      expect(
+        screen.getByText(`Nothing is saved until you click ${button}.`),
+      ).toBeVisible();
+      fireEvent.click(await screen.findByRole("button", { name: button }));
+      const created = within(
+        await screen.findByRole("region", { name: title }),
+      );
+      expect(
+        created.getByRole("link", { name: "Open Problem Solving case" }),
+      ).toHaveAttribute("href", "/platform/problem-solving/case-id");
+      if (operation === "complete")
+        expect(created.getByText("Check seal · Supports")).toBeVisible();
+    },
+  );
   it("renders linked action approval and status link", async () => {
     send.mockResolvedValueOnce({
       ...reply,
