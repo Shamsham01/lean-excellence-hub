@@ -794,6 +794,114 @@ describe("Step 32 Gemba walk approvals", () => {
     f.c.userTexts.push("Actually, leave it");
     expect((await prepareWorkspaceGembaWalk(f.c)).ok).toBe(false);
   });
+  it.each(["Cancel", "Never mind", "Actually, leave it", "No"])(
+    "honours the Question Card withdrawal %s",
+    async (reply) => {
+      const f = fixture(completeOp);
+      f.c.userTexts = [
+        "Complete the Packing walk",
+        "My answers: 1) Confirm the walk? → " + reply,
+      ];
+      expect((await prepareWorkspaceGembaWalk(f.c)).ok).toBe(false);
+      expect(f.mutate).not.toHaveBeenCalled();
+    },
+  );
+  it("accepts No as the actual Question Card answer", async () => {
+    const f = fixture(answerOp, { answer: "No" });
+    f.c.userTexts = [
+      "Answer Cleanliness of benches in Packing walk",
+      "My answers: 1) What answer should be saved? → No",
+    ];
+    const p = await prepare(f);
+    expect((await applyWorkspaceGembaWalk(f.c, p)).ok).toBe(true);
+    expect(f.tables.template_answers![0]).toHaveProperty("text_value", "No");
+  });
+  it.each([
+    { messages: ["Complete the Packing Line 1 walk"] },
+    {
+      messages: [
+        "Complete the Packing walk",
+        "My answers: 1) Which Gemba walk? → Packing Line 1",
+      ],
+    },
+    { messages: ["Complete the Packing and Packing Line 1 walks"] },
+  ])(
+    "never substitutes a shorter area with an existing walk (%j)",
+    async ({ messages }) => {
+      const f = fixture(completeOp);
+      const lineId = randomUUID();
+      f.tables.organisation_units!.push({
+        ...f.area,
+        id: lineId,
+        name: "Packing Line 1",
+        code: "PACK1",
+      });
+      scope.mockResolvedValue({ unitIds: [f.siteId, f.unitId, lineId] });
+      f.c.userTexts = messages;
+      expect((await prepareWorkspaceGembaWalk(f.c)).ok).toBe(false);
+      expect(f.mutate).not.toHaveBeenCalled();
+    },
+  );
+  it("never substitutes a shorter active definition for an archived one", async () => {
+    const f = fixture(startOp);
+    f.tables.gemba_definitions!.push({
+      ...f.definition,
+      id: randomUUID(),
+      display_name: definitionName + " Old",
+      archived_at: "2026-12-21T10:00:00Z",
+    });
+    f.c.userTexts = [
+      "Start a Gemba walk using " + definitionName + " Old in Packing",
+    ];
+    const result = await prepareWorkspaceGembaWalk(f.c);
+    expect(result.ok).toBe(false);
+    expect(JSON.stringify(result)).toMatch(/archived/i);
+    expect(f.mutate).not.toHaveBeenCalled();
+  });
+  it("does not choose a shorter start area even when the longer area is inactive", async () => {
+    const f = fixture(startOp);
+    const lineId = randomUUID();
+    f.tables.organisation_units!.push({
+      ...f.area,
+      id: lineId,
+      name: "Packing Line 1",
+      code: "PACK1",
+      status: "inactive",
+    });
+    scope.mockResolvedValue({ unitIds: [f.siteId, f.unitId, lineId] });
+    f.c.userTexts = [
+      "Start a Gemba walk using " + definitionName + " in Packing Line 1",
+    ];
+    expect((await prepareWorkspaceGembaWalk(f.c)).ok).toBe(false);
+  });
+  it("intersects the definition and area instead of selecting by one alone", async () => {
+    const f = fixture(completeOp);
+    f.tables.gemba_definitions!.push({
+      ...f.definition,
+      id: randomUUID(),
+      display_name: "Other Definition",
+    });
+    f.c.userTexts = ["Complete the Other Definition walk in Packing"];
+    expect((await prepareWorkspaceGembaWalk(f.c)).ok).toBe(false);
+    f.c.userTexts = ["Complete the " + definitionName + " walk in Packing"];
+    expect((await prepareWorkspaceGembaWalk(f.c)).ok).toBe(true);
+  });
+  it("does not interpret a generated Question Card prompt as a withdrawal or a selector", async () => {
+    const f = fixture(completeOp);
+    f.c.userTexts = [
+      "Complete the Packing walk",
+      "My answers: 1) Cancel the Packing Line 1 walk? → Packing",
+    ];
+    expect((await prepareWorkspaceGembaWalk(f.c)).ok).toBe(true);
+  });
+  it("does not accept No as a walk selector even in an answer proposal", async () => {
+    const f = fixture(answerOp, { answer: "No" });
+    f.c.userTexts = [
+      "Answer Cleanliness of benches in Packing walk",
+      "My answers: 1) Which Gemba walk? → No",
+    ];
+    expect((await prepareWorkspaceGembaWalk(f.c)).ok).toBe(false);
+  });
   it.each(ops)(
     "strictly parses %s and rejects unknown/mixed payloads",
     (op) => {

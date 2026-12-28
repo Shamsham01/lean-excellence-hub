@@ -679,16 +679,28 @@ function payload(c: Context): Payload {
       return p.gemba_walk_complete;
   }
 }
+function questionCardAnswers(text: string) {
+  return text.startsWith("My answers: ")
+    ? text
+        .slice(12)
+        .split(/; (?=\d+\) )/u)
+        .flatMap((p) => {
+          const arrow = p.indexOf(" → ");
+          return arrow >= 0
+            ? [
+                {
+                  prompt: p.slice(0, arrow).replace(/^\d+\) /u, ""),
+                  value: p.slice(arrow + 3),
+                },
+              ]
+            : [];
+        })
+    : [];
+}
 function userAnswerTexts(texts: readonly string[]) {
   return texts.flatMap((text) =>
     text.startsWith("My answers: ")
-      ? text
-          .slice(12)
-          .split(/; (?=\d+\) )/u)
-          .flatMap((p) => {
-            const arrow = p.indexOf(" → ");
-            return arrow >= 0 ? [p.slice(arrow + 3)] : [];
-          })
+      ? questionCardAnswers(text).map((a) => a.value)
       : [text],
   );
 }
@@ -738,6 +750,55 @@ function namedMatches<T>(
   }
   return [...found];
 }
+type NamedIdentifier = {
+  label: string;
+  definitionIds: Set<string>;
+  areaIds: Set<string>;
+  walkIds: Set<string>;
+};
+function identifierMatches(
+  texts: string[],
+  definitions: Definition[],
+  areas: Unit[],
+  walks: WalkChoice[] = [],
+) {
+  const names = new Map<string, NamedIdentifier>();
+  const register = (
+    label: string,
+    kind: "definitionIds" | "areaIds" | "walkIds",
+    id: string,
+  ) => {
+    if (!label) return;
+    const k = normal(label);
+    let ref = names.get(k);
+    if (!ref) {
+      ref = {
+        label,
+        definitionIds: new Set(),
+        areaIds: new Set(),
+        walkIds: new Set(),
+      };
+      names.set(k, ref);
+    }
+    ref[kind].add(id);
+  };
+  for (const definition of definitions) {
+    for (const label of [
+      definition.display_name,
+      shortLabel(definition.display_name),
+    ])
+      register(label, "definitionIds", definition.id);
+  }
+  for (const area of areas) {
+    for (const label of [area.name, area.code ?? "", shortLabel(area.name)])
+      register(label, "areaIds", area.id);
+  }
+  for (const walk of walks)
+    for (const label of walk.aliases) register(label, "walkIds", walk.walk.id);
+  // The catalogue includes names even when they have no walk or published version.
+  // A shorter name nested in a longer matched identifier cannot authorize a write.
+  return namedMatches(texts, [...names.values()], (r) => [r.label]);
+}
 const normalizeContent = (s: string) =>
   normal(s).replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
 function contents(c: Context) {
@@ -764,7 +825,7 @@ const withdrawal =
   /^(?:(?:actually|please|no)[, ]+)*(?:stop|cancel|dismiss|never mind|leave it)\b|^(?:no\s*[.!]?$|don't\s+do (?:it|that)\b|do not\s+do (?:it|that)\b)/i;
 const negated =
   /^(?:(?:actually|please)[, ]+)*(?:no\b|what if\b|what happens\b|how\b|should\b|if\b|when\b|unless\b|suppose\b|imagine\b|did\b|is\b|was\b|were\b|has\b|have\b|can (?:we|i)\b|could (?:we|i)\b)|\b(?:don't|doesn't|didn't|do not|does not|did not|shouldn't|should not|wouldn't|would not|cannot|can't|never|no need)\b|\b(?:if|when|unless|provided that|only after|once)\b/i;
-function requestingParts(c: Context, text: string) {
+function requestingParts(c: Context, text: string, identifiers: string[] = []) {
   let value = text.split(/\r?\n/u).map(normal).join("\n");
   for (const content of contents(c).sort((a, b) => b.length - a.length)) {
     const pattern = new RegExp(
@@ -779,17 +840,18 @@ function requestingParts(c: Context, text: string) {
     /["“]([^"”]*)["”]|(?<![\p{L}\p{N}])'([^'\n]*)'(?![\p{L}\p{N}])/gu,
     (_all, double: string | undefined, single: string | undefined) => {
       const inner = double ?? single ?? "";
-      return Object.entries(payload(c))
-        .filter(([k]) =>
-          ["target", "definition", "area", "schedule"].includes(k),
-        )
-        .map(([, v]) => v)
-        .some(
-          (v) =>
-            typeof v === "string" &&
-            contains(inner, v) &&
-            !contents(c).includes(v),
-        )
+      return identifiers.some((v) => contains(inner, v)) ||
+        Object.entries(payload(c))
+          .filter(([k]) =>
+            ["target", "definition", "area", "schedule"].includes(k),
+          )
+          .map(([, v]) => v)
+          .some(
+            (v) =>
+              typeof v === "string" &&
+              contains(inner, v) &&
+              !contents(c).includes(v),
+          )
         ? inner
         : "[content]";
     },
@@ -798,7 +860,11 @@ function requestingParts(c: Context, text: string) {
     .split(/(?<=[.!?])\s+|\n+/u)
     .map((p) =>
       p
-        .split(/\s+(?:because|since|so that)\b|:/i)[0]!
+        .split(
+          identifiers.length
+            ? /\s+(?:because|since|so that)\b|:(?!\d)/i
+            : /\s+(?:because|since|so that)\b|:/i,
+        )[0]!
         .replace(
           /\s+(?:and|but)\s+(?:please\s+)?(?:don't|do not)\s+(?:change|touch|update|edit)\s+(?:anything|other things|everything)\s+else\b.*$/i,
           "",
@@ -922,8 +988,27 @@ function intent(
 ) {
   for (let index = c.userTexts.length - 1; index >= 0; index--) {
     const t = c.userTexts[index]!;
-    if (t.startsWith("My answers: ") || followUp(c, t, index, existing))
+    if (t.startsWith("My answers: ")) {
+      // Only the submitted values represent user intent, not the generated prompts.
+      for (const answer of questionCardAnswers(t)) {
+        const value = normalizeContent(answer.value);
+        const isAnswerNo =
+          value === "no" &&
+          op === "upsert_gemba_walk_answer" &&
+          c.proposal.type === "gemba.upsert_gemba_walk_answer" &&
+          normalizeContent(c.proposal.gemba_answer_upsert.answer ?? "") ===
+            "no" &&
+          (/^(?:what answer should be saved|choose one answer or confirm n\/a|gemba_walk_answer)$/i.test(
+            normalizeContent(answer.prompt),
+          ) ||
+            normalizeContent(answer.prompt) ===
+              normalizeContent(c.proposal.gemba_answer_upsert.question ?? ""));
+        if (withdrawal.test(value) && !isAnswerNo)
+          return { accepted: false, index };
+      }
       continue;
+    }
+    if (followUp(c, t, index, existing)) continue;
     const found = classify(c, t, existing);
     if (found === null) return { accepted: false, index };
     if (found.length > 1) {
@@ -1123,6 +1208,33 @@ export async function prepareWorkspaceGembaWalk(
     );
     const current = c.userTexts.slice(i.index),
       texts = userAnswerTexts(current);
+    const allAreas = await rows(c, "organisation_units", { id: unitIds });
+    const allDefinitions = await rows(c, "gemba_definitions");
+    const identifierLabels = [
+      ...allAreas.flatMap((a) => [a.name, a.code ?? ""]),
+      ...allDefinitions.map((d) => d.display_name),
+      ...existing.flatMap((w) => w.aliases),
+    ];
+    const referenceTexts = [
+      ...requestingParts(c, current[0] ?? "", identifierLabels),
+      ...current.slice(1).flatMap((t) =>
+        t.startsWith("My answers: ")
+          ? questionCardAnswers(t)
+              .filter(
+                (a) =>
+                  /^(?:which (?:gemba )?(?:walk|definition|active applicable area)|gemba_walk_(?:target|definition|area))\b/i.test(
+                    a.prompt,
+                  ) ||
+                  !contents(c).some(
+                    (v) => normalizeContent(a.value) === normalizeContent(v),
+                  ),
+              )
+              .map((a) => a.value)
+          : contents(c).some((v) => normalizeContent(t) === normalizeContent(v))
+            ? []
+            : [t],
+      ),
+    ];
     const supplied = (v: string | null | undefined) =>
       !!v && texts.some((t) => contains(t, v));
     const optional = (
@@ -1154,12 +1266,9 @@ export async function prepareWorkspaceGembaWalk(
     const ask = (field: WorkspaceQuestion["field_key"], prompt: string) =>
       question(field, prompt);
     if (op === "start_gemba_walk" && "definition" in d) {
-      const areas = (
-        await rows(c, "organisation_units", { id: unitIds })
-      ).filter((u) => u.status === "active");
-      const definitions = await rows(c, "gemba_definitions");
+      const areas = allAreas.filter((u) => u.status === "active");
       const mappings = await rows(c, "gemba_definition_applicable_units");
-      const visibleStandards = definitions.filter(
+      const visibleStandards = allDefinitions.filter(
         (s) =>
           s.archived_at === null &&
           standardVisibleAtSite(
@@ -1170,14 +1279,24 @@ export async function prepareWorkspaceGembaWalk(
             unitIds,
           ),
       );
+      const refs = identifierMatches(referenceTexts, allDefinitions, allAreas);
+      const definitionRefs = refs.filter((r) => r.definitionIds.size);
       const definition =
         d.definition && supplied(d.definition)
           ? matches(visibleStandards, d.definition, (s) => s.display_name)
           : [];
+      requireValid(
+        !definitionRefs.some((r) =>
+          allDefinitions.some(
+            (s) => r.definitionIds.has(s.id) && s.archived_at !== null,
+          ),
+        ),
+        "Choose a definition that is not archived.",
+      );
       if (
         definition.length !== 1 ||
-        namedMatches(texts, visibleStandards, (s) => [s.display_name]).length >
-          1
+        !definitionRefs.length ||
+        definitionRefs.some((r) => !r.definitionIds.has(definition[0]!.id))
       )
         return question(
           "gemba_walk_definition",
@@ -1203,21 +1322,11 @@ export async function prepareWorkspaceGembaWalk(
               ),
             )
           : [];
-      const areaTexts = texts.map((t) =>
-        normal(t).replace(
-          new RegExp(escape(normal(std.display_name)), "gu"),
-          "",
-        ),
-      );
-      const namedAreas = namedMatches(areaTexts, areas, (a) => [
-        a.name,
-        a.code ?? "",
-        shortLabel(a.name),
-      ]);
+      const areaRefs = refs.filter((r) => r.areaIds.size);
       if (
         selected.length !== 1 ||
-        namedAreas.length !== 1 ||
-        namedAreas[0]?.id !== selected[0]?.id
+        !areaRefs.length ||
+        areaRefs.some((r) => !r.areaIds.has(selected[0]!.id))
       )
         return question(
           "gemba_walk_area",
@@ -1328,16 +1437,26 @@ export async function prepareWorkspaceGembaWalk(
           "LeanAI will not be able to save answers or complete this walk for you. Open the walk page.";
     } else if ("target" in d) {
       const request = requestingParts(c, current[0] ?? "").join(" ");
-      // Count distinct references only when they identify different walk records uniquely.
-      const mentioned = namedMatches([request], existing, (a) =>
-        a.aliases.filter((v) => walkMatches(existing, v).length === 1),
+      const refs = identifierMatches(
+        referenceTexts,
+        allDefinitions,
+        allAreas,
+        existing,
       );
-      requireValid(mentioned.length <= 1, "Choose one Gemba walk.");
+      const matchesReferences = (a: WalkChoice) =>
+        refs.every(
+          (r) =>
+            r.walkIds.has(a.walk.id) ||
+            r.definitionIds.has(a.definition.id) ||
+            r.areaIds.has(a.unit.id),
+        );
       const found =
         d.target && supplied(d.target) ? walkMatches(existing, d.target) : [];
       if (
         found.length !== 1 ||
-        (mentioned.length === 1 && mentioned[0]?.walk.id !== found[0]?.walk.id)
+        !refs.length ||
+        !matchesReferences(found[0]!) ||
+        existing.filter(matchesReferences).length !== 1
       ) {
         const opts = walkOptions(
           existing.filter((a) => a.walk.status === "in_progress"),
