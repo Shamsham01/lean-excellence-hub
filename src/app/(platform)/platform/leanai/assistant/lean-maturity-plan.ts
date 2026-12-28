@@ -428,6 +428,8 @@ async function structure(c: Context, b: Catalog, id: string) {
     ...pillars.map((p) => p.name),
     ...criteria.map((r) => r.name),
     ...questions.map((q) => q.prompt),
+    // Match the complete offered label before inspecting punctuation in its prompt.
+    ...qs.map(qLabel),
     ...levels.map((l) => l.name),
   ];
   return {
@@ -838,16 +840,33 @@ export function maturityNames(texts: string[], names: string[]) {
   const known = [...new Set(names.filter(Boolean).map(normal))]
     .filter(Boolean)
     .sort((a, b) => b.length - a.length);
+  // A consumed name is a separate field, not punctuation to skip.
+  const matchedName = " \uFFFC ";
+  function hasUnknownSuffix(suffix: string) {
+    // Dashes can extend a name, even after other punctuation.
+    const after = suffix.replace(/^(?:(?!\p{Pd})[\s\p{P}])+/u, "");
+    return (
+      /^[\p{Pd}\p{L}\p{N}]/u.test(after) &&
+      !/^(?:site|area|department|framework|criterion|pillar|question|assessment|maturity|formal|self|at|of|in|on|for|to|using|with|under|and|as|due|priority|answer|note|comment|action|please|is|from|started|v\d+|version|level|score|by|if|unless)\b/.test(
+        after,
+      )
+    );
+  }
   for (const raw of texts) {
     let t = raw.toLowerCase().replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
-    t = t.replace(/"([^"]+)"|“([^”]+)”/g, (_, a, b) => {
+    t = t.replace(/"([^"]+)"|“([^”]+)”/g, (quoted, a, b, offset) => {
       const n = normal(a || b);
-      if (known.includes(n)) found.add(n);
-      else if (known.some((k) => contains(n, k)))
+      if (known.includes(n)) {
+        requireValid(
+          !hasUnknownSuffix(t.slice(offset + quoted.length)),
+          "Confirm the full quoted name before continuing.",
+        );
+        found.add(n);
+      } else if (known.some((k) => contains(n, k)))
         throw new ScheduleRefusal(
           "Confirm the full quoted name before continuing.",
         );
-      return " # ";
+      return matchedName;
     });
     for (const n of known) {
       if (!t.includes(n)) continue;
@@ -859,23 +878,18 @@ export function maturityNames(texts: string[], names: string[]) {
       );
       t = t.replace(pattern, (m, i) => {
         const before = t.slice(0, i).trimEnd(),
-          after = t.slice(i + m.length).trimStart();
-        const extra =
-          /^(?:[-\p{L}\p{N}])/u.test(after) &&
-          !/^(?:site|area|department|framework|criterion|pillar|question|assessment|maturity|formal|self|at|of|in|on|for|to|using|with|under|and|as|due|priority|answer|note|comment|action|please|is|from|started|v\d+|version|level|score|by|if|unless)\b/.test(
-            after,
-          );
+          after = t.slice(i + m.length);
         const prefix =
           /[-\p{L}\p{N}]$/u.test(before) &&
           !/(?:^|\s)(?:the|a|an|at|of|in|on|for|to|using|with|under|and|as|from|by|my|our|this|that|formal|self|self-assessment|maturity|assessment|framework|site|area|department|question|criterion|pillar|level|start|begin|finish|complete|submit|show|score|rate|answer|set|update|change|save|mark|please|latest|last|published|completed|progress|\d+)$/.test(
             before,
           );
         requireValid(
-          !extra && !prefix,
+          !hasUnknownSuffix(after) && !prefix,
           "Please confirm the full name. I won't use part of a longer name.",
         );
         found.add(n);
-        return " # ";
+        return matchedName;
       });
     }
   }

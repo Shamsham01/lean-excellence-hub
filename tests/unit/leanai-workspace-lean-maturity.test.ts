@@ -1012,3 +1012,109 @@ it("keeps indistinguishable assessments ambiguous and refuses a stale approved s
   expect((await apply()).ok).toBe(false);
   expect(f.writes).not.toHaveBeenCalled();
 });
+
+describe("punctuation after Maturity catalogue names", () => {
+  const questionRequest = "Set the self maturity assessment question to 3";
+  const card = (value: string) =>
+    "My answers: 1) Which Maturity question? → " + value;
+  it.each([
+    "Are checks visible? Extended",
+    "Are checks visible?! Extended",
+    "Are checks visible. Extended",
+    "Are checks visible? (night shift)",
+    "Are checks visible? -Extended",
+    "Are checks visible? [2]",
+    "Are checks visible? #2",
+  ])("rejects a shortened question for %s", async (name) => {
+    const f = fixture(answer);
+    expect(
+      await f.prepare(
+        "Score the self maturity assessment question " + name + " to 3",
+      ),
+    ).toMatchObject({ ok: false });
+  });
+  it("rejects an extended question in a card reply", async () => {
+    expect(
+      await fixture(answer).prepare(
+        questionRequest,
+        card(prompt + " Extended"),
+      ),
+    ).toMatchObject({ ok: false });
+  });
+  it("does not accept a suffix outside quotes even when the longer question exists", async () => {
+    const f = fixture(answer);
+    const id = randomUUID();
+    f.tables.template_questions!.push({
+      ...f.q,
+      id,
+      prompt: prompt + " Extended",
+    });
+    f.tables.maturity_criterion_questions!.push({
+      ...f.tables.maturity_criterion_questions![0],
+      id: randomUUID(),
+      question_id: id,
+    });
+    expect(
+      await f.prepare(intents[answer].replace('" to 3', '" Extended to 3')),
+    ).toMatchObject({ ok: false });
+  });
+  it.each([
+    ["Are checks visible? Extended", false],
+    [prompt, true],
+  ] as const)("checks the full note target %s", async (name, ok) => {
+    const f = fixture(note, { note_kind: "question", item: prompt });
+    expect(
+      await f.prepare(
+        "Add a question note for " +
+          name +
+          " in the self maturity assessment: Check tomorrow",
+      ),
+    ).toMatchObject({ ok });
+  });
+  it.each(["Packing. Line 1", "Packing? Line 1"])(
+    "rejects %s in a start request and a unit card",
+    async (name) => {
+      const f = fixture(start);
+      expect(await f.prepare(intents[start].replace(unit, name))).toMatchObject(
+        { ok: false },
+      );
+      expect(
+        await f.prepare(
+          "Start a self maturity assessment using Lean Standard",
+          "My answers: 1) Which active unit should I use? → " + name,
+        ),
+      ).toMatchObject({ ok: false });
+    },
+  );
+  it("accepts an exact question before a clause and on a card", async () => {
+    const f = fixture(answer);
+    for (const result of [
+      await f.prepare(intents[answer].replaceAll('"', "")),
+      await f.prepare(questionRequest, card(prompt)),
+      await f.prepare(
+        questionRequest,
+        card(prompt + " · Operations · Standard Work"),
+      ),
+    ])
+      expect(result).toMatchObject({
+        ok: true,
+        leanMaturityPlan: {
+          values: { target_question_id: f.q.id, target_number_value: 3 },
+        },
+      });
+  });
+  it("accepts a quoted exact question followed by with No", async () => {
+    const f = fixture(answer, { answer: "No" });
+    Object.assign(f.q, { question_type: "yes_no" });
+    expect(
+      await f.prepare(
+        'Answer the self maturity assessment question "Are checks visible?" with No',
+      ),
+    ).toMatchObject({
+      ok: true,
+      leanMaturityPlan: {
+        values: { target_question_id: f.q.id, target_text_value: "no" },
+      },
+    });
+  });
+});
