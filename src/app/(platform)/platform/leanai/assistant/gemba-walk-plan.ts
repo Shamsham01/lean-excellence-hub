@@ -1453,7 +1453,7 @@ export async function prepareWorkspaceGembaWalk(
             answerDisplay(next as ReturnType<typeof answerValues>),
           ),
         });
-      } else if (op === "create_gemba_observation" && "observation" in d) {
+      } else if (op === "create_gemba_observation" && "observation_type" in d) {
         if (
           !d.observation ||
           !supplied(d.observation) ||
