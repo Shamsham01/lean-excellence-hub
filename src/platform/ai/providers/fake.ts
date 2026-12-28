@@ -671,6 +671,30 @@ function fakeWorkspaceInteractiveResponse(
     /^leanai-e2e-problem-solving-move-stage(?: target: (.*?))?(?: stage: (.*))?$/.exec(
       request,
     );
+  // Natural-language Gemba fixtures use the ordinary user words, not a marker.
+  const gembaStart = /^Start a Gemba walk using (.+?) in (.+)$/i.exec(request);
+  const gembaAnswer =
+    /^Answer the question in the (.+?) Gemba walk "(.+?)" with (.+)$/i.exec(
+      request,
+    );
+  const gembaObservation =
+    /^Record an? (issue|positive practice|improvement opportunity) observation in the (.+?) Gemba walk under (.+?) for "(.+?)": (.+)$/i.exec(
+      request,
+    );
+  const gembaAction =
+    /^Raise an action in the (.+?) Gemba walk linked to the observation (.+?), assigned to (.+?) and due (\d{4}-\d{2}-\d{2}), titled (.+)$/i.exec(
+      request,
+    );
+  const gembaComplete =
+    /^(?:(?:Don't|Don’t|Do not) )?Complete the (.+?) Gemba walk(?: with summary (.+))?$/i.exec(
+      request,
+    );
+  const gembaWalk =
+    gembaStart ||
+    gembaAnswer ||
+    gembaObservation ||
+    gembaAction ||
+    gembaComplete;
   const fiveSAudit =
     /leanai-e2e-5s-audit-(start|answer|finding|action|complete)(?: (.*))?$/.exec(
       request,
@@ -758,6 +782,7 @@ function fakeWorkspaceInteractiveResponse(
     !hypothesisTest &&
     !decision &&
     !fiveSAudit &&
+    !gembaWalk &&
     !sustainCase &&
     !countermeasure &&
     !currentConditionItem &&
@@ -1026,6 +1051,98 @@ function fakeWorkspaceInteractiveResponse(
       stage_move: { target: stageMove[1] ?? null, stage: stageMove[2] ?? null },
       why: "Move stage after approval.",
     };
+  } else if (gembaWalk) {
+    message = "Review the approved walk operation.";
+    const common = {
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: null,
+      case_activation: null,
+      stage_move: null,
+      problem_solving_action: null,
+      hypothesis_test_create: null,
+      hypothesis_test_complete: null,
+      hypothesis_test_cancel: null,
+      why: "Save the walk change after approval.",
+    };
+    if (gembaStart)
+      recordProposal = {
+        ...common,
+        type: "gemba.start_gemba_walk",
+        gemba_walk_start: {
+          definition: gembaStart[1],
+          area: gembaStart[2],
+          schedule: null,
+        },
+      };
+    else if (gembaAnswer)
+      recordProposal = {
+        ...common,
+        type: "gemba.upsert_gemba_walk_answer",
+        gemba_answer_upsert: {
+          target: gembaAnswer[1],
+          question: gembaAnswer[2],
+          answer: gembaAnswer[3],
+          not_applicable: false,
+        },
+      };
+    else if (gembaObservation)
+      recordProposal = {
+        ...common,
+        type: "gemba.create_gemba_observation",
+        gemba_observation_create: {
+          target: gembaObservation[2],
+          observation: gembaObservation[5],
+          observation_type: gembaObservation[1]
+            ?.toLowerCase()
+            .replaceAll(" ", "_"),
+          section: gembaObservation[3],
+          question: gembaObservation[4],
+          severity: null,
+          priority: null,
+        },
+      };
+    else if (gembaAction)
+      recordProposal = {
+        ...common,
+        type: "gemba.create_gemba_action",
+        gemba_action_create: {
+          target: gembaAction[1],
+          observation: gembaAction[2],
+          assignee: gembaAction[3],
+          due_date: gembaAction[4],
+          title: gembaAction[5],
+          description: null,
+          priority: null,
+          section: null,
+          question: null,
+        },
+      };
+    else if (gembaComplete)
+      recordProposal = {
+        ...common,
+        type: "gemba.complete_gemba_walk",
+        gemba_walk_complete: {
+          target: gembaComplete[1],
+          summary: gembaComplete[2] ?? null,
+        },
+      };
   } else if (fiveSAudit) {
     message = "Review the approved audit operation.";
     const op = fiveSAudit[1];
@@ -2317,6 +2434,11 @@ function fakeWorkspaceInteractiveResponse(
             five_s_finding_create: null,
             five_s_action_create: null,
             five_s_audit_complete: null,
+            gemba_walk_start: null,
+            gemba_answer_upsert: null,
+            gemba_observation_create: null,
+            gemba_action_create: null,
+            gemba_walk_complete: null,
 
             cause_verify: null,
             cause_reject: null,

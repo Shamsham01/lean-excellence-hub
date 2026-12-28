@@ -4163,3 +4163,401 @@ test("LeanAI 5S audit writes require separate approvals and completion is explic
     expect(after.contexts).toEqual(before.contexts);
   });
 });
+
+test("LeanAI Gemba walk writes require separate approvals and required answers", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires local Supabase");
+  test.setTimeout(300_000);
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
+    uniqueOwner: true,
+    bodminPackingName: "Packing",
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const orgId = fixture.organisationId;
+  const rpc = async (name: string, args: Record<string, unknown>) => {
+    const result = await owner.rpc(name, args);
+    if (result.error) throw result.error;
+    return result.data;
+  };
+  await rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  const member = await rpc("get_own_membership_profile", {});
+  if (!member?.membership_id) throw new Error("Missing owner membership");
+  const site = await owner
+    .from("organisation_units")
+    .select("id")
+    .eq("organisation_id", orgId)
+    .eq("name", fixture.siteName)
+    .eq("unit_type", "site")
+    .single();
+  if (site.error) throw site.error;
+  const packing = await owner
+    .from("organisation_units")
+    .select("id,name")
+    .eq("organisation_id", orgId)
+    .eq("name", fixture.bodminPackingName)
+    .single();
+  if (packing.error) throw packing.error;
+  const area = packing.data.name;
+  const areaId = packing.data.id;
+  const definition = "Step 32 Gemba Definition";
+  const definitionId = await rpc("create_gemba_definition_draft", {
+    target_display_name: definition,
+    target_unit_ids: [areaId],
+  });
+  const version = await owner
+    .from("gemba_definition_versions")
+    .select("id,template_version_id")
+    .eq("organisation_id", orgId)
+    .eq("definition_id", definitionId)
+    .single();
+  if (version.error) throw version.error;
+  const section = "Workplace";
+  const sectionId = await rpc("add_gemba_section", {
+    target_definition_version_id: version.data.id,
+    target_title: section,
+    target_position: 1,
+  });
+  const question = "What is the condition of the bench?";
+  const optional = "What else needs attention?";
+  const questionId = await rpc("add_gemba_question", {
+    target_definition_version_id: version.data.id,
+    target_section_id: sectionId,
+    target_question_type: "long_text",
+    target_prompt: question,
+    target_position: 1,
+    target_is_required: true,
+    target_allows_not_applicable: false,
+  });
+  await rpc("add_gemba_question", {
+    target_definition_version_id: version.data.id,
+    target_section_id: sectionId,
+    target_question_type: "long_text",
+    target_prompt: optional,
+    target_position: 2,
+    target_is_required: false,
+    target_allows_not_applicable: true,
+  });
+  await rpc("publish_gemba_definition_version", {
+    target_definition_version_id: version.data.id,
+  });
+  const walks = async () => {
+    const result = await owner
+      .from("gemba_walks")
+      .select("*")
+      .eq("organisation_id", orgId)
+      .eq("unit_id", areaId)
+      .order("id");
+    if (result.error) throw result.error;
+    return result.data!;
+  };
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  const workspace = page.getByTestId("leanai-workspace");
+  const scope = workspace.getByTestId("leanai-workspace-scope");
+  if ((await scope.textContent())?.trim() !== fixture.siteName)
+    await selectPlatformActiveSite(page, fixture.siteName);
+  await expect(scope).toHaveText(fixture.siteName);
+  const ask = async (request: string) => {
+    await workspace.getByRole("textbox", { name: "Ask LeanAI" }).fill(request);
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+  };
+  const button = (label: string) =>
+    workspace.getByRole("button", { name: label, exact: true });
+  const approve = async (
+    approval: string,
+    status: string,
+    href: string | RegExp,
+  ) => {
+    await expect(button(approval)).toBeEnabled({ timeout: 45000 });
+    await button(approval).click();
+    const card = workspace.getByRole("region", { name: status, exact: true });
+    await expect(
+      card.getByRole("link", { name: "Open Gemba walk" }),
+    ).toHaveAttribute("href", href, { timeout: 30000 });
+    await expect(button(approval)).toHaveCount(0);
+    return card;
+  };
+  await test.step("Start an unscheduled Gemba walk only after approval", async () => {
+    expect(await walks()).toEqual([]);
+    await ask("Start a Gemba walk using " + definition + " in " + area);
+    await expect(button("Approve & Start Gemba Walk")).toBeEnabled({
+      timeout: 45000,
+    });
+    expect(await walks()).toEqual([]);
+    await approve(
+      "Approve & Start Gemba Walk",
+      "Gemba walk started",
+      /^\/platform\/gemba\/walks\/[a-f0-9-]+$/,
+    );
+  });
+  const started = await walks();
+  expect(started).toHaveLength(1);
+  const walk = started[0]!;
+  const walkId = walk.id;
+  const href = "/platform/gemba/walks/" + walkId;
+  expect(walk).toMatchObject({
+    status: "in_progress",
+    unit_id: areaId,
+    site_unit_id: site.data.id,
+    definition_version_id: version.data.id,
+    leader_membership_id: member.membership_id,
+    schedule_occurrence_id: null,
+    definition_name_snapshot: null,
+    unit_name_snapshot: null,
+  });
+  const read = async () => {
+    const [rows, submissions, answers, observations, contexts, actions] =
+      await Promise.all([
+        walks(),
+        owner
+          .from("template_submissions")
+          .select("*")
+          .eq("organisation_id", orgId)
+          .eq("id", walk.submission_id),
+        owner
+          .from("template_answers")
+          .select("*")
+          .eq("organisation_id", orgId)
+          .eq("submission_id", walk.submission_id)
+          .order("id"),
+        owner
+          .from("gemba_walk_observations")
+          .select("*")
+          .eq("organisation_id", orgId)
+          .eq("walk_id", walkId)
+          .order("id"),
+        owner
+          .from("gemba_action_context")
+          .select("*")
+          .eq("organisation_id", orgId)
+          .eq("walk_id", walkId)
+          .order("id"),
+        owner
+          .from("actions")
+          .select("*")
+          .eq("organisation_id", orgId)
+          .eq("source_resource_id", walkId)
+          .order("id"),
+      ]);
+    for (const result of [
+      submissions,
+      answers,
+      observations,
+      contexts,
+      actions,
+    ]) {
+      if (result.error) throw result.error;
+    }
+    return {
+      walks: rows,
+      submissions: submissions.data!,
+      answers: answers.data!,
+      observations: observations.data!,
+      contexts: contexts.data!,
+      actions: actions.data!,
+    };
+  };
+  const first = await read();
+  expect(first.submissions).toHaveLength(1);
+  expect(first.submissions[0]).toMatchObject({ status: "draft" });
+  expect(first.answers).toEqual([]);
+
+  await test.step("Refuse completion while required prompts are unanswered", async () => {
+    const before = await read();
+    await ask("Complete the " + area + " Gemba walk");
+    await expect(
+      workspace
+        .getByText(
+          /required.*unanswered|unanswered.*required|answer.*required/i,
+        )
+        .last(),
+    ).toBeVisible({ timeout: 45000 });
+    await expect(
+      workspace.getByText(question, { exact: false }).last(),
+    ).toBeVisible();
+    await expect(button("Approve & Complete Gemba Walk")).toHaveCount(0);
+    expect(await read()).toEqual(before);
+  });
+
+  const decide = async (
+    request: string,
+    approval: string,
+    status: string,
+    preview: string[] = [],
+  ) => {
+    const before = await read();
+    await ask(request);
+    await expect(button(approval)).toBeEnabled({ timeout: 45000 });
+    for (const text of preview) {
+      await expect(
+        workspace.getByText(text, { exact: false }).last(),
+      ).toBeVisible();
+    }
+    expect(await read()).toEqual(before);
+    const card = await approve(approval, status, href);
+    return { before, after: await read(), card };
+  };
+  const answer = "Bench is tidy";
+  await test.step("Save the required prompt answer without creating an observation", async () => {
+    const { before, after } = await decide(
+      "Answer the question in the " +
+        area +
+        ' Gemba walk "' +
+        question +
+        '" with ' +
+        answer,
+      "Approve & Save Gemba Answer",
+      "Gemba answer saved",
+      ["Not answered", question, answer],
+    );
+    expect(after.answers).toHaveLength(1);
+    expect(after.answers[0]).toMatchObject({
+      question_id: questionId,
+      submission_id: walk.submission_id,
+      is_not_applicable: false,
+      text_value: answer,
+      number_value: null,
+      date_value: null,
+      json_value: null,
+    });
+    expect(after).toEqual({ ...before, answers: after.answers });
+  });
+  const observation = "Unused boxes remain at the bench";
+  await test.step("Record an observation with explicit type and pinned prompt link", async () => {
+    const { before, after } = await decide(
+      "Record an issue observation in the " +
+        area +
+        " Gemba walk under " +
+        section +
+        ' for "' +
+        question +
+        '": ' +
+        observation,
+      "Approve & Record Gemba Observation",
+      "Gemba observation recorded",
+      [observation],
+    );
+    expect(after.observations).toHaveLength(1);
+    expect(after.observations[0]).toMatchObject({
+      walk_id: walkId,
+      observation_text: observation,
+      observation_type: "issue",
+      section_id: sectionId,
+      question_id: questionId,
+      created_by_membership_id: member.membership_id,
+    });
+    expect(after.observations[0]!.client_request_id).toMatch(/^[a-f0-9-]{36}$/);
+    expect(after.observations[0]!.client_request_id).not.toBe(questionId);
+    expect(after).toEqual({ ...before, observations: after.observations });
+  });
+
+  const title = "Remove unused boxes";
+  const due = "2099-01-15";
+  await test.step("Create a linked follow-up action only after approval", async () => {
+    const { before, after } = await decide(
+      "Raise an action in the " +
+        area +
+        " Gemba walk linked to the observation " +
+        observation +
+        ", assigned to me and due " +
+        due +
+        ", titled " +
+        title,
+      "Approve & Create Gemba Action",
+      "Gemba action created",
+      [title],
+    );
+    expect(after.actions).toHaveLength(1);
+    const action = after.actions[0]!;
+    expect(action).toMatchObject({
+      title,
+      status: "open",
+      priority: "normal",
+      unit_id: areaId,
+      source_resource_id: walkId,
+      created_by_membership_id: member.membership_id,
+    });
+    expect(new Date(action.due_at).toISOString()).toBe(due + "T12:00:00.000Z");
+    expect(action.idempotency_key).toMatch(
+      new RegExp("^gemba:" + member.membership_id + ":.+$"),
+    );
+    expect(after.contexts).toHaveLength(1);
+    expect(after.contexts[0]).toMatchObject({
+      walk_id: walkId,
+      action_id: action.id,
+      section_id: sectionId,
+      question_id: questionId,
+      observation_id: before.observations[0]!.id,
+    });
+    const assignees = await owner
+      .from("action_assignees")
+      .select("membership_id")
+      .eq("organisation_id", orgId)
+      .eq("action_id", action.id);
+    if (assignees.error) throw assignees.error;
+    expect(assignees.data).toEqual([{ membership_id: member.membership_id }]);
+    expect(after).toEqual({
+      ...before,
+      actions: after.actions,
+      contexts: after.contexts,
+    });
+  });
+
+  await test.step("Refuse a negated completion request", async () => {
+    const before = await read();
+    await ask("Don’t complete the " + area + " Gemba walk");
+    await expect(
+      workspace
+        .getByText(
+          /ask explicitly|clear request|explicit request|explicitly ask/i,
+        )
+        .last(),
+    ).toBeVisible({ timeout: 45000 });
+    await expect(button("Approve & Complete Gemba Walk")).toHaveCount(0);
+    expect(await read()).toEqual(before);
+  });
+
+  const summary = "Follow-up action agreed";
+  await test.step("Warn about optional unanswered prompts and show the saved summary", async () => {
+    const { before, after, card } = await decide(
+      "Complete the " + area + " Gemba walk with summary " + summary,
+      "Approve & Complete Gemba Walk",
+      "Gemba walk completed",
+      [
+        optional,
+        "This will complete the Gemba walk. Completed walks cannot be edited.",
+      ],
+    );
+    expect(after.walks).toHaveLength(1);
+    expect(after.walks[0]).toMatchObject({
+      id: walkId,
+      status: "completed",
+      definition_version_id: version.data.id,
+      definition_name_snapshot: definition,
+      unit_name_snapshot: area,
+      summary_notes: summary,
+      completed_at: expect.any(String),
+    });
+    expect(after.submissions[0]).toMatchObject({ status: "completed" });
+    expect(after.answers).toEqual(before.answers);
+    expect(after.observations).toEqual(before.observations);
+    expect(after.actions).toEqual(before.actions);
+    expect(after.contexts).toEqual(before.contexts);
+    await expect(
+      card.getByText(definition + " · " + area, { exact: false }),
+    ).toBeVisible();
+    await expect(
+      card.getByText("Summary: " + summary, { exact: false }),
+    ).toBeVisible();
+  });
+});
