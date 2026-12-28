@@ -746,6 +746,31 @@ export function LeanAiWorkspace({
           ].slice(0, 4);
         }
         const recordStatus = {
+          problem_solving_cause_verify: [
+            "Cause verified",
+            "Open Problem Solving case",
+          ],
+          problem_solving_cause_reject: [
+            "Cause rejected",
+            "Open Problem Solving case",
+          ],
+          problem_solving_current_condition_verify: [
+            "Current condition item verified",
+            "Open Problem Solving case",
+          ],
+          problem_solving_countermeasure_select: [
+            "Countermeasure selected",
+            "Open Problem Solving case",
+          ],
+          problem_solving_countermeasure_reject: [
+            "Countermeasure rejected",
+            "Open Problem Solving case",
+          ],
+          problem_solving_countermeasure_cause_links: [
+            "Countermeasure causes linked",
+            "Open Problem Solving case",
+          ],
+
           problem_solving_hypothesis_test_created: [
             "Hypothesis test created",
             "Open Problem Solving case",
@@ -879,32 +904,41 @@ export function LeanAiWorkspace({
           {
             ...proposal,
             settled:
-              result.recordType === "problem_solving_hypothesis_test_cancelled"
-                ? "Cancelled"
+              result.recordType === "problem_solving_cause_verify" ||
+              result.recordType === "problem_solving_cause_reject" ||
+              result.recordType ===
+                "problem_solving_current_condition_verify" ||
+              result.recordType === "problem_solving_countermeasure_select" ||
+              result.recordType === "problem_solving_countermeasure_reject" ||
+              result.recordType === "problem_solving_countermeasure_cause_links"
+                ? "Updated"
                 : result.recordType ===
-                    "problem_solving_hypothesis_test_completed"
-                  ? "Completed"
-                  : result.recordType === "problem_solving_stage_move"
-                    ? "Updated"
-                    : result.recordType === "problem_solving_case_activation"
-                      ? "Activated"
-                      : result.suggestionImplemented
-                        ? "Implemented"
-                        : reviewStatus
-                          ? reviewStatus[1]
-                          : result.scheduleUpdated
-                            ? (
-                                {
-                                  updated: "Updated",
-                                  deactivated: "Deactivated",
-                                  reactivated: "Reactivated",
-                                } as const
-                              )[result.scheduleUpdated]
-                            : (result.recordType === "unit" &&
-                                  result.unitUpdated) ||
-                                result.actionUpdated
-                              ? "Updated"
-                              : "Created",
+                    "problem_solving_hypothesis_test_cancelled"
+                  ? "Cancelled"
+                  : result.recordType ===
+                      "problem_solving_hypothesis_test_completed"
+                    ? "Completed"
+                    : result.recordType === "problem_solving_stage_move"
+                      ? "Updated"
+                      : result.recordType === "problem_solving_case_activation"
+                        ? "Activated"
+                        : result.suggestionImplemented
+                          ? "Implemented"
+                          : reviewStatus
+                            ? reviewStatus[1]
+                            : result.scheduleUpdated
+                              ? (
+                                  {
+                                    updated: "Updated",
+                                    deactivated: "Deactivated",
+                                    reactivated: "Reactivated",
+                                  } as const
+                                )[result.scheduleUpdated]
+                              : (result.recordType === "unit" &&
+                                    result.unitUpdated) ||
+                                  result.actionUpdated
+                                ? "Updated"
+                                : "Created",
           },
           {
             id: `${card.id}-created`,

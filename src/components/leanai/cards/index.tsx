@@ -2,6 +2,7 @@
 
 import { useId, useRef, useState, type ReactNode } from "react";
 
+import { decisionApprovalLabel } from "../leanai-workspace-cards";
 import styles from "./adaptive-cards.module.css";
 
 import type {
@@ -372,8 +373,19 @@ export function LeanAiProposalCard({
         </dl>
       )}
       {card.why && (
-        <p className="text-sm break-words">
-          <strong>Why:</strong> {card.why}
+        <p
+          className={
+            card.approval && decisionApprovalLabel(card.approval.proposal.type)
+              ? "rounded-md border border-amber-500 p-3 text-sm font-medium break-words"
+              : "text-sm break-words"
+          }
+        >
+          <strong>
+            {card.approval && decisionApprovalLabel(card.approval.proposal.type)
+              ? "Review carefully:"
+              : "Why:"}
+          </strong>{" "}
+          {card.why}
         </p>
       )}
       {card.note && (
@@ -393,24 +405,26 @@ export function LeanAiProposalCard({
             onClick={() => state.submit({ type: "approve" })}
           >
             {card.approval
-              ? card.approval.proposal.type === "schedule.create"
-                ? "Approve & Schedule"
-                : card.approval.proposal.type ===
-                    "problem_solving.cancel_hypothesis_test"
-                  ? "Approve & Cancel Test"
+              ? (decisionApprovalLabel(card.approval.proposal.type) ??
+                (card.approval.proposal.type === "schedule.create"
+                  ? "Approve & Schedule"
                   : card.approval.proposal.type ===
-                        "problem_solving.complete_hypothesis_test" ||
-                      card.approval.proposal.type ===
-                        "problem_solving.move_stage" ||
-                      card.approval.proposal.type === "unit.update" ||
-                      card.approval.proposal.type === "action.update" ||
-                      card.approval.proposal.type === "schedule.update" ||
-                      card.approval.proposal.type === "suggestion.review" ||
-                      card.approval.proposal.type === "suggestion.implement" ||
-                      card.approval.proposal.type ===
-                        "problem_solving.activate_case"
-                    ? "Approve & Update"
-                    : "Approve & Create"
+                      "problem_solving.cancel_hypothesis_test"
+                    ? "Approve & Cancel Test"
+                    : card.approval.proposal.type ===
+                          "problem_solving.complete_hypothesis_test" ||
+                        card.approval.proposal.type ===
+                          "problem_solving.move_stage" ||
+                        card.approval.proposal.type === "unit.update" ||
+                        card.approval.proposal.type === "action.update" ||
+                        card.approval.proposal.type === "schedule.update" ||
+                        card.approval.proposal.type === "suggestion.review" ||
+                        card.approval.proposal.type ===
+                          "suggestion.implement" ||
+                        card.approval.proposal.type ===
+                          "problem_solving.activate_case"
+                      ? "Approve & Update"
+                      : "Approve & Create"))
               : "Approve"}
           </button>
           <button

@@ -8,6 +8,25 @@ import type {
 } from "@/modules/leanai-context/workspace/site-setup-readiness-types";
 import type { CoachEnvelope } from "@/platform/ai/types";
 
+export function decisionApprovalLabel(type: string): string | undefined {
+  switch (type) {
+    case "problem_solving.verify_cause_hypothesis":
+      return "Approve & Verify Cause";
+    case "problem_solving.reject_cause_hypothesis":
+      return "Approve & Reject Cause";
+    case "problem_solving.verify_current_condition_item":
+      return "Approve & Verify Item";
+    case "problem_solving.select_countermeasure":
+      return "Approve & Select Countermeasure";
+    case "problem_solving.reject_countermeasure":
+      return "Approve & Reject Countermeasure";
+    case "problem_solving.link_countermeasure_causes":
+      return "Approve & Link Causes";
+    default:
+      return undefined;
+  }
+}
+
 const setupStatuses: Record<SiteSetupStep["status"], string> = {
   ready: "Ready",
   missing: "Missing",
@@ -77,14 +96,16 @@ export function workspaceReplyCards(
   const cards: LeanAiAdaptiveCard[] = [];
   if (envelope.record_proposal && approval && sessionId) {
     const { preview, ...credentials } = approval;
+    const decisionButton = decisionApprovalLabel(envelope.record_proposal.type);
     cards.push({
       id: `${id}-record-proposal`,
       kind: "proposal",
       title: preview.title,
       target: preview.target,
       rows: preview.changes,
-      note:
-        envelope.record_proposal.type === "schedule.create"
+      note: decisionButton
+        ? `Nothing is saved until you click ${decisionButton}.`
+        : envelope.record_proposal.type === "schedule.create"
           ? "Nothing is saved until you click Approve & Schedule."
           : envelope.record_proposal.type ===
               "problem_solving.cancel_hypothesis_test"

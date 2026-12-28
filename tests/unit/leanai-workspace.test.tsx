@@ -1713,6 +1713,105 @@ describe("LeanAI Workspace", () => {
         expect(created.getByText("Check seal · Supports")).toBeVisible();
     },
   );
+  it.each([
+    [
+      "verify_cause_hypothesis",
+      "cause_verify",
+      "hypothesis",
+      "Cause verified",
+      "Approve & Verify Cause",
+    ],
+    [
+      "reject_cause_hypothesis",
+      "cause_reject",
+      "hypothesis",
+      "Cause rejected",
+      "Approve & Reject Cause",
+    ],
+    [
+      "verify_current_condition_item",
+      "current_condition_verify",
+      "item",
+      "Current condition item verified",
+      "Approve & Verify Item",
+    ],
+    [
+      "select_countermeasure",
+      "countermeasure_select",
+      "countermeasure",
+      "Countermeasure selected",
+      "Approve & Select Countermeasure",
+    ],
+    [
+      "reject_countermeasure",
+      "countermeasure_reject",
+      "countermeasure",
+      "Countermeasure rejected",
+      "Approve & Reject Countermeasure",
+    ],
+    [
+      "link_countermeasure_causes",
+      "countermeasure_cause_links",
+      "countermeasure",
+      "Countermeasure causes linked",
+      "Approve & Link Causes",
+    ],
+  ])(
+    "renders decision %s with warning and explicit approval",
+    async (op, key, selector, title, button) => {
+      const proposal = {
+        type: "problem_solving." + op,
+        [key]: {
+          target: "PS-0007",
+          [selector]: "Seal leak",
+          ...(key === "countermeasure_cause_links"
+            ? { causes: ["Cause"] }
+            : { rationale: "Measured evidence" }),
+        },
+      };
+      send.mockResolvedValueOnce({
+        ...reply,
+        envelope: {
+          ...reply.envelope,
+          proposal: null,
+          record_proposal: proposal,
+        },
+        recordApproval: {
+          turnId: "turn",
+          proposalKey: "key",
+          token: "signed",
+          preview: {
+            title: "Review decision",
+            target: "Problem Solving",
+            changes: [{ label: "Case", value: "PS-0007" }],
+            note: "This is a final decision.",
+          },
+        },
+      });
+      apply.mockResolvedValueOnce({
+        ok: true,
+        recordType: "problem_solving_" + key,
+        label: "Seal leak",
+        href: "/platform/problem-solving/case-id",
+      });
+      mount();
+      await ask("Decision on PS-0007", "Review decision");
+      expect(apply).not.toHaveBeenCalled();
+      expect(screen.getByText("Review carefully:")).toBeVisible();
+      expect(
+        screen.getByText("This is a final decision.", { exact: false }),
+      ).toBeVisible();
+      expect(
+        screen.getByText(`Nothing is saved until you click ${button}.`),
+      ).toBeVisible();
+      fireEvent.click(await screen.findByRole("button", { name: button }));
+      const card = within(await screen.findByRole("region", { name: title }));
+      expect(
+        card.getByRole("link", { name: "Open Problem Solving case" }),
+      ).toHaveAttribute("href", "/platform/problem-solving/case-id");
+    },
+  );
+
   it("renders linked action approval and status link", async () => {
     send.mockResolvedValueOnce({
       ...reply,
