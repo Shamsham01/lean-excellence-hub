@@ -10,6 +10,16 @@ import type { CoachEnvelope } from "@/platform/ai/types";
 
 export function decisionApprovalLabel(type: string): string | undefined {
   switch (type) {
+    case "five_s.start_five_s_audit":
+      return "Approve & Start 5S Audit";
+    case "five_s.upsert_five_s_audit_answer":
+      return "Approve & Save 5S Answer";
+    case "five_s.create_five_s_finding":
+      return "Approve & Record 5S Finding";
+    case "five_s.create_five_s_action":
+      return "Approve & Create 5S Action";
+    case "five_s.complete_five_s_audit":
+      return "Approve & Complete 5S Audit";
     case "problem_solving.update_problem_solving_problem_statement":
       return "Approve & Update Problem Statement";
     case "problem_solving.update_problem_solving_target_condition":
@@ -49,6 +59,8 @@ export function isCaseSustainLongAnswer(
     "lessons_learned_what_happened",
     "lessons_learned_what_learned",
     "case_sustain_closure_rationale",
+    "five_s_audit_answer",
+    "five_s_finding_observation",
   ].includes(field ?? "");
 }
 

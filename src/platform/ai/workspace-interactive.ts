@@ -574,6 +574,95 @@ export function isWorkspaceCaseSustainClosureProposal(
     (type) => proposal.type === type,
   );
 }
+export const WORKSPACE_FIVE_S_AUDIT_TYPES = [
+  "five_s.start_five_s_audit",
+  "five_s.upsert_five_s_audit_answer",
+  "five_s.create_five_s_finding",
+  "five_s.create_five_s_action",
+  "five_s.complete_five_s_audit",
+] as const;
+const FIVE_S_AUDIT_KEYS = [
+  "five_s_audit_start",
+  "five_s_answer_upsert",
+  "five_s_finding_create",
+  "five_s_action_create",
+  "five_s_audit_complete",
+] as const;
+type FiveSAuditPayloads = {
+  five_s_audit_start: {
+    standard: string | null;
+    area: string | null;
+    schedule: string | null;
+  };
+  five_s_answer_upsert: {
+    target: string | null;
+    question: string | null;
+    answer: string | null;
+    not_applicable: boolean | null;
+  };
+  five_s_finding_create: {
+    target: string | null;
+    observation: string | null;
+    section: string | null;
+    question: string | null;
+    severity: string | null;
+    priority: string | null;
+    action_required: boolean | null;
+  };
+  five_s_action_create: {
+    target: string | null;
+    title: string | null;
+    description: string | null;
+    assignee: string | null;
+    due_date: string | null;
+    priority: "low" | "normal" | "high" | "urgent" | null;
+    section: string | null;
+    question: string | null;
+    finding: string | null;
+  };
+  five_s_audit_complete: {
+    target: string | null;
+  };
+};
+type FiveSAuditBase = CaseSustainClosureBase & {
+  [K in keyof CaseSustainClosurePayloads]?: null;
+};
+type FiveSAuditProposal<
+  Type extends (typeof WORKSPACE_FIVE_S_AUDIT_TYPES)[number],
+  Key extends keyof FiveSAuditPayloads,
+> = FiveSAuditBase & { type: Type } & Pick<FiveSAuditPayloads, Key> & {
+    [K in Exclude<keyof FiveSAuditPayloads, Key>]?: null;
+  };
+export type WorkspaceFiveSAuditProposal =
+  | FiveSAuditProposal<"five_s.start_five_s_audit", "five_s_audit_start">
+  | FiveSAuditProposal<
+      "five_s.upsert_five_s_audit_answer",
+      "five_s_answer_upsert"
+    >
+  | FiveSAuditProposal<"five_s.create_five_s_finding", "five_s_finding_create">
+  | FiveSAuditProposal<"five_s.create_five_s_action", "five_s_action_create">
+  | FiveSAuditProposal<"five_s.complete_five_s_audit", "five_s_audit_complete">;
+export function isWorkspaceFiveSAuditProposal(
+  proposal: WorkspaceRecordProposal,
+): proposal is WorkspaceFiveSAuditProposal {
+  return WORKSPACE_FIVE_S_AUDIT_TYPES.some((type) => proposal.type === type);
+}
+export const isFiveSAuditProposal = isWorkspaceFiveSAuditProposal;
+export const WORKSPACE_FIVE_S_AUDIT_QUESTION_FIELDS = [
+  "five_s_audit_target",
+  "five_s_audit_standard",
+  "five_s_audit_area",
+  "five_s_audit_schedule",
+  "five_s_audit_question",
+  "five_s_audit_answer",
+  "five_s_finding_observation",
+  "five_s_action_title",
+  "five_s_action_assignee",
+  "five_s_action_due_date",
+  "five_s_action_link",
+  "five_s_audit_action",
+] as const;
+
 export const WORKSPACE_CASE_SUSTAIN_CLOSURE_QUESTION_FIELDS = [
   "problem_statement_update_value",
   "target_condition_update_value",
@@ -619,6 +708,7 @@ export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
 ] as const;
 
 export const WORKSPACE_QUESTION_FIELDS = [
+  ...WORKSPACE_FIVE_S_AUDIT_QUESTION_FIELDS,
   ...WORKSPACE_CASE_SUSTAIN_CLOSURE_QUESTION_FIELDS,
   ...WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_QUESTION_FIELDS,
   ...WORKSPACE_HYPOTHESIS_TEST_QUESTION_FIELDS,
@@ -872,6 +962,7 @@ export function isWorkspaceDraftProposal(
 }
 
 export type WorkspaceRecordProposal =
+  | WorkspaceFiveSAuditProposal
   | WorkspaceCaseSustainClosureProposal
   | WorkspaceCauseCountermeasureDecisionProposal
   | WorkspaceHypothesisTestProposal
@@ -1003,6 +1094,7 @@ export function parseWorkspaceQuestionCard(
       const option = record(entry);
       if (!option) continue;
       const maxOption =
+        WORKSPACE_FIVE_S_AUDIT_QUESTION_FIELDS.some((key) => key === field) ||
         WORKSPACE_CASE_SUSTAIN_CLOSURE_QUESTION_FIELDS.some(
           (key) => key === field,
         ) ||
@@ -1297,6 +1389,7 @@ export function parseWorkspaceRecordProposal(
       "action",
       "unit",
       "why",
+      ...FIVE_S_AUDIT_KEYS.filter((k) => Object.hasOwn(proposal, k)),
       ...CASE_SUSTAIN_CLOSURE_KEYS.filter((k) => Object.hasOwn(proposal, k)),
       ...CAUSE_COUNTERMEASURE_DECISION_KEYS.filter((k) =>
         Object.hasOwn(proposal, k),
@@ -1360,6 +1453,148 @@ export function parseWorkspaceRecordProposal(
     "problem_solving.complete_hypothesis_test",
     "problem_solving.cancel_hypothesis_test",
   ] as const;
+  const fiveSIndex = WORKSPACE_FIVE_S_AUDIT_TYPES.findIndex(
+    (type) => type === proposal.type,
+  );
+  if (fiveSIndex >= 0) {
+    const selectedKey = FIVE_S_AUDIT_KEYS[fiveSIndex]!;
+    const baseKeys = [
+      "suggestion",
+      "action",
+      "unit",
+      "setup",
+      "problem_solving_case",
+      "project",
+      "schedule",
+      "suggestion_review",
+      "recognition",
+      "suggestion_implementation",
+      "suggestion_project",
+      "suggestion_action",
+      "project_benefit",
+      "project_action",
+      "standalone_benefit",
+      "containment",
+      "current_condition_item",
+      "hypothesis",
+      "countermeasure",
+      "case_activation",
+      "stage_move",
+      "problem_solving_action",
+    ] as const;
+
+    const nullableKeys = [
+      ...testKeys,
+      ...CAUSE_COUNTERMEASURE_DECISION_KEYS,
+      ...CASE_SUSTAIN_CLOSURE_KEYS,
+      ...FIVE_S_AUDIT_KEYS,
+    ];
+    if (
+      baseKeys.some((k) => proposal[k] !== null) ||
+      nullableKeys.some(
+        (k) =>
+          k !== selectedKey &&
+          Object.hasOwn(proposal, k) &&
+          proposal[k] !== null,
+      )
+    )
+      return undefined;
+    const d = record(proposal[selectedKey]);
+    const fields = [
+      ["standard", "area", "schedule"],
+      ["target", "question", "answer", "not_applicable"],
+      [
+        "target",
+        "observation",
+        "section",
+        "question",
+        "severity",
+        "priority",
+        "action_required",
+      ],
+      [
+        "target",
+        "title",
+        "description",
+        "assignee",
+        "due_date",
+        "priority",
+        "section",
+        "question",
+        "finding",
+      ],
+      ["target"],
+    ][fiveSIndex]!;
+    if (!d || !exactKeys(d, fields)) return undefined;
+    const parsed: Record<string, string | boolean | null> = {};
+    for (const field of fields) {
+      const v = d[field];
+      if (v === null) {
+        parsed[field] = null;
+        continue;
+      }
+      if (field === "not_applicable" || field === "action_required") {
+        if (typeof v !== "boolean") return undefined;
+        parsed[field] = v;
+        continue;
+      }
+      if (typeof v !== "string") return undefined;
+      if (field === "due_date") {
+        const date = isoDate(v);
+        if (!date) return undefined;
+        parsed[field] = date;
+        continue;
+      }
+      if (field === "priority" && selectedKey === "five_s_action_create") {
+        if (!WORKSPACE_ACTION_PRIORITIES.some((p) => p === v)) return undefined;
+        parsed[field] = v;
+        continue;
+      }
+      const limit =
+        field === "answer" || field === "description"
+          ? 4000
+          : field === "observation" ||
+              field === "question" ||
+              field === "finding"
+            ? 2000
+            : field === "title"
+              ? 200
+              : field === "severity" || field === "priority"
+                ? 100
+                : 160;
+      const text = v.trim();
+      const optionalBlank =
+        field === "description" ||
+        field === "severity" ||
+        (field === "priority" && selectedKey === "five_s_finding_create");
+      if (
+        /[<>]/u.test(v) ||
+        /[\p{Cc}\p{Cf}]/u.test(v.replace(/[\t\r\n]/g, "")) ||
+        /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(v) ||
+        text.length > limit ||
+        (!text && !optionalBlank)
+      )
+        return undefined;
+      parsed[field] = text || null;
+    }
+    return {
+      ...Object.fromEntries(baseKeys.map((k) => [k, null])),
+      ...Object.fromEntries(
+        nullableKeys
+          .filter((k) => k !== selectedKey && Object.hasOwn(proposal, k))
+          .map((k) => [k, null]),
+      ),
+      type: WORKSPACE_FIVE_S_AUDIT_TYPES[fiveSIndex],
+      [selectedKey]: parsed,
+      why,
+    } as WorkspaceFiveSAuditProposal;
+  }
+  if (
+    FIVE_S_AUDIT_KEYS.some(
+      (k) => Object.hasOwn(proposal, k) && proposal[k] !== null,
+    )
+  )
+    return undefined;
   const sustainIndex = WORKSPACE_CASE_SUSTAIN_CLOSURE_TYPES.findIndex(
     (type) => type === proposal.type,
   );

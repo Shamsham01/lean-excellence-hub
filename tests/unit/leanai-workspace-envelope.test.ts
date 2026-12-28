@@ -6,6 +6,8 @@ import {
   COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA,
 } from "@/platform/ai/prompts/coach-explain";
 import {
+  WORKSPACE_FIVE_S_AUDIT_TYPES,
+  WORKSPACE_FIVE_S_AUDIT_QUESTION_FIELDS,
   WORKSPACE_CASE_SUSTAIN_CLOSURE_TYPES,
   WORKSPACE_CASE_SUSTAIN_CLOSURE_QUESTION_FIELDS,
   WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_TYPES,
@@ -183,6 +185,72 @@ describe("workspace structured envelope", () => {
         ).toBeUndefined();
     }
     for (const field of WORKSPACE_CASE_SUSTAIN_CLOSURE_QUESTION_FIELDS) {
+      const long = "x".repeat(140);
+      expect(
+        parseWorkspaceQuestionCard({
+          questions: [
+            {
+              ...question,
+              field_key: field,
+              options: [{ label: long, value: long }],
+            },
+          ],
+        })?.questions[0]?.options,
+      ).toEqual([{ label: long, value: long }]);
+    }
+  });
+
+  it("exposes all five 5S audit payloads and keeps earlier canonical token shapes", () => {
+    const schema =
+      COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA.properties.record_proposal.anyOf[1];
+    const keys = [
+      "five_s_audit_start",
+      "five_s_answer_upsert",
+      "five_s_finding_create",
+      "five_s_action_create",
+      "five_s_audit_complete",
+    ] as const;
+    for (const type of WORKSPACE_FIVE_S_AUDIT_TYPES)
+      expect(schema.properties.type.enum).toContain(type);
+    for (const key of keys) {
+      expect(schema.required).toContain(key);
+      expect(schema.properties[key].anyOf[0]).toEqual({ type: "null" });
+      expect(schema.properties[key].anyOf[1].additionalProperties).toBe(false);
+    }
+    const legacyStart = {
+      type: "five_s_audit.start",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: {
+        name: "5S starter",
+        names: null,
+        areas: ["Packing"],
+        review_target_days: null,
+        threshold_percent: null,
+        email: null,
+        display_name: null,
+        access: null,
+        pack: null,
+      },
+      why: "Start the approved activity",
+    };
+    expect(parseWorkspaceRecordProposal(legacyStart)?.type).toBe(
+      "five_s_audit.start",
+    );
+    for (const legacy of [proposal, action, unit, legacyStart]) {
+      expect(
+        parseWorkspaceRecordProposal({
+          ...legacy,
+          ...Object.fromEntries(keys.map((k) => [k, null])),
+        }),
+      ).toEqual(parseWorkspaceRecordProposal(legacy));
+      for (const key of keys)
+        expect(
+          parseWorkspaceRecordProposal({ ...legacy, [key]: {} }),
+        ).toBeUndefined();
+    }
+    for (const field of WORKSPACE_FIVE_S_AUDIT_QUESTION_FIELDS) {
       const long = "x".repeat(140);
       expect(
         parseWorkspaceQuestionCard({
