@@ -6,6 +6,10 @@ import {
   userAnswerTexts,
   rememberMaturityCard,
   maturityIntent,
+  maturityModuleText,
+  otherMaturityModule,
+  maturityRequest,
+  modulePrompt,
   cancelMessage,
   checkMaturityAccess,
 } from "./lean-maturity-plan";
@@ -742,8 +746,7 @@ export async function sendLeanAiAssistantMessage(
       (resolved.detail as { messages?: { id: string }[] }).messages?.at(-1)
         ?.id ?? "";
     const maturityText = (v: string) =>
-      /\b(?:maturity|(?:formal|self)[ -]assessments?)\b/i.test(v) &&
-      !/(?:skills?|gemba|5s)\b/i.test(v);
+      maturityModuleText(v) && !otherMaturityModule(v);
     const previousCard = currentMaturityCard(resolved.sessionId, lastTurn);
     const pendingMaturity =
       dedicatedWorkspace &&
@@ -751,10 +754,7 @@ export async function sendLeanAiAssistantMessage(
       (!!previousCard || history.some(maturityText)) &&
       !history
         .slice(history.map(maturityText).lastIndexOf(true) + 1)
-        .some(
-          (t) =>
-            /\b(?:gemba|5s|skills?)\b/i.test(t) && !/^My answers:/i.test(t),
-        );
+        .some((t) => otherMaturityModule(t) && !/^My answers:/i.test(t));
 
     const withdrawal = pendingMaturity
       ? maturityWithdrawal(resolved.sessionId, lastTurn, message)
@@ -794,12 +794,22 @@ export async function sendLeanAiAssistantMessage(
       pendingMaturity &&
       previousCard === "What is your Maturity answer (Yes or No)?" &&
       userAnswerTexts(message).some((v) => /^no[.!]?$/i.test(v));
-    const requested = genuineNo
-      ? "upsert_maturity_assessment_answer"
-      : maturityTurn && !/^My answers:/i.test(message)
-        ? maturityIntent(message)
-        : null;
-    if ((maturityTurn || (pendingMaturity && !!previousCard)) && !withdrawal) {
+    const selectedMaturity =
+      previousCard === modulePrompt &&
+      userAnswerTexts(message).some((v) => /^maturity assessment$/i.test(v));
+    const requested = selectedMaturity
+      ? maturityIntent(maturityRequest([...history, message])[0] ?? "")
+      : genuineNo
+        ? "upsert_maturity_assessment_answer"
+        : maturityTurn && !/^My answers:/i.test(message)
+          ? maturityIntent(message)
+          : null;
+    if (
+      (maturityTurn ||
+        selectedMaturity ||
+        (pendingMaturity && !!previousCard)) &&
+      !withdrawal
+    ) {
       const error = await checkMaturityAccess(maturityContext);
       if (error) return direct(error);
       if (requested === "read" && !/^how (do|can|should)/i.test(message)) {
@@ -903,15 +913,18 @@ export async function sendLeanAiAssistantMessage(
       (a) =>
         a?.fieldKey === "setup_gemba_definition" && typeof a.value === "string",
     )?.value;
-    const shopfloorKind: ShopfloorKind | undefined = chosenFiveS
-      ? "fiveS"
-      : chosenGemba
-        ? "gemba"
-        : /\bgemba\b/i.test(message)
-          ? "gemba"
-          : /\b(5s|five[- ]s|audit)\b/i.test(message)
-            ? "fiveS"
-            : undefined;
+    const shopfloorKind: ShopfloorKind | undefined =
+      maturityTurn || selectedMaturity
+        ? undefined
+        : chosenFiveS
+          ? "fiveS"
+          : chosenGemba
+            ? "gemba"
+            : /\bgemba\b/i.test(message)
+              ? "gemba"
+              : /\b(5s|five[- ]s|audit)\b/i.test(message)
+                ? "fiveS"
+                : undefined;
     let shopfloorOptions = workspaceKnowledge?.shopfloorStartOptions;
     const getShopfloorOptions = async () =>
       (shopfloorOptions = await loadShopfloorStartOptions(

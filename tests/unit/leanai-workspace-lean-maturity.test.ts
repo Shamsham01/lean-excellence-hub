@@ -1,3 +1,4 @@
+import { LEH_OPERATIONAL_EXCELLENCE_STANDARD } from "@/modules/maturity/templates/leh-operational-excellence-standard";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +13,8 @@ import {
   prepareWorkspaceLeanMaturity,
   maturityNames,
   maturityIntent,
+  maturityModuleText,
+  otherMaturityModule,
   maturityWithdrawal,
   rememberMaturityCard,
   readWorkspaceLeanMaturity,
@@ -1103,6 +1106,28 @@ describe("punctuation after Maturity catalogue names", () => {
         },
       });
   });
+  it.each([
+    "Packing + North",
+    "Packing → North",
+    "Packing = North",
+    "Packing | North",
+    "Packing ~ North",
+    "North/Packing",
+    "North—Packing",
+    'North "Packing"',
+  ])("refuses extended name %s", async (name) => {
+    const f = fixture(start);
+    expect(await f.prepare(intents[start].replace(unit, name))).toMatchObject({
+      ok: false,
+    });
+  });
+  it.each([
+    "At Packing, start a self maturity assessment using Lean Standard",
+    "Start a self maturity assessment using Lean Standard, Packing",
+    "Start a self maturity assessment at Packing using Lean Standard. Thanks",
+  ])("accepts natural punctuation in %s", async (request) => {
+    expect(await fixture(start).prepare(request)).toMatchObject({ ok: true });
+  });
   it("accepts a quoted exact question followed by with No", async () => {
     const f = fixture(answer, { answer: "No" });
     Object.assign(f.q, { question_type: "yes_no" });
@@ -1116,5 +1141,303 @@ describe("punctuation after Maturity catalogue names", () => {
         values: { target_question_id: f.q.id, target_text_value: "no" },
       },
     });
+  });
+});
+
+describe("canonical framework name and module resolution", () => {
+  function canonical(op: Op, patch: DataRow = {}) {
+    const f = fixture(op, patch);
+    const make = (data: DataRow) => ({
+      id: randomUUID(),
+      organisation_id: f.c.organisationId,
+      ...data,
+    });
+    const questions: {
+      q: DataRow;
+      label: string;
+      short: string;
+      criterion: string;
+    }[] = [];
+    for (const k of [
+      "maturity_pillars",
+      "maturity_criteria",
+      "template_questions",
+      "maturity_criterion_questions",
+    ])
+      f.tables[k] = [];
+    for (const p of LEH_OPERATIONAL_EXCELLENCE_STANDARD.pillars) {
+      const pillar = make({ model_version_id: f.v.id, name: p.name });
+      f.tables.maturity_pillars!.push(pillar);
+      for (const r of p.criteria) {
+        const criterion = make({ pillar_id: pillar.id, name: r.name });
+        f.tables.maturity_criteria!.push(criterion);
+        for (const item of r.questions) {
+          const q = make({
+            template_version_id: f.v.template_version_id,
+            prompt: item.prompt,
+            question_type: "score",
+            allows_not_applicable: true,
+            is_required: true,
+          });
+          f.tables.template_questions!.push(q);
+          f.tables.maturity_criterion_questions!.push(
+            make({
+              criterion_id: criterion.id,
+              question_id: q.id,
+              contributes_to_score: true,
+            }),
+          );
+          const label = item.prompt + " · " + p.name + " · " + r.name;
+          questions.push({
+            q,
+            label,
+            short:
+              label.length > 160 ? label.slice(0, 159).trimEnd() + "…" : label,
+            criterion: r.name,
+          });
+        }
+      }
+    }
+    f.tables.template_answers = [];
+    expect(f.tables.maturity_pillars).toHaveLength(5);
+    expect(f.tables.maturity_criteria).toHaveLength(30);
+    expect(questions).toHaveLength(60);
+    return { ...f, questions };
+  }
+  const pick = (value: string) =>
+    "My answers: 1) Which Maturity question? → " + value;
+  it.each(["score", "yes_no", "note"] as const)(
+    "resolves every full and shortened offered label for %s",
+    async (kind) => {
+      const f = canonical(kind === "note" ? note : answer);
+      for (const { q, label, short } of f.questions) {
+        for (const choice of new Set([label, short])) {
+          q.question_type = kind === "yes_no" ? "yes_no" : "score";
+          f.c.proposal =
+            kind === "note"
+              ? proposal(note, { note_kind: "question", item: choice })
+              : proposal(answer, {
+                  question: choice,
+                  answer: kind === "yes_no" ? "Yes" : "3",
+                });
+          const request =
+            kind === "note"
+              ? "Add a question note in the self maturity assessment: Check tomorrow"
+              : "Answer the self maturity assessment question with " +
+                (kind === "yes_no" ? "Yes" : "3");
+          const result = await f.prepare(request, pick(choice));
+          expect(result, choice + " " + kind).toMatchObject({
+            ok: true,
+            leanMaturityPlan: { values: { target_question_id: q.id } },
+          });
+        }
+      }
+    },
+    30000,
+  );
+  it("resolves all six first card options and criterion question picks", async () => {
+    const f = canonical(answer, { question: null });
+    const request = "Score a question in the self maturity assessment to 3";
+    const result = await f.prepare(request);
+    expect(result).toMatchObject({
+      ok: false,
+      questionCard: { questions: [{ field_key: "maturity_question" }] },
+    });
+    const opts =
+      "questionCard" in result
+        ? result.questionCard!.questions[0]!.options
+        : [];
+    expect(opts).toHaveLength(6);
+    for (const opt of opts) {
+      if (!opt.value) throw Error("Missing offered question value");
+      f.c.proposal = proposal(answer, { question: opt.value });
+      expect(await f.prepare(request, pick(opt.value))).toMatchObject({
+        ok: true,
+      });
+    }
+    for (const q of f.questions) {
+      f.c.proposal = proposal(answer, { question: q.short });
+      expect(
+        await f.prepare(
+          "Score " + q.criterion + " in the self maturity assessment to 3",
+          pick(q.short),
+        ),
+        q.short,
+      ).toMatchObject({ ok: true });
+    }
+  }, 30000);
+  it("ignores status words in all canonical question prompts, quoted or unquoted", async () => {
+    const f = canonical(answer);
+    const status = f.questions.filter(({ q }) =>
+      /\b(?:completed|submitted|published|cancelled|approved|draft|in progress|assessor review)\b/i.test(
+        String(q.prompt),
+      ),
+    );
+    expect(status.length).toBeGreaterThanOrEqual(7);
+    for (const { q } of status) {
+      f.c.proposal = proposal(answer, { question: q.prompt });
+      for (const quoted of [true, false]) {
+        const name = quoted ? '"' + q.prompt + '"' : q.prompt;
+        const request =
+          "Score the self maturity assessment question " + name + " to 3";
+        expect(await f.prepare(request), request).toMatchObject({
+          ok: true,
+          leanMaturityPlan: {
+            values: { target_question_id: q.id, target_assessment_id: f.a.id },
+          },
+        });
+      }
+    }
+  });
+  it("keeps unquoted canonical questions mentioning 5S, Gemba or skills in Maturity", async () => {
+    const f = canonical(answer);
+    const questions = f.questions.filter(({ q }) =>
+      /\b(?:5s|gemba|skills?)\b/i.test(String(q.prompt)),
+    );
+    expect(questions.length).toBeGreaterThanOrEqual(4);
+    for (const { q } of questions) {
+      f.c.proposal = proposal(answer, { question: q.prompt });
+      const request =
+        "Score the self maturity assessment question " + q.prompt + " to 3";
+      expect(maturityModuleText(request)).toBe(true);
+      expect(otherMaturityModule(request)).toBe(false);
+      expect(await f.prepare(request), request).toMatchObject({
+        ok: true,
+        leanMaturityPlan: { values: { target_question_id: q.id } },
+      });
+    }
+  });
+  it("resolves the picked assessment after a status-word question in an ambiguous request", async () => {
+    const f = canonical(answer, { target: null });
+    f.tables.maturity_assessments!.push({
+      ...f.a,
+      id: randomUUID(),
+      started_at: "2026-01-02T00:00:00Z",
+    });
+    const q = f.questions.find(({ q }) =>
+      /planned maintenance completed/i.test(String(q.prompt)),
+    )!;
+    f.c.proposal = proposal(answer, { target: null, question: q.q.prompt });
+    const request =
+      "Score the self maturity assessment question " + q.q.prompt + " to 3";
+    const first = await f.prepare(request);
+    expect(first).toMatchObject({
+      ok: false,
+      questionCard: { questions: [{ field_key: "maturity_target" }] },
+    });
+    const labels =
+      "questionCard" in first ? first.questionCard!.questions[0]!.options : [];
+    expect(labels).toHaveLength(2);
+    for (const label of labels) {
+      // A stale/corrupted model target must not override the user's exact choice.
+      f.c.proposal = proposal(answer, {
+        target: "completed",
+        question: q.q.prompt,
+      });
+      const result = await f.prepare(
+        request,
+        "My answers: 1) Which Maturity assessment? → " + label.value,
+      );
+      expect(result).toMatchObject({ ok: true });
+    }
+  });
+  it("resolves a shortened label repeated in the requesting sentence", async () => {
+    const f = canonical(answer);
+    const q = f.questions.find((q) => q.short !== q.label)!;
+    f.c.proposal = proposal(answer, { question: q.short });
+    expect(
+      await f.prepare(
+        "Score the self maturity assessment question " + q.short + " to 3",
+      ),
+    ).toMatchObject({
+      ok: true,
+      leanMaturityPlan: { values: { target_question_id: q.q.id } },
+    });
+  });
+  it("asks again if shortened labels collide", async () => {
+    const f = canonical(answer);
+    const q = f.questions.find(
+      (q) => q.q.prompt && String(q.q.prompt).length > 160,
+    )!;
+    const duplicate = {
+      ...q.q,
+      id: randomUUID(),
+      prompt: q.q.prompt + " Another question",
+    };
+    f.tables.template_questions!.push(duplicate);
+    f.tables.maturity_criterion_questions!.push({
+      ...f.tables.maturity_criterion_questions!.find(
+        (r) => r.question_id === q.q.id,
+      )!,
+      id: randomUUID(),
+      question_id: duplicate.id,
+    });
+    f.c.proposal = proposal(answer, { question: q.short });
+    expect(
+      await f.prepare(
+        "Score a question in the self maturity assessment to 3",
+        pick(q.short),
+      ),
+    ).toMatchObject({ ok: false });
+  });
+  it.each(["5S / Workplace Organisation", "Gemba Management"])(
+    "allows a Maturity criterion note for %s",
+    async (name) => {
+      const f = canonical(note, { target: "formal", item: name });
+      Object.assign(f.a, {
+        assessment_type: "formal",
+        lead_assessor_membership_id: f.c.membershipId,
+      });
+      const request =
+        "Add a criterion note for " +
+        name +
+        " in the formal maturity assessment: Check tomorrow";
+      expect(maturityModuleText(request)).toBe(true);
+      expect(otherMaturityModule(request)).toBe(false);
+      expect(await f.prepare(request)).toMatchObject({ ok: true });
+    },
+  );
+  it("does not interpret literal note content as a module choice", async () => {
+    const f = canonical(note, { note: "Gemba walk" });
+    expect(
+      await f.prepare(
+        "Add a criterion note for Standard Work in the self maturity assessment",
+        "My answers: 1) What should the Maturity note say? → Gemba walk",
+      ),
+    ).toMatchObject({ ok: true });
+  });
+  it("offers the four modules and continues after choosing Maturity", async () => {
+    const f = canonical(note, { item: "Standard Work" });
+    const request =
+      "Add a criterion note for Standard Work in the self assessment about 5S: Check tomorrow";
+    const result = await f.prepare(request);
+    expect(result).toMatchObject({
+      ok: false,
+      questionCard: {
+        questions: [
+          {
+            options: [
+              "Maturity assessment",
+              "5S audit",
+              "Gemba walk",
+              "Skills assessment",
+            ].map((value) => ({ label: value, value })),
+          },
+        ],
+      },
+    });
+    expect(
+      await f.prepare(
+        request,
+        "My answers: 1) Which module? → Maturity assessment",
+      ),
+    ).toMatchObject({ ok: true });
+  });
+  it.each([
+    "Start a 5S audit at Packing",
+    "Complete the Packing Gemba walk",
+    "Start a skills assessment",
+  ])("leaves genuine other-module requests alone: %s", (request) => {
+    expect(otherMaturityModule(request)).toBe(true);
   });
 });
