@@ -327,6 +327,39 @@ describe("LeanAI Workspace", () => {
     expect(screen.queryByText(/hidden-category-id/)).toBeNull();
   });
 
+  it("preserves a long Step 30 answer within the existing composer limit", async () => {
+    const longAnswer = "Check seal and record the measurement. "
+      .repeat(25)
+      .trim();
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        question_card: {
+          questions: [
+            {
+              id: "q1",
+              prompt: "What will be standardised?",
+              field_key: "sustain_plan_standardised",
+              options: [],
+              allow_custom: true,
+            },
+          ],
+        },
+      },
+    });
+    mount();
+    await ask("Save sustain plan for PS-0007");
+    fireEvent.change(screen.getByRole("textbox", { name: "Your answer" }), {
+      target: { value: longAnswer },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]?.[0]).toMatchObject({
+      message: "My answers: 1) What will be standardised? → " + longAnswer,
+    });
+  });
+
   it("only offers user-perspective follow-ups and opens a created record after explicit approval", async () => {
     send.mockResolvedValueOnce({
       ...reply,
@@ -1801,6 +1834,98 @@ describe("LeanAI Workspace", () => {
       expect(
         screen.getByText("This is a final decision.", { exact: false }),
       ).toBeVisible();
+      expect(
+        screen.getByText(`Nothing is saved until you click ${button}.`),
+      ).toBeVisible();
+      fireEvent.click(await screen.findByRole("button", { name: button }));
+      const card = within(await screen.findByRole("region", { name: title }));
+      expect(
+        card.getByRole("link", { name: "Open Problem Solving case" }),
+      ).toHaveAttribute("href", "/platform/problem-solving/case-id");
+    },
+  );
+
+  it.each([
+    [
+      "update_problem_solving_problem_statement",
+      "problem_statement_update",
+      "Problem statement updated",
+      "Approve & Update Problem Statement",
+    ],
+    [
+      "update_problem_solving_target_condition",
+      "target_condition_update",
+      "Target condition updated",
+      "Approve & Update Target Condition",
+    ],
+    [
+      "upsert_problem_solving_sustain_plan",
+      "sustain_plan_upsert",
+      "Sustain plan saved",
+      "Approve & Save Sustain Plan",
+    ],
+    [
+      "create_problem_solving_lessons_learned",
+      "lessons_learned_create",
+      "Lessons learned recorded",
+      "Approve & Record Lessons Learned",
+    ],
+    [
+      "close_problem_solving_case",
+      "case_close",
+      "Case closed",
+      "Approve & Close Case",
+    ],
+  ])(
+    "renders case change %s with explicit approval",
+    async (op, key, title, button) => {
+      const proposal = {
+        type: "problem_solving." + op,
+        [key]: { target: "PS-0007" },
+      };
+      const note =
+        op === "close_problem_solving_case"
+          ? "This will close the case. Its problem statement, target condition and sustain plan can no longer be changed, and the case workspace will disable further editing."
+          : "Only the approved fields will change.";
+      send.mockResolvedValueOnce({
+        ...reply,
+        envelope: {
+          ...reply.envelope,
+          proposal: null,
+          record_proposal: proposal,
+        },
+        recordApproval: {
+          turnId: "turn",
+          proposalKey: "key",
+          token: "signed",
+          preview: {
+            title: "Review case change",
+            target: "Problem Solving",
+            changes: [
+              {
+                label: "Case field",
+                value: "Updated value",
+                before: "Previous value",
+                after: "Updated value",
+              },
+            ],
+            note,
+          },
+        },
+      });
+      apply.mockResolvedValueOnce({
+        ok: true,
+        recordType: "problem_solving_" + key,
+        label: "PS-0007",
+        href: "/platform/problem-solving/case-id",
+      });
+      mount();
+      await ask("Change PS-0007", "Review case change");
+      expect(apply).not.toHaveBeenCalled();
+      expect(screen.getByText("Before: Previous value")).toBeVisible();
+      expect(screen.getByText("After: Updated value")).toBeVisible();
+      expect(screen.getByText("Review carefully:")).toBeVisible();
+      expect(screen.getByText(note, { exact: false })).toBeVisible();
       expect(
         screen.getByText(`Nothing is saved until you click ${button}.`),
       ).toBeVisible();

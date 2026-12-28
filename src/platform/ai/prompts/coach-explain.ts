@@ -1,3 +1,4 @@
+import { CLOSURE_OUTCOMES } from "@/lib/problem-solving/closure";
 import { CURRENT_CONDITION_CATEGORIES } from "@/lib/problem-solving/types";
 import {
   FINANCIAL_TYPES,
@@ -9,6 +10,7 @@ import { createHash } from "node:crypto";
 import {
   WORKSPACE_ACTION_PRIORITIES,
   WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_TYPES,
+  WORKSPACE_CASE_SUSTAIN_CLOSURE_TYPES,
   WORKSPACE_ACTION_UPDATE_STATUSES,
   WORKSPACE_QUESTION_FIELDS,
   WORKSPACE_SETUP_TYPES,
@@ -95,6 +97,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             "problem_solving.complete_hypothesis_test",
             "problem_solving.cancel_hypothesis_test",
             ...WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_TYPES,
+            ...WORKSPACE_CASE_SUSTAIN_CLOSURE_TYPES,
             "problem_solving.create_countermeasure",
             "problem_solving.activate_case",
             "problem_solving.create_current_condition_item",
@@ -228,6 +231,57 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
         ),
         stage_move: nullable(
           strictObject({ target: NULLABLE_TEXT, stage: NULLABLE_TEXT }),
+        ),
+        problem_statement_update: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            problem_statement: NULLABLE_TEXT,
+            edit_mode: nullable({
+              type: "string",
+              enum: ["set", "append", "replace"],
+            }),
+            find_text: NULLABLE_TEXT,
+          }),
+        ),
+        target_condition_update: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            target_condition: NULLABLE_TEXT,
+            edit_mode: nullable({
+              type: "string",
+              enum: ["set", "append", "replace"],
+            }),
+            find_text: NULLABLE_TEXT,
+          }),
+        ),
+        sustain_plan_upsert: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            standardised: NULLABLE_TEXT,
+            owner: NULLABLE_TEXT,
+            monitoring: NULLABLE_TEXT,
+            review_date: NULLABLE_TEXT,
+          }),
+        ),
+        lessons_learned_create: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            what_happened: NULLABLE_TEXT,
+            what_learned: NULLABLE_TEXT,
+            standardise: NULLABLE_TEXT,
+            apply_elsewhere: NULLABLE_TEXT,
+            notes: NULLABLE_TEXT,
+          }),
+        ),
+        case_close: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            closure_outcome: nullable({
+              type: "string",
+              enum: [...CLOSURE_OUTCOMES],
+            }),
+            rationale: NULLABLE_TEXT,
+          }),
         ),
         cause_verify: nullable(
           strictObject({

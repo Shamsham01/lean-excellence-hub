@@ -3444,3 +3444,306 @@ test("LeanAI records six Problem Solving decisions only after explicit approval"
     expect(after.links).toEqual(before.links);
   });
 });
+
+test("LeanAI updates a Problem Solving case, records sustainment and closes only after approval", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires local Supabase");
+  test.setTimeout(300_000);
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const settings = await owner.rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  if (settings.error) throw settings.error;
+  const membership = await owner.rpc("list_my_eligible_organisations");
+  if (membership.error) throw membership.error;
+  const memberId = (
+    membership.data as Array<{ organisation_id: string; membership_id: string }>
+  ).find((m) => m.organisation_id === fixture.organisationId)?.membership_id;
+  if (!memberId) throw new Error("Missing fixture membership");
+  const site = await owner
+    .from("organisation_units")
+    .select("id")
+    .eq("organisation_id", fixture.organisationId)
+    .eq("name", fixture.siteName)
+    .eq("unit_type", "site")
+    .single();
+  if (site.error) throw site.error;
+  const caseTitle = "Step 30 seal reliability";
+  const initialProblem = "The packing line has repeated seal leakage.";
+  const initialTarget = "No more than 3 leaks in 100 starts.";
+  const draft = await owner.rpc("create_problem_solving_case_draft", {
+    target_title: caseTitle,
+    target_organisation_unit_id: site.data.id,
+    target_problem_statement: initialProblem,
+    target_target_condition: initialTarget,
+    target_severity: "minor",
+  });
+  if (draft.error) throw draft.error;
+  const caseId = draft.data;
+  const provision = await owner.rpc(
+    "ensure_problem_solving_methods_provisioned",
+  );
+  if (provision.error) throw provision.error;
+  const method = await owner
+    .from("problem_solving_method_versions")
+    .select("method_id")
+    .eq("organisation_id", fixture.organisationId)
+    .eq("status", "published")
+    .order("id")
+    .limit(1)
+    .single();
+  if (method.error) throw method.error;
+  const activate = await owner.rpc("activate_problem_solving_case", {
+    target_case_id: caseId,
+    target_method_id: method.data.method_id,
+  });
+  if (activate.error) throw activate.error;
+  expect(activate.data).toBe(true);
+
+  const standardised = "Use the documented seal inspection checklist";
+  const initialMonitoring = "Inspect at the beginning of every shift";
+  const reviewDate = "2099-01-15";
+  const sustain = await owner.rpc("upsert_problem_solving_sustain_plan", {
+    target_case_id: caseId,
+    target_sustain_plan_standardised: standardised,
+    target_sustain_plan_owner_membership_id: memberId,
+    target_sustain_plan_monitoring: initialMonitoring,
+    target_sustain_plan_review_date: reviewDate,
+  });
+  if (sustain.error) throw sustain.error;
+  expect(sustain.data).toBe(true);
+  const containmentDescription = "Segregate leaking packages";
+  const containment = await owner.rpc("create_containment", {
+    target_problem_solving_case_id: caseId,
+    target_description: containmentDescription,
+  });
+  if (containment.error) throw containment.error;
+  const read = async () => {
+    const [caseRow, lessons, containments, history] = await Promise.all([
+      owner
+        .from("problem_solving_cases")
+        .select(
+          "status,method_version_id,current_method_stage_id,problem_statement,target_condition,sustain_plan_standardised,sustain_plan_owner_membership_id,sustain_plan_monitoring,sustain_plan_review_date,closure_outcome,closure_rationale,closed_at,closed_by_membership_id,transferred_to_reference,updated_at",
+        )
+        .eq("id", caseId)
+        .single(),
+      owner
+        .from("problem_solving_lessons_learned")
+        .select(
+          "id,what_happened,what_learned,standardise,apply_elsewhere,notes,created_by_membership_id",
+        )
+        .eq("case_id", caseId)
+        .order("id"),
+      owner
+        .from("problem_solving_containments")
+        .select("id,description,status")
+        .eq("problem_solving_case_id", caseId)
+        .order("id"),
+      owner
+        .from("problem_solving_status_history")
+        .select("id,from_status,to_status,changed_by_membership_id,rationale")
+        .eq("case_id", caseId)
+        .order("id"),
+    ]);
+    for (const result of [caseRow, lessons, containments, history])
+      if (result.error) throw result.error;
+    if (!caseRow.data || !lessons.data || !containments.data || !history.data)
+      throw new Error("Case fixture rows could not be read.");
+    return {
+      caseRow: caseRow.data,
+      lessons: lessons.data,
+      containments: containments.data,
+      history: history.data,
+    };
+  };
+  const baseline = await read();
+  expect(baseline.caseRow).toMatchObject({
+    status: "active",
+    problem_statement: initialProblem,
+    target_condition: initialTarget,
+  });
+  expect(baseline.lessons).toEqual([]);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  const workspace = page.getByTestId("leanai-workspace");
+  const scope = workspace.getByTestId("leanai-workspace-scope");
+  if ((await scope.textContent())?.trim() !== fixture.siteName)
+    await selectPlatformActiveSite(page, fixture.siteName);
+  await expect(scope).toHaveText(fixture.siteName);
+
+  const decide = async (
+    intent: string,
+    mode: string,
+    fields: string[],
+    approval: string,
+    status: string,
+    expectedWarnings: string[] = [],
+  ) => {
+    const before = await read();
+    await workspace
+      .getByRole("textbox", { name: "Ask LeanAI" })
+      .fill(
+        intent +
+          ": leanai-e2e-ps-case-" +
+          mode +
+          " " +
+          [caseTitle, ...fields].join("|"),
+      );
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+    const approve = workspace.getByRole("button", {
+      name: approval,
+      exact: true,
+    });
+    await expect(approve).toBeEnabled({ timeout: 45000 });
+    for (const warning of expectedWarnings)
+      await expect(
+        workspace.getByText(warning, { exact: false }).last(),
+      ).toBeVisible();
+    expect(await read()).toEqual(before);
+    await approve.click();
+    await expect(
+      workspace
+        .getByRole("region", { name: status })
+        .getByRole("link", { name: "Open Problem Solving case" }),
+    ).toHaveAttribute("href", "/platform/problem-solving/" + caseId, {
+      timeout: 30000,
+    });
+    await expect(approve).toHaveCount(0);
+    const after = await read();
+    expect(after.containments).toEqual(before.containments);
+    expect(after.caseRow.method_version_id).toBe(
+      before.caseRow.method_version_id,
+    );
+    expect(after.caseRow.current_method_stage_id).toBe(
+      before.caseRow.current_method_stage_id,
+    );
+    if (mode !== "close") {
+      expect(after.caseRow.status).toBe(before.caseRow.status);
+      expect(after.history).toEqual(before.history);
+    }
+    if (mode !== "lessons-learned")
+      expect(after.lessons).toEqual(before.lessons);
+    return { before, after };
+  };
+  await test.step("Replace the problem statement without changing the target", async () => {
+    const problem = "Seal leakage occurs on the first start after changeover.";
+    const { before, after } = await decide(
+      "Please update the problem statement",
+      "problem-statement",
+      [problem, "set", ""],
+      "Approve & Update Problem Statement",
+      "Problem statement updated",
+      [initialProblem, problem],
+    );
+    expect(after.caseRow).toEqual({
+      ...before.caseRow,
+      problem_statement: problem,
+      updated_at: after.caseRow.updated_at,
+    });
+  });
+  await test.step("Replace a single phrase in the target condition", async () => {
+    const { before, after } = await decide(
+      "Change the target condition by replacing 3 leaks with 1 leak",
+      "target-condition",
+      ["1 leak", "replace", "3 leaks"],
+      "Approve & Update Target Condition",
+      "Target condition updated",
+      [initialTarget, "No more than 1 leak in 100 starts."],
+    );
+    expect(after.caseRow).toEqual({
+      ...before.caseRow,
+      target_condition: "No more than 1 leak in 100 starts.",
+      updated_at: after.caseRow.updated_at,
+    });
+  });
+  await test.step("Update monitoring while preserving the existing sustain plan", async () => {
+    const monitoring = "Check each changeover and audit the records weekly";
+    const { before, after } = await decide(
+      "Update the sustain plan monitoring",
+      "sustain-plan",
+      ["", "", monitoring, ""],
+      "Approve & Save Sustain Plan",
+      "Sustain plan saved",
+      [initialMonitoring, monitoring],
+    );
+    expect(after.caseRow).toEqual({
+      ...before.caseRow,
+      sustain_plan_monitoring: monitoring,
+      updated_at: after.caseRow.updated_at,
+    });
+    expect(after.caseRow).toMatchObject({
+      sustain_plan_standardised: standardised,
+      sustain_plan_owner_membership_id: memberId,
+      sustain_plan_review_date: reviewDate,
+    });
+  });
+  await test.step("Record one lesson with user text and optional fields", async () => {
+    const happened = "The new seal was damaged during changeover";
+    const learned = "An inspection at changeover catches the damage early";
+    const notes = "Review the checklist in the next audit";
+    const { before, after } = await decide(
+      "Record lessons learned",
+      "lessons-learned",
+      [happened, learned, "", "", notes],
+      "Approve & Record Lessons Learned",
+      "Lessons learned recorded",
+      [happened, learned],
+    );
+    expect(after.caseRow).toEqual(before.caseRow);
+    expect(after.lessons).toHaveLength(1);
+    expect(after.lessons[0]).toMatchObject({
+      what_happened: happened,
+      what_learned: learned,
+      standardise: null,
+      apply_elsewhere: null,
+      notes,
+      created_by_membership_id: memberId,
+    });
+  });
+  await test.step("Close with a transferred outcome and leave containment unchanged", async () => {
+    const rationale = "Further investigation belongs in the engineering review";
+    const { before, after } = await decide(
+      "Close the case as transferred",
+      "close",
+      ["transferred", rationale],
+      "Approve & Close Case",
+      "Case closed",
+      [
+        "This will close the case.",
+        "It does not send the case to another person or system.",
+        containmentDescription,
+        "Closing the case will not release these containments.",
+      ],
+    );
+    expect(after.caseRow).toEqual({
+      ...before.caseRow,
+      status: "closed",
+      closure_outcome: "transferred",
+      closure_rationale: rationale,
+      closed_at: expect.any(String),
+      closed_by_membership_id: memberId,
+      updated_at: after.caseRow.updated_at,
+    });
+    const inserted = after.history.filter(
+      (row) => !before.history.some((old) => old.id === row.id),
+    );
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0]).toMatchObject({
+      from_status: "active",
+      to_status: "closed",
+      changed_by_membership_id: memberId,
+      rationale: "transferred: " + rationale,
+    });
+  });
+});

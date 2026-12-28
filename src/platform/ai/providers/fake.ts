@@ -671,6 +671,10 @@ function fakeWorkspaceInteractiveResponse(
     /^leanai-e2e-problem-solving-move-stage(?: target: (.*?))?(?: stage: (.*))?$/.exec(
       request,
     );
+  const sustainCase =
+    /leanai-e2e-ps-case-(problem-statement|target-condition|sustain-plan|lessons-learned|close)(?: (.*))?$/.exec(
+      request,
+    );
   const decision =
     /leanai-e2e-ps-decision-(verify-cause|reject-cause|verify-item|select-countermeasure|reject-countermeasure|link-causes)(?: (.*))?$/.exec(
       request,
@@ -749,6 +753,7 @@ function fakeWorkspaceInteractiveResponse(
     !psAction &&
     !hypothesisTest &&
     !decision &&
+    !sustainCase &&
     !countermeasure &&
     !currentConditionItem &&
     !containment &&
@@ -1016,6 +1021,95 @@ function fakeWorkspaceInteractiveResponse(
       stage_move: { target: stageMove[1] ?? null, stage: stageMove[2] ?? null },
       why: "Move stage after approval.",
     };
+  } else if (sustainCase) {
+    message = "Review case change.";
+    const op = sustainCase[1];
+    const args = sustainCase[2]?.split("|").map((v) => v.trim() || null) ?? [];
+    const common = {
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: null,
+      case_activation: null,
+      stage_move: null,
+      problem_solving_action: null,
+      hypothesis_test_create: null,
+      hypothesis_test_complete: null,
+      hypothesis_test_cancel: null,
+      why: "Save case change after approval.",
+    };
+    if (op === "problem-statement")
+      recordProposal = {
+        ...common,
+        type: "problem_solving.update_problem_solving_problem_statement",
+        problem_statement_update: {
+          target: args[0] ?? null,
+          problem_statement: args[1] ?? null,
+          edit_mode: args[2] ?? null,
+          find_text: args[3] ?? null,
+        },
+      };
+    else if (op === "target-condition")
+      recordProposal = {
+        ...common,
+        type: "problem_solving.update_problem_solving_target_condition",
+        target_condition_update: {
+          target: args[0] ?? null,
+          target_condition: args[1] ?? null,
+          edit_mode: args[2] ?? null,
+          find_text: args[3] ?? null,
+        },
+      };
+    else if (op === "sustain-plan")
+      recordProposal = {
+        ...common,
+        type: "problem_solving.upsert_problem_solving_sustain_plan",
+        sustain_plan_upsert: {
+          target: args[0] ?? null,
+          standardised: args[1] ?? null,
+          owner: args[2] ?? null,
+          monitoring: args[3] ?? null,
+          review_date: args[4] ?? null,
+        },
+      };
+    else if (op === "lessons-learned")
+      recordProposal = {
+        ...common,
+        type: "problem_solving.create_problem_solving_lessons_learned",
+        lessons_learned_create: {
+          target: args[0] ?? null,
+          what_happened: args[1] ?? null,
+          what_learned: args[2] ?? null,
+          standardise: args[3] ?? null,
+          apply_elsewhere: args[4] ?? null,
+          notes: args[5] ?? null,
+        },
+      };
+    else if (op === "close")
+      recordProposal = {
+        ...common,
+        type: "problem_solving.close_problem_solving_case",
+        case_close: {
+          target: args[0] ?? null,
+          closure_outcome: args[1] ?? null,
+          rationale: args[2] ?? null,
+        },
+      };
   } else if (decision) {
     message = "Review decision.";
     const op = decision[1];
@@ -2107,6 +2201,11 @@ function fakeWorkspaceInteractiveResponse(
             hypothesis_test_create: null,
             hypothesis_test_complete: null,
             hypothesis_test_cancel: null,
+            problem_statement_update: null,
+            target_condition_update: null,
+            sustain_plan_upsert: null,
+            lessons_learned_create: null,
+            case_close: null,
             cause_verify: null,
             cause_reject: null,
             current_condition_verify: null,

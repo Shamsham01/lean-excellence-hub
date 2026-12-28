@@ -1,3 +1,7 @@
+import {
+  CLOSURE_OUTCOMES,
+  type ClosureOutcome,
+} from "@/lib/problem-solving/closure";
 import { CURRENT_CONDITION_CATEGORIES } from "@/lib/problem-solving/types";
 import {
   FINANCIAL_TYPES,
@@ -481,6 +485,109 @@ export function isWorkspaceCauseCountermeasureDecisionProposal(
   );
 }
 
+export const WORKSPACE_CASE_SUSTAIN_CLOSURE_TYPES = [
+  "problem_solving.update_problem_solving_problem_statement",
+  "problem_solving.update_problem_solving_target_condition",
+  "problem_solving.upsert_problem_solving_sustain_plan",
+  "problem_solving.create_problem_solving_lessons_learned",
+  "problem_solving.close_problem_solving_case",
+] as const;
+const CASE_SUSTAIN_CLOSURE_KEYS = [
+  "problem_statement_update",
+  "target_condition_update",
+  "sustain_plan_upsert",
+  "lessons_learned_create",
+  "case_close",
+] as const;
+type CaseSustainClosurePayloads = {
+  problem_statement_update: {
+    target: string | null;
+    problem_statement: string | null;
+    edit_mode: "set" | "append" | "replace" | null;
+    find_text: string | null;
+  };
+  target_condition_update: {
+    target: string | null;
+    target_condition: string | null;
+    edit_mode: "set" | "append" | "replace" | null;
+    find_text: string | null;
+  };
+  sustain_plan_upsert: {
+    target: string | null;
+    standardised: string | null;
+    owner: string | null;
+    monitoring: string | null;
+    review_date: string | null;
+  };
+  lessons_learned_create: {
+    target: string | null;
+    what_happened: string | null;
+    what_learned: string | null;
+    standardise: string | null;
+    apply_elsewhere: string | null;
+    notes: string | null;
+  };
+  case_close: {
+    target: string | null;
+    closure_outcome: ClosureOutcome | null;
+    rationale: string | null;
+  };
+};
+
+type CaseSustainClosureBase = WorkspaceCauseCountermeasureDecisionBase & {
+  [K in keyof DecisionPayloads]?: null;
+};
+type CaseSustainClosureProposal<
+  Type extends (typeof WORKSPACE_CASE_SUSTAIN_CLOSURE_TYPES)[number],
+  Key extends keyof CaseSustainClosurePayloads,
+> = CaseSustainClosureBase & { type: Type } & Pick<
+    CaseSustainClosurePayloads,
+    Key
+  > & { [K in Exclude<keyof CaseSustainClosurePayloads, Key>]?: null };
+
+export type WorkspaceCaseSustainClosureProposal =
+  | CaseSustainClosureProposal<
+      "problem_solving.update_problem_solving_problem_statement",
+      "problem_statement_update"
+    >
+  | CaseSustainClosureProposal<
+      "problem_solving.update_problem_solving_target_condition",
+      "target_condition_update"
+    >
+  | CaseSustainClosureProposal<
+      "problem_solving.upsert_problem_solving_sustain_plan",
+      "sustain_plan_upsert"
+    >
+  | CaseSustainClosureProposal<
+      "problem_solving.create_problem_solving_lessons_learned",
+      "lessons_learned_create"
+    >
+  | CaseSustainClosureProposal<
+      "problem_solving.close_problem_solving_case",
+      "case_close"
+    >;
+
+export function isWorkspaceCaseSustainClosureProposal(
+  proposal: WorkspaceRecordProposal,
+): proposal is WorkspaceCaseSustainClosureProposal {
+  return WORKSPACE_CASE_SUSTAIN_CLOSURE_TYPES.some(
+    (type) => proposal.type === type,
+  );
+}
+export const WORKSPACE_CASE_SUSTAIN_CLOSURE_QUESTION_FIELDS = [
+  "problem_statement_update_value",
+  "target_condition_update_value",
+  "sustain_plan_standardised",
+  "sustain_plan_owner",
+  "sustain_plan_monitoring",
+  "sustain_plan_review_date",
+  "lessons_learned_what_happened",
+  "lessons_learned_what_learned",
+  "case_close_outcome",
+  "case_sustain_closure_rationale",
+  "case_sustain_closure_action",
+] as const;
+
 export const WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_QUESTION_FIELDS = [
   "cause_decision_hypothesis",
   "cause_verify_rationale",
@@ -512,6 +619,7 @@ export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
 ] as const;
 
 export const WORKSPACE_QUESTION_FIELDS = [
+  ...WORKSPACE_CASE_SUSTAIN_CLOSURE_QUESTION_FIELDS,
   ...WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_QUESTION_FIELDS,
   ...WORKSPACE_HYPOTHESIS_TEST_QUESTION_FIELDS,
   "case_stage",
@@ -764,6 +872,7 @@ export function isWorkspaceDraftProposal(
 }
 
 export type WorkspaceRecordProposal =
+  | WorkspaceCaseSustainClosureProposal
   | WorkspaceCauseCountermeasureDecisionProposal
   | WorkspaceHypothesisTestProposal
   | WorkspaceHypothesisProposal
@@ -894,6 +1003,9 @@ export function parseWorkspaceQuestionCard(
       const option = record(entry);
       if (!option) continue;
       const maxOption =
+        WORKSPACE_CASE_SUSTAIN_CLOSURE_QUESTION_FIELDS.some(
+          (key) => key === field,
+        ) ||
         WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_QUESTION_FIELDS.some(
           (key) => key === field,
         ) ||
@@ -1185,6 +1297,7 @@ export function parseWorkspaceRecordProposal(
       "action",
       "unit",
       "why",
+      ...CASE_SUSTAIN_CLOSURE_KEYS.filter((k) => Object.hasOwn(proposal, k)),
       ...CAUSE_COUNTERMEASURE_DECISION_KEYS.filter((k) =>
         Object.hasOwn(proposal, k),
       ),
@@ -1247,6 +1360,128 @@ export function parseWorkspaceRecordProposal(
     "problem_solving.complete_hypothesis_test",
     "problem_solving.cancel_hypothesis_test",
   ] as const;
+  const sustainIndex = WORKSPACE_CASE_SUSTAIN_CLOSURE_TYPES.findIndex(
+    (type) => type === proposal.type,
+  );
+  if (sustainIndex >= 0) {
+    const selectedKey = CASE_SUSTAIN_CLOSURE_KEYS[sustainIndex]!;
+    const baseKeys = [
+      "suggestion",
+      "action",
+      "unit",
+      "setup",
+      "problem_solving_case",
+      "project",
+      "schedule",
+      "suggestion_review",
+      "recognition",
+      "suggestion_implementation",
+      "suggestion_project",
+      "suggestion_action",
+      "project_benefit",
+      "project_action",
+      "standalone_benefit",
+      "containment",
+      "current_condition_item",
+      "hypothesis",
+      "countermeasure",
+      "case_activation",
+      "stage_move",
+      "problem_solving_action",
+    ] as const;
+
+    const nullableKeys = [
+      ...testKeys,
+      ...CAUSE_COUNTERMEASURE_DECISION_KEYS,
+      ...CASE_SUSTAIN_CLOSURE_KEYS,
+    ];
+    if (
+      baseKeys.some((k) => proposal[k] !== null) ||
+      nullableKeys.some(
+        (k) =>
+          k !== selectedKey &&
+          Object.hasOwn(proposal, k) &&
+          proposal[k] !== null,
+      )
+    )
+      return undefined;
+    const d = record(proposal[selectedKey]);
+    if (!d) return undefined;
+    const fields = [
+      ["target", "problem_statement", "edit_mode", "find_text"],
+      ["target", "target_condition", "edit_mode", "find_text"],
+      ["target", "standardised", "owner", "monitoring", "review_date"],
+      [
+        "target",
+        "what_happened",
+        "what_learned",
+        "standardise",
+        "apply_elsewhere",
+        "notes",
+      ],
+      ["target", "closure_outcome", "rationale"],
+    ][sustainIndex]!;
+    if (!exactKeys(d, fields)) return undefined;
+    const parsed: Record<string, string | null> = {};
+    for (const field of fields) {
+      const v = d[field];
+      if (v === null) {
+        parsed[field] = null;
+        continue;
+      }
+      if (typeof v !== "string") return undefined;
+      if (field === "edit_mode") {
+        if (!["set", "append", "replace"].includes(v)) return undefined;
+        parsed[field] = v;
+        continue;
+      }
+      if (field === "closure_outcome") {
+        if (!CLOSURE_OUTCOMES.some((o) => o === v)) return undefined;
+        parsed[field] = v;
+        continue;
+      }
+      if (field === "review_date") {
+        const date = isoDate(v);
+        if (!date) return undefined;
+        parsed[field] = date;
+        continue;
+      }
+      // Preserve user's text, including meaningful internal line breaks. Never
+      // truncate a field or admit raw record IDs, markup or control characters.
+      const limit = field === "target" || field === "owner" ? 160 : 4000;
+      const text = v.trim();
+      const optionalBlank =
+        (selectedKey === "lessons_learned_create" &&
+          ["standardise", "apply_elsewhere", "notes"].includes(field)) ||
+        (selectedKey === "case_close" && field === "rationale");
+      if (
+        /[<>]/u.test(v) ||
+        /[\p{Cc}\p{Cf}]/u.test(v.replace(/[\t\r\n]/g, "")) ||
+        /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(v) ||
+        text.length > limit ||
+        (!text && !optionalBlank)
+      )
+        return undefined;
+      parsed[field] = text || null;
+    }
+    return {
+      ...Object.fromEntries(baseKeys.map((k) => [k, null])),
+      ...Object.fromEntries(
+        nullableKeys
+          .filter((k) => k !== selectedKey && Object.hasOwn(proposal, k))
+          .map((k) => [k, null]),
+      ),
+      type: WORKSPACE_CASE_SUSTAIN_CLOSURE_TYPES[sustainIndex],
+      [selectedKey]: parsed,
+      why,
+    } as WorkspaceCaseSustainClosureProposal;
+  }
+  if (
+    CASE_SUSTAIN_CLOSURE_KEYS.some(
+      (k) => Object.hasOwn(proposal, k) && proposal[k] !== null,
+    )
+  )
+    return undefined;
   const decisionIndex = WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_TYPES.findIndex(
     (type) => type === proposal.type,
   );
