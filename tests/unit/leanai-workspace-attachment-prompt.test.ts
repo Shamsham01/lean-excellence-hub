@@ -287,7 +287,7 @@ describe("LeanAI attachment prompt and fake provider", () => {
       "problem-statement",
       "update_problem_solving_problem_statement",
       "problem_statement_update",
-      "PS-0007|New problem|replace|Old problem",
+      "PS-0007|New problem|r|Old problem",
       {
         target: "PS-0007",
         problem_statement: "New problem",
@@ -299,7 +299,7 @@ describe("LeanAI attachment prompt and fake provider", () => {
       "target-condition",
       "update_problem_solving_target_condition",
       "target_condition_update",
-      "PS-0007|New target|append|",
+      "PS-0007|New target|a|",
       {
         target: "PS-0007",
         target_condition: "New target",
