@@ -316,7 +316,11 @@ async function catalog(c: Context, op?: Operation) {
       unit_id: unitIds,
     }),
   ]);
-  for (const a of assessments) await readable(c, a);
+  for (let offset = 0; offset < assessments.length; offset += 8) {
+    await Promise.all(
+      assessments.slice(offset, offset + 8).map((a) => readable(c, a)),
+    );
+  }
   const version = (id: string) => one(versions.filter((v) => v.id === id));
   const model = (id: string) => one(models.filter((m) => m.id === id));
   const unit = (id: string) => one(units.filter((u) => u.id === id));
@@ -668,19 +672,30 @@ export function userAnswerTexts(text: string) {
       t.includes("→") ? [t.slice(t.indexOf("→") + 1).trim()] : [],
     );
 }
-const requestPart = (text: string) =>
-  normal(
-    text
-      .replace(/"[^"]*"|“[^”]*”/g, " ")
-      .replace(/(:|=)[\s\S]*$/i, " ")
-      .replace(/\b(?:titled|saying|called|reading|because)\b.*$/i, ""),
-  ).replace(/and don'?t change anything else/g, "");
+function requestPart(text: string) {
+  let part = text.replace(/"[^"]*"|“[^”]*”/g, " ");
+  // Preserve qualifications and withdrawals on lifecycle commands.
+  if (
+    /\b(?:notes?|comments?|actions?|answers?|questions?|score|rate)\b/i.test(
+      part,
+    )
+  ) {
+    part = part
+      .replace(/[:=][\s\S]*$/, " ")
+      .replace(/\b(?:titled|saying|called|reading|because)\b.*$/i, "");
+  }
+  return normal(part).replace(/and don'?t change anything else/g, "");
+}
 export function maturityIntent(text: string) {
   const x = requestPart(text).replace(
     /^(?:please |could you (?:please )?|can you (?:please )?|would you (?:please )?)/,
     "",
   );
-  if (/^(?:what if|suppose|imagine|should we|if|would it)\b/.test(x))
+  if (
+    /^(?:what if|suppose|imagine|should we|if|would it|would we|could we|hypothetically)\b/.test(
+      x,
+    )
+  )
     return "refuse";
   if (
     /\b(?:delete|clear|erase|remove|reopen|publish|approve)\b/.test(x) &&
@@ -695,6 +710,18 @@ export function maturityIntent(text: string) {
     return "read";
   if (
     /\b(?:don'?t|do not|not(?! applicable)|never|unless|if|suppose|imagine|hypothetically|would have|cancel|stop|leave it|nevermind|avoid|without)\b/.test(
+      x,
+    )
+  )
+    return "refuse";
+  if (
+    /^(?:i |we )?(?:want to know|wonder|need to know|am wondering|was wondering)|^(?:explain|describe|check|give me|how many|how much|where|has|was|were|why)\b/.test(
+      x,
+    )
+  )
+    return "read";
+  if (
+    /^(?:i|we) (?:might|could|would|may|should|can|will|did|already|plan to|intend to|usually)\b/.test(
       x,
     )
   )
@@ -791,7 +818,8 @@ export function cancelledSince(detail: unknown, turn: string) {
         (m) =>
           m.role === "user" &&
           typeof m.content === "string" &&
-          userAnswerTexts(m.content).some(withdrawal),
+          (userAnswerTexts(m.content).some(withdrawal) ||
+            maturityWithdrawal("", "", m.content) === cancelMessage),
       )
   );
 }
@@ -1643,7 +1671,10 @@ export async function prepareWorkspaceLeanMaturity(
         if (p.type === "maturity.upsert_maturity_assessment_answer" && q) {
           const d = p.maturity_answer_upsert;
           const na = !!d.not_applicable;
-          const v = d.answer;
+          const v =
+            na && /^(?:n\/a|not applicable)$/i.test(d.answer ?? "")
+              ? null
+              : d.answer;
           const prompt =
             q.question_type === "yes_no"
               ? yesPrompt
@@ -2089,8 +2120,12 @@ function recover(c: Context, p: LeanMaturityPlan, x: State) {
     }
   }
 }
-async function reread(c: LeanMaturityContext, p: LeanMaturityPlan) {
-  const b = await catalog(c, p.operation);
+async function reread(
+  c: LeanMaturityContext,
+  p: LeanMaturityPlan,
+  loaded?: Catalog,
+) {
+  const b = loaded ?? (await catalog(c, p.operation));
   requireValid(b.site.id === p.siteId && operation(c) === p.operation, stale);
   const x = await state(
     c,
@@ -2127,7 +2162,44 @@ export async function validateLeanMaturityReceipt(
   id: string,
 ) {
   try {
-    const snapshot = await reread(c, p);
+    const b = await catalog(c, p.operation);
+    requireValid(b.site.id === p.siteId && operation(c) === p.operation, stale);
+    const assessmentId = p.assessmentId ?? id;
+    if (!b.assessments.some((a) => a.id === assessmentId)) {
+      requireValid(
+        await unitOrSelf(
+          c,
+          "maturity.assess." + p.assessmentType,
+          b.unit(p.unitId).id,
+        ),
+        denied,
+      );
+      if (p.operation === action)
+        requireValid(
+          (await scoped("actions.create", p.unitId)) &&
+            (await unitOrSelf(c, "actions.read", p.unitId)),
+          denied,
+        );
+      if (needsAnswers(p.operation)) {
+        const sub = one(
+          await rows(c, "template_submissions", { id: p.submissionId! }),
+          hidden,
+        );
+        requireValid(
+          await scoped("submissions.read", null, sub.created_by_membership_id),
+          hidden,
+        );
+      }
+      return {
+        ok: true as const,
+        id,
+        label: "Maturity assessment",
+        href: root,
+        completionSummary: null,
+        warning: "Open Maturity assessments to check the saved record.",
+      };
+    }
+    const snapshot = await reread(c, p, b);
     return await displayResult(c, p, snapshot, id);
   } catch (e) {
     return exception(e);

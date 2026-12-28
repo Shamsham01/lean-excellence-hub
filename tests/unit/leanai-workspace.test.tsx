@@ -2035,6 +2035,69 @@ describe("LeanAI Workspace", () => {
     },
   );
 
+  it.each(["cancel", "replay", "no overall score"])(
+    "handles Maturity status %s",
+    async (scenario) => {
+      const proposal = {
+        type: "maturity.complete_self_assessment",
+        maturity_self_complete: { target: "self" },
+      };
+      send.mockResolvedValueOnce({
+        ...reply,
+        envelope: {
+          ...reply.envelope,
+          proposal: null,
+          record_proposal: proposal,
+        },
+        recordApproval: {
+          turnId: "turn",
+          proposalKey: "proposal",
+          token: "signed",
+          preview: {
+            title: "Review Maturity completion",
+            target: "Maturity",
+            changes: [],
+          },
+        },
+      });
+      mount();
+      await ask("Complete my self-assessment", "Review Maturity completion");
+      const name = "Approve & Complete Self-Assessment";
+      if (scenario === "cancel") {
+        send.mockResolvedValueOnce({
+          ...reply,
+          envelope: {
+            ...reply.envelope,
+            proposal: null,
+            message: "Maturity request cancelled.",
+          },
+        });
+        await ask("Cancel", "Maturity request cancelled.");
+        expect(screen.queryByRole("button", { name })).toBeNull();
+        expect(apply).not.toHaveBeenCalled();
+        return;
+      }
+      const completionSummary =
+        scenario === "replay"
+          ? "Saved self-assessment score: 3.5"
+          : "No overall score was saved.";
+      apply.mockResolvedValueOnce({
+        ok: true,
+        recordType: "maturity_self_assessment_completed",
+        alreadyCreated: scenario === "replay",
+        label: "Self assessment",
+        completionSummary,
+        warning: "Review the saved result.",
+        href: "/platform/maturity/assessments/test",
+      });
+      fireEvent.click(await screen.findByRole("button", { name }));
+      const region = await screen.findByRole("region", {
+        name: "Self-assessment completed",
+      });
+      expect(region).toHaveTextContent(completionSummary);
+      expect(region).toHaveTextContent("Review the saved result.");
+    },
+  );
   it.each([
     [
       "start_maturity_assessment",
@@ -2084,7 +2147,7 @@ describe("LeanAI Workspace", () => {
       const proposal = { type: "maturity." + op, [key]: { target: "Packing" } };
       const note =
         op === "complete_self_assessment"
-          ? "This will complete the Maturity assessment. Completed walks cannot be edited."
+          ? "This will complete the self-assessment and calculate its scores. Completed self-assessments cannot be edited. This does not publish an official result."
           : "Only approved values will be saved.";
       send.mockResolvedValueOnce({
         ...reply,

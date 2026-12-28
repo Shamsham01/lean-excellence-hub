@@ -969,3 +969,46 @@ it.each([randomUUID(), "<script>", "x".repeat(4001)])(
       parseWorkspaceRecordProposal(rawProposal(answer, { answer: v })),
     ).toBeUndefined(),
 );
+it("compares saved results from different pinned versions without calculating a score", async () => {
+  const f = fixture(complete);
+  f.tables.maturity_model_versions!.push({
+    ...f.v,
+    id: "version2",
+    version_number: 2,
+  });
+  f.tables.maturity_pillars!.push({
+    ...f.tables.maturity_pillars![0],
+    id: "p2",
+    model_version_id: "version2",
+  });
+  f.tables.maturity_criteria!.push({
+    ...f.tables.maturity_criteria![0],
+    id: "c2",
+    pillar_id: "p2",
+  });
+  f.tables.maturity_criterion_questions!.push({
+    ...f.tables.maturity_criterion_questions![0],
+    criterion_id: "c2",
+    id: "link2",
+  });
+  f.tables.maturity_assessments!.push({
+    ...f.a,
+    id: "formal",
+    assessment_type: "formal",
+    model_version_id: "version2",
+  });
+  const read = await readWorkspaceLeanMaturity(
+    f.c,
+    "Compare self and formal maturity assessments",
+  );
+  expect(read.message).toContain("Different framework or version");
+  expect(f.writes).not.toHaveBeenCalled();
+});
+it("keeps indistinguishable assessments ambiguous and refuses a stale approved selection", async () => {
+  const f = fixture(complete);
+  const apply = await f.approve();
+  f.tables.maturity_assessments!.push({ ...f.a, id: randomUUID() });
+  expect((await f.prepare()).ok).toBe(false);
+  expect((await apply()).ok).toBe(false);
+  expect(f.writes).not.toHaveBeenCalled();
+});

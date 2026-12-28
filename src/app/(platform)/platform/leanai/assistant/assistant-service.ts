@@ -1094,6 +1094,13 @@ export async function sendLeanAiAssistantMessage(
         envelope.record_proposal &&
         isWorkspaceLeanMaturityProposal(envelope.record_proposal)
       ) {
+        if (
+          !hasAttachments &&
+          !previousCard &&
+          !maturityIntent(message) &&
+          !/^My answers:/i.test(message)
+        )
+          return direct("Please make a new explicit Maturity request.");
         envelope = {
           message: "",
           permission_note: null,
