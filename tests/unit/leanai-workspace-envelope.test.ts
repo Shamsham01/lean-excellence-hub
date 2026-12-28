@@ -278,6 +278,15 @@ describe("workspace structured envelope", () => {
       "gemba_action_create",
       "gemba_walk_complete",
     ] as const;
+    for (const name of [
+      "maturity_assessment_start",
+      "maturity_answer_upsert",
+      "maturity_note_upsert",
+      "maturity_action_create",
+      "maturity_self_complete",
+      "maturity_formal_submit",
+    ])
+      expect(schema.required).toContain(name);
     for (const type of WORKSPACE_GEMBA_WALK_TYPES)
       expect(schema.properties.type.enum).toContain(type);
     for (const key of keys) {

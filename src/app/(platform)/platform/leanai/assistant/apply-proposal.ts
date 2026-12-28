@@ -1,4 +1,10 @@
 import {
+  applyWorkspaceLeanMaturity,
+  validateLeanMaturityReceipt,
+  cancelledSince,
+  type LeanMaturityPlan,
+} from "./lean-maturity-plan";
+import {
   applyWorkspaceGembaWalk,
   validateGembaWalkReceipt,
   type GembaWalkPlan,
@@ -93,6 +99,7 @@ import {
   isWorkspaceCauseCountermeasureDecisionProposal,
   isWorkspaceCaseSustainClosureProposal,
   isWorkspaceFiveSAuditProposal,
+  isWorkspaceLeanMaturityProposal,
   isWorkspaceGembaWalkProposal,
   type WorkspaceRecordProposal,
 } from "@/platform/ai/workspace-interactive";
@@ -211,6 +218,12 @@ export type Created = {
     | "gemba_walk_answer"
     | "gemba_walk_observation"
     | "gemba_walk_action"
+    | "maturity_assessment_started"
+    | "maturity_assessment_answer"
+    | "maturity_assessment_note"
+    | "maturity_assessment_action"
+    | "maturity_self_assessment_completed"
+    | "maturity_assessment_submitted"
     | "gemba_walk_completed"
     | "maturity_assessment"
     | "maturity_framework"
@@ -297,6 +310,7 @@ export function signWorkspaceApproval(
     causeCountermeasureDecisionPlan?: CauseCountermeasureDecisionPlan;
     caseSustainClosurePlan?: CaseSustainClosurePlan;
     fiveSAuditPlan?: FiveSAuditPlan;
+    leanMaturityPlan?: LeanMaturityPlan;
     gembaWalkPlan?: GembaWalkPlan;
     caseActivationPlan?: CaseActivationPlan;
     stageMovePlan?: StageMovePlan;
@@ -317,6 +331,21 @@ export function signWorkspaceApproval(
   const proposal = parseWorkspaceRecordProposal(binding.proposal);
   if (!proposal) return null;
   const expiresAt = Date.now() + TTL_MS;
+  if (isWorkspaceLeanMaturityProposal(proposal)) {
+    const plan = options?.leanMaturityPlan;
+    if (
+      !plan ||
+      proposal.type !== "maturity." + plan.operation ||
+      Buffer.byteLength(JSON.stringify(plan)) > 36000
+    )
+      return null;
+    return signPayloadToken(
+      { ...binding, proposal },
+      expiresAt,
+      proposal.type.replace(".", "/"),
+      plan,
+    );
+  }
   if (isWorkspaceGembaWalkProposal(proposal)) {
     const plan = options?.gembaWalkPlan;
     if (!plan || proposal.type !== `gemba.${plan.operation}`) return null;
@@ -740,12 +769,14 @@ function suggestionError(error: unknown, fallback: string): string {
 }
 
 export async function applyValidatedWorkspaceProposal({
+  sessionDetail,
   input,
   supabase,
   site,
   organisationId,
   membershipId,
 }: {
+  sessionDetail?: unknown;
   input: ApplyWorkspaceProposalInput;
   supabase: SupabaseClient<Database>;
   site: ActiveSiteContext;
@@ -785,6 +816,14 @@ export async function applyValidatedWorkspaceProposal({
     proposal.type === "action.update"
       ? readPayloadToken(binding, input.approvalToken, "action/update", 64000)
       : null;
+  const maturityToken = isWorkspaceLeanMaturityProposal(proposal)
+    ? readPayloadToken(
+        binding,
+        input.approvalToken,
+        proposal.type.replace(".", "/"),
+        64000,
+      )
+    : null;
   const gembaWalkToken = isWorkspaceGembaWalkProposal(proposal)
     ? readPayloadToken(
         binding,
@@ -971,69 +1010,74 @@ export async function applyValidatedWorkspaceProposal({
         64_000,
       )
     : null;
-  const expiresAt = isWorkspaceGembaWalkProposal(proposal)
-    ? gembaWalkToken?.expiresAt
-    : isWorkspaceFiveSAuditProposal(proposal)
-      ? fiveSAuditToken?.expiresAt
-      : isWorkspaceCaseSustainClosureProposal(proposal)
-        ? sustainClosureToken?.expiresAt
-        : isWorkspaceCauseCountermeasureDecisionProposal(proposal)
-          ? causeDecisionToken?.expiresAt
-          : isWorkspaceHypothesisTestProposal(proposal)
-            ? hypothesisTestToken?.expiresAt
-            : proposal.type === "problem_solving.create_action"
-              ? problemSolvingActionToken?.expiresAt
-              : proposal.type === "problem_solving.move_stage"
-                ? stageMoveToken?.expiresAt
-                : proposal.type === "problem_solving.activate_case"
-                  ? caseActivationToken?.expiresAt
-                  : proposal.type === "problem_solving.create_countermeasure"
-                    ? countermeasureToken?.expiresAt
-                    : proposal.type === "problem_solving.create_hypothesis"
-                      ? hypothesisToken?.expiresAt
-                      : proposal.type ===
-                          "problem_solving.create_current_condition_item"
-                        ? currentConditionItemToken?.expiresAt
-                        : proposal.type === "problem_solving.create_containment"
-                          ? containmentToken?.expiresAt
-                          : proposal.type === "benefit.create_standalone"
-                            ? standaloneBenefitToken?.expiresAt
-                            : proposal.type === "project.create_action"
-                              ? projectActionToken?.expiresAt
-                              : proposal.type === "project.create_benefit"
-                                ? projectBenefitToken?.expiresAt
-                                : proposal.type === "suggestion.create_action"
-                                  ? suggestionActionToken?.expiresAt
-                                  : proposal.type ===
-                                      "suggestion.create_project"
-                                    ? suggestionProjectToken?.expiresAt
-                                    : proposal.type === "suggestion.implement"
-                                      ? suggestionImplementToken?.expiresAt
-                                      : proposal.type === "recognition.award"
-                                        ? recognitionAwardToken?.expiresAt
-                                        : proposal.type === "suggestion.review"
-                                          ? suggestionReviewToken?.expiresAt
-                                          : proposal.type === "schedule.update"
-                                            ? scheduleUpdateToken?.expiresAt
+  const expiresAt = isWorkspaceLeanMaturityProposal(proposal)
+    ? maturityToken?.expiresAt
+    : isWorkspaceGembaWalkProposal(proposal)
+      ? gembaWalkToken?.expiresAt
+      : isWorkspaceFiveSAuditProposal(proposal)
+        ? fiveSAuditToken?.expiresAt
+        : isWorkspaceCaseSustainClosureProposal(proposal)
+          ? sustainClosureToken?.expiresAt
+          : isWorkspaceCauseCountermeasureDecisionProposal(proposal)
+            ? causeDecisionToken?.expiresAt
+            : isWorkspaceHypothesisTestProposal(proposal)
+              ? hypothesisTestToken?.expiresAt
+              : proposal.type === "problem_solving.create_action"
+                ? problemSolvingActionToken?.expiresAt
+                : proposal.type === "problem_solving.move_stage"
+                  ? stageMoveToken?.expiresAt
+                  : proposal.type === "problem_solving.activate_case"
+                    ? caseActivationToken?.expiresAt
+                    : proposal.type === "problem_solving.create_countermeasure"
+                      ? countermeasureToken?.expiresAt
+                      : proposal.type === "problem_solving.create_hypothesis"
+                        ? hypothesisToken?.expiresAt
+                        : proposal.type ===
+                            "problem_solving.create_current_condition_item"
+                          ? currentConditionItemToken?.expiresAt
+                          : proposal.type ===
+                              "problem_solving.create_containment"
+                            ? containmentToken?.expiresAt
+                            : proposal.type === "benefit.create_standalone"
+                              ? standaloneBenefitToken?.expiresAt
+                              : proposal.type === "project.create_action"
+                                ? projectActionToken?.expiresAt
+                                : proposal.type === "project.create_benefit"
+                                  ? projectBenefitToken?.expiresAt
+                                  : proposal.type === "suggestion.create_action"
+                                    ? suggestionActionToken?.expiresAt
+                                    : proposal.type ===
+                                        "suggestion.create_project"
+                                      ? suggestionProjectToken?.expiresAt
+                                      : proposal.type === "suggestion.implement"
+                                        ? suggestionImplementToken?.expiresAt
+                                        : proposal.type === "recognition.award"
+                                          ? recognitionAwardToken?.expiresAt
+                                          : proposal.type ===
+                                              "suggestion.review"
+                                            ? suggestionReviewToken?.expiresAt
                                             : proposal.type ===
-                                                "schedule.create"
-                                              ? scheduleToken?.expiresAt
+                                                "schedule.update"
+                                              ? scheduleUpdateToken?.expiresAt
                                               : proposal.type ===
-                                                  "action.update"
-                                                ? actionUpdateToken?.expiresAt
+                                                  "schedule.create"
+                                                ? scheduleToken?.expiresAt
                                                 : proposal.type ===
-                                                    "unit.update"
-                                                  ? updateToken?.expiresAt
-                                                  : setupPurpose
-                                                    ? setupToken?.expiresAt
-                                                    : proposal.type ===
-                                                        "unit.create"
-                                                      ? (hierarchyToken?.expiresAt ??
-                                                        unitToken?.expiresAt)
-                                                      : verifyToken(
-                                                          binding,
-                                                          input.approvalToken,
-                                                        );
+                                                    "action.update"
+                                                  ? actionUpdateToken?.expiresAt
+                                                  : proposal.type ===
+                                                      "unit.update"
+                                                    ? updateToken?.expiresAt
+                                                    : setupPurpose
+                                                      ? setupToken?.expiresAt
+                                                      : proposal.type ===
+                                                          "unit.create"
+                                                        ? (hierarchyToken?.expiresAt ??
+                                                          unitToken?.expiresAt)
+                                                        : verifyToken(
+                                                            binding,
+                                                            input.approvalToken,
+                                                          );
   if (!expiresAt)
     return {
       ok: false,
@@ -1147,6 +1191,7 @@ export async function applyValidatedWorkspaceProposal({
     isWorkspaceCauseCountermeasureDecisionProposal(proposal) ||
     isWorkspaceCaseSustainClosureProposal(proposal) ||
     isWorkspaceFiveSAuditProposal(proposal) ||
+    isWorkspaceLeanMaturityProposal(proposal) ||
     isWorkspaceGembaWalkProposal(proposal)
       ? [input.approvalToken]
       : []),
@@ -1155,6 +1200,71 @@ export async function applyValidatedWorkspaceProposal({
     return { ok: false, message: "This proposal is still being saved." };
   inFlight.add(key);
   try {
+    if (isWorkspaceLeanMaturityProposal(proposal)) {
+      const plan = maturityToken?.values as LeanMaturityPlan | undefined;
+      if (
+        !plan ||
+        proposal.type !== "maturity." + plan.operation ||
+        Buffer.byteLength(JSON.stringify(plan)) > 36000 ||
+        input.setupRetryToken ||
+        input.draftRetryToken ||
+        input.unitRetryToken ||
+        cancelledSince(sessionDetail, input.turnId)
+      )
+        return {
+          ok: false,
+          message:
+            "This Maturity approval is no longer valid. Request a new proposal.",
+        };
+      const context = {
+        supabase,
+        site,
+        organisationId,
+        membershipId,
+        proposal,
+      };
+      const receipt = receipts.get(key);
+      if (receipt?.result && receipt.expiresAt > Date.now()) {
+        const allowed = await validateLeanMaturityReceipt(
+          context,
+          plan,
+          receipt.result.id,
+        );
+        if (!allowed.ok) return allowed;
+        return { ...receipt.result, ...allowed, alreadyCreated: true };
+      }
+      const applied = await applyWorkspaceLeanMaturity(
+        context,
+        plan,
+        input.approvalToken,
+      );
+      if (!applied.ok) return applied;
+      const recordTypes = {
+        start_maturity_assessment: "maturity_assessment_started",
+        upsert_maturity_assessment_answer: "maturity_assessment_answer",
+        upsert_maturity_assessment_note: "maturity_assessment_note",
+        create_maturity_action: "maturity_assessment_action",
+        complete_self_assessment: "maturity_self_assessment_completed",
+        submit_maturity_assessment: "maturity_assessment_submitted",
+      } as const;
+      const result: Created = {
+        ...applied,
+        recordType: recordTypes[plan.operation],
+      };
+      remember(key, { expiresAt, result });
+      for (const path of [
+        "/platform/maturity",
+        "/platform/maturity/assessments",
+        applied.href,
+        "/platform",
+        "/platform/leanai",
+        ...(plan.operation === "create_maturity_action"
+          ? ["/platform/actions", "/platform/actions/" + applied.id]
+          : []),
+      ])
+        revalidatePath(path);
+      return result;
+    }
     if (isWorkspaceGembaWalkProposal(proposal)) {
       const plan = gembaWalkToken?.values as GembaWalkPlan | undefined;
       if (

@@ -10,6 +10,19 @@ import type { CoachEnvelope } from "@/platform/ai/types";
 
 export function decisionApprovalLabel(type: string): string | undefined {
   switch (type) {
+    case "maturity.start_maturity_assessment":
+      return "Approve & Start Maturity Assessment";
+    case "maturity.upsert_maturity_assessment_answer":
+      return "Approve & Save Maturity Answer";
+    case "maturity.upsert_maturity_assessment_note":
+      return "Approve & Save Maturity Note";
+    case "maturity.create_maturity_action":
+      return "Approve & Create Maturity Action";
+    case "maturity.complete_self_assessment":
+      return "Approve & Complete Self-Assessment";
+    case "maturity.submit_maturity_assessment":
+      return "Approve & Submit Maturity Assessment";
+
     case "gemba.start_gemba_walk":
       return "Approve & Start Gemba Walk";
     case "gemba.upsert_gemba_walk_answer":
@@ -71,6 +84,8 @@ export function isCaseSustainLongAnswer(
     "case_sustain_closure_rationale",
     "five_s_audit_answer",
     "five_s_finding_observation",
+    "maturity_answer",
+    "maturity_note_text",
     "gemba_walk_answer",
     "gemba_observation_text",
     "gemba_walk_summary",

@@ -540,7 +540,22 @@ export function LeanAiWorkspace({
         result.envelope.permission_note,
       );
       setMessages((rows) => [
-        ...rows,
+        ...(result.envelope.message === "Maturity request cancelled."
+          ? rows.map((row) =>
+              row.cards
+                ? {
+                    ...row,
+                    cards: row.cards.map((card) =>
+                      card.kind === "proposal" &&
+                      !card.settled &&
+                      card.approval?.proposal.type.startsWith("maturity.")
+                        ? { ...card, settled: "Cancelled" }
+                        : card,
+                    ),
+                  }
+                : row,
+            )
+          : rows),
         {
           id: replyId,
           role: "assistant",
@@ -884,6 +899,30 @@ export function LeanAiWorkspace({
             "Open Gemba walk",
           ],
           gemba_walk_action: ["Gemba action created", "Open Gemba walk"],
+          maturity_assessment_started: [
+            "Maturity assessment started",
+            "Open Maturity assessment",
+          ],
+          maturity_assessment_answer: [
+            "Maturity answer saved",
+            "Open Maturity assessment",
+          ],
+          maturity_assessment_note: [
+            "Maturity note saved",
+            "Open Maturity assessment",
+          ],
+          maturity_assessment_action: [
+            "Maturity action created",
+            "Open Maturity assessment",
+          ],
+          maturity_self_assessment_completed: [
+            "Self-assessment completed",
+            "Open Maturity assessment",
+          ],
+          maturity_assessment_submitted: [
+            "Maturity assessment submitted",
+            "Open Maturity assessment",
+          ],
           gemba_walk_completed: ["Gemba walk completed", "Open Gemba walk"],
           maturity_assessment: [
             "Maturity assessment started",
@@ -948,82 +987,97 @@ export function LeanAiWorkspace({
             ? null
             : completionSummaryRaw;
         const description =
-          result.recordType === "gemba_walk_completed" ||
-          result.recordType === "five_s_audit_completed"
-            ? [
-                safeCompletionText(result.label),
-                result.recordType === "gemba_walk_completed" &&
-                completionSummary
-                  ? "Summary: " + completionSummary
-                  : null,
-                safeCompletionText(result.warning),
-              ]
-                .filter(Boolean)
+          result.recordType === "maturity_self_assessment_completed"
+            ? [result.label, result.completionSummary, result.warning]
+                .map(safeCompletionText)
+                .filter((v) => v && !/^(null|undefined)$/i.test(v))
                 .join("\n")
-            : result.recordType === "unit" ||
-                result.recordType ===
-                  "problem_solving_hypothesis_test_completed" ||
-                result.recordType === "problem_solving_stage_move" ||
-                result.recordType === "problem_solving_case_activation" ||
-                result.actionUpdated
-              ? [result.label, result.warning].filter(Boolean).join(". ")
-              : result.warning;
+            : result.recordType === "gemba_walk_completed" ||
+                result.recordType === "five_s_audit_completed"
+              ? [
+                  safeCompletionText(result.label),
+                  result.recordType === "gemba_walk_completed" &&
+                  completionSummary
+                    ? "Summary: " + completionSummary
+                    : null,
+                  safeCompletionText(result.warning),
+                ]
+                  .filter(Boolean)
+                  .join("\n")
+              : result.recordType === "unit" ||
+                  result.recordType ===
+                    "problem_solving_hypothesis_test_completed" ||
+                  result.recordType === "problem_solving_stage_move" ||
+                  result.recordType === "problem_solving_case_activation" ||
+                  result.actionUpdated
+                ? [result.label, result.warning].filter(Boolean).join(". ")
+                : result.warning;
         updateProposal((proposal) => [
           {
             ...proposal,
             settled:
-              result.recordType === "gemba_walk_completed"
-                ? "Completed"
-                : result.recordType === "problem_solving_case_close"
-                  ? "Closed"
+              result.recordType === "maturity_assessment_submitted"
+                ? "Submitted"
+                : result.recordType === "maturity_assessment_answer" ||
+                    result.recordType === "maturity_assessment_note"
+                  ? "Saved"
                   : result.recordType ===
-                      "problem_solving_lessons_learned_create"
-                    ? "Recorded"
-                    : result.recordType ===
-                          "problem_solving_problem_statement_update" ||
-                        result.recordType ===
-                          "problem_solving_target_condition_update" ||
-                        result.recordType ===
-                          "problem_solving_sustain_plan_upsert" ||
-                        result.recordType === "problem_solving_cause_verify" ||
-                        result.recordType === "problem_solving_cause_reject" ||
-                        result.recordType ===
-                          "problem_solving_current_condition_verify" ||
-                        result.recordType ===
-                          "problem_solving_countermeasure_select" ||
-                        result.recordType ===
-                          "problem_solving_countermeasure_reject" ||
-                        result.recordType ===
-                          "problem_solving_countermeasure_cause_links"
-                      ? "Updated"
+                        "maturity_self_assessment_completed" ||
+                      result.recordType === "gemba_walk_completed"
+                    ? "Completed"
+                    : result.recordType === "problem_solving_case_close"
+                      ? "Closed"
                       : result.recordType ===
-                          "problem_solving_hypothesis_test_cancelled"
-                        ? "Cancelled"
+                          "problem_solving_lessons_learned_create"
+                        ? "Recorded"
                         : result.recordType ===
-                            "problem_solving_hypothesis_test_completed"
-                          ? "Completed"
-                          : result.recordType === "problem_solving_stage_move"
-                            ? "Updated"
+                              "problem_solving_problem_statement_update" ||
+                            result.recordType ===
+                              "problem_solving_target_condition_update" ||
+                            result.recordType ===
+                              "problem_solving_sustain_plan_upsert" ||
+                            result.recordType ===
+                              "problem_solving_cause_verify" ||
+                            result.recordType ===
+                              "problem_solving_cause_reject" ||
+                            result.recordType ===
+                              "problem_solving_current_condition_verify" ||
+                            result.recordType ===
+                              "problem_solving_countermeasure_select" ||
+                            result.recordType ===
+                              "problem_solving_countermeasure_reject" ||
+                            result.recordType ===
+                              "problem_solving_countermeasure_cause_links"
+                          ? "Updated"
+                          : result.recordType ===
+                              "problem_solving_hypothesis_test_cancelled"
+                            ? "Cancelled"
                             : result.recordType ===
-                                "problem_solving_case_activation"
-                              ? "Activated"
-                              : result.suggestionImplemented
-                                ? "Implemented"
-                                : reviewStatus
-                                  ? reviewStatus[1]
-                                  : result.scheduleUpdated
-                                    ? (
-                                        {
-                                          updated: "Updated",
-                                          deactivated: "Deactivated",
-                                          reactivated: "Reactivated",
-                                        } as const
-                                      )[result.scheduleUpdated]
-                                    : (result.recordType === "unit" &&
-                                          result.unitUpdated) ||
-                                        result.actionUpdated
-                                      ? "Updated"
-                                      : "Created",
+                                "problem_solving_hypothesis_test_completed"
+                              ? "Completed"
+                              : result.recordType ===
+                                  "problem_solving_stage_move"
+                                ? "Updated"
+                                : result.recordType ===
+                                    "problem_solving_case_activation"
+                                  ? "Activated"
+                                  : result.suggestionImplemented
+                                    ? "Implemented"
+                                    : reviewStatus
+                                      ? reviewStatus[1]
+                                      : result.scheduleUpdated
+                                        ? (
+                                            {
+                                              updated: "Updated",
+                                              deactivated: "Deactivated",
+                                              reactivated: "Reactivated",
+                                            } as const
+                                          )[result.scheduleUpdated]
+                                        : (result.recordType === "unit" &&
+                                              result.unitUpdated) ||
+                                            result.actionUpdated
+                                          ? "Updated"
+                                          : "Created",
           },
           {
             id: `${card.id}-created`,

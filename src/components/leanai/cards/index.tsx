@@ -404,7 +404,15 @@ export function LeanAiProposalCard({
         </p>
       )}
       {card.note && (
-        <p className="text-sm break-words text-muted-foreground">{card.note}</p>
+        <p
+          className={
+            card.approval?.proposal.type.startsWith("maturity.")
+              ? "rounded border border-amber-500 p-3 text-sm font-semibold break-words"
+              : "text-sm break-words text-muted-foreground"
+          }
+        >
+          {card.note}
+        </p>
       )}
       {card.settled || state.submitted ? (
         <p role="status" className={`${styles.settled} text-sm`}>

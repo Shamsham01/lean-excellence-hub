@@ -2035,6 +2035,181 @@ describe("LeanAI Workspace", () => {
     },
   );
 
+  it.each(["cancel", "replay", "no overall score"])(
+    "handles Maturity status %s",
+    async (scenario) => {
+      const proposal = {
+        type: "maturity.complete_self_assessment",
+        maturity_self_complete: { target: "self" },
+      };
+      send.mockResolvedValueOnce({
+        ...reply,
+        envelope: {
+          ...reply.envelope,
+          proposal: null,
+          record_proposal: proposal,
+        },
+        recordApproval: {
+          turnId: "turn",
+          proposalKey: "proposal",
+          token: "signed",
+          preview: {
+            title: "Review Maturity completion",
+            target: "Maturity",
+            changes: [],
+          },
+        },
+      });
+      mount();
+      await ask("Complete my self-assessment", "Review Maturity completion");
+      const name = "Approve & Complete Self-Assessment";
+      if (scenario === "cancel") {
+        send.mockResolvedValueOnce({
+          ...reply,
+          envelope: {
+            ...reply.envelope,
+            proposal: null,
+            message: "Maturity request cancelled.",
+          },
+        });
+        await ask("Cancel", "Maturity request cancelled.");
+        expect(screen.queryByRole("button", { name })).toBeNull();
+        expect(apply).not.toHaveBeenCalled();
+        return;
+      }
+      const completionSummary =
+        scenario === "replay"
+          ? "Saved self-assessment score: 3.5"
+          : "No overall score was saved.";
+      apply.mockResolvedValueOnce({
+        ok: true,
+        recordType: "maturity_self_assessment_completed",
+        alreadyCreated: scenario === "replay",
+        label: "Self assessment",
+        completionSummary,
+        warning: "Review the saved result.",
+        href: "/platform/maturity/assessments/test",
+      });
+      fireEvent.click(await screen.findByRole("button", { name }));
+      const region = await screen.findByRole("region", {
+        name: "Self-assessment completed",
+      });
+      expect(region).toHaveTextContent(completionSummary);
+      expect(region).toHaveTextContent("Review the saved result.");
+    },
+  );
+  it.each([
+    [
+      "start_maturity_assessment",
+      "maturity_assessment_start",
+      "maturity_assessment_started",
+      "Maturity assessment started",
+      "Approve & Start Maturity Assessment",
+    ],
+    [
+      "upsert_maturity_assessment_answer",
+      "maturity_answer_upsert",
+      "maturity_assessment_answer",
+      "Maturity answer saved",
+      "Approve & Save Maturity Answer",
+    ],
+    [
+      "upsert_maturity_assessment_note",
+      "maturity_note_upsert",
+      "maturity_assessment_note",
+      "Maturity note saved",
+      "Approve & Save Maturity Note",
+    ],
+    [
+      "create_maturity_action",
+      "maturity_action_create",
+      "maturity_assessment_action",
+      "Maturity action created",
+      "Approve & Create Maturity Action",
+    ],
+    [
+      "complete_self_assessment",
+      "maturity_self_complete",
+      "maturity_self_assessment_completed",
+      "Self-assessment completed",
+      "Approve & Complete Self-Assessment",
+    ],
+    [
+      "submit_maturity_assessment",
+      "maturity_formal_submit",
+      "maturity_assessment_submitted",
+      "Maturity assessment submitted",
+      "Approve & Submit Maturity Assessment",
+    ],
+  ])(
+    "renders Maturity operation %s with separate approval",
+    async (op, key, recordType, title, button) => {
+      const proposal = { type: "maturity." + op, [key]: { target: "Packing" } };
+      const note =
+        op === "complete_self_assessment"
+          ? "This will complete the self-assessment and calculate its scores. Completed self-assessments cannot be edited. This does not publish an official result."
+          : "Only approved values will be saved.";
+      send.mockResolvedValueOnce({
+        ...reply,
+        envelope: {
+          ...reply.envelope,
+          proposal: null,
+          record_proposal: proposal,
+        },
+        recordApproval: {
+          turnId: "turn",
+          proposalKey: "key",
+          token: "signed",
+          preview: {
+            title: "Review Maturity assessment",
+            target: "Maturity",
+            changes: [
+              {
+                label: "Question",
+                value: "Changed",
+                before: "Not answered",
+                after: "4",
+              },
+            ],
+            note,
+          },
+        },
+      });
+      apply.mockResolvedValueOnce({
+        ok: true,
+        recordType,
+        label: "Self assessment · Packing",
+        completionSummary:
+          recordType === "maturity_self_assessment_completed"
+            ? "Saved score 2c16534f-5ab5-4646-baca-50acf943b48c"
+            : null,
+        href: "/platform/maturity/assessments/test",
+      });
+      mount();
+      await ask("Maturity assessment request", "Review Maturity assessment");
+      expect(apply).not.toHaveBeenCalled();
+      expect(screen.getByText("Before: Not answered")).toBeVisible();
+      expect(screen.getByText("After: 4")).toBeVisible();
+      expect(screen.getByText("Review carefully:")).toBeVisible();
+      expect(screen.getByText(note, { exact: false })).toBeVisible();
+      expect(
+        screen.getByText(`Nothing is saved until you click ${button}.`),
+      ).toBeVisible();
+      fireEvent.click(await screen.findByRole("button", { name: button }));
+      const card = within(await screen.findByRole("region", { name: title }));
+      if (recordType === "maturity_self_assessment_completed") {
+        expect(
+          card.getByText("Self assessment · Packing Saved score [redacted]", {
+            exact: false,
+          }),
+        ).toBeVisible();
+      }
+      expect(
+        card.getByRole("link", { name: "Open Maturity assessment" }),
+      ).toHaveAttribute("href", "/platform/maturity/assessments/test");
+    },
+  );
+
   it.each([
     [
       "start_gemba_walk",
