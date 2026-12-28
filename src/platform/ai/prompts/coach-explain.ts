@@ -1,3 +1,4 @@
+import { GEMBA_OBSERVATION_TYPES } from "@/modules/operational/gemba-display";
 import { CLOSURE_OUTCOMES } from "@/lib/problem-solving/closure";
 import { CURRENT_CONDITION_CATEGORIES } from "@/lib/problem-solving/types";
 import {
@@ -12,6 +13,7 @@ import {
   WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_TYPES,
   WORKSPACE_CASE_SUSTAIN_CLOSURE_TYPES,
   WORKSPACE_FIVE_S_AUDIT_TYPES,
+  WORKSPACE_GEMBA_WALK_TYPES,
   WORKSPACE_ACTION_UPDATE_STATUSES,
   WORKSPACE_QUESTION_FIELDS,
   WORKSPACE_SETUP_TYPES,
@@ -100,6 +102,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             ...WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_TYPES,
             ...WORKSPACE_CASE_SUSTAIN_CLOSURE_TYPES,
             ...WORKSPACE_FIVE_S_AUDIT_TYPES,
+            ...WORKSPACE_GEMBA_WALK_TYPES,
             "problem_solving.create_countermeasure",
             "problem_solving.activate_case",
             "problem_solving.create_current_condition_item",
@@ -320,6 +323,57 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
         five_s_audit_complete: nullable(
           strictObject({
             target: NULLABLE_TEXT,
+          }),
+        ),
+        gemba_walk_start: nullable(
+          strictObject({
+            definition: NULLABLE_TEXT,
+            area: NULLABLE_TEXT,
+            schedule: NULLABLE_TEXT,
+          }),
+        ),
+        gemba_answer_upsert: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            question: NULLABLE_TEXT,
+            answer: NULLABLE_TEXT,
+            not_applicable: { type: ["boolean", "null"] },
+          }),
+        ),
+        gemba_observation_create: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            observation: NULLABLE_TEXT,
+            section: NULLABLE_TEXT,
+            question: NULLABLE_TEXT,
+            severity: NULLABLE_TEXT,
+            priority: NULLABLE_TEXT,
+            observation_type: nullable({
+              type: "string",
+              enum: [...GEMBA_OBSERVATION_TYPES],
+            }),
+          }),
+        ),
+        gemba_action_create: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            title: NULLABLE_TEXT,
+            description: NULLABLE_TEXT,
+            assignee: NULLABLE_TEXT,
+            due_date: NULLABLE_TEXT,
+            priority: nullable({
+              type: "string",
+              enum: [...WORKSPACE_ACTION_PRIORITIES],
+            }),
+            section: NULLABLE_TEXT,
+            question: NULLABLE_TEXT,
+            observation: NULLABLE_TEXT,
+          }),
+        ),
+        gemba_walk_complete: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            summary: NULLABLE_TEXT,
           }),
         ),
         case_close: nullable(

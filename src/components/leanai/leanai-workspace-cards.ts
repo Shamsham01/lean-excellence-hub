@@ -10,6 +10,16 @@ import type { CoachEnvelope } from "@/platform/ai/types";
 
 export function decisionApprovalLabel(type: string): string | undefined {
   switch (type) {
+    case "gemba.start_gemba_walk":
+      return "Approve & Start Gemba Walk";
+    case "gemba.upsert_gemba_walk_answer":
+      return "Approve & Save Gemba Answer";
+    case "gemba.create_gemba_observation":
+      return "Approve & Record Gemba Observation";
+    case "gemba.create_gemba_action":
+      return "Approve & Create Gemba Action";
+    case "gemba.complete_gemba_walk":
+      return "Approve & Complete Gemba Walk";
     case "five_s.start_five_s_audit":
       return "Approve & Start 5S Audit";
     case "five_s.upsert_five_s_audit_answer":
@@ -61,6 +71,9 @@ export function isCaseSustainLongAnswer(
     "case_sustain_closure_rationale",
     "five_s_audit_answer",
     "five_s_finding_observation",
+    "gemba_walk_answer",
+    "gemba_observation_text",
+    "gemba_walk_summary",
   ].includes(field ?? "");
 }
 

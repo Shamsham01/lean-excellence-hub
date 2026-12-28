@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v35");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v36");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -431,6 +431,85 @@ describe("LeanAI attachment prompt and fake provider", () => {
           case_close: null,
           [payload]: expected,
         },
+      });
+    },
+  );
+  it.each([
+    [
+      "Start a Gemba walk using Step 32 Gemba Definition in Packing",
+      "start_gemba_walk",
+      "gemba_walk_start",
+      {
+        definition: "Step 32 Gemba Definition",
+        area: "Packing",
+        schedule: null,
+      },
+    ],
+    [
+      'Answer the question in the Packing Gemba walk "What is the condition of the bench?" with Bench is tidy',
+      "upsert_gemba_walk_answer",
+      "gemba_answer_upsert",
+      {
+        target: "Packing",
+        question: "What is the condition of the bench?",
+        answer: "Bench is tidy",
+        not_applicable: false,
+      },
+    ],
+    [
+      'Record an issue observation in the Packing Gemba walk under Workplace for "What is the condition of the bench?": Unused boxes remain at the bench',
+      "create_gemba_observation",
+      "gemba_observation_create",
+      {
+        target: "Packing",
+        observation: "Unused boxes remain at the bench",
+        observation_type: "issue",
+        section: "Workplace",
+        question: "What is the condition of the bench?",
+        severity: null,
+        priority: null,
+      },
+    ],
+    [
+      "Raise an action in the Packing Gemba walk linked to the observation Unused boxes remain at the bench, assigned to me and due 2099-01-15, titled Remove unused boxes",
+      "create_gemba_action",
+      "gemba_action_create",
+      {
+        target: "Packing",
+        observation: "Unused boxes remain at the bench",
+        title: "Remove unused boxes",
+        assignee: "me",
+        due_date: "2099-01-15",
+        description: null,
+        priority: null,
+        section: null,
+        question: null,
+      },
+    ],
+    [
+      "Complete the Packing Gemba walk",
+      "complete_gemba_walk",
+      "gemba_walk_complete",
+      { target: "Packing", summary: null },
+    ],
+    [
+      "Don’t complete the Packing Gemba walk",
+      "complete_gemba_walk",
+      "gemba_walk_complete",
+      { target: "Packing", summary: null },
+    ],
+    [
+      "Complete the Packing Gemba walk with summary Follow-up action agreed",
+      "complete_gemba_walk",
+      "gemba_walk_complete",
+      { target: "Packing", summary: "Follow-up action agreed" },
+    ],
+  ] as const)(
+    "parses natural Gemba fixture %s",
+    async (request, type, key, expected) => {
+      const result = await provider.createResponse(input(request));
+      expect(result.parsedJson).toMatchObject({
+        record_proposal: { type: "gemba." + type, [key]: expected },
       });
     },
   );

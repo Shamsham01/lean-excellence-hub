@@ -130,6 +130,11 @@ vi.mock(
     applyWorkspaceCurrentConditionItem: vi.fn(),
   }),
 );
+vi.mock("@/app/(platform)/platform/leanai/assistant/gemba-walk-plan", () => ({
+  prepareWorkspaceGembaWalk: vi.fn(),
+  applyWorkspaceGembaWalk: vi.fn(),
+  validateGembaWalkReceipt: vi.fn(),
+}));
 vi.mock("@/app/(platform)/platform/leanai/assistant/five-s-audit-plan", () => ({
   prepareWorkspaceFiveSAudit: vi.fn(),
   applyWorkspaceFiveSAudit: vi.fn(),
@@ -919,6 +924,61 @@ describe("dedicated workspace action", () => {
         [field as string]: value,
       }) as WorkspaceRecordProposal,
   );
+  const gembaWalkProposals: WorkspaceRecordProposal[] = [
+    [
+      "start_gemba_walk",
+      "gemba_walk_start",
+      { definition: null, area: null, schedule: null },
+    ],
+    [
+      "upsert_gemba_walk_answer",
+      "gemba_answer_upsert",
+      { target: null, question: null, answer: null, not_applicable: null },
+    ],
+    [
+      "create_gemba_observation",
+      "gemba_observation_create",
+      {
+        target: null,
+        observation: null,
+        section: null,
+        question: null,
+        severity: null,
+        priority: null,
+        observation_type: null,
+      },
+    ],
+    [
+      "create_gemba_action",
+      "gemba_action_create",
+      {
+        target: null,
+        title: null,
+        description: null,
+        assignee: null,
+        due_date: null,
+        priority: null,
+        section: null,
+        question: null,
+        observation: null,
+      },
+    ],
+    [
+      "complete_gemba_walk",
+      "gemba_walk_complete",
+      { target: null, summary: null },
+    ],
+  ].map(
+    ([op, field, value]) =>
+      ({
+        ...hypothesisTestProposals[0],
+        type: "gemba." + op,
+        hypothesis_test_create: null,
+        hypothesis_test_complete: null,
+        hypothesis_test_cancel: null,
+        [field as string]: value,
+      }) as WorkspaceRecordProposal,
+  );
   const blockedProposals: WorkspaceRecordProposal[] = [
     {
       type: "recognition.award",
@@ -1389,6 +1449,7 @@ describe("dedicated workspace action", () => {
     ...causeDecisionProposals,
     ...sustainClosureProposals,
     ...fiveSAuditProposals,
+    ...gembaWalkProposals,
   ];
   async function attachmentDraftTurn(
     proposal: WorkspaceRecordProposal,
@@ -1600,11 +1661,40 @@ describe("dedicated workspace action", () => {
       expect(prepareWorkspaceFiveSAudit).not.toHaveBeenCalled();
     },
   );
+  it.each(gembaWalkProposals)(
+    "blocks read-only preparation for $type",
+    async (proposal) => {
+      const { send } = await attachmentDraftTurn(proposal, false);
+      const { loadCurrentOrganisationTrial } =
+        await import("@/modules/trial/load");
+      const { prepareWorkspaceGembaWalk } =
+        await import("@/app/(platform)/platform/leanai/assistant/gemba-walk-plan");
+      vi.mocked(prepareWorkspaceGembaWalk).mockClear();
+      vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+        active: true,
+        daysLeft: 0,
+        expiresAt: "2026-12-18T00:00:00Z",
+        leanAiCreditCap: 0,
+        nextStep: null,
+        planCode: "trial",
+        readOnly: true,
+        setup: [],
+        siteLimit: 1,
+        status: "expired",
+      });
+      expect(await send()).toMatchObject({
+        ok: true,
+        envelope: { message: expect.stringContaining("read-only") },
+      });
+      expect(prepareWorkspaceGembaWalk).not.toHaveBeenCalled();
+    },
+  );
   it.each([
     ...hypothesisTestProposals,
     ...causeDecisionProposals,
     ...sustainClosureProposals,
     ...fiveSAuditProposals,
+    ...gembaWalkProposals,
   ])("blocks unavailable LeanAI before preparing $type", async (proposal) => {
     const { send } = await attachmentDraftTurn(proposal, false);
     const { assessCoachAiEligibility } =
@@ -2219,6 +2309,7 @@ describe("dedicated workspace action", () => {
     ...causeDecisionProposals,
     ...sustainClosureProposals,
     ...fiveSAuditProposals,
+    ...gembaWalkProposals,
   ])("blocks read-only approval for $type", async (proposal) => {
     const mocks = await setup(false);
     const { loadCurrentOrganisationTrial } =

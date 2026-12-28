@@ -1,4 +1,8 @@
 import {
+  GEMBA_OBSERVATION_TYPES,
+  formatGembaObservationType,
+} from "@/modules/operational/gemba-display";
+import {
   CLOSURE_OUTCOMES,
   type ClosureOutcome,
 } from "@/lib/problem-solving/closure";
@@ -663,6 +667,98 @@ export const WORKSPACE_FIVE_S_AUDIT_QUESTION_FIELDS = [
   "five_s_audit_action",
 ] as const;
 
+export const WORKSPACE_GEMBA_WALK_TYPES = [
+  "gemba.start_gemba_walk",
+  "gemba.upsert_gemba_walk_answer",
+  "gemba.create_gemba_observation",
+  "gemba.create_gemba_action",
+  "gemba.complete_gemba_walk",
+] as const;
+const GEMBA_WALK_KEYS = [
+  "gemba_walk_start",
+  "gemba_answer_upsert",
+  "gemba_observation_create",
+  "gemba_action_create",
+  "gemba_walk_complete",
+] as const;
+type GembaWalkPayloads = {
+  gemba_walk_start: {
+    definition: string | null;
+    area: string | null;
+    schedule: string | null;
+  };
+  gemba_answer_upsert: {
+    target: string | null;
+    question: string | null;
+    answer: string | null;
+    not_applicable: boolean | null;
+  };
+  gemba_observation_create: {
+    target: string | null;
+    observation: string | null;
+    section: string | null;
+    question: string | null;
+    severity: string | null;
+    priority: string | null;
+    observation_type: string | null;
+  };
+  gemba_action_create: {
+    target: string | null;
+    title: string | null;
+    description: string | null;
+    assignee: string | null;
+    due_date: string | null;
+    priority: "low" | "normal" | "high" | "urgent" | null;
+    section: string | null;
+    question: string | null;
+    observation: string | null;
+  };
+  gemba_walk_complete: {
+    target: string | null;
+    summary: string | null;
+  };
+};
+type GembaWalkBase = FiveSAuditBase & {
+  [K in keyof FiveSAuditPayloads]?: null;
+};
+type GembaWalkProposal<
+  Type extends (typeof WORKSPACE_GEMBA_WALK_TYPES)[number],
+  Key extends keyof GembaWalkPayloads,
+> = GembaWalkBase & { type: Type } & Pick<GembaWalkPayloads, Key> & {
+    [K in Exclude<keyof GembaWalkPayloads, Key>]?: null;
+  };
+export type WorkspaceGembaWalkProposal =
+  | GembaWalkProposal<"gemba.start_gemba_walk", "gemba_walk_start">
+  | GembaWalkProposal<"gemba.upsert_gemba_walk_answer", "gemba_answer_upsert">
+  | GembaWalkProposal<
+      "gemba.create_gemba_observation",
+      "gemba_observation_create"
+    >
+  | GembaWalkProposal<"gemba.create_gemba_action", "gemba_action_create">
+  | GembaWalkProposal<"gemba.complete_gemba_walk", "gemba_walk_complete">;
+export function isWorkspaceGembaWalkProposal(
+  proposal: WorkspaceRecordProposal,
+): proposal is WorkspaceGembaWalkProposal {
+  return WORKSPACE_GEMBA_WALK_TYPES.some((type) => proposal.type === type);
+}
+export const isGembaWalkProposal = isWorkspaceGembaWalkProposal;
+export const WORKSPACE_GEMBA_WALK_QUESTION_FIELDS = [
+  "gemba_walk_target",
+  "gemba_walk_definition",
+  "gemba_walk_area",
+  "gemba_walk_schedule",
+  "gemba_walk_question",
+  "gemba_walk_answer",
+  "gemba_observation_text",
+  "gemba_observation_type",
+  "gemba_walk_summary",
+  "gemba_action_title",
+  "gemba_action_assignee",
+  "gemba_action_due_date",
+  "gemba_action_link",
+  "gemba_walk_action",
+] as const;
+
 export const WORKSPACE_CASE_SUSTAIN_CLOSURE_QUESTION_FIELDS = [
   "problem_statement_update_value",
   "target_condition_update_value",
@@ -709,6 +805,7 @@ export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
 
 export const WORKSPACE_QUESTION_FIELDS = [
   ...WORKSPACE_FIVE_S_AUDIT_QUESTION_FIELDS,
+  ...WORKSPACE_GEMBA_WALK_QUESTION_FIELDS,
   ...WORKSPACE_CASE_SUSTAIN_CLOSURE_QUESTION_FIELDS,
   ...WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_QUESTION_FIELDS,
   ...WORKSPACE_HYPOTHESIS_TEST_QUESTION_FIELDS,
@@ -962,6 +1059,7 @@ export function isWorkspaceDraftProposal(
 }
 
 export type WorkspaceRecordProposal =
+  | WorkspaceGembaWalkProposal
   | WorkspaceFiveSAuditProposal
   | WorkspaceCaseSustainClosureProposal
   | WorkspaceCauseCountermeasureDecisionProposal
@@ -1094,6 +1192,7 @@ export function parseWorkspaceQuestionCard(
       const option = record(entry);
       if (!option) continue;
       const maxOption =
+        WORKSPACE_GEMBA_WALK_QUESTION_FIELDS.some((key) => key === field) ||
         WORKSPACE_FIVE_S_AUDIT_QUESTION_FIELDS.some((key) => key === field) ||
         WORKSPACE_CASE_SUSTAIN_CLOSURE_QUESTION_FIELDS.some(
           (key) => key === field,
@@ -1389,6 +1488,7 @@ export function parseWorkspaceRecordProposal(
       "action",
       "unit",
       "why",
+      ...GEMBA_WALK_KEYS.filter((k) => Object.hasOwn(proposal, k)),
       ...FIVE_S_AUDIT_KEYS.filter((k) => Object.hasOwn(proposal, k)),
       ...CASE_SUSTAIN_CLOSURE_KEYS.filter((k) => Object.hasOwn(proposal, k)),
       ...CAUSE_COUNTERMEASURE_DECISION_KEYS.filter((k) =>
@@ -1453,6 +1553,159 @@ export function parseWorkspaceRecordProposal(
     "problem_solving.complete_hypothesis_test",
     "problem_solving.cancel_hypothesis_test",
   ] as const;
+  const gembaIndex = WORKSPACE_GEMBA_WALK_TYPES.findIndex(
+    (type) => type === proposal.type,
+  );
+  if (gembaIndex >= 0) {
+    const selectedKey = GEMBA_WALK_KEYS[gembaIndex]!;
+    const baseKeys = [
+      "suggestion",
+      "action",
+      "unit",
+      "setup",
+      "problem_solving_case",
+      "project",
+      "schedule",
+      "suggestion_review",
+      "recognition",
+      "suggestion_implementation",
+      "suggestion_project",
+      "suggestion_action",
+      "project_benefit",
+      "project_action",
+      "standalone_benefit",
+      "containment",
+      "current_condition_item",
+      "hypothesis",
+      "countermeasure",
+      "case_activation",
+      "stage_move",
+      "problem_solving_action",
+    ] as const;
+
+    const nullableKeys = [
+      ...testKeys,
+      ...CAUSE_COUNTERMEASURE_DECISION_KEYS,
+      ...CASE_SUSTAIN_CLOSURE_KEYS,
+      ...FIVE_S_AUDIT_KEYS,
+      ...GEMBA_WALK_KEYS,
+    ];
+    if (
+      baseKeys.some((k) => proposal[k] !== null) ||
+      nullableKeys.some(
+        (k) =>
+          k !== selectedKey &&
+          Object.hasOwn(proposal, k) &&
+          proposal[k] !== null,
+      )
+    )
+      return undefined;
+    const d = record(proposal[selectedKey]);
+    const fields = [
+      ["definition", "area", "schedule"],
+      ["target", "question", "answer", "not_applicable"],
+      [
+        "target",
+        "observation",
+        "section",
+        "question",
+        "severity",
+        "priority",
+        "observation_type",
+      ],
+      [
+        "target",
+        "title",
+        "description",
+        "assignee",
+        "due_date",
+        "priority",
+        "section",
+        "question",
+        "observation",
+      ],
+      ["target", "summary"],
+    ][gembaIndex]!;
+    if (!d || !exactKeys(d, fields)) return undefined;
+    const parsed: Record<string, string | boolean | null> = {};
+    for (const field of fields) {
+      const v = d[field];
+      if (v === null) {
+        parsed[field] = null;
+        continue;
+      }
+      if (field === "not_applicable") {
+        if (typeof v !== "boolean") return undefined;
+        parsed[field] = v;
+        continue;
+      }
+      if (typeof v !== "string") return undefined;
+      if (field === "observation_type") {
+        const known = GEMBA_OBSERVATION_TYPES.some(
+          (kind) =>
+            kind === v ||
+            formatGembaObservationType(kind).toLowerCase() ===
+              v.trim().toLowerCase(),
+        );
+        if (!known) return undefined;
+      }
+      if (field === "due_date") {
+        const date = isoDate(v);
+        if (!date) return undefined;
+        parsed[field] = date;
+        continue;
+      }
+      if (field === "priority" && selectedKey === "gemba_action_create") {
+        if (!WORKSPACE_ACTION_PRIORITIES.some((p) => p === v)) return undefined;
+        parsed[field] = v;
+        continue;
+      }
+      const limit =
+        field === "answer" || field === "description" || field === "summary"
+          ? 4000
+          : field === "observation" || field === "question"
+            ? 2000
+            : field === "title"
+              ? 200
+              : field === "severity" || field === "priority"
+                ? 100
+                : field === "target"
+                  ? 512
+                  : 160;
+      const text = v.trim();
+      const optionalBlank =
+        field === "description" ||
+        field === "summary" ||
+        field === "severity" ||
+        (field === "priority" && selectedKey === "gemba_observation_create");
+      if (
+        /[<>]/u.test(v) ||
+        /[\p{Cc}\p{Cf}]/u.test(v.replace(/[\t\r\n]/g, "")) ||
+        /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(v) ||
+        text.length > limit ||
+        (!text && !optionalBlank)
+      )
+        return undefined;
+      parsed[field] = text || null;
+    }
+    return {
+      ...Object.fromEntries(baseKeys.map((k) => [k, null])),
+      ...Object.fromEntries(
+        nullableKeys
+          .filter((k) => k !== selectedKey && Object.hasOwn(proposal, k))
+          .map((k) => [k, null]),
+      ),
+      type: WORKSPACE_GEMBA_WALK_TYPES[gembaIndex],
+      [selectedKey]: parsed,
+      why,
+    } as WorkspaceGembaWalkProposal;
+  }
+  if (
+    GEMBA_WALK_KEYS.some(
+      (k) => Object.hasOwn(proposal, k) && proposal[k] !== null,
+    )
+  )
+    return undefined;
   const fiveSIndex = WORKSPACE_FIVE_S_AUDIT_TYPES.findIndex(
     (type) => type === proposal.type,
   );

@@ -2010,7 +2010,8 @@ describe("LeanAI Workspace", () => {
       apply.mockResolvedValueOnce({
         ok: true,
         recordType,
-        label: "Packing",
+        label:
+          recordType === "five_s_audit_completed" ? "Packing · 87%" : "Packing",
         href: "/platform/5s/audits/audit-id",
       });
       mount();
@@ -2025,10 +2026,161 @@ describe("LeanAI Workspace", () => {
       ).toBeVisible();
       fireEvent.click(await screen.findByRole("button", { name: button }));
       const card = within(await screen.findByRole("region", { name: title }));
+      if (recordType === "five_s_audit_completed")
+        expect(card.getByText("Packing · 87%")).toBeVisible();
       expect(card.getByRole("link", { name: "Open 5S audit" })).toHaveAttribute(
         "href",
         "/platform/5s/audits/audit-id",
       );
+    },
+  );
+
+  it.each([
+    [
+      "start_gemba_walk",
+      "gemba_walk_start",
+      "gemba_walk",
+      "Gemba walk started",
+      "Approve & Start Gemba Walk",
+    ],
+    [
+      "upsert_gemba_walk_answer",
+      "gemba_answer_upsert",
+      "gemba_walk_answer",
+      "Gemba answer saved",
+      "Approve & Save Gemba Answer",
+    ],
+    [
+      "create_gemba_observation",
+      "gemba_observation_create",
+      "gemba_walk_observation",
+      "Gemba observation recorded",
+      "Approve & Record Gemba Observation",
+    ],
+    [
+      "create_gemba_action",
+      "gemba_action_create",
+      "gemba_walk_action",
+      "Gemba action created",
+      "Approve & Create Gemba Action",
+    ],
+    [
+      "complete_gemba_walk",
+      "gemba_walk_complete",
+      "gemba_walk_completed",
+      "Gemba walk completed",
+      "Approve & Complete Gemba Walk",
+    ],
+  ])(
+    "renders Gemba operation %s with separate approval",
+    async (op, key, recordType, title, button) => {
+      const proposal = { type: "gemba." + op, [key]: { target: "Packing" } };
+      const note =
+        op === "complete_gemba_walk"
+          ? "This will complete the Gemba walk. Completed walks cannot be edited."
+          : "Only approved values will be saved.";
+      send.mockResolvedValueOnce({
+        ...reply,
+        envelope: {
+          ...reply.envelope,
+          proposal: null,
+          record_proposal: proposal,
+        },
+        recordApproval: {
+          turnId: "turn",
+          proposalKey: "key",
+          token: "signed",
+          preview: {
+            title: "Review Gemba walk",
+            target: "Gemba",
+            changes: [
+              {
+                label: "Question",
+                value: "Changed",
+                before: "Not answered",
+                after: "4",
+              },
+            ],
+            note,
+          },
+        },
+      });
+      apply.mockResolvedValueOnce({
+        ok: true,
+        recordType,
+        label: "Daily Gemba · Packing",
+        completionSummary:
+          recordType === "gemba_walk_completed"
+            ? "Shift notes 2c16534f-5ab5-4646-baca-50acf943b48c"
+            : null,
+        href: "/platform/gemba/walks/walk-id",
+      });
+      mount();
+      await ask("Gemba walk request", "Review Gemba walk");
+      expect(apply).not.toHaveBeenCalled();
+      expect(screen.getByText("Before: Not answered")).toBeVisible();
+      expect(screen.getByText("After: 4")).toBeVisible();
+      expect(screen.getByText("Review carefully:")).toBeVisible();
+      expect(screen.getByText(note, { exact: false })).toBeVisible();
+      expect(
+        screen.getByText(`Nothing is saved until you click ${button}.`),
+      ).toBeVisible();
+      fireEvent.click(await screen.findByRole("button", { name: button }));
+      const card = within(await screen.findByRole("region", { name: title }));
+      if (recordType === "gemba_walk_completed") {
+        expect(
+          card.getByText(
+            "Daily Gemba · Packing Summary: Shift notes [redacted]",
+            { exact: false },
+          ),
+        ).toBeVisible();
+      }
+      expect(
+        card.getByRole("link", { name: "Open Gemba walk" }),
+      ).toHaveAttribute("href", "/platform/gemba/walks/walk-id");
+    },
+  );
+
+  it.each([null, "", "   ", "null"])(
+    "renders completed Gemba walk without an empty Summary: %s",
+    async (completionSummary) => {
+      const proposal = {
+        type: "gemba.complete_gemba_walk",
+        gemba_walk_complete: { target: "Packing", summary: null },
+      };
+      send.mockResolvedValueOnce({
+        ...reply,
+        envelope: {
+          ...reply.envelope,
+          proposal: null,
+          record_proposal: proposal,
+        },
+        recordApproval: {
+          turnId: "turn",
+          proposalKey: "key",
+          token: "signed",
+          preview: { title: "Complete walk", target: "Gemba", changes: [] },
+        },
+      });
+      apply.mockResolvedValueOnce({
+        ok: true,
+        recordType: "gemba_walk_completed",
+        label: "Daily Gemba · Packing",
+        completionSummary,
+        href: "/platform/gemba/walks/walk-id",
+      });
+      mount();
+      await ask("Complete Packing walk", "Complete walk");
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: "Approve & Complete Gemba Walk",
+        }),
+      );
+      const card = within(
+        await screen.findByRole("region", { name: "Gemba walk completed" }),
+      );
+      expect(card.getByText("Daily Gemba · Packing")).toBeVisible();
+      expect(card.queryByText(/Summary:|null/)).not.toBeInTheDocument();
     },
   );
 

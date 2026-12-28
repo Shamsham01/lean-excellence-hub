@@ -7,6 +7,8 @@ import {
 } from "@/platform/ai/prompts/coach-explain";
 import {
   WORKSPACE_FIVE_S_AUDIT_TYPES,
+  WORKSPACE_GEMBA_WALK_TYPES,
+  WORKSPACE_GEMBA_WALK_QUESTION_FIELDS,
   WORKSPACE_FIVE_S_AUDIT_QUESTION_FIELDS,
   WORKSPACE_CASE_SUSTAIN_CLOSURE_TYPES,
   WORKSPACE_CASE_SUSTAIN_CLOSURE_QUESTION_FIELDS,
@@ -251,6 +253,96 @@ describe("workspace structured envelope", () => {
         ).toBeUndefined();
     }
     for (const field of WORKSPACE_FIVE_S_AUDIT_QUESTION_FIELDS) {
+      const long = "x".repeat(140);
+      expect(
+        parseWorkspaceQuestionCard({
+          questions: [
+            {
+              ...question,
+              field_key: field,
+              options: [{ label: long, value: long }],
+            },
+          ],
+        })?.questions[0]?.options,
+      ).toEqual([{ label: long, value: long }]);
+    }
+  });
+
+  it("exposes all five Gemba walk payloads and keeps earlier canonical token shapes", () => {
+    const schema =
+      COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA.properties.record_proposal.anyOf[1];
+    const keys = [
+      "gemba_walk_start",
+      "gemba_answer_upsert",
+      "gemba_observation_create",
+      "gemba_action_create",
+      "gemba_walk_complete",
+    ] as const;
+    for (const type of WORKSPACE_GEMBA_WALK_TYPES)
+      expect(schema.properties.type.enum).toContain(type);
+    for (const key of keys) {
+      expect(schema.required).toContain(key);
+      expect(schema.properties[key].anyOf[0]).toEqual({ type: "null" });
+      expect(schema.properties[key].anyOf[1].additionalProperties).toBe(false);
+    }
+    const legacyStart = {
+      type: "gemba_walk.start",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: {
+        name: "Gemba starter",
+        names: null,
+        areas: ["Packing"],
+        review_target_days: null,
+        threshold_percent: null,
+        email: null,
+        display_name: null,
+        access: null,
+        pack: null,
+      },
+      why: "Start the approved activity",
+    };
+    expect(parseWorkspaceRecordProposal(legacyStart)?.type).toBe(
+      "gemba_walk.start",
+    );
+    for (const legacy of [proposal, action, unit, legacyStart]) {
+      expect(
+        parseWorkspaceRecordProposal({
+          ...legacy,
+          ...Object.fromEntries(keys.map((k) => [k, null])),
+        }),
+      ).toEqual(parseWorkspaceRecordProposal(legacy));
+      for (const key of keys)
+        expect(
+          parseWorkspaceRecordProposal({ ...legacy, [key]: {} }),
+        ).toBeUndefined();
+    }
+    const oldFiveS = {
+      ...Object.fromEntries(
+        Object.keys(schema.properties)
+          .filter((k) => !keys.some((key) => key === k))
+          .map((k) => [k, null]),
+      ),
+      type: "five_s.complete_five_s_audit",
+      five_s_audit_complete: { target: "Packing" },
+      why: "Complete the approved audit",
+    };
+    const oldCanonical = parseWorkspaceRecordProposal(oldFiveS);
+    expect(oldCanonical?.type).toBe("five_s.complete_five_s_audit");
+    expect(
+      parseWorkspaceRecordProposal({
+        ...oldFiveS,
+        ...Object.fromEntries(keys.map((k) => [k, null])),
+      }),
+    ).toEqual(oldCanonical);
+    expect(
+      parseWorkspaceRecordProposal({
+        ...oldFiveS,
+        gemba_walk_complete: { target: "Packing", summary: null },
+      }),
+    ).toBeUndefined();
+    for (const field of WORKSPACE_GEMBA_WALK_QUESTION_FIELDS) {
       const long = "x".repeat(140);
       expect(
         parseWorkspaceQuestionCard({
