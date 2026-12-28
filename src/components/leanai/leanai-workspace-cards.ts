@@ -10,6 +10,17 @@ import type { CoachEnvelope } from "@/platform/ai/types";
 
 export function decisionApprovalLabel(type: string): string | undefined {
   switch (type) {
+    case "problem_solving.update_problem_solving_problem_statement":
+      return "Approve & Update Problem Statement";
+    case "problem_solving.update_problem_solving_target_condition":
+      return "Approve & Update Target Condition";
+    case "problem_solving.upsert_problem_solving_sustain_plan":
+      return "Approve & Save Sustain Plan";
+    case "problem_solving.create_problem_solving_lessons_learned":
+      return "Approve & Record Lessons Learned";
+    case "problem_solving.close_problem_solving_case":
+      return "Approve & Close Case";
+
     case "problem_solving.verify_cause_hypothesis":
       return "Approve & Verify Cause";
     case "problem_solving.reject_cause_hypothesis":
@@ -25,6 +36,20 @@ export function decisionApprovalLabel(type: string): string | undefined {
     default:
       return undefined;
   }
+}
+
+export function isCaseSustainLongAnswer(
+  field: string | null | undefined,
+): boolean {
+  return [
+    "problem_statement_update_value",
+    "target_condition_update_value",
+    "sustain_plan_standardised",
+    "sustain_plan_monitoring",
+    "lessons_learned_what_happened",
+    "lessons_learned_what_learned",
+    "case_sustain_closure_rationale",
+  ].includes(field ?? "");
 }
 
 const setupStatuses: Record<SiteSetupStep["status"], string> = {

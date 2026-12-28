@@ -36,6 +36,7 @@ import { LeanAiMessageActions } from "@/components/leanai/leanai-message-actions
 import {
   siteSetupStatusCard,
   workspaceReplyCards,
+  isCaseSustainLongAnswer,
 } from "@/components/leanai/leanai-workspace-cards";
 import { Button } from "@/components/ui/button";
 import { filterConversationAfterBoundary } from "@/modules/leanai-context/assistant/conversation-boundary";
@@ -606,8 +607,16 @@ export function LeanAiWorkspace({
           chosen.optionIndex === undefined
             ? null
             : question.options[chosen.optionIndex];
+        const limit = isCaseSustainLongAnswer(question.field_key)
+          ? Math.max(
+              1,
+              Math.floor(
+                (LEANAI_COMPOSER_MAX_LENGTH - 15) / card.questions.length,
+              ) - 170,
+            )
+          : answerLimit;
         parts.push(
-          `${index + 1}) ${question.prompt} → ${(option?.label ?? chosen.text).trim().slice(0, answerLimit)}`,
+          `${index + 1}) ${question.prompt} → ${(option?.label ?? chosen.text).trim().slice(0, limit)}`,
         );
         if (option?.value && question.field_key)
           options.push({
@@ -746,6 +755,27 @@ export function LeanAiWorkspace({
           ].slice(0, 4);
         }
         const recordStatus = {
+          problem_solving_problem_statement_update: [
+            "Problem statement updated",
+            "Open Problem Solving case",
+          ],
+          problem_solving_target_condition_update: [
+            "Target condition updated",
+            "Open Problem Solving case",
+          ],
+          problem_solving_sustain_plan_upsert: [
+            "Sustain plan saved",
+            "Open Problem Solving case",
+          ],
+          problem_solving_lessons_learned_create: [
+            "Lessons learned recorded",
+            "Open Problem Solving case",
+          ],
+          problem_solving_case_close: [
+            "Case closed",
+            "Open Problem Solving case",
+          ],
+
           problem_solving_cause_verify: [
             "Cause verified",
             "Open Problem Solving case",
@@ -904,41 +934,55 @@ export function LeanAiWorkspace({
           {
             ...proposal,
             settled:
-              result.recordType === "problem_solving_cause_verify" ||
-              result.recordType === "problem_solving_cause_reject" ||
-              result.recordType ===
-                "problem_solving_current_condition_verify" ||
-              result.recordType === "problem_solving_countermeasure_select" ||
-              result.recordType === "problem_solving_countermeasure_reject" ||
-              result.recordType === "problem_solving_countermeasure_cause_links"
-                ? "Updated"
-                : result.recordType ===
-                    "problem_solving_hypothesis_test_cancelled"
-                  ? "Cancelled"
+              result.recordType === "problem_solving_case_close"
+                ? "Closed"
+                : result.recordType === "problem_solving_lessons_learned_create"
+                  ? "Recorded"
                   : result.recordType ===
-                      "problem_solving_hypothesis_test_completed"
-                    ? "Completed"
-                    : result.recordType === "problem_solving_stage_move"
-                      ? "Updated"
-                      : result.recordType === "problem_solving_case_activation"
-                        ? "Activated"
-                        : result.suggestionImplemented
-                          ? "Implemented"
-                          : reviewStatus
-                            ? reviewStatus[1]
-                            : result.scheduleUpdated
-                              ? (
-                                  {
-                                    updated: "Updated",
-                                    deactivated: "Deactivated",
-                                    reactivated: "Reactivated",
-                                  } as const
-                                )[result.scheduleUpdated]
-                              : (result.recordType === "unit" &&
-                                    result.unitUpdated) ||
-                                  result.actionUpdated
-                                ? "Updated"
-                                : "Created",
+                        "problem_solving_problem_statement_update" ||
+                      result.recordType ===
+                        "problem_solving_target_condition_update" ||
+                      result.recordType ===
+                        "problem_solving_sustain_plan_upsert" ||
+                      result.recordType === "problem_solving_cause_verify" ||
+                      result.recordType === "problem_solving_cause_reject" ||
+                      result.recordType ===
+                        "problem_solving_current_condition_verify" ||
+                      result.recordType ===
+                        "problem_solving_countermeasure_select" ||
+                      result.recordType ===
+                        "problem_solving_countermeasure_reject" ||
+                      result.recordType ===
+                        "problem_solving_countermeasure_cause_links"
+                    ? "Updated"
+                    : result.recordType ===
+                        "problem_solving_hypothesis_test_cancelled"
+                      ? "Cancelled"
+                      : result.recordType ===
+                          "problem_solving_hypothesis_test_completed"
+                        ? "Completed"
+                        : result.recordType === "problem_solving_stage_move"
+                          ? "Updated"
+                          : result.recordType ===
+                              "problem_solving_case_activation"
+                            ? "Activated"
+                            : result.suggestionImplemented
+                              ? "Implemented"
+                              : reviewStatus
+                                ? reviewStatus[1]
+                                : result.scheduleUpdated
+                                  ? (
+                                      {
+                                        updated: "Updated",
+                                        deactivated: "Deactivated",
+                                        reactivated: "Reactivated",
+                                      } as const
+                                    )[result.scheduleUpdated]
+                                  : (result.recordType === "unit" &&
+                                        result.unitUpdated) ||
+                                      result.actionUpdated
+                                    ? "Updated"
+                                    : "Created",
           },
           {
             id: `${card.id}-created`,

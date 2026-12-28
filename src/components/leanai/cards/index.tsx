@@ -2,7 +2,11 @@
 
 import { useId, useRef, useState, type ReactNode } from "react";
 
-import { decisionApprovalLabel } from "../leanai-workspace-cards";
+import {
+  decisionApprovalLabel,
+  isCaseSustainLongAnswer,
+} from "../leanai-workspace-cards";
+import { LEANAI_COMPOSER_MAX_LENGTH } from "../leanai-composer";
 import styles from "./adaptive-cards.module.css";
 
 import type {
@@ -211,6 +215,16 @@ export function LeanAiQuestionCard({
   const last = index === card.questions.length - 1;
   const disabled = state.disabled;
   const answer = answers[index];
+  // New case fields can use the remaining text-turn capacity. Older cards
+  // retain their existing input limits.
+  const longAnswer = isCaseSustainLongAnswer(current.field_key);
+  const answerMax = longAnswer
+    ? Math.max(
+        1,
+        Math.floor((LEANAI_COMPOSER_MAX_LENGTH - 15) / card.questions.length) -
+          170,
+      )
+    : 500;
 
   function select(next: LeanAiQuestionsAction["answers"][number]) {
     const selected = answers.slice();
@@ -275,7 +289,8 @@ export function LeanAiQuestionCard({
               <label htmlFor={inputId} className="text-sm">
                 Your answer
               </label>
-              {[
+              {longAnswer ||
+              [
                 "problem_or_opportunity",
                 "proposed_idea",
                 "expected_benefit_summary",
@@ -284,7 +299,7 @@ export function LeanAiQuestionCard({
                 <textarea
                   id={inputId}
                   rows={3}
-                  maxLength={500}
+                  maxLength={answerMax}
                   className="rounded-lg border border-border bg-background p-2 text-sm"
                   disabled={disabled}
                   value={

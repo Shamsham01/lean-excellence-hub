@@ -131,6 +131,14 @@ vi.mock(
   }),
 );
 vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/case-sustain-closure-plan",
+  () => ({
+    prepareWorkspaceCaseSustainClosure: vi.fn(),
+    applyWorkspaceCaseSustainClosure: vi.fn(),
+    validateCaseSustainClosureReceipt: vi.fn(),
+  }),
+);
+vi.mock(
   "@/app/(platform)/platform/leanai/assistant/cause-countermeasure-decision-plan",
   () => ({
     prepareWorkspaceCauseCountermeasureDecision: vi.fn(),
@@ -790,6 +798,71 @@ describe("dedicated workspace action", () => {
       },
     } as WorkspaceRecordProposal,
   ];
+  const sustainClosureProposals: WorkspaceRecordProposal[] = [
+    {
+      ...hypothesisTestProposals[0],
+      type: "problem_solving.update_problem_solving_problem_statement",
+      hypothesis_test_create: null,
+      hypothesis_test_complete: null,
+      hypothesis_test_cancel: null,
+      problem_statement_update: {
+        target: "PS-0007",
+        problem_statement: null,
+        edit_mode: null,
+        find_text: null,
+      },
+    } as WorkspaceRecordProposal,
+    {
+      ...hypothesisTestProposals[0],
+      type: "problem_solving.update_problem_solving_target_condition",
+      hypothesis_test_create: null,
+      hypothesis_test_complete: null,
+      hypothesis_test_cancel: null,
+      target_condition_update: {
+        target: "PS-0007",
+        target_condition: null,
+        edit_mode: null,
+        find_text: null,
+      },
+    } as WorkspaceRecordProposal,
+    {
+      ...hypothesisTestProposals[0],
+      type: "problem_solving.upsert_problem_solving_sustain_plan",
+      hypothesis_test_create: null,
+      hypothesis_test_complete: null,
+      hypothesis_test_cancel: null,
+      sustain_plan_upsert: {
+        target: "PS-0007",
+        standardised: null,
+        owner: null,
+        monitoring: null,
+        review_date: null,
+      },
+    } as WorkspaceRecordProposal,
+    {
+      ...hypothesisTestProposals[0],
+      type: "problem_solving.create_problem_solving_lessons_learned",
+      hypothesis_test_create: null,
+      hypothesis_test_complete: null,
+      hypothesis_test_cancel: null,
+      lessons_learned_create: {
+        target: "PS-0007",
+        what_happened: null,
+        what_learned: null,
+        standardise: null,
+        apply_elsewhere: null,
+        notes: null,
+      },
+    } as WorkspaceRecordProposal,
+    {
+      ...hypothesisTestProposals[0],
+      type: "problem_solving.close_problem_solving_case",
+      hypothesis_test_create: null,
+      hypothesis_test_complete: null,
+      hypothesis_test_cancel: null,
+      case_close: { target: "PS-0007", closure_outcome: null, rationale: null },
+    } as WorkspaceRecordProposal,
+  ];
   const blockedProposals: WorkspaceRecordProposal[] = [
     {
       type: "recognition.award",
@@ -1258,6 +1331,7 @@ describe("dedicated workspace action", () => {
     },
     ...hypothesisTestProposals,
     ...causeDecisionProposals,
+    ...sustainClosureProposals,
   ];
   async function attachmentDraftTurn(
     proposal: WorkspaceRecordProposal,
@@ -1413,23 +1487,52 @@ describe("dedicated workspace action", () => {
       ).not.toHaveBeenCalled();
     },
   );
-  it.each([...hypothesisTestProposals, ...causeDecisionProposals])(
-    "blocks unavailable LeanAI before preparing $type",
+  it.each(sustainClosureProposals)(
+    "blocks read-only preparation for $type",
     async (proposal) => {
       const { send } = await attachmentDraftTurn(proposal, false);
-      const { assessCoachAiEligibility } =
-        await import("@/modules/leanai-context/coach/eligibility");
-      vi.mocked(assessCoachAiEligibility).mockResolvedValueOnce({
-        ok: false,
-        reason: "subscription_inactive",
-        message: "Subscription inactive",
+      const { loadCurrentOrganisationTrial } =
+        await import("@/modules/trial/load");
+      const { prepareWorkspaceCaseSustainClosure } =
+        await import("@/app/(platform)/platform/leanai/assistant/case-sustain-closure-plan");
+      vi.mocked(prepareWorkspaceCaseSustainClosure).mockClear();
+      vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+        active: true,
+        daysLeft: 0,
+        expiresAt: "2026-12-18T00:00:00Z",
+        leanAiCreditCap: 0,
+        nextStep: null,
+        planCode: "trial",
+        readOnly: true,
+        setup: [],
+        siteLimit: 1,
+        status: "expired",
       });
       expect(await send()).toMatchObject({
-        ok: false,
-        reason: "subscription_inactive",
+        ok: true,
+        envelope: { message: expect.stringContaining("read-only") },
       });
+      expect(prepareWorkspaceCaseSustainClosure).not.toHaveBeenCalled();
     },
   );
+  it.each([
+    ...hypothesisTestProposals,
+    ...causeDecisionProposals,
+    ...sustainClosureProposals,
+  ])("blocks unavailable LeanAI before preparing $type", async (proposal) => {
+    const { send } = await attachmentDraftTurn(proposal, false);
+    const { assessCoachAiEligibility } =
+      await import("@/modules/leanai-context/coach/eligibility");
+    vi.mocked(assessCoachAiEligibility).mockResolvedValueOnce({
+      ok: false,
+      reason: "subscription_inactive",
+      message: "Subscription inactive",
+    });
+    expect(await send()).toMatchObject({
+      ok: false,
+      reason: "subscription_inactive",
+    });
+  });
   it("refuses a recognition text proposal in a read-only trial", async () => {
     const { send } = await attachmentDraftTurn(blockedProposals[0]!, false);
     const { loadCurrentOrganisationTrial } =
@@ -2025,56 +2128,57 @@ describe("dedicated workspace action", () => {
     );
   });
 
-  it.each([...hypothesisTestProposals, ...causeDecisionProposals])(
-    "blocks read-only approval for $type",
-    async (proposal) => {
-      const mocks = await setup(false);
-      const { loadCurrentOrganisationTrial } =
-        await import("@/modules/trial/load");
-      vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
-        active: true,
-        daysLeft: 0,
-        expiresAt: "2026-12-18T00:00:00Z",
-        leanAiCreditCap: 0,
-        nextStep: null,
-        planCode: "trial",
-        readOnly: true,
-        setup: [],
-        siteLimit: 1,
-        status: "expired",
-      });
-      const input = {
-        proposal,
-        sessionId: "c74eb5fe-39ed-447d-9645-68dd0964f568",
-        turnId: "5e51b962-50ad-44ed-98cb-a6bebf51539a",
-        proposalKey: "43feaced-839e-4ca7-982e-b8f6f36e275a",
-        approvalToken: "untrusted",
-        expectedWorkspaceScope: {
-          organisationId: "org-a",
-          membershipId: "mem-a",
-          siteMode: "site" as const,
-          siteUnitId: "site-current",
-        },
-      };
-      expect(await mocks.applyLeanAiProposalAction(input)).toMatchObject({
-        ok: false,
-        message: "This trial workspace is read-only.",
-      });
-      expect(rpc).not.toHaveBeenCalled();
-      const { assessCoachAiEligibility } =
-        await import("@/modules/leanai-context/coach/eligibility");
-      vi.mocked(assessCoachAiEligibility).mockResolvedValueOnce({
-        ok: false,
-        reason: "subscription_inactive",
-        message: "Subscription inactive",
-      });
-      expect(await mocks.applyLeanAiProposalAction(input)).toMatchObject({
-        ok: false,
-        message: "Subscription inactive",
-      });
-      expect(rpc).not.toHaveBeenCalled();
-    },
-  );
+  it.each([
+    ...hypothesisTestProposals,
+    ...causeDecisionProposals,
+    ...sustainClosureProposals,
+  ])("blocks read-only approval for $type", async (proposal) => {
+    const mocks = await setup(false);
+    const { loadCurrentOrganisationTrial } =
+      await import("@/modules/trial/load");
+    vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+      active: true,
+      daysLeft: 0,
+      expiresAt: "2026-12-18T00:00:00Z",
+      leanAiCreditCap: 0,
+      nextStep: null,
+      planCode: "trial",
+      readOnly: true,
+      setup: [],
+      siteLimit: 1,
+      status: "expired",
+    });
+    const input = {
+      proposal,
+      sessionId: "c74eb5fe-39ed-447d-9645-68dd0964f568",
+      turnId: "5e51b962-50ad-44ed-98cb-a6bebf51539a",
+      proposalKey: "43feaced-839e-4ca7-982e-b8f6f36e275a",
+      approvalToken: "untrusted",
+      expectedWorkspaceScope: {
+        organisationId: "org-a",
+        membershipId: "mem-a",
+        siteMode: "site" as const,
+        siteUnitId: "site-current",
+      },
+    };
+    expect(await mocks.applyLeanAiProposalAction(input)).toMatchObject({
+      ok: false,
+      message: "This trial workspace is read-only.",
+    });
+    expect(rpc).not.toHaveBeenCalled();
+    const { assessCoachAiEligibility } =
+      await import("@/modules/leanai-context/coach/eligibility");
+    vi.mocked(assessCoachAiEligibility).mockResolvedValueOnce({
+      ok: false,
+      reason: "subscription_inactive",
+      message: "Subscription inactive",
+    });
+    expect(await mocks.applyLeanAiProposalAction(input)).toMatchObject({
+      ok: false,
+      message: "Subscription inactive",
+    });
+    expect(rpc).not.toHaveBeenCalled();
+  });
   it.each([
     "recognition.award",
     "suggestion.implement",

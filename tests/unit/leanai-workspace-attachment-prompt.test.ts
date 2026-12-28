@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v33");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v34");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -278,6 +278,84 @@ describe("LeanAI attachment prompt and fake provider", () => {
               ? { causes: ["Cause 1", "Cause 2"] }
               : { rationale: value }),
           },
+        },
+      });
+    },
+  );
+  it.each([
+    [
+      "problem-statement",
+      "update_problem_solving_problem_statement",
+      "problem_statement_update",
+      "PS-0007|New problem|r|Old problem",
+      {
+        target: "PS-0007",
+        problem_statement: "New problem",
+        edit_mode: "replace",
+        find_text: "Old problem",
+      },
+    ],
+    [
+      "target-condition",
+      "update_problem_solving_target_condition",
+      "target_condition_update",
+      "PS-0007|New target|a|",
+      {
+        target: "PS-0007",
+        target_condition: "New target",
+        edit_mode: "append",
+        find_text: null,
+      },
+    ],
+    [
+      "sustain-plan",
+      "upsert_problem_solving_sustain_plan",
+      "sustain_plan_upsert",
+      "PS-0007|Inspect|Me|Daily check|2027-01-30",
+      {
+        target: "PS-0007",
+        standardised: "Inspect",
+        owner: "Me",
+        monitoring: "Daily check",
+        review_date: "2027-01-30",
+      },
+    ],
+    [
+      "lessons-learned",
+      "create_problem_solving_lessons_learned",
+      "lessons_learned_create",
+      "PS-0007|Leak|Torque restored|||",
+      {
+        target: "PS-0007",
+        what_happened: "Leak",
+        what_learned: "Torque restored",
+        standardise: null,
+        apply_elsewhere: null,
+        notes: null,
+      },
+    ],
+    [
+      "close",
+      "close_problem_solving_case",
+      "case_close",
+      "PS-0007|transferred|Not resolved",
+      {
+        target: "PS-0007",
+        closure_outcome: "transferred",
+        rationale: "Not resolved",
+      },
+    ],
+  ] as const)(
+    "uses the %s case sustain/closure fixture",
+    async (op, type, payload, args, expected) => {
+      const result = await provider.createResponse(
+        input("leanai-e2e-ps-case-" + op + " " + args),
+      );
+      expect(result.parsedJson).toMatchObject({
+        record_proposal: {
+          type: "problem_solving." + type,
+          cause_verify: null,
+          [payload]: expected,
         },
       });
     },
