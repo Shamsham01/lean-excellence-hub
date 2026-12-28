@@ -623,6 +623,119 @@ function fakeWorkspaceInteractiveResponse(
           request.includes("Step 11 Gemba walk unit")
         ? "gemba"
         : undefined);
+  const maturityFixtures: Record<string, Record<string, unknown>> = {
+    "Start a self maturity assessment at West Bakery using Factory Practice Standard":
+      {
+        type: "maturity.start_maturity_assessment",
+        maturity_assessment_start: {
+          framework: "Factory Practice Standard",
+          unit: "West Bakery",
+          assessment_type: "self",
+        },
+      },
+    'Answer the self maturity assessment question "Are the checks posted?" with Yes':
+      {
+        type: "maturity.upsert_maturity_assessment_answer",
+        maturity_answer_upsert: {
+          target: "self",
+          question: "Are the checks posted?",
+          answer: "Yes",
+          not_applicable: false,
+        },
+      },
+    "Start a formal maturity assessment at West Bakery using Factory Practice Standard":
+      {
+        type: "maturity.start_maturity_assessment",
+        maturity_assessment_start: {
+          framework: "Factory Practice Standard",
+          unit: "West Bakery",
+          assessment_type: "formal",
+        },
+      },
+    'Answer the formal maturity assessment question "Are the checks posted?" with Yes':
+      {
+        type: "maturity.upsert_maturity_assessment_answer",
+        maturity_answer_upsert: {
+          target: "formal",
+          question: "Are the checks posted?",
+          answer: "Yes",
+          not_applicable: false,
+        },
+      },
+    'Answer the self maturity assessment question "Are the checks posted?"': {
+      type: "maturity.upsert_maturity_assessment_answer",
+      maturity_answer_upsert: {
+        target: "self",
+        question: "Are the checks posted?",
+        answer: null,
+        not_applicable: null,
+      },
+    },
+    "My answers: 1) What is your Maturity answer (Yes or No)? → No": {
+      type: "maturity.upsert_maturity_assessment_answer",
+      maturity_answer_upsert: {
+        target: "self",
+        question: "Are the checks posted?",
+        answer: "No",
+        not_applicable: false,
+      },
+    },
+    "Add a criterion note for Visible standards in the self maturity assessment: Review at handover":
+      {
+        type: "maturity.upsert_maturity_assessment_note",
+        maturity_note_upsert: {
+          target: "self",
+          note_kind: "criterion",
+          item: "Visible standards",
+          note: "Review at handover",
+        },
+      },
+    "Raise an action for Visible standards in the self maturity assessment: Post the checks":
+      {
+        type: "maturity.create_maturity_action",
+        maturity_action_create: {
+          target: "self",
+          title: "Post the checks",
+          description: null,
+          priority: null,
+          due_date: null,
+          pillar: null,
+          criterion: "Visible standards",
+          question: null,
+        },
+      },
+    "Complete the self maturity assessment": {
+      type: "maturity.complete_self_assessment",
+      maturity_self_complete: { target: "self" },
+    },
+    "Submit the formal maturity assessment": {
+      type: "maturity.submit_maturity_assessment",
+      maturity_formal_submit: { target: "formal" },
+    },
+    "Don't submit the formal maturity assessment": {
+      type: "maturity.submit_maturity_assessment",
+      maturity_formal_submit: { target: "formal" },
+    },
+    "Start a self maturity assessment at West Bakery Line 1 using Factory Practice Standard":
+      {
+        type: "maturity.start_maturity_assessment",
+        maturity_assessment_start: {
+          framework: "Factory Practice Standard",
+          unit: "West Bakery",
+          assessment_type: "self",
+        },
+      },
+    "Start a maturity assessment at West Bakery using Factory Practice Standard":
+      {
+        type: "maturity.start_maturity_assessment",
+        maturity_assessment_start: {
+          framework: "Factory Practice Standard",
+          unit: "West Bakery",
+          assessment_type: null,
+        },
+      },
+  };
+  const maturity = maturityFixtures[request];
   const asksAssessment = /^leanai-e2e-step10 assessment (self|formal)$/.test(
     request,
   );
@@ -794,6 +907,7 @@ function fakeWorkspaceInteractiveResponse(
     !suggestionProject &&
     !suggestionImplement &&
     !recognitionAward &&
+    !maturity &&
     !asksAssessment &&
     !assessmentAnswer &&
     !draftKind &&
@@ -921,7 +1035,17 @@ function fakeWorkspaceInteractiveResponse(
   let questionCard = null;
   let recordProposal = null;
   let message = "The fixture did not make the required site options available.";
-  if (shopfloor) {
+  if (maturity) {
+    message = "Review this Maturity request.";
+    recordProposal = {
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      why: message,
+      ...maturity,
+    };
+  } else if (shopfloor) {
     if (setup?.siteName !== "Deserts Deluxe E2E") return null;
     const fiveS = shopfloor === "five-s";
     const options =
@@ -2434,6 +2558,12 @@ function fakeWorkspaceInteractiveResponse(
             five_s_finding_create: null,
             five_s_action_create: null,
             five_s_audit_complete: null,
+            maturity_assessment_start: null,
+            maturity_answer_upsert: null,
+            maturity_note_upsert: null,
+            maturity_action_create: null,
+            maturity_self_complete: null,
+            maturity_formal_submit: null,
             gemba_walk_start: null,
             gemba_answer_upsert: null,
             gemba_observation_create: null,

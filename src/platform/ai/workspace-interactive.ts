@@ -742,6 +742,165 @@ export function isWorkspaceGembaWalkProposal(
   return WORKSPACE_GEMBA_WALK_TYPES.some((type) => proposal.type === type);
 }
 export const isGembaWalkProposal = isWorkspaceGembaWalkProposal;
+export const WORKSPACE_LEAN_MATURITY_TYPES = [
+  "maturity.start_maturity_assessment",
+  "maturity.upsert_maturity_assessment_answer",
+  "maturity.upsert_maturity_assessment_note",
+  "maturity.create_maturity_action",
+  "maturity.complete_self_assessment",
+  "maturity.submit_maturity_assessment",
+] as const;
+const MATURITY_KEYS = [
+  "maturity_assessment_start",
+  "maturity_answer_upsert",
+  "maturity_note_upsert",
+  "maturity_action_create",
+  "maturity_self_complete",
+  "maturity_formal_submit",
+] as const;
+export const WORKSPACE_MATURITY_QUESTION_FIELDS = [
+  "maturity_target",
+  "maturity_framework",
+  "maturity_unit",
+  "maturity_assessment_type",
+  "maturity_question",
+  "maturity_answer",
+  "maturity_note_kind",
+  "maturity_note_item",
+  "maturity_note_text",
+  "maturity_action_title",
+  "maturity_action_link",
+  "maturity_action_due_date",
+  "maturity_confirmation",
+  "maturity_action",
+] as const;
+type MaturityPayloads = {
+  maturity_assessment_start: {
+    framework: string | null;
+    unit: string | null;
+    assessment_type: string | null;
+  };
+  maturity_answer_upsert: {
+    target: string | null;
+    question: string | null;
+    answer: string | null;
+    not_applicable: boolean | null;
+  };
+  maturity_note_upsert: {
+    target: string | null;
+    note_kind: string | null;
+    item: string | null;
+    note: string | null;
+  };
+  maturity_action_create: {
+    target: string | null;
+    title: string | null;
+    description: string | null;
+    priority: string | null;
+    due_date: string | null;
+    pillar: string | null;
+    criterion: string | null;
+    question: string | null;
+  };
+  maturity_self_complete: { target: string | null };
+  maturity_formal_submit: { target: string | null };
+};
+type MaturityProposal<
+  T extends (typeof WORKSPACE_LEAN_MATURITY_TYPES)[number],
+  K extends keyof MaturityPayloads,
+> = GembaWalkBase & { [P in keyof GembaWalkPayloads]?: null } & {
+  type: T;
+} & Pick<MaturityPayloads, K> & {
+    [P in Exclude<keyof MaturityPayloads, K>]?: null;
+  };
+export type WorkspaceLeanMaturityProposal =
+  | MaturityProposal<
+      "maturity.start_maturity_assessment",
+      "maturity_assessment_start"
+    >
+  | MaturityProposal<
+      "maturity.upsert_maturity_assessment_answer",
+      "maturity_answer_upsert"
+    >
+  | MaturityProposal<
+      "maturity.upsert_maturity_assessment_note",
+      "maturity_note_upsert"
+    >
+  | MaturityProposal<
+      "maturity.create_maturity_action",
+      "maturity_action_create"
+    >
+  | MaturityProposal<
+      "maturity.complete_self_assessment",
+      "maturity_self_complete"
+    >
+  | MaturityProposal<
+      "maturity.submit_maturity_assessment",
+      "maturity_formal_submit"
+    >;
+const MATURITY_BASE_KEYS = [
+  "suggestion",
+  "action",
+  "unit",
+  "setup",
+  "problem_solving_case",
+  "project",
+  "schedule",
+  "suggestion_review",
+  "recognition",
+  "suggestion_implementation",
+  "suggestion_project",
+  "suggestion_action",
+  "project_benefit",
+  "project_action",
+  "standalone_benefit",
+  "containment",
+  "current_condition_item",
+  "hypothesis",
+  "countermeasure",
+  "case_activation",
+  "stage_move",
+  "problem_solving_action",
+] as const;
+
+const MATURITY_FIELDS = [
+  ["framework", "unit", "assessment_type"],
+  ["target", "question", "answer", "not_applicable"],
+  ["target", "note_kind", "item", "note"],
+  [
+    "target",
+    "title",
+    "description",
+    "priority",
+    "due_date",
+    "pillar",
+    "criterion",
+    "question",
+  ],
+  ["target"],
+  ["target"],
+] as const;
+// Empty drafts let the server ask a grounded question even if the model
+// returns a legacy start, a generic action or an unrelated card.
+export function emptyMaturityProposal(type: string) {
+  const i = WORKSPACE_LEAN_MATURITY_TYPES.findIndex((t) => t === type);
+  if (i < 0) return undefined;
+  return parseWorkspaceRecordProposal({
+    type,
+    why: "Check the assessment and proposed change before approving.",
+    ...Object.fromEntries(
+      [...MATURITY_BASE_KEYS, ...MATURITY_KEYS].map((k) => [k, null]),
+    ),
+    [MATURITY_KEYS[i]!]: Object.fromEntries(
+      MATURITY_FIELDS[i]!.map((k) => [k, null]),
+    ),
+  });
+}
+export function isWorkspaceLeanMaturityProposal(
+  p: WorkspaceRecordProposal,
+): p is WorkspaceLeanMaturityProposal {
+  return WORKSPACE_LEAN_MATURITY_TYPES.some((t) => t === p.type);
+}
 export const WORKSPACE_GEMBA_WALK_QUESTION_FIELDS = [
   "gemba_walk_target",
   "gemba_walk_definition",
@@ -805,6 +964,7 @@ export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
 
 export const WORKSPACE_QUESTION_FIELDS = [
   ...WORKSPACE_FIVE_S_AUDIT_QUESTION_FIELDS,
+  ...WORKSPACE_MATURITY_QUESTION_FIELDS,
   ...WORKSPACE_GEMBA_WALK_QUESTION_FIELDS,
   ...WORKSPACE_CASE_SUSTAIN_CLOSURE_QUESTION_FIELDS,
   ...WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_QUESTION_FIELDS,
@@ -1059,6 +1219,7 @@ export function isWorkspaceDraftProposal(
 }
 
 export type WorkspaceRecordProposal =
+  | WorkspaceLeanMaturityProposal
   | WorkspaceGembaWalkProposal
   | WorkspaceFiveSAuditProposal
   | WorkspaceCaseSustainClosureProposal
@@ -1126,7 +1287,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function exactKeys(value: Record<string, unknown>, keys: string[]) {
+function exactKeys(value: Record<string, unknown>, keys: readonly string[]) {
   return (
     Object.keys(value).length === keys.length &&
     keys.every((key) => Object.hasOwn(value, key))
@@ -1192,6 +1353,7 @@ export function parseWorkspaceQuestionCard(
       const option = record(entry);
       if (!option) continue;
       const maxOption =
+        WORKSPACE_MATURITY_QUESTION_FIELDS.some((key) => key === field) ||
         WORKSPACE_GEMBA_WALK_QUESTION_FIELDS.some((key) => key === field) ||
         WORKSPACE_FIVE_S_AUDIT_QUESTION_FIELDS.some((key) => key === field) ||
         WORKSPACE_CASE_SUSTAIN_CLOSURE_QUESTION_FIELDS.some(
@@ -1488,6 +1650,7 @@ export function parseWorkspaceRecordProposal(
       "action",
       "unit",
       "why",
+      ...MATURITY_KEYS.filter((k) => Object.hasOwn(proposal, k)),
       ...GEMBA_WALK_KEYS.filter((k) => Object.hasOwn(proposal, k)),
       ...FIVE_S_AUDIT_KEYS.filter((k) => Object.hasOwn(proposal, k)),
       ...CASE_SUSTAIN_CLOSURE_KEYS.filter((k) => Object.hasOwn(proposal, k)),
@@ -1553,6 +1716,92 @@ export function parseWorkspaceRecordProposal(
     "problem_solving.complete_hypothesis_test",
     "problem_solving.cancel_hypothesis_test",
   ] as const;
+  const maturityIndex = WORKSPACE_LEAN_MATURITY_TYPES.findIndex(
+    (type) => type === proposal.type,
+  );
+  if (maturityIndex >= 0) {
+    const selectedKey = MATURITY_KEYS[maturityIndex]!;
+    const baseKeys = MATURITY_BASE_KEYS;
+    const nullableKeys = [
+      ...testKeys,
+      ...CAUSE_COUNTERMEASURE_DECISION_KEYS,
+      ...CASE_SUSTAIN_CLOSURE_KEYS,
+      ...FIVE_S_AUDIT_KEYS,
+      ...GEMBA_WALK_KEYS,
+      ...MATURITY_KEYS,
+    ];
+    if (
+      baseKeys.some((k) => proposal[k] !== null) ||
+      nullableKeys.some(
+        (k) =>
+          k !== selectedKey &&
+          Object.hasOwn(proposal, k) &&
+          proposal[k] !== null,
+      )
+    )
+      return undefined;
+    const d = record(proposal[selectedKey]);
+    const fields = MATURITY_FIELDS[maturityIndex]!;
+    if (!d || !exactKeys(d, fields)) return undefined;
+    const parsed: Record<string, string | boolean | null> = {};
+    for (const field of fields) {
+      const v = d[field];
+      if (v === null) {
+        parsed[field] = null;
+        continue;
+      }
+      if (field === "not_applicable") {
+        if (typeof v !== "boolean") return undefined;
+        parsed[field] = v;
+        continue;
+      }
+      if (typeof v !== "string") return undefined;
+
+      if (field === "assessment_type" && !["formal", "self"].includes(v))
+        return undefined;
+      if (field === "note_kind" && !["criterion", "question"].includes(v))
+        return undefined;
+      if (
+        field === "priority" &&
+        !WORKSPACE_ACTION_PRIORITIES.some((p) => p === v)
+      )
+        return undefined;
+      if (field === "due_date" && !isoDate(v)) return undefined;
+      const limit = ["answer", "note", "description"].includes(field)
+        ? 4000
+        : field === "title"
+          ? 200
+          : 1024;
+      const text = v.trim();
+      const optionalBlank = field === "description";
+      if (
+        /[<>]/u.test(v) ||
+        /[\p{Cc}\p{Cf}]/u.test(v.replace(/[\t\r\n]/g, "")) ||
+        /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(v) ||
+        text.length > limit ||
+        (!text && !optionalBlank)
+      )
+        return undefined;
+      parsed[field] = text || null;
+    }
+    return {
+      ...Object.fromEntries(baseKeys.map((k) => [k, null])),
+      ...Object.fromEntries(
+        nullableKeys
+          .filter((k) => k !== selectedKey && Object.hasOwn(proposal, k))
+          .map((k) => [k, null]),
+      ),
+      type: WORKSPACE_LEAN_MATURITY_TYPES[maturityIndex],
+      [selectedKey]: parsed,
+      why,
+    } as WorkspaceLeanMaturityProposal;
+  }
+  if (
+    MATURITY_KEYS.some(
+      (k) => Object.hasOwn(proposal, k) && proposal[k] !== null,
+    )
+  )
+    return undefined;
   const gembaIndex = WORKSPACE_GEMBA_WALK_TYPES.findIndex(
     (type) => type === proposal.type,
   );

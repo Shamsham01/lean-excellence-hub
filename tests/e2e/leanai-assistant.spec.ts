@@ -4561,3 +4561,197 @@ test("LeanAI Gemba walk writes require separate approvals and required answers",
     ).toBeVisible();
   });
 });
+
+test("LeanAI reads Maturity and requires approval for each change", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
+  test.setTimeout(480000);
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const orgId = fixture.organisationId;
+
+  const rpc = async (name: string, args: Record<string, unknown>) => {
+    const result = await owner.rpc(name, args);
+    if (result.error) throw result.error;
+    return result.data;
+  };
+  await rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  const siteName = "West Bakery";
+  await rpc("create_organisation_unit", {
+    target_organisation_id: orgId,
+    target_parent_unit_id: null,
+    unit_code: "west-bakery",
+    unit_name: siteName,
+    unit_type: "site",
+  });
+  const modelId = await rpc("create_maturity_model_draft", {
+    target_display_name: "Factory Practice Standard",
+  });
+  const version = await owner
+    .from("maturity_model_versions")
+    .select("id")
+    .eq("model_id", modelId)
+    .single();
+  if (version.error) throw version.error;
+  const versionId = version.data.id as string;
+  for (let level = 1; level <= 5; level += 1) {
+    await rpc("add_maturity_level", {
+      target_model_version_id: versionId,
+      target_level_number: level,
+      target_name: `Level ${level}`,
+      target_color_token: "slate",
+    });
+  }
+  const pillarId = await rpc("add_maturity_pillar", {
+    target_model_version_id: versionId,
+    target_name: "Leadership",
+    target_section_title: "Leadership",
+    target_position: 1,
+  });
+  const pillar = await owner
+    .from("maturity_pillars")
+    .select("section_id")
+    .eq("id", pillarId)
+    .single();
+  if (pillar.error) throw pillar.error;
+  const criterionId = await rpc("add_maturity_criterion", {
+    target_pillar_id: pillarId,
+    target_name: "Visible standards",
+    target_position: 1,
+  });
+  const questionId = await rpc("add_maturity_question", {
+    target_model_version_id: versionId,
+    target_section_id: pillar.data.section_id,
+    target_question_type: "yes_no",
+    target_prompt: "Are the checks posted?",
+    target_position: 1,
+    target_is_required: true,
+  });
+  await rpc("link_criterion_question", {
+    target_criterion_id: criterionId,
+    target_question_id: questionId,
+    target_contributes_to_score: true,
+    target_scoring_metadata: { type: "yes_no", yes_value: 5, no_value: 1 },
+  });
+  await rpc("set_maturity_model_version_assessment_scopes", {
+    target_model_version_id: versionId,
+    target_scope_types: ["site"],
+  });
+  await rpc("publish_maturity_model_version", {
+    target_model_version_id: versionId,
+  });
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  await selectPlatformActiveSite(page, siteName);
+  const workspace = page.getByTestId("leanai-workspace");
+  const scope = workspace.getByTestId("leanai-workspace-scope");
+  await expect(scope).toHaveText(siteName);
+
+  const send = async (text: string) => {
+    await workspace.getByRole("textbox", { name: "Ask LeanAI" }).fill(text);
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+  };
+  const buttons = [
+    "Approve & Start Maturity Assessment",
+    "Approve & Save Maturity Answer",
+    "Approve & Save Maturity Note",
+    "Approve & Create Maturity Action",
+    "Approve & Complete Self-Assessment",
+    "Approve & Submit Maturity Assessment",
+  ];
+  const titles = [
+    "Maturity assessment started",
+    "Maturity answer saved",
+    "Maturity note saved",
+    "Maturity action created",
+    "Self-assessment completed",
+    "Maturity assessment submitted",
+  ];
+  const approve = async (i: number) => {
+    const button = workspace.getByRole("button", {
+      name: buttons[i]!,
+      exact: true,
+    });
+    await button.click({ timeout: 45000 });
+    await expect(
+      workspace.getByRole("region", { name: titles[i]!, exact: true }).last(),
+    ).toBeVisible({ timeout: 45000 });
+  };
+  const messages = [
+    "Start a self maturity assessment at West Bakery using Factory Practice Standard",
+    'Answer the self maturity assessment question "Are the checks posted?" with Yes',
+    "Start a formal maturity assessment at West Bakery using Factory Practice Standard",
+    'Answer the formal maturity assessment question "Are the checks posted?" with Yes',
+    'Answer the self maturity assessment question "Are the checks posted?"',
+    "My answers: 1) What is your Maturity answer (Yes or No)? → No",
+    "Add a criterion note for Visible standards in the self maturity assessment: Review at handover",
+    "Raise an action for Visible standards in the self maturity assessment: Post the checks",
+    "Complete the self maturity assessment",
+    "Submit the formal maturity assessment",
+    "Don't submit the formal maturity assessment",
+    "Start a self maturity assessment at West Bakery Line 1 using Factory Practice Standard",
+    "Start a maturity assessment at West Bakery using Factory Practice Standard",
+  ];
+  await send(messages[12]!);
+  await expect(
+    workspace
+      .getByText("Which Maturity assessment type?", { exact: false })
+      .last(),
+  ).toBeVisible({ timeout: 45000 });
+  await send("My answers: 1) Which Maturity assessment type? → Cancel");
+  await expect(workspace.getByText("Maturity request cancelled.")).toBeVisible({
+    timeout: 45000,
+  });
+  await send(messages[11]!);
+  await expect(workspace.getByText(/part of a longer name/)).toBeVisible({
+    timeout: 45000,
+  });
+  await expect(
+    workspace.getByRole("button", { name: buttons[0]! }),
+  ).toHaveCount(0);
+  await send(messages[0]!);
+  await approve(0);
+  await send(messages[4]!);
+  await expect(
+    workspace.getByText(/What is your Maturity answer/).last(),
+  ).toBeVisible({ timeout: 45000 });
+  await send(messages[5]!);
+  await approve(1);
+  await send("Show my self maturity assessment");
+  await expect(
+    workspace.getByText(/1 of 1 required questions answered/),
+  ).toBeVisible({ timeout: 45000 });
+  await send(messages[6]!);
+  await approve(2);
+  await send(messages[7]!);
+  await approve(3);
+  await send(messages[8]!);
+  await approve(4);
+  await workspace.getByRole("button", { name: "New conversation" }).click();
+  await send(messages[2]!);
+  await approve(0);
+  await send(messages[3]!);
+  await approve(1);
+  await send(messages[10]!);
+  await expect(
+    workspace.getByText(/one explicit Maturity request/),
+  ).toBeVisible({ timeout: 45000 });
+  await expect(
+    workspace.getByRole("button", { name: buttons[5]! }),
+  ).toHaveCount(0);
+  await send(messages[9]!);
+  await approve(5);
+});

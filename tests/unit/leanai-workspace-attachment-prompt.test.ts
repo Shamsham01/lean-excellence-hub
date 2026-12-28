@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v36");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v37");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -511,6 +511,156 @@ describe("LeanAI attachment prompt and fake provider", () => {
       expect(result.parsedJson).toMatchObject({
         record_proposal: { type: "gemba." + type, [key]: expected },
       });
+    },
+  );
+  it.each([
+    [
+      "Start a self maturity assessment at West Bakery using Factory Practice Standard",
+      {
+        type: "maturity.start_maturity_assessment",
+        maturity_assessment_start: {
+          framework: "Factory Practice Standard",
+          unit: "West Bakery",
+          assessment_type: "self",
+        },
+      },
+    ],
+    [
+      'Answer the self maturity assessment question "Are the checks posted?" with Yes',
+      {
+        type: "maturity.upsert_maturity_assessment_answer",
+        maturity_answer_upsert: {
+          target: "self",
+          question: "Are the checks posted?",
+          answer: "Yes",
+          not_applicable: false,
+        },
+      },
+    ],
+    [
+      "Start a formal maturity assessment at West Bakery using Factory Practice Standard",
+      {
+        type: "maturity.start_maturity_assessment",
+        maturity_assessment_start: {
+          framework: "Factory Practice Standard",
+          unit: "West Bakery",
+          assessment_type: "formal",
+        },
+      },
+    ],
+    [
+      'Answer the formal maturity assessment question "Are the checks posted?" with Yes',
+      {
+        type: "maturity.upsert_maturity_assessment_answer",
+        maturity_answer_upsert: {
+          target: "formal",
+          question: "Are the checks posted?",
+          answer: "Yes",
+          not_applicable: false,
+        },
+      },
+    ],
+    [
+      'Answer the self maturity assessment question "Are the checks posted?"',
+      {
+        type: "maturity.upsert_maturity_assessment_answer",
+        maturity_answer_upsert: {
+          target: "self",
+          question: "Are the checks posted?",
+          answer: null,
+          not_applicable: null,
+        },
+      },
+    ],
+    [
+      "My answers: 1) What is your Maturity answer (Yes or No)? → No",
+      {
+        type: "maturity.upsert_maturity_assessment_answer",
+        maturity_answer_upsert: {
+          target: "self",
+          question: "Are the checks posted?",
+          answer: "No",
+          not_applicable: false,
+        },
+      },
+    ],
+    [
+      "Add a criterion note for Visible standards in the self maturity assessment: Review at handover",
+      {
+        type: "maturity.upsert_maturity_assessment_note",
+        maturity_note_upsert: {
+          target: "self",
+          note_kind: "criterion",
+          item: "Visible standards",
+          note: "Review at handover",
+        },
+      },
+    ],
+    [
+      "Raise an action for Visible standards in the self maturity assessment: Post the checks",
+      {
+        type: "maturity.create_maturity_action",
+        maturity_action_create: {
+          target: "self",
+          title: "Post the checks",
+          description: null,
+          priority: null,
+          due_date: null,
+          pillar: null,
+          criterion: "Visible standards",
+          question: null,
+        },
+      },
+    ],
+    [
+      "Complete the self maturity assessment",
+      {
+        type: "maturity.complete_self_assessment",
+        maturity_self_complete: { target: "self" },
+      },
+    ],
+    [
+      "Submit the formal maturity assessment",
+      {
+        type: "maturity.submit_maturity_assessment",
+        maturity_formal_submit: { target: "formal" },
+      },
+    ],
+    [
+      "Don't submit the formal maturity assessment",
+      {
+        type: "maturity.submit_maturity_assessment",
+        maturity_formal_submit: { target: "formal" },
+      },
+    ],
+    [
+      "Start a self maturity assessment at West Bakery Line 1 using Factory Practice Standard",
+      {
+        type: "maturity.start_maturity_assessment",
+        maturity_assessment_start: {
+          framework: "Factory Practice Standard",
+          unit: "West Bakery",
+          assessment_type: "self",
+        },
+      },
+    ],
+    [
+      "Start a maturity assessment at West Bakery using Factory Practice Standard",
+      {
+        type: "maturity.start_maturity_assessment",
+        maturity_assessment_start: {
+          framework: "Factory Practice Standard",
+          unit: "West Bakery",
+          assessment_type: null,
+        },
+      },
+    ],
+  ] as const)(
+    "parses natural Maturity request %s",
+    async (request, expected) => {
+      expect(
+        (await provider.createResponse(input(request))).parsedJson,
+      ).toMatchObject({ record_proposal: expected });
     },
   );
   it("uses a countermeasure fixture", async () => {

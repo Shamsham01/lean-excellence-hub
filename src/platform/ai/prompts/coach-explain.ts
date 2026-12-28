@@ -13,6 +13,7 @@ import {
   WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_TYPES,
   WORKSPACE_CASE_SUSTAIN_CLOSURE_TYPES,
   WORKSPACE_FIVE_S_AUDIT_TYPES,
+  WORKSPACE_LEAN_MATURITY_TYPES,
   WORKSPACE_GEMBA_WALK_TYPES,
   WORKSPACE_ACTION_UPDATE_STATUSES,
   WORKSPACE_QUESTION_FIELDS,
@@ -102,6 +103,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             ...WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_TYPES,
             ...WORKSPACE_CASE_SUSTAIN_CLOSURE_TYPES,
             ...WORKSPACE_FIVE_S_AUDIT_TYPES,
+            ...WORKSPACE_LEAN_MATURITY_TYPES,
             ...WORKSPACE_GEMBA_WALK_TYPES,
             "problem_solving.create_countermeasure",
             "problem_solving.activate_case",
@@ -324,6 +326,56 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
           strictObject({
             target: NULLABLE_TEXT,
           }),
+        ),
+        maturity_assessment_start: nullable(
+          strictObject({
+            framework: NULLABLE_TEXT,
+            unit: NULLABLE_TEXT,
+            assessment_type: nullable({
+              type: "string",
+              enum: ["self", "formal"],
+            }),
+          }),
+        ),
+        maturity_answer_upsert: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            question: NULLABLE_TEXT,
+            answer: NULLABLE_TEXT,
+            not_applicable: { type: ["boolean", "null"] },
+          }),
+        ),
+        maturity_note_upsert: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            note_kind: nullable({
+              type: "string",
+              enum: ["criterion", "question"],
+            }),
+            item: NULLABLE_TEXT,
+            note: NULLABLE_TEXT,
+          }),
+        ),
+        maturity_action_create: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            title: NULLABLE_TEXT,
+            description: NULLABLE_TEXT,
+            priority: nullable({
+              type: "string",
+              enum: [...WORKSPACE_ACTION_PRIORITIES],
+            }),
+            due_date: NULLABLE_TEXT,
+            pillar: NULLABLE_TEXT,
+            criterion: NULLABLE_TEXT,
+            question: NULLABLE_TEXT,
+          }),
+        ),
+        maturity_self_complete: nullable(
+          strictObject({ target: NULLABLE_TEXT }),
+        ),
+        maturity_formal_submit: nullable(
+          strictObject({ target: NULLABLE_TEXT }),
         ),
         gemba_walk_start: nullable(
           strictObject({

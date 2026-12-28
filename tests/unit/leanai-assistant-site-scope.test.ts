@@ -524,6 +524,32 @@ describe("dedicated workspace action", () => {
     };
   }
 
+  it.each(["Cancel", "Never mind", "No", "Actually, leave it"])(
+    "cancels Maturity before using a proposal-free model reply: %s",
+    async (value) => {
+      const { sendLeanAiAssistantMessageAction } = await setup(false);
+      const detail = coachSessionDetail("site-current");
+      detail.messages[0]!.content = "Submit the formal maturity assessment";
+      const previous = rpc.getMockImplementation()!;
+      rpc.mockImplementation(async (name, ...args) =>
+        name === "get_ai_session_detail"
+          ? { data: detail, error: null }
+          : previous(name, ...args),
+      );
+      const response = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: "My answers: 1) Which assessment? → " + value,
+      });
+      expect(response).toMatchObject({
+        ok: true,
+        envelope: { message: "Maturity request cancelled." },
+      });
+      expect(response).not.toHaveProperty("recordApproval");
+      expect(rpc.mock.calls.map(([name]) => name)).not.toContain(
+        "submit_maturity_assessment",
+      );
+    },
+  );
   it.each([false, true])(
     "maps cap refusals safely (attachments: %s)",
     async (withFile) => {
@@ -979,6 +1005,67 @@ describe("dedicated workspace action", () => {
         [field as string]: value,
       }) as WorkspaceRecordProposal,
   );
+  const maturityProposals: WorkspaceRecordProposal[] = [
+    {
+      ...hypothesisTestProposals[0],
+      hypothesis_test_create: null,
+      type: "maturity.start_maturity_assessment",
+      maturity_assessment_start: {
+        framework: null,
+        unit: null,
+        assessment_type: null,
+      },
+    } as WorkspaceRecordProposal,
+    {
+      ...hypothesisTestProposals[0],
+      hypothesis_test_create: null,
+      type: "maturity.upsert_maturity_assessment_answer",
+      maturity_answer_upsert: {
+        target: null,
+        question: null,
+        answer: null,
+        not_applicable: null,
+      },
+    } as WorkspaceRecordProposal,
+    {
+      ...hypothesisTestProposals[0],
+      hypothesis_test_create: null,
+      type: "maturity.upsert_maturity_assessment_note",
+      maturity_note_upsert: {
+        target: null,
+        note_kind: null,
+        item: null,
+        note: null,
+      },
+    } as WorkspaceRecordProposal,
+    {
+      ...hypothesisTestProposals[0],
+      hypothesis_test_create: null,
+      type: "maturity.create_maturity_action",
+      maturity_action_create: {
+        target: null,
+        title: null,
+        description: null,
+        priority: null,
+        due_date: null,
+        pillar: null,
+        criterion: null,
+        question: null,
+      },
+    } as WorkspaceRecordProposal,
+    {
+      ...hypothesisTestProposals[0],
+      hypothesis_test_create: null,
+      type: "maturity.complete_self_assessment",
+      maturity_self_complete: { target: null },
+    } as WorkspaceRecordProposal,
+    {
+      ...hypothesisTestProposals[0],
+      hypothesis_test_create: null,
+      type: "maturity.submit_maturity_assessment",
+      maturity_formal_submit: { target: null },
+    } as WorkspaceRecordProposal,
+  ];
   const blockedProposals: WorkspaceRecordProposal[] = [
     {
       type: "recognition.award",
@@ -1450,6 +1537,7 @@ describe("dedicated workspace action", () => {
     ...sustainClosureProposals,
     ...fiveSAuditProposals,
     ...gembaWalkProposals,
+    ...maturityProposals,
   ];
   async function attachmentDraftTurn(
     proposal: WorkspaceRecordProposal,
@@ -1695,6 +1783,7 @@ describe("dedicated workspace action", () => {
     ...sustainClosureProposals,
     ...fiveSAuditProposals,
     ...gembaWalkProposals,
+    ...maturityProposals,
   ])("blocks unavailable LeanAI before preparing $type", async (proposal) => {
     const { send } = await attachmentDraftTurn(proposal, false);
     const { assessCoachAiEligibility } =
@@ -2310,6 +2399,7 @@ describe("dedicated workspace action", () => {
     ...sustainClosureProposals,
     ...fiveSAuditProposals,
     ...gembaWalkProposals,
+    ...maturityProposals,
   ])("blocks read-only approval for $type", async (proposal) => {
     const mocks = await setup(false);
     const { loadCurrentOrganisationTrial } =
