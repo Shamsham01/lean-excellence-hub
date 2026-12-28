@@ -671,6 +671,10 @@ function fakeWorkspaceInteractiveResponse(
     /^leanai-e2e-problem-solving-move-stage(?: target: (.*?))?(?: stage: (.*))?$/.exec(
       request,
     );
+  const decision =
+    /leanai-e2e-ps-decision-(verify-cause|reject-cause|verify-item|select-countermeasure|reject-countermeasure|link-causes)(?: (.*))?$/.exec(
+      request,
+    );
   const hypothesisTest =
     /^leanai-e2e-ps-hypothesis-test-(create|complete|cancel)(?: (.*))?$/.exec(
       request,
@@ -744,6 +748,7 @@ function fakeWorkspaceInteractiveResponse(
     !stageMove &&
     !psAction &&
     !hypothesisTest &&
+    !decision &&
     !countermeasure &&
     !currentConditionItem &&
     !containment &&
@@ -1011,6 +1016,83 @@ function fakeWorkspaceInteractiveResponse(
       stage_move: { target: stageMove[1] ?? null, stage: stageMove[2] ?? null },
       why: "Move stage after approval.",
     };
+  } else if (decision) {
+    message = "Review decision.";
+    const op = decision[1];
+    const args = decision[2]?.split("|").map((v) => v.trim() || null) ?? [];
+    const common = {
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: null,
+      case_activation: null,
+      stage_move: null,
+      problem_solving_action: null,
+      hypothesis_test_create: null,
+      hypothesis_test_complete: null,
+      hypothesis_test_cancel: null,
+      why: "Save decision after approval.",
+    };
+    const target = args[0] ?? null;
+    const selector = args[1] ?? null;
+    const rationale = args[2] ?? null;
+    if (op === "verify-cause")
+      recordProposal = {
+        ...common,
+        type: "problem_solving.verify_cause_hypothesis",
+        cause_verify: { target, hypothesis: selector, rationale },
+      };
+    else if (op === "reject-cause")
+      recordProposal = {
+        ...common,
+        type: "problem_solving.reject_cause_hypothesis",
+        cause_reject: { target, hypothesis: selector, rationale },
+      };
+    else if (op === "verify-item")
+      recordProposal = {
+        ...common,
+        type: "problem_solving.verify_current_condition_item",
+        current_condition_verify: { target, item: selector, rationale },
+      };
+    else if (op === "select-countermeasure")
+      recordProposal = {
+        ...common,
+        type: "problem_solving.select_countermeasure",
+        countermeasure_select: { target, countermeasure: selector, rationale },
+      };
+    else if (op === "reject-countermeasure")
+      recordProposal = {
+        ...common,
+        type: "problem_solving.reject_countermeasure",
+        countermeasure_reject: { target, countermeasure: selector, rationale },
+      };
+    else if (op === "link-causes")
+      recordProposal = {
+        ...common,
+        type: "problem_solving.link_countermeasure_causes",
+        countermeasure_cause_links: {
+          target,
+          countermeasure: selector,
+          causes: args.slice(2).filter((v): v is string => v !== null).length
+            ? args.slice(2).filter((v): v is string => v !== null)
+            : null,
+        },
+      };
   } else if (hypothesisTest) {
     message = "Review hypothesis test.";
     const op = hypothesisTest[1];
@@ -2025,6 +2107,13 @@ function fakeWorkspaceInteractiveResponse(
             hypothesis_test_create: null,
             hypothesis_test_complete: null,
             hypothesis_test_cancel: null,
+            cause_verify: null,
+            cause_reject: null,
+            current_condition_verify: null,
+            countermeasure_select: null,
+            countermeasure_reject: null,
+            countermeasure_cause_links: null,
+
             case_activation: null,
             current_condition_item: null,
             containment: null,

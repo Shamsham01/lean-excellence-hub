@@ -393,6 +393,106 @@ export function isWorkspaceHypothesisTestProposal(
   );
 }
 
+type WorkspaceCauseCountermeasureDecisionBase = WorkspaceHypothesisTestBase & {
+  hypothesis_test_create?: null;
+  hypothesis_test_complete?: null;
+  hypothesis_test_cancel?: null;
+};
+
+export const WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_TYPES = [
+  "problem_solving.verify_cause_hypothesis",
+  "problem_solving.reject_cause_hypothesis",
+  "problem_solving.verify_current_condition_item",
+  "problem_solving.select_countermeasure",
+  "problem_solving.reject_countermeasure",
+  "problem_solving.link_countermeasure_causes",
+] as const;
+const CAUSE_COUNTERMEASURE_DECISION_KEYS = [
+  "cause_verify",
+  "cause_reject",
+  "current_condition_verify",
+  "countermeasure_select",
+  "countermeasure_reject",
+  "countermeasure_cause_links",
+] as const;
+type DecisionPayloads = {
+  cause_verify: {
+    target: string | null;
+    hypothesis: string | null;
+    rationale: string | null;
+  };
+  cause_reject: {
+    target: string | null;
+    hypothesis: string | null;
+    rationale: string | null;
+  };
+  current_condition_verify: {
+    target: string | null;
+    item: string | null;
+    rationale: string | null;
+  };
+  countermeasure_select: {
+    target: string | null;
+    countermeasure: string | null;
+    rationale: string | null;
+  };
+  countermeasure_reject: {
+    target: string | null;
+    countermeasure: string | null;
+    rationale: string | null;
+  };
+  countermeasure_cause_links: {
+    target: string | null;
+    countermeasure: string | null;
+    causes: string[] | null;
+  };
+};
+type DecisionProposal<
+  Type extends (typeof WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_TYPES)[number],
+  Key extends keyof DecisionPayloads,
+> = WorkspaceCauseCountermeasureDecisionBase & { type: Type } & Pick<
+    DecisionPayloads,
+    Key
+  > & { [K in Exclude<keyof DecisionPayloads, Key>]?: null };
+export type WorkspaceCauseCountermeasureDecisionProposal =
+  | DecisionProposal<"problem_solving.verify_cause_hypothesis", "cause_verify">
+  | DecisionProposal<"problem_solving.reject_cause_hypothesis", "cause_reject">
+  | DecisionProposal<
+      "problem_solving.verify_current_condition_item",
+      "current_condition_verify"
+    >
+  | DecisionProposal<
+      "problem_solving.select_countermeasure",
+      "countermeasure_select"
+    >
+  | DecisionProposal<
+      "problem_solving.reject_countermeasure",
+      "countermeasure_reject"
+    >
+  | DecisionProposal<
+      "problem_solving.link_countermeasure_causes",
+      "countermeasure_cause_links"
+    >;
+export function isWorkspaceCauseCountermeasureDecisionProposal(
+  proposal: WorkspaceRecordProposal,
+): proposal is WorkspaceCauseCountermeasureDecisionProposal {
+  return WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_TYPES.some(
+    (type) => proposal.type === type,
+  );
+}
+
+export const WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_QUESTION_FIELDS = [
+  "cause_decision_hypothesis",
+  "cause_verify_rationale",
+  "cause_reject_rationale",
+  "current_condition_verify_item",
+  "current_condition_verify_rationale",
+  "countermeasure_decision_target",
+  "countermeasure_select_rationale",
+  "countermeasure_reject_rationale",
+  "countermeasure_link_causes",
+] as const;
+
 export const WORKSPACE_HYPOTHESIS_TEST_QUESTION_FIELDS = [
   "hypothesis_test_hypothesis",
   "hypothesis_test_question",
@@ -412,6 +512,7 @@ export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
 ] as const;
 
 export const WORKSPACE_QUESTION_FIELDS = [
+  ...WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_QUESTION_FIELDS,
   ...WORKSPACE_HYPOTHESIS_TEST_QUESTION_FIELDS,
   "case_stage",
   "case_reference",
@@ -663,6 +764,7 @@ export function isWorkspaceDraftProposal(
 }
 
 export type WorkspaceRecordProposal =
+  | WorkspaceCauseCountermeasureDecisionProposal
   | WorkspaceHypothesisTestProposal
   | WorkspaceHypothesisProposal
   | WorkspaceStageMoveProposal
@@ -792,6 +894,9 @@ export function parseWorkspaceQuestionCard(
       const option = record(entry);
       if (!option) continue;
       const maxOption =
+        WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_QUESTION_FIELDS.some(
+          (key) => key === field,
+        ) ||
         (typeof field === "string" && field.startsWith("hypothesis_test_")) ||
         field === "suggestion_reference" ||
         field === "project_reference" ||
@@ -1080,6 +1185,9 @@ export function parseWorkspaceRecordProposal(
       "action",
       "unit",
       "why",
+      ...CAUSE_COUNTERMEASURE_DECISION_KEYS.filter((k) =>
+        Object.hasOwn(proposal, k),
+      ),
       ...[
         "hypothesis_test_create",
         "hypothesis_test_complete",
@@ -1139,6 +1247,114 @@ export function parseWorkspaceRecordProposal(
     "problem_solving.complete_hypothesis_test",
     "problem_solving.cancel_hypothesis_test",
   ] as const;
+  const decisionIndex = WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_TYPES.findIndex(
+    (type) => type === proposal.type,
+  );
+  if (decisionIndex >= 0) {
+    const selectedKey = CAUSE_COUNTERMEASURE_DECISION_KEYS[decisionIndex]!;
+    const baseKeys = [
+      "suggestion",
+      "action",
+      "unit",
+      "setup",
+      "problem_solving_case",
+      "project",
+      "schedule",
+      "suggestion_review",
+      "recognition",
+      "suggestion_implementation",
+      "suggestion_project",
+      "suggestion_action",
+      "project_benefit",
+      "project_action",
+      "standalone_benefit",
+      "containment",
+      "current_condition_item",
+      "hypothesis",
+      "countermeasure",
+      "case_activation",
+      "stage_move",
+      "problem_solving_action",
+    ] as const;
+    if (
+      baseKeys.some((k) => proposal[k] !== null) ||
+      [...testKeys, ...CAUSE_COUNTERMEASURE_DECISION_KEYS].some(
+        (k) =>
+          k !== selectedKey &&
+          Object.hasOwn(proposal, k) &&
+          proposal[k] !== null,
+      )
+    )
+      return undefined;
+    const d = record(proposal[selectedKey]);
+    if (!d) return undefined;
+    const selector =
+      decisionIndex < 2
+        ? "hypothesis"
+        : decisionIndex === 2
+          ? "item"
+          : "countermeasure";
+    const lastKey = decisionIndex === 5 ? "causes" : "rationale";
+    if (!exactKeys(d, ["target", selector, lastKey])) return undefined;
+    const safe = (v: unknown, max: number) =>
+      v === null
+        ? null
+        : typeof v === "string" &&
+            !/[<>\p{Cc}\p{Cf}]/u.test(v) &&
+            !/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(v) &&
+            v.trim().length > 0 &&
+            v.trim().length <= max
+          ? v.trim()
+          : undefined;
+    const target = safe(d.target, 160);
+    const recordSelector = safe(d[selector], 2000);
+    if (target === undefined || recordSelector === undefined) return undefined;
+    let extra: string | string[] | null;
+    if (decisionIndex === 5) {
+      if (d.causes === null) extra = null;
+      else {
+        if (
+          !Array.isArray(d.causes) ||
+          d.causes.length < 1 ||
+          d.causes.length > 5
+        )
+          return undefined;
+        const causes = d.causes.map((v) => safe(v, 2000));
+        if (causes.some((v) => typeof v !== "string")) return undefined;
+        const strings = causes as string[];
+        if (
+          new Set(
+            strings.map((v) =>
+              v.normalize("NFKC").toLowerCase().replace(/\s+/g, " "),
+            ),
+          ).size !== strings.length
+        )
+          return undefined;
+        extra = strings;
+      }
+    } else {
+      const rationale = safe(d.rationale, decisionIndex === 2 ? 2000 : 4000);
+      if (rationale === undefined) return undefined;
+      extra = rationale;
+    }
+    return {
+      ...Object.fromEntries(baseKeys.map((k) => [k, null])),
+      ...Object.fromEntries(
+        [...testKeys, ...CAUSE_COUNTERMEASURE_DECISION_KEYS]
+          .filter((k) => k !== selectedKey && Object.hasOwn(proposal, k))
+          .map((k) => [k, null]),
+      ),
+      type: WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_TYPES[decisionIndex],
+      [selectedKey]: { target, [selector]: recordSelector, [lastKey]: extra },
+      why,
+    } as WorkspaceCauseCountermeasureDecisionProposal;
+  }
+  if (
+    CAUSE_COUNTERMEASURE_DECISION_KEYS.some(
+      (k) => Object.hasOwn(proposal, k) && proposal[k] !== null,
+    )
+  )
+    return undefined;
   const testIndex = testTypes.findIndex((v) => v === proposal.type);
   if (testIndex >= 0) {
     const selectedKey = testKeys[testIndex]!;

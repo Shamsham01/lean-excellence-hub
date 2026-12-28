@@ -8,6 +8,7 @@ import { PROJECT_PRIORITIES } from "@/lib/projects/status";
 import { createHash } from "node:crypto";
 import {
   WORKSPACE_ACTION_PRIORITIES,
+  WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_TYPES,
   WORKSPACE_ACTION_UPDATE_STATUSES,
   WORKSPACE_QUESTION_FIELDS,
   WORKSPACE_SETUP_TYPES,
@@ -93,6 +94,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             "problem_solving.create_hypothesis_test",
             "problem_solving.complete_hypothesis_test",
             "problem_solving.cancel_hypothesis_test",
+            ...WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_TYPES,
             "problem_solving.create_countermeasure",
             "problem_solving.activate_case",
             "problem_solving.create_current_condition_item",
@@ -226,6 +228,53 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
         ),
         stage_move: nullable(
           strictObject({ target: NULLABLE_TEXT, stage: NULLABLE_TEXT }),
+        ),
+        cause_verify: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            hypothesis: NULLABLE_TEXT,
+            rationale: NULLABLE_TEXT,
+          }),
+        ),
+        cause_reject: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            hypothesis: NULLABLE_TEXT,
+            rationale: NULLABLE_TEXT,
+          }),
+        ),
+        current_condition_verify: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            item: NULLABLE_TEXT,
+            rationale: NULLABLE_TEXT,
+          }),
+        ),
+        countermeasure_select: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            countermeasure: NULLABLE_TEXT,
+            rationale: NULLABLE_TEXT,
+          }),
+        ),
+        countermeasure_reject: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            countermeasure: NULLABLE_TEXT,
+            rationale: NULLABLE_TEXT,
+          }),
+        ),
+        countermeasure_cause_links: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            countermeasure: NULLABLE_TEXT,
+            causes: nullable({
+              type: "array",
+              items: TEXT,
+              minItems: 1,
+              maxItems: 5,
+            }),
+          }),
         ),
         hypothesis_test_create: nullable(
           strictObject({

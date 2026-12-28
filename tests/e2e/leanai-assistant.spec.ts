@@ -3090,3 +3090,357 @@ test("LeanAI plans, completes and cancels hypothesis tests only after approval",
   });
   expect(await readCase()).toEqual(caseBefore);
 });
+
+test("LeanAI records six Problem Solving decisions only after explicit approval", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires local Supabase");
+  test.setTimeout(300_000);
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const settings = await owner.rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  if (settings.error) throw settings.error;
+  const membership = await owner.rpc("list_my_eligible_organisations");
+  if (membership.error) throw membership.error;
+  const memberId = (
+    membership.data as Array<{ organisation_id: string; membership_id: string }>
+  ).find((m) => m.organisation_id === fixture.organisationId)?.membership_id;
+  expect(memberId).toBeTruthy();
+  const site = await owner
+    .from("organisation_units")
+    .select("id")
+    .eq("organisation_id", fixture.organisationId)
+    .eq("name", fixture.siteName)
+    .eq("unit_type", "site")
+    .single();
+  if (site.error) throw site.error;
+  const caseTitle = "Step 29 seal investigation";
+  const draft = await owner.rpc("create_problem_solving_case_draft", {
+    target_title: caseTitle,
+    target_organisation_unit_id: site.data.id,
+    target_severity: "minor",
+  });
+  if (draft.error) throw draft.error;
+  const caseId = draft.data;
+  const provision = await owner.rpc(
+    "ensure_problem_solving_methods_provisioned",
+  );
+  if (provision.error) throw provision.error;
+  const method = await owner
+    .from("problem_solving_method_versions")
+    .select("method_id")
+    .eq("organisation_id", fixture.organisationId)
+    .eq("status", "published")
+    .order("id")
+    .limit(1)
+    .single();
+  if (method.error) throw method.error;
+  const activate = await owner.rpc("activate_problem_solving_case", {
+    target_case_id: caseId,
+    target_method_id: method.data.method_id,
+  });
+  if (activate.error) throw activate.error;
+  expect(activate.data).toBe(true);
+  const cause = "Worn seal causes leakage";
+  const rejectedCause = "Torque causes leakage";
+  const hypothesis = await owner.rpc("create_hypothesis", {
+    target_problem_solving_case_id: caseId,
+    target_statement: cause,
+  });
+  if (hypothesis.error) throw hypothesis.error;
+  const other = await owner.rpc("create_hypothesis", {
+    target_problem_solving_case_id: caseId,
+    target_statement: rejectedCause,
+  });
+  if (other.error) throw other.error;
+  const testResult = await owner.rpc("create_hypothesis_test", {
+    target_hypothesis_id: hypothesis.data,
+    target_test_question: "Does seal replacement stop leakage?",
+    target_expected_result: "Leakage stops",
+    target_method: "Observe ten starts",
+  });
+  if (testResult.error) throw testResult.error;
+  const completeTest = await owner.rpc("complete_hypothesis_test", {
+    target_hypothesis_test_id: testResult.data,
+    target_actual_result: "No leakage after replacement",
+    target_conclusion: "supports",
+  });
+  if (completeTest.error) throw completeTest.error;
+  expect(completeTest.data).toBe(true);
+  const itemStatement = "Seal surface is worn";
+  const item = await owner.rpc("create_current_condition_item", {
+    target_case_id: caseId,
+    target_category: "observation",
+    target_statement: itemStatement,
+  });
+  if (item.error) throw item.error;
+  const selectedTitle = "Replace seal";
+  const rejectedTitle = "Increase torque";
+  const selected = await owner.rpc("create_countermeasure", {
+    target_case_id: caseId,
+    target_title: selectedTitle,
+  });
+  if (selected.error) throw selected.error;
+  const rejected = await owner.rpc("create_countermeasure", {
+    target_case_id: caseId,
+    target_title: rejectedTitle,
+  });
+  if (rejected.error) throw rejected.error;
+
+  const read = async () => {
+    const [cases, hypotheses, items, countermeasures, links, tests] =
+      await Promise.all([
+        owner
+          .from("problem_solving_cases")
+          .select("status,current_method_stage_id")
+          .eq("id", caseId)
+          .single(),
+        owner
+          .from("problem_solving_hypotheses")
+          .select(
+            "id,status,verified_by_membership_id,verification_rationale,rejected_by_membership_id,rejection_rationale",
+          )
+          .eq("problem_solving_case_id", caseId)
+          .order("id"),
+        owner
+          .from("problem_solving_current_condition_items")
+          .select(
+            "id,status,verified_at,verified_by_membership_id,verification_rationale",
+          )
+          .eq("case_id", caseId)
+          .order("id"),
+        owner
+          .from("problem_solving_countermeasures")
+          .select(
+            "id,status,selected_by_membership_id,selected_rationale,rejected_by_membership_id,rejected_rationale",
+          )
+          .eq("problem_solving_case_id", caseId)
+          .order("id"),
+        owner
+          .from("problem_solving_countermeasure_cause_links")
+          .select("countermeasure_id,hypothesis_id,created_by_membership_id")
+          .in("countermeasure_id", [selected.data, rejected.data])
+          .order("id"),
+        owner
+          .from("problem_solving_hypothesis_tests")
+          .select("id,updated_at,completed_date,actual_result,conclusion")
+          .eq("problem_solving_case_id", caseId)
+          .order("id"),
+      ]);
+    for (const result of [
+      cases,
+      hypotheses,
+      items,
+      countermeasures,
+      links,
+      tests,
+    ])
+      if (result.error) throw result.error;
+    if (
+      !cases.data ||
+      !hypotheses.data ||
+      !items.data ||
+      !countermeasures.data ||
+      !links.data ||
+      !tests.data
+    )
+      throw new Error("Decision fixture rows could not be read.");
+    return {
+      cases: cases.data,
+      hypotheses: hypotheses.data,
+      items: items.data,
+      countermeasures: countermeasures.data,
+      links: links.data,
+      tests: tests.data,
+    };
+  };
+  const caseBefore = await read();
+  expect(caseBefore.cases.status).toBe("active");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  const workspace = page.getByTestId("leanai-workspace");
+  const scope = workspace.getByTestId("leanai-workspace-scope");
+  if ((await scope.textContent())?.trim() !== fixture.siteName)
+    await selectPlatformActiveSite(page, fixture.siteName);
+  await expect(scope).toHaveText(fixture.siteName);
+  const decide = async (
+    intent: string,
+    mode: string,
+    fields: string[],
+    approval: string,
+    status: string,
+  ) => {
+    const before = await read();
+    await workspace
+      .getByRole("textbox", { name: "Ask LeanAI" })
+      .fill(
+        intent +
+          ": leanai-e2e-ps-decision-" +
+          mode +
+          " " +
+          [caseTitle, ...fields].join("|"),
+      );
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+    const approve = workspace.getByRole("button", {
+      name: approval,
+      exact: true,
+    });
+    await expect(approve).toBeEnabled({ timeout: 45000 });
+    expect(await read()).toEqual(before);
+    await approve.click();
+    await expect(
+      workspace
+        .getByRole("region", { name: status })
+        .getByRole("link", { name: "Open Problem Solving case" }),
+    ).toHaveAttribute("href", "/platform/problem-solving/" + caseId, {
+      timeout: 30000,
+    });
+    await expect(approve).toHaveCount(0);
+    const after = await read();
+    expect(after.cases).toEqual(before.cases);
+    expect(after.tests).toEqual(before.tests);
+    return { before, after };
+  };
+  await test.step("Verify the tested hypothesis", async () => {
+    const rationale = "Ten starts showed no leakage after changing the seal";
+    const { before, after } = await decide(
+      "Verify cause",
+      "verify-cause",
+      [cause, rationale],
+      "Approve & Verify Cause",
+      "Cause verified",
+    );
+    expect(
+      after.hypotheses.find((row) => row.id === hypothesis.data),
+    ).toMatchObject({
+      status: "verified",
+      verified_by_membership_id: memberId,
+      verification_rationale: rationale,
+    });
+    expect(after.hypotheses.find((row) => row.id === other.data)).toEqual(
+      before.hypotheses.find((row) => row.id === other.data),
+    );
+    expect(after.items).toEqual(before.items);
+    expect(after.countermeasures).toEqual(before.countermeasures);
+    expect(after.links).toEqual(before.links);
+  });
+  await test.step("Reject the unrelated hypothesis", async () => {
+    const rationale = "Torque readings remained within specification";
+    const { before, after } = await decide(
+      "Reject cause hypothesis",
+      "reject-cause",
+      [rejectedCause, rationale],
+      "Approve & Reject Cause",
+      "Cause rejected",
+    );
+    expect(after.hypotheses.find((row) => row.id === other.data)).toMatchObject(
+      {
+        status: "rejected",
+        rejected_by_membership_id: memberId,
+        rejection_rationale: rationale,
+      },
+    );
+    expect(after.hypotheses.find((row) => row.id === hypothesis.data)).toEqual(
+      before.hypotheses.find((row) => row.id === hypothesis.data),
+    );
+    expect(after.items).toEqual(before.items);
+    expect(after.countermeasures).toEqual(before.countermeasures);
+    expect(after.links).toEqual(before.links);
+  });
+  await test.step("Verify the current condition without superseding it", async () => {
+    const rationale = "Visual inspection confirms the worn surface";
+    const { before, after } = await decide(
+      "Verify current condition item",
+      "verify-item",
+      [itemStatement, rationale],
+      "Approve & Verify Item",
+      "Current condition item verified",
+    );
+    expect(after.items.find((row) => row.id === item.data)).toMatchObject({
+      status: "active",
+      verified_at: expect.any(String),
+      verified_by_membership_id: memberId,
+      verification_rationale: rationale,
+    });
+    expect(after.hypotheses).toEqual(before.hypotheses);
+    expect(after.countermeasures).toEqual(before.countermeasures);
+    expect(after.links).toEqual(before.links);
+  });
+  await test.step("Link the verified cause without selecting the countermeasure", async () => {
+    const { before, after } = await decide(
+      "Link countermeasure causes",
+      "link-causes",
+      [selectedTitle, cause],
+      "Approve & Link Causes",
+      "Countermeasure causes linked",
+    );
+    expect(after.links).toEqual([
+      ...before.links,
+      {
+        countermeasure_id: selected.data,
+        hypothesis_id: hypothesis.data,
+        created_by_membership_id: memberId,
+      },
+    ]);
+    expect(after.countermeasures).toEqual(before.countermeasures);
+    expect(after.hypotheses).toEqual(before.hypotheses);
+    expect(after.items).toEqual(before.items);
+  });
+  await test.step("Select only the proposed countermeasure with the linked cause", async () => {
+    const rationale = "Replacement stopped the leakage in the trial";
+    const { before, after } = await decide(
+      "Select countermeasure",
+      "select-countermeasure",
+      [selectedTitle, rationale],
+      "Approve & Select Countermeasure",
+      "Countermeasure selected",
+    );
+    expect(
+      after.countermeasures.find((row) => row.id === selected.data),
+    ).toMatchObject({
+      status: "selected",
+      selected_by_membership_id: memberId,
+      selected_rationale: rationale,
+    });
+    expect(
+      after.countermeasures.find((row) => row.id === rejected.data),
+    ).toEqual(before.countermeasures.find((row) => row.id === rejected.data));
+    expect(after.hypotheses).toEqual(before.hypotheses);
+    expect(after.items).toEqual(before.items);
+    expect(after.links).toEqual(before.links);
+  });
+  await test.step("Reject only the remaining proposed countermeasure", async () => {
+    const rationale = "Additional torque does not address seal wear";
+    const { before, after } = await decide(
+      "Reject countermeasure",
+      "reject-countermeasure",
+      [rejectedTitle, rationale],
+      "Approve & Reject Countermeasure",
+      "Countermeasure rejected",
+    );
+    expect(
+      after.countermeasures.find((row) => row.id === rejected.data),
+    ).toMatchObject({
+      status: "rejected",
+      rejected_by_membership_id: memberId,
+      rejected_rationale: rationale,
+    });
+    expect(
+      after.countermeasures.find((row) => row.id === selected.data),
+    ).toEqual(before.countermeasures.find((row) => row.id === selected.data));
+    expect(after.hypotheses).toEqual(before.hypotheses);
+    expect(after.items).toEqual(before.items);
+    expect(after.links).toEqual(before.links);
+  });
+});

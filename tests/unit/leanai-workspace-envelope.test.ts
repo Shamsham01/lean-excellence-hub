@@ -6,6 +6,8 @@ import {
   COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA,
 } from "@/platform/ai/prompts/coach-explain";
 import {
+  WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_TYPES,
+  WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_QUESTION_FIELDS,
   parseWorkspaceQuestionCard,
   parseWorkspaceRecordProposal,
 } from "@/platform/ai/workspace-interactive";
@@ -100,6 +102,52 @@ describe("workspace structured envelope", () => {
         expect(
           parseWorkspaceRecordProposal({ ...legacy, [key]: {} }),
         ).toBeUndefined();
+    }
+  });
+
+  it("exposes all six decision payloads and keeps earlier canonical token shapes", () => {
+    const schema =
+      COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA.properties.record_proposal.anyOf[1];
+    const keys = [
+      "cause_verify",
+      "cause_reject",
+      "current_condition_verify",
+      "countermeasure_select",
+      "countermeasure_reject",
+      "countermeasure_cause_links",
+    ] as const;
+    for (const type of WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_TYPES)
+      expect(schema.properties.type.enum).toContain(type);
+    for (const key of keys) {
+      expect(schema.required).toContain(key);
+      expect(schema.properties[key].anyOf[0]).toEqual({ type: "null" });
+      expect(schema.properties[key].anyOf[1].additionalProperties).toBe(false);
+    }
+    for (const legacy of [proposal, action, unit]) {
+      expect(
+        parseWorkspaceRecordProposal({
+          ...legacy,
+          ...Object.fromEntries(keys.map((k) => [k, null])),
+        }),
+      ).toEqual(parseWorkspaceRecordProposal(legacy));
+      for (const key of keys)
+        expect(
+          parseWorkspaceRecordProposal({ ...legacy, [key]: {} }),
+        ).toBeUndefined();
+    }
+    for (const field of WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_QUESTION_FIELDS) {
+      const long = "x".repeat(140);
+      expect(
+        parseWorkspaceQuestionCard({
+          questions: [
+            {
+              ...question,
+              field_key: field,
+              options: [{ label: long, value: long }],
+            },
+          ],
+        })?.questions[0]?.options,
+      ).toEqual([{ label: long, value: long }]);
     }
   });
 

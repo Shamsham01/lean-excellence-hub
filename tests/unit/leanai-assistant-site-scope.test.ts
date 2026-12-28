@@ -131,6 +131,14 @@ vi.mock(
   }),
 );
 vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/cause-countermeasure-decision-plan",
+  () => ({
+    prepareWorkspaceCauseCountermeasureDecision: vi.fn(),
+    applyWorkspaceCauseCountermeasureDecision: vi.fn(),
+    validateCauseCountermeasureDecisionReceipt: vi.fn(),
+  }),
+);
+vi.mock(
   "@/app/(platform)/platform/leanai/assistant/hypothesis-test-plan",
   () => ({
     prepareWorkspaceHypothesisTest: vi.fn(),
@@ -716,6 +724,72 @@ describe("dedicated workspace action", () => {
       },
     },
   ];
+  const causeDecisionProposals: WorkspaceRecordProposal[] = [
+    {
+      ...hypothesisTestProposals[0],
+      type: "problem_solving.verify_cause_hypothesis",
+      hypothesis_test_create: null,
+      hypothesis_test_complete: null,
+      hypothesis_test_cancel: null,
+      cause_verify: { target: "PS-0007", hypothesis: null, rationale: null },
+    } as WorkspaceRecordProposal,
+    {
+      ...hypothesisTestProposals[0],
+      type: "problem_solving.reject_cause_hypothesis",
+      hypothesis_test_create: null,
+      hypothesis_test_complete: null,
+      hypothesis_test_cancel: null,
+      cause_reject: { target: "PS-0007", hypothesis: null, rationale: null },
+    } as WorkspaceRecordProposal,
+    {
+      ...hypothesisTestProposals[0],
+      type: "problem_solving.verify_current_condition_item",
+      hypothesis_test_create: null,
+      hypothesis_test_complete: null,
+      hypothesis_test_cancel: null,
+      current_condition_verify: {
+        target: "PS-0007",
+        item: null,
+        rationale: null,
+      },
+    } as WorkspaceRecordProposal,
+    {
+      ...hypothesisTestProposals[0],
+      type: "problem_solving.select_countermeasure",
+      hypothesis_test_create: null,
+      hypothesis_test_complete: null,
+      hypothesis_test_cancel: null,
+      countermeasure_select: {
+        target: "PS-0007",
+        countermeasure: null,
+        rationale: null,
+      },
+    } as WorkspaceRecordProposal,
+    {
+      ...hypothesisTestProposals[0],
+      type: "problem_solving.reject_countermeasure",
+      hypothesis_test_create: null,
+      hypothesis_test_complete: null,
+      hypothesis_test_cancel: null,
+      countermeasure_reject: {
+        target: "PS-0007",
+        countermeasure: null,
+        rationale: null,
+      },
+    } as WorkspaceRecordProposal,
+    {
+      ...hypothesisTestProposals[0],
+      type: "problem_solving.link_countermeasure_causes",
+      hypothesis_test_create: null,
+      hypothesis_test_complete: null,
+      hypothesis_test_cancel: null,
+      countermeasure_cause_links: {
+        target: "PS-0007",
+        countermeasure: null,
+        causes: null,
+      },
+    } as WorkspaceRecordProposal,
+  ];
   const blockedProposals: WorkspaceRecordProposal[] = [
     {
       type: "recognition.award",
@@ -1183,6 +1257,7 @@ describe("dedicated workspace action", () => {
       why: "Add linked action",
     },
     ...hypothesisTestProposals,
+    ...causeDecisionProposals,
   ];
   async function attachmentDraftTurn(
     proposal: WorkspaceRecordProposal,
@@ -1308,7 +1383,37 @@ describe("dedicated workspace action", () => {
       expect(prepareWorkspaceHypothesisTest).not.toHaveBeenCalled();
     },
   );
-  it.each(hypothesisTestProposals)(
+  it.each(causeDecisionProposals)(
+    "blocks read-only preparation for $type",
+    async (proposal) => {
+      const { send } = await attachmentDraftTurn(proposal, false);
+      const { loadCurrentOrganisationTrial } =
+        await import("@/modules/trial/load");
+      const { prepareWorkspaceCauseCountermeasureDecision } =
+        await import("@/app/(platform)/platform/leanai/assistant/cause-countermeasure-decision-plan");
+      vi.mocked(prepareWorkspaceCauseCountermeasureDecision).mockClear();
+      vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+        active: true,
+        daysLeft: 0,
+        expiresAt: "2026-12-18T00:00:00Z",
+        leanAiCreditCap: 0,
+        nextStep: null,
+        planCode: "trial",
+        readOnly: true,
+        setup: [],
+        siteLimit: 1,
+        status: "expired",
+      });
+      expect(await send()).toMatchObject({
+        ok: true,
+        envelope: { message: expect.stringContaining("read-only") },
+      });
+      expect(
+        prepareWorkspaceCauseCountermeasureDecision,
+      ).not.toHaveBeenCalled();
+    },
+  );
+  it.each([...hypothesisTestProposals, ...causeDecisionProposals])(
     "blocks unavailable LeanAI before preparing $type",
     async (proposal) => {
       const { send } = await attachmentDraftTurn(proposal, false);
@@ -1920,7 +2025,7 @@ describe("dedicated workspace action", () => {
     );
   });
 
-  it.each(hypothesisTestProposals)(
+  it.each([...hypothesisTestProposals, ...causeDecisionProposals])(
     "blocks read-only approval for $type",
     async (proposal) => {
       const mocks = await setup(false);

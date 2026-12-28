@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v32");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v33");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -212,6 +212,72 @@ describe("LeanAI attachment prompt and fake provider", () => {
           hypothesis: null,
           problem_solving_action: null,
           [String(payload)]: expected,
+        },
+      });
+    },
+  );
+  it.each([
+    [
+      "verify-cause",
+      "verify_cause_hypothesis",
+      "cause_verify",
+      "hypothesis",
+      "Reason",
+    ],
+    [
+      "reject-cause",
+      "reject_cause_hypothesis",
+      "cause_reject",
+      "hypothesis",
+      "Reason",
+    ],
+    [
+      "verify-item",
+      "verify_current_condition_item",
+      "current_condition_verify",
+      "item",
+      "Reason",
+    ],
+    [
+      "select-countermeasure",
+      "select_countermeasure",
+      "countermeasure_select",
+      "countermeasure",
+      "Reason",
+    ],
+    [
+      "reject-countermeasure",
+      "reject_countermeasure",
+      "countermeasure_reject",
+      "countermeasure",
+      "Reason",
+    ],
+    [
+      "link-causes",
+      "link_countermeasure_causes",
+      "countermeasure_cause_links",
+      "countermeasure",
+      "Cause 1|Cause 2",
+    ],
+  ])(
+    "uses the %s decision fixture",
+    async (op, type, payload, selector, value) => {
+      const result = await provider.createResponse(
+        input(
+          "leanai-e2e-ps-decision-" + op + " PS-0007|Existing record|" + value,
+        ),
+      );
+      expect(result.parsedJson).toMatchObject({
+        record_proposal: {
+          type: "problem_solving." + type,
+          hypothesis_test_create: null,
+          [payload]: {
+            target: "PS-0007",
+            [selector]: "Existing record",
+            ...(op === "link-causes"
+              ? { causes: ["Cause 1", "Cause 2"] }
+              : { rationale: value }),
+          },
         },
       });
     },
