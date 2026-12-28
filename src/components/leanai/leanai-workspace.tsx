@@ -873,6 +873,10 @@ export function LeanAiWorkspace({
           ],
           people_invitation: ["Invitation sent", "Open people settings"],
           five_s_audit: ["5S audit started", "Open 5S audit"],
+          five_s_audit_answer: ["5S answer saved", "Open 5S audit"],
+          five_s_audit_finding: ["5S finding recorded", "Open 5S audit"],
+          five_s_audit_action: ["5S action created", "Open 5S audit"],
+          five_s_audit_completed: ["5S audit completed", "Open 5S audit"],
           gemba_walk: ["Gemba walk started", "Open Gemba walk"],
           maturity_assessment: [
             "Maturity assessment started",

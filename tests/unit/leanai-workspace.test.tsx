@@ -1937,6 +1937,101 @@ describe("LeanAI Workspace", () => {
     },
   );
 
+  it.each([
+    [
+      "start_five_s_audit",
+      "five_s_audit_start",
+      "five_s_audit",
+      "5S audit started",
+      "Approve & Start 5S Audit",
+    ],
+    [
+      "upsert_five_s_audit_answer",
+      "five_s_answer_upsert",
+      "five_s_audit_answer",
+      "5S answer saved",
+      "Approve & Save 5S Answer",
+    ],
+    [
+      "create_five_s_finding",
+      "five_s_finding_create",
+      "five_s_audit_finding",
+      "5S finding recorded",
+      "Approve & Record 5S Finding",
+    ],
+    [
+      "create_five_s_action",
+      "five_s_action_create",
+      "five_s_audit_action",
+      "5S action created",
+      "Approve & Create 5S Action",
+    ],
+    [
+      "complete_five_s_audit",
+      "five_s_audit_complete",
+      "five_s_audit_completed",
+      "5S audit completed",
+      "Approve & Complete 5S Audit",
+    ],
+  ])(
+    "renders 5S operation %s with separate approval",
+    async (op, key, recordType, title, button) => {
+      const proposal = { type: "five_s." + op, [key]: { target: "Packing" } };
+      const note =
+        op === "complete_five_s_audit"
+          ? "This will complete the 5S audit and save its final score. The completed audit's answers, findings, actions and evidence can no longer be changed."
+          : "Only approved values will be saved.";
+      send.mockResolvedValueOnce({
+        ...reply,
+        envelope: {
+          ...reply.envelope,
+          proposal: null,
+          record_proposal: proposal,
+        },
+        recordApproval: {
+          turnId: "turn",
+          proposalKey: "key",
+          token: "signed",
+          preview: {
+            title: "Review 5S audit",
+            target: "5S",
+            changes: [
+              {
+                label: "Question",
+                value: "Changed",
+                before: "Not answered",
+                after: "4",
+              },
+            ],
+            note,
+          },
+        },
+      });
+      apply.mockResolvedValueOnce({
+        ok: true,
+        recordType,
+        label: "Packing",
+        href: "/platform/5s/audits/audit-id",
+      });
+      mount();
+      await ask("5S audit request", "Review 5S audit");
+      expect(apply).not.toHaveBeenCalled();
+      expect(screen.getByText("Before: Not answered")).toBeVisible();
+      expect(screen.getByText("After: 4")).toBeVisible();
+      expect(screen.getByText("Review carefully:")).toBeVisible();
+      expect(screen.getByText(note, { exact: false })).toBeVisible();
+      expect(
+        screen.getByText(`Nothing is saved until you click ${button}.`),
+      ).toBeVisible();
+      fireEvent.click(await screen.findByRole("button", { name: button }));
+      const card = within(await screen.findByRole("region", { name: title }));
+      expect(card.getByRole("link", { name: "Open 5S audit" })).toHaveAttribute(
+        "href",
+        "/platform/5s/audits/audit-id",
+      );
+    },
+  );
+
   it("renders linked action approval and status link", async () => {
     send.mockResolvedValueOnce({
       ...reply,

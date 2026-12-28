@@ -11,6 +11,7 @@ import {
   WORKSPACE_ACTION_PRIORITIES,
   WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_TYPES,
   WORKSPACE_CASE_SUSTAIN_CLOSURE_TYPES,
+  WORKSPACE_FIVE_S_AUDIT_TYPES,
   WORKSPACE_ACTION_UPDATE_STATUSES,
   WORKSPACE_QUESTION_FIELDS,
   WORKSPACE_SETUP_TYPES,
@@ -98,6 +99,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             "problem_solving.cancel_hypothesis_test",
             ...WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_TYPES,
             ...WORKSPACE_CASE_SUSTAIN_CLOSURE_TYPES,
+            ...WORKSPACE_FIVE_S_AUDIT_TYPES,
             "problem_solving.create_countermeasure",
             "problem_solving.activate_case",
             "problem_solving.create_current_condition_item",
@@ -271,6 +273,53 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             standardise: NULLABLE_TEXT,
             apply_elsewhere: NULLABLE_TEXT,
             notes: NULLABLE_TEXT,
+          }),
+        ),
+        five_s_audit_start: nullable(
+          strictObject({
+            standard: NULLABLE_TEXT,
+            area: NULLABLE_TEXT,
+            schedule: NULLABLE_TEXT,
+          }),
+        ),
+        five_s_answer_upsert: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            question: NULLABLE_TEXT,
+            answer: NULLABLE_TEXT,
+            not_applicable: { type: ["boolean", "null"] },
+          }),
+        ),
+        five_s_finding_create: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            observation: NULLABLE_TEXT,
+            section: NULLABLE_TEXT,
+            question: NULLABLE_TEXT,
+            severity: NULLABLE_TEXT,
+            priority: NULLABLE_TEXT,
+            action_required: { type: ["boolean", "null"] },
+          }),
+        ),
+        five_s_action_create: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            title: NULLABLE_TEXT,
+            description: NULLABLE_TEXT,
+            assignee: NULLABLE_TEXT,
+            due_date: NULLABLE_TEXT,
+            priority: nullable({
+              type: "string",
+              enum: [...WORKSPACE_ACTION_PRIORITIES],
+            }),
+            section: NULLABLE_TEXT,
+            question: NULLABLE_TEXT,
+            finding: NULLABLE_TEXT,
+          }),
+        ),
+        five_s_audit_complete: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
           }),
         ),
         case_close: nullable(

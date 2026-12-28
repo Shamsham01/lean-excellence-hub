@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v34");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v35");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -355,6 +355,80 @@ describe("LeanAI attachment prompt and fake provider", () => {
         record_proposal: {
           type: "problem_solving." + type,
           cause_verify: null,
+          [payload]: expected,
+        },
+      });
+    },
+  );
+  it.each([
+    [
+      "start",
+      "start_five_s_audit",
+      "five_s_audit_start",
+      "Standard|Packing|",
+      { standard: "Standard", area: "Packing", schedule: null },
+    ],
+    [
+      "answer",
+      "upsert_five_s_audit_answer",
+      "five_s_answer_upsert",
+      "Packing|Clean|4|n",
+      {
+        target: "Packing",
+        question: "Clean",
+        answer: "4",
+        not_applicable: false,
+      },
+    ],
+    [
+      "finding",
+      "create_five_s_finding",
+      "five_s_finding_create",
+      "Packing|Dust|Sort||Minor|Low|y",
+      {
+        target: "Packing",
+        observation: "Dust",
+        section: "Sort",
+        question: null,
+        severity: "Minor",
+        priority: "Low",
+        action_required: true,
+      },
+    ],
+    [
+      "action",
+      "create_five_s_action",
+      "five_s_action_create",
+      "Packing|Remove dust||me|2027-01-30||Sort|Clean|",
+      {
+        target: "Packing",
+        title: "Remove dust",
+        description: null,
+        assignee: "me",
+        due_date: "2027-01-30",
+        priority: null,
+        section: "Sort",
+        question: "Clean",
+        finding: null,
+      },
+    ],
+    [
+      "complete",
+      "complete_five_s_audit",
+      "five_s_audit_complete",
+      "Packing",
+      { target: "Packing" },
+    ],
+  ] as const)(
+    "uses the %s 5S audit fixture",
+    async (op, type, payload, args, expected) => {
+      const result = await provider.createResponse(
+        input("Audit request: leanai-e2e-5s-audit-" + op + " " + args),
+      );
+      expect(result.parsedJson).toMatchObject({
+        record_proposal: {
+          type: "five_s." + type,
+          case_close: null,
           [payload]: expected,
         },
       });

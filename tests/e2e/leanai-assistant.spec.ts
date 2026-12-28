@@ -3747,3 +3747,419 @@ test("LeanAI updates a Problem Solving case, records sustainment and closes only
     });
   });
 });
+
+test("LeanAI 5S audit writes require separate approvals and completion is explicit", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires local Supabase");
+  test.setTimeout(300_000);
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
+    uniqueOwner: true,
+    bodminPackingName: "Packing",
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const orgId = fixture.organisationId;
+  const rpc = async (name: string, args: Record<string, unknown>) => {
+    const result = await owner.rpc(name, args);
+    if (result.error) throw result.error;
+    return result.data;
+  };
+  await rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  const member = await rpc("get_own_membership_profile", {});
+  if (!member?.membership_id) throw new Error("Missing owner membership");
+  const site = await owner
+    .from("organisation_units")
+    .select("id")
+    .eq("organisation_id", orgId)
+    .eq("name", fixture.siteName)
+    .eq("unit_type", "site")
+    .single();
+  if (site.error) throw site.error;
+  const packing = await owner
+    .from("organisation_units")
+    .select("id,name")
+    .eq("organisation_id", orgId)
+    .eq("name", fixture.bodminPackingName)
+    .single();
+  if (packing.error) throw packing.error;
+  const area = packing.data.name;
+  const areaId = packing.data.id;
+  const standard = "Step 31 5S Standard";
+  const standardId = await rpc("create_five_s_standard_draft", {
+    target_display_name: standard,
+    target_threshold_percent: 85,
+    target_unit_ids: [areaId],
+  });
+  const version = await owner
+    .from("five_s_standard_versions")
+    .select("id,template_version_id")
+    .eq("organisation_id", orgId)
+    .eq("standard_id", standardId)
+    .single();
+  if (version.error) throw version.error;
+  const section = "Sort";
+  const sectionId = await rpc("add_five_s_section", {
+    target_standard_version_id: version.data.id,
+    target_title: section,
+    target_position: 1,
+  });
+  const question = "Is the work area tidy?";
+  const unanswered = "Are storage locations labelled?";
+  const questionIds: string[] = [];
+  for (const [index, prompt] of [question, unanswered].entries()) {
+    questionIds.push(
+      await rpc("add_five_s_question", {
+        target_standard_version_id: version.data.id,
+        target_section_id: sectionId,
+        target_question_type: "yes_no",
+        target_prompt: prompt,
+        target_position: index + 1,
+        target_is_required: true,
+        target_allows_not_applicable: false,
+        target_contributes_to_score: true,
+        target_scoring_metadata: {
+          type: "yes_no",
+          yes_value: 100,
+          no_value: 0,
+        },
+        target_weight: 1,
+      }),
+    );
+  }
+  await rpc("publish_five_s_standard_version", {
+    target_standard_version_id: version.data.id,
+  });
+  const audits = async () => {
+    const result = await owner
+      .from("five_s_audits")
+      .select("*")
+      .eq("organisation_id", orgId)
+      .eq("unit_id", areaId)
+      .order("id");
+    if (result.error) throw result.error;
+    return result.data;
+  };
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  const workspace = page.getByTestId("leanai-workspace");
+  const scope = workspace.getByTestId("leanai-workspace-scope");
+  if ((await scope.textContent())?.trim() !== fixture.siteName)
+    await selectPlatformActiveSite(page, fixture.siteName);
+  await expect(scope).toHaveText(fixture.siteName);
+  const ask = async (request: string, mode: string, args: string[]) => {
+    await workspace
+      .getByRole("textbox", { name: "Ask LeanAI" })
+      .fill(request + ": leanai-e2e-5s-audit-" + mode + " " + args.join("|"));
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+  };
+  const approve = async (
+    approval: string,
+    status: string,
+    href: string | RegExp,
+  ) => {
+    const button = workspace.getByRole("button", {
+      name: approval,
+      exact: true,
+    });
+    await expect(button).toBeEnabled({ timeout: 45000 });
+    await button.click();
+    await expect(
+      workspace
+        .getByRole("region", { name: status, exact: true })
+        .getByRole("link", { name: "Open 5S audit" }),
+    ).toHaveAttribute("href", href, { timeout: 30000 });
+    await expect(button).toHaveCount(0);
+  };
+  await test.step("Start a new unscheduled audit only after approval", async () => {
+    expect(await audits()).toEqual([]);
+    await ask("Start a 5S audit using " + standard + " in " + area, "start", [
+      standard,
+      area,
+      "",
+    ]);
+    await expect(
+      workspace.getByRole("button", {
+        name: "Approve & Start 5S Audit",
+        exact: true,
+      }),
+    ).toBeEnabled({ timeout: 45000 });
+    expect(await audits()).toEqual([]);
+    await approve(
+      "Approve & Start 5S Audit",
+      "5S audit started",
+      /^\/platform\/5s\/audits\/[a-f0-9-]+$/,
+    );
+  });
+
+  const started = await audits();
+  expect(started).toHaveLength(1);
+  const audit = started[0]!;
+  const auditId = audit.id;
+  const href = "/platform/5s/audits/" + auditId;
+  expect(audit).toMatchObject({
+    status: "in_progress",
+    unit_id: areaId,
+    site_unit_id: site.data.id,
+    standard_version_id: version.data.id,
+    auditor_membership_id: member.membership_id,
+    schedule_occurrence_id: null,
+  });
+  const read = async () => {
+    const [rows, submissions, answers, findings, contexts, scores, actions] =
+      await Promise.all([
+        audits(),
+        owner
+          .from("template_submissions")
+          .select("*")
+          .eq("organisation_id", orgId)
+          .eq("id", audit.submission_id),
+        owner
+          .from("template_answers")
+          .select("*")
+          .eq("organisation_id", orgId)
+          .eq("submission_id", audit.submission_id)
+          .order("id"),
+        owner
+          .from("five_s_audit_findings")
+          .select("*")
+          .eq("organisation_id", orgId)
+          .eq("audit_id", auditId)
+          .order("id"),
+        owner
+          .from("five_s_action_context")
+          .select("*")
+          .eq("organisation_id", orgId)
+          .eq("audit_id", auditId)
+          .order("id"),
+        owner
+          .from("five_s_audit_score_snapshots")
+          .select("*")
+          .eq("organisation_id", orgId)
+          .eq("audit_id", auditId)
+          .order("id"),
+        owner
+          .from("actions")
+          .select("*")
+          .eq("organisation_id", orgId)
+          .eq("source_resource_id", auditId)
+          .order("id"),
+      ]);
+    for (const result of [
+      submissions,
+      answers,
+      findings,
+      contexts,
+      scores,
+      actions,
+    ])
+      if (result.error) throw result.error;
+    return {
+      audits: rows,
+      submissions: submissions.data!,
+      answers: answers.data!,
+      findings: findings.data!,
+      contexts: contexts.data!,
+      scores: scores.data!,
+      actions: actions.data!,
+    };
+  };
+  const first = await read();
+  expect(first.submissions).toHaveLength(1);
+  expect(first.submissions[0]).toMatchObject({ status: "draft" });
+  expect(first.answers).toEqual([]);
+
+  const decide = async (
+    request: string,
+    mode: string,
+    args: string[],
+    approval: string,
+    status: string,
+    preview: string[] = [],
+  ) => {
+    const before = await read();
+    await ask(request, mode, args);
+    await expect(
+      workspace.getByRole("button", { name: approval, exact: true }),
+    ).toBeEnabled({ timeout: 45000 });
+    for (const text of preview)
+      await expect(
+        workspace.getByText(text, { exact: false }).last(),
+      ).toBeVisible();
+    expect(await read()).toEqual(before);
+    await approve(approval, status, href);
+    return { before, after: await read() };
+  };
+
+  await test.step("Answer a pinned question only after approval", async () => {
+    const { before, after } = await decide(
+      "Answer the question in the " +
+        area +
+        ' audit "' +
+        question +
+        '" with yes',
+      "answer",
+      [area, question, "yes", ""],
+      "Approve & Save 5S Answer",
+      "5S answer saved",
+      ["Not answered", question],
+    );
+    expect(after.answers).toHaveLength(1);
+    expect(after.answers[0]).toMatchObject({
+      question_id: questionIds[0],
+      submission_id: audit.submission_id,
+      is_not_applicable: false,
+      text_value: "yes",
+      number_value: null,
+      date_value: null,
+      json_value: null,
+    });
+    expect(after).toEqual({ ...before, answers: after.answers });
+  });
+
+  const observation = "Unused boxes remain at the assembly bench";
+  await test.step("Record a finding without raising an action", async () => {
+    const { before, after } = await decide(
+      "Record a finding in the " +
+        area +
+        " audit under " +
+        section +
+        ' for "' +
+        question +
+        '": ' +
+        observation,
+      "finding",
+      [area, observation, section, question, "", "", ""],
+      "Approve & Record 5S Finding",
+      "5S finding recorded",
+      [observation],
+    );
+    expect(after.findings).toHaveLength(1);
+    expect(after.findings[0]).toMatchObject({
+      audit_id: auditId,
+      observation,
+      section_id: sectionId,
+      question_id: questionIds[0],
+      action_required: true,
+      created_by_membership_id: member.membership_id,
+    });
+    expect(after).toEqual({ ...before, findings: after.findings });
+  });
+
+  const title = "Remove unused boxes";
+  const due = "2099-01-15";
+  await test.step("Raise a linked action for the caller only after approval", async () => {
+    const { before, after } = await decide(
+      "Raise an action in the " +
+        area +
+        " audit linked to the finding " +
+        observation +
+        ", assigned to me and due " +
+        due +
+        ", titled " +
+        title,
+      "action",
+      [area, title, "", "me", due, "", "", "", observation],
+      "Approve & Create 5S Action",
+      "5S action created",
+      [title],
+    );
+    expect(after.actions).toHaveLength(1);
+    const action = after.actions[0]!;
+    expect(action).toMatchObject({
+      title,
+      status: "open",
+      priority: "normal",
+      unit_id: areaId,
+      source_resource_id: auditId,
+      created_by_membership_id: member.membership_id,
+    });
+    expect(new Date(action.due_at).toISOString()).toBe(due + "T12:00:00.000Z");
+    expect(action.idempotency_key).toMatch(
+      new RegExp("^five_s:" + member.membership_id + ":.+$"),
+    );
+    expect(after.contexts).toHaveLength(1);
+    expect(after.contexts[0]).toMatchObject({
+      audit_id: auditId,
+      action_id: action.id,
+      section_id: sectionId,
+      question_id: questionIds[0],
+      finding_id: before.findings[0]!.id,
+    });
+    const assignee = await owner
+      .from("action_assignees")
+      .select("membership_id")
+      .eq("organisation_id", orgId)
+      .eq("action_id", action.id);
+    if (assignee.error) throw assignee.error;
+    expect(assignee.data).toEqual([{ membership_id: member.membership_id }]);
+    expect(after).toEqual({
+      ...before,
+      actions: after.actions,
+      contexts: after.contexts,
+    });
+  });
+
+  await test.step("Refuse a negated completion request", async () => {
+    const before = await read();
+    await ask("Don't complete the " + area + " audit", "complete", [area]);
+    await expect(
+      workspace
+        .getByText(
+          /ask explicitly|clear request|explicit request|explicitly ask/i,
+        )
+        .last(),
+    ).toBeVisible({ timeout: 45000 });
+    await expect(
+      workspace.getByRole("button", {
+        name: "Approve & Complete 5S Audit",
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    expect(await read()).toEqual(before);
+  });
+
+  await test.step("Warn about an unanswered question before completing", async () => {
+    const { before, after } = await decide(
+      "Complete the " + area + " audit",
+      "complete",
+      [area],
+      "Approve & Complete 5S Audit",
+      "5S audit completed",
+      [
+        unanswered,
+        "This will complete the 5S audit and save its final score. The completed audit's answers, findings, actions and evidence can no longer be changed.",
+      ],
+    );
+    expect(after.audits).toHaveLength(1);
+    expect(after.audits[0]).toMatchObject({
+      id: auditId,
+      status: "completed",
+      standard_version_id: version.data.id,
+      standard_name_snapshot: standard,
+      unit_name_snapshot: area,
+      target_percent: 85,
+    });
+    expect(after.audits[0]!.overall_score_percent).not.toBeNull();
+    expect(after.audits[0]!.completed_at).not.toBeNull();
+    expect(after.submissions[0]).toMatchObject({ status: "completed" });
+    expect(after.scores).toHaveLength(1);
+    expect(after.scores[0]).toMatchObject({
+      audit_id: auditId,
+      section_id: sectionId,
+    });
+    expect(after.answers).toEqual(before.answers);
+    expect(after.findings).toEqual(before.findings);
+    expect(after.actions).toEqual(before.actions);
+    expect(after.contexts).toEqual(before.contexts);
+  });
+});

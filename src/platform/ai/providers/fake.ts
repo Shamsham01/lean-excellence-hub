@@ -671,6 +671,10 @@ function fakeWorkspaceInteractiveResponse(
     /^leanai-e2e-problem-solving-move-stage(?: target: (.*?))?(?: stage: (.*))?$/.exec(
       request,
     );
+  const fiveSAudit =
+    /leanai-e2e-5s-audit-(start|answer|finding|action|complete)(?: (.*))?$/.exec(
+      request,
+    );
   const sustainCase =
     /leanai-e2e-ps-case-(problem-statement|target-condition|sustain-plan|lessons-learned|close)(?: (.*))?$/.exec(
       request,
@@ -753,6 +757,7 @@ function fakeWorkspaceInteractiveResponse(
     !psAction &&
     !hypothesisTest &&
     !decision &&
+    !fiveSAudit &&
     !sustainCase &&
     !countermeasure &&
     !currentConditionItem &&
@@ -1021,6 +1026,99 @@ function fakeWorkspaceInteractiveResponse(
       stage_move: { target: stageMove[1] ?? null, stage: stageMove[2] ?? null },
       why: "Move stage after approval.",
     };
+  } else if (fiveSAudit) {
+    message = "Review the approved audit operation.";
+    const op = fiveSAudit[1];
+    const args = fiveSAudit[2]?.split("|").map((v) => v.trim() || null) ?? [];
+    const common = {
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: null,
+      case_activation: null,
+      stage_move: null,
+      problem_solving_action: null,
+      hypothesis_test_create: null,
+      hypothesis_test_complete: null,
+      hypothesis_test_cancel: null,
+      why: "Save the audit change after approval.",
+    };
+    if (op === "start")
+      recordProposal = {
+        ...common,
+        type: "five_s.start_five_s_audit",
+        five_s_audit_start: {
+          standard: args[0] ?? null,
+          area: args[1] ?? null,
+          schedule: args[2] ?? null,
+        },
+      };
+    else if (op === "answer")
+      recordProposal = {
+        ...common,
+        type: "five_s.upsert_five_s_audit_answer",
+        five_s_answer_upsert: {
+          target: args[0] ?? null,
+          question: args[1] ?? null,
+          answer: args[2] ?? null,
+          not_applicable:
+            args[3] === "y" ? true : args[3] === "n" ? false : null,
+        },
+      };
+    else if (op === "finding")
+      recordProposal = {
+        ...common,
+        type: "five_s.create_five_s_finding",
+        five_s_finding_create: {
+          target: args[0] ?? null,
+          observation: args[1] ?? null,
+          section: args[2] ?? null,
+          question: args[3] ?? null,
+          severity: args[4] ?? null,
+          priority: args[5] ?? null,
+          action_required:
+            args[6] === "y" ? true : args[6] === "n" ? false : null,
+        },
+      };
+    else if (op === "action")
+      recordProposal = {
+        ...common,
+        type: "five_s.create_five_s_action",
+        five_s_action_create: {
+          target: args[0] ?? null,
+          title: args[1] ?? null,
+          description: args[2] ?? null,
+          assignee: args[3] ?? null,
+          due_date: args[4] ?? null,
+          priority: args[5] ?? null,
+          section: args[6] ?? null,
+          question: args[7] ?? null,
+          finding: args[8] ?? null,
+        },
+      };
+    else if (op === "complete")
+      recordProposal = {
+        ...common,
+        type: "five_s.complete_five_s_audit",
+        five_s_audit_complete: {
+          target: args[0] ?? null,
+        },
+      };
   } else if (sustainCase) {
     message = "Review case change.";
     const op = sustainCase[1];
@@ -2214,6 +2312,12 @@ function fakeWorkspaceInteractiveResponse(
             sustain_plan_upsert: null,
             lessons_learned_create: null,
             case_close: null,
+            five_s_audit_start: null,
+            five_s_answer_upsert: null,
+            five_s_finding_create: null,
+            five_s_action_create: null,
+            five_s_audit_complete: null,
+
             cause_verify: null,
             cause_reject: null,
             current_condition_verify: null,

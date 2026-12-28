@@ -130,6 +130,11 @@ vi.mock(
     applyWorkspaceCurrentConditionItem: vi.fn(),
   }),
 );
+vi.mock("@/app/(platform)/platform/leanai/assistant/five-s-audit-plan", () => ({
+  prepareWorkspaceFiveSAudit: vi.fn(),
+  applyWorkspaceFiveSAudit: vi.fn(),
+  validateFiveSAuditReceipt: vi.fn(),
+}));
 vi.mock(
   "@/app/(platform)/platform/leanai/assistant/case-sustain-closure-plan",
   () => ({
@@ -863,6 +868,57 @@ describe("dedicated workspace action", () => {
       case_close: { target: "PS-0007", closure_outcome: null, rationale: null },
     } as WorkspaceRecordProposal,
   ];
+  const fiveSAuditProposals: WorkspaceRecordProposal[] = [
+    [
+      "start_five_s_audit",
+      "five_s_audit_start",
+      { standard: null, area: null, schedule: null },
+    ],
+    [
+      "upsert_five_s_audit_answer",
+      "five_s_answer_upsert",
+      { target: null, question: null, answer: null, not_applicable: null },
+    ],
+    [
+      "create_five_s_finding",
+      "five_s_finding_create",
+      {
+        target: null,
+        observation: null,
+        section: null,
+        question: null,
+        severity: null,
+        priority: null,
+        action_required: null,
+      },
+    ],
+    [
+      "create_five_s_action",
+      "five_s_action_create",
+      {
+        target: null,
+        title: null,
+        description: null,
+        assignee: null,
+        due_date: null,
+        priority: null,
+        section: null,
+        question: null,
+        finding: null,
+      },
+    ],
+    ["complete_five_s_audit", "five_s_audit_complete", { target: null }],
+  ].map(
+    ([op, field, value]) =>
+      ({
+        ...hypothesisTestProposals[0],
+        type: "five_s." + op,
+        hypothesis_test_create: null,
+        hypothesis_test_complete: null,
+        hypothesis_test_cancel: null,
+        [field as string]: value,
+      }) as WorkspaceRecordProposal,
+  );
   const blockedProposals: WorkspaceRecordProposal[] = [
     {
       type: "recognition.award",
@@ -1332,6 +1388,7 @@ describe("dedicated workspace action", () => {
     ...hypothesisTestProposals,
     ...causeDecisionProposals,
     ...sustainClosureProposals,
+    ...fiveSAuditProposals,
   ];
   async function attachmentDraftTurn(
     proposal: WorkspaceRecordProposal,
@@ -1515,10 +1572,39 @@ describe("dedicated workspace action", () => {
       expect(prepareWorkspaceCaseSustainClosure).not.toHaveBeenCalled();
     },
   );
+  it.each(fiveSAuditProposals)(
+    "blocks read-only preparation for $type",
+    async (proposal) => {
+      const { send } = await attachmentDraftTurn(proposal, false);
+      const { loadCurrentOrganisationTrial } =
+        await import("@/modules/trial/load");
+      const { prepareWorkspaceFiveSAudit } =
+        await import("@/app/(platform)/platform/leanai/assistant/five-s-audit-plan");
+      vi.mocked(prepareWorkspaceFiveSAudit).mockClear();
+      vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+        active: true,
+        daysLeft: 0,
+        expiresAt: "2026-12-18T00:00:00Z",
+        leanAiCreditCap: 0,
+        nextStep: null,
+        planCode: "trial",
+        readOnly: true,
+        setup: [],
+        siteLimit: 1,
+        status: "expired",
+      });
+      expect(await send()).toMatchObject({
+        ok: true,
+        envelope: { message: expect.stringContaining("read-only") },
+      });
+      expect(prepareWorkspaceFiveSAudit).not.toHaveBeenCalled();
+    },
+  );
   it.each([
     ...hypothesisTestProposals,
     ...causeDecisionProposals,
     ...sustainClosureProposals,
+    ...fiveSAuditProposals,
   ])("blocks unavailable LeanAI before preparing $type", async (proposal) => {
     const { send } = await attachmentDraftTurn(proposal, false);
     const { assessCoachAiEligibility } =
@@ -2132,6 +2218,7 @@ describe("dedicated workspace action", () => {
     ...hypothesisTestProposals,
     ...causeDecisionProposals,
     ...sustainClosureProposals,
+    ...fiveSAuditProposals,
   ])("blocks read-only approval for $type", async (proposal) => {
     const mocks = await setup(false);
     const { loadCurrentOrganisationTrial } =
