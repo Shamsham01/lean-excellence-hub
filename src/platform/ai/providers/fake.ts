@@ -1025,6 +1025,14 @@ function fakeWorkspaceInteractiveResponse(
     message = "Review case change.";
     const op = sustainCase[1];
     const args = sustainCase[2]?.split("|").map((v) => v.trim() || null) ?? [];
+    const editMode =
+      args[2] === "r"
+        ? "replace"
+        : args[2] === "a"
+          ? "append"
+          : args[2] === "s"
+            ? "set"
+            : null;
     const common = {
       suggestion: null,
       action: null,
@@ -1060,7 +1068,7 @@ function fakeWorkspaceInteractiveResponse(
         problem_statement_update: {
           target: args[0] ?? null,
           problem_statement: args[1] ?? null,
-          edit_mode: args[2] ?? null,
+          edit_mode: editMode,
           find_text: args[3] ?? null,
         },
       };
@@ -1071,7 +1079,7 @@ function fakeWorkspaceInteractiveResponse(
         target_condition_update: {
           target: args[0] ?? null,
           target_condition: args[1] ?? null,
-          edit_mode: args[2] ?? null,
+          edit_mode: editMode,
           find_text: args[3] ?? null,
         },
       };

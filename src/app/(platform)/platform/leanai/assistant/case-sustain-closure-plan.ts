@@ -318,73 +318,204 @@ const actionOptions: WorkspaceQuestion["options"] = [
   ["Record lessons learned", "create_problem_solving_lessons_learned"],
   ["Close case", "close_problem_solving_case"],
 ].map(([label, value]) => ({ label: label!, value: value! }));
-function classifyRequest(text: string): Operation[] | null {
-  const request = text
-    .replace(/[’‘]/g, "'")
-    .split(/\s+(?:because|since|so that)\b|:|[.!?]\s|["“]/i)[0]!
-    .trim();
-  if (
-    /^(?:no\b|don't\b|do not\b|never\b|no need\b|stop\b|cancel\b|never mind\b|what if\b|how (?:do|can|would|should)\b|should\b|if\b)/i.test(
-      request,
-    ) ||
-    /\b(?:don't|do not|no need to|never)\s+(?:update|change|edit|rewrite|revise|set|add|save|record|capture|document|log|close|mark)\b/i.test(
-      request,
+const normalRequest = (text: string) => key(text.replace(/[’‘]/g, "'"));
+const escapeRegex = (text: string) =>
+  text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const referencePattern = (value: string) =>
+  new RegExp(
+    "(?<![\\p{L}\\p{N}])" +
+      escapeRegex(normalRequest(value)) +
+      "(?![\\p{L}\\p{N}])",
+    "u",
+  );
+const containsReference = (text: string, value: string | null | undefined) =>
+  !!value && referencePattern(value).test(normalRequest(text));
+const contentValues = (c: Context, keepFind = false) =>
+  Object.entries(payload(c))
+    .filter(
+      ([k]) =>
+        !["target", "edit_mode", "closure_outcome"].includes(k) &&
+        !(keepFind && k === "find_text"),
     )
-  )
-    return null;
-  const found: Operation[] = [];
-  const edit =
-    /\b(?:update|change|edit|rewrite|revise|set|add|append|replace)\b/i;
-  if (edit.test(request) && /\bproblem statements?\b/i.test(request))
-    found.push("update_problem_solving_problem_statement");
-  if (edit.test(request) && /\btarget conditions?\b/i.test(request))
-    found.push("update_problem_solving_target_condition");
-  if (
-    /\b(?:update|change|edit|rewrite|revise|set|add|save|record|capture|document|log|create)\b/i.test(
-      request,
-    ) &&
-    /\bsustain(?:ment)? plans?\b/i.test(request)
-  )
-    found.push("upsert_problem_solving_sustain_plan");
-  if (
-    /\b(?:record|capture|document|log|add|save|create)\b/i.test(request) &&
-    /\blessons? learned\b/i.test(request)
-  )
-    found.push("create_problem_solving_lessons_learned");
-  if (
-    /\b(?:close|mark\b.*\bclosed)\b/i.test(request) &&
-    /\b(?:case|PS[- ]?\d+|PPS[- ]?\d+|it)\b/i.test(request)
-  )
-    found.push("close_problem_solving_case");
-  return found;
+    .map(([, v]) => v)
+    .filter((v): v is string => typeof v === "string" && !!v);
+const requestStart =
+  /^(?:(?:actually|instead|rather|please|now)[, ]+)*(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?|(?:i|we)(?:'d like to| would like to| want to| need to)\s+|let's\s+)?(?:update|change|edit|rewrite|revise|set|add|append|replace|swap|save|record|capture|document|log|create|close|mark)\b/i;
+const withdrawn =
+  /^(?:(?:actually|please|no)[, ]+)*(?:stop|cancel|dismiss|never mind)\b|^(?:(?:actually|please)[, ]+)*(?:no\s*[.!]?$|don't\s+do (?:it|that)\b|do not\s+do (?:it|that)\b)/i;
+const notARequest =
+  /^(?:(?:actually|please)[, ]+)*(?:no\b|what if\b|what happens\b|how\b|should\b|if\b|when\b|unless\b|suppose\b|imagine\b|did\b|is\b|was\b|were\b|has\b|have\b|can (?:we|i)\b|could (?:we|i)\b|would (?:we|i)\b)|\b(?:don't|doesn't|didn't|do not|does not|did not|shouldn't|should not|wouldn't|would not|cannot|can't|never|no need)\b|\b(?:if|when|unless|provided that|only after|once)\b/i;
+
+// Preserve the request, not the text that the user is asking us to save.
+// Split on explanations, but retain separately phrased later instructions.
+function requestingParts(text: string, c: Context, keepFind = false) {
+  let value = text.split(/\r?\n/u).map(normalRequest).join("\n");
+  for (const content of contentValues(c, keepFind).sort(
+    (a, b) => b.length - a.length,
+  )) {
+    const norm = normalRequest(content);
+    if (!norm) continue;
+    // Do not mask a leading instruction or a separate withdrawal. Only mask
+    // values introduced within a request as its content.
+    const pattern = new RegExp(
+      "(\\b(?:to|with|as|saying|because|since|replace|replacing|swap|swapping)\\s+|:\\s*|[\\u0022“‘])" +
+        escapeRegex(norm) +
+        "(?=$|[\\s.,;!?\\u0022”’])",
+      "gu",
+    );
+    value = value.replace(pattern, "$1[content]");
+  }
+  // Keep quoted case selectors visible but not quoted content.
+  value = value.replace(
+    /["“]([^"”]*)["”]|(?<![\p{L}\p{N}])'([^'\n]*)'(?![\p{L}\p{N}])/gu,
+    (_all, double: string | undefined, single: string | undefined) => {
+      const inner = double ?? single ?? "";
+      return containsReference(inner, payload(c).target) ? inner : "[content]";
+    },
+  );
+  return value
+    .split(/(?<=[.!?])\s+|\n+/u)
+    .map((part) =>
+      part
+        .split(/\s+(?:because|since|so that)\b|:/i)[0]!
+        .replace(
+          /\s+(?:and|but)\s+(?:please\s+)?(?:don't|do not)\s+(?:change|touch|update|edit)\s+(?:anything|other things|everything)\s+else\b.*$/i,
+          "",
+        )
+        .trim(),
+    )
+    .filter(Boolean);
 }
-function intent(c: Context & { userTexts: readonly string[] }, op: Operation) {
-  const natural = c.userTexts.filter((t) => !t.startsWith("My answers: "));
-  for (let i = natural.length - 1; i >= 0; i--) {
-    const msg = natural[i]!;
+
+function classifyRequest(
+  text: string,
+  c: Context,
+  rows: Case[],
+): Operation[] | null {
+  const found = new Set<Operation>();
+  for (const request of requestingParts(text, c)) {
+    if (withdrawn.test(request) || notARequest.test(request)) return null;
+    if (!requestStart.test(request)) continue;
+    const edit =
+      /\b(?:update|change|edit|rewrite|revise|set|add|append|replace|swap)\b/i;
+    if (edit.test(request) && /\bproblem statements?\b/i.test(request))
+      found.add("update_problem_solving_problem_statement");
+    if (edit.test(request) && /\btarget conditions?\b/i.test(request))
+      found.add("update_problem_solving_target_condition");
     if (
-      /^\s*(?:no|stop|cancel|dismiss|never mind|don't do (?:it|that)|do not do (?:it|that))\s*[.!]?\s*$/i.test(
-        msg.replace(/’/g, "'"),
-      )
+      /\b(?:update|change|edit|rewrite|revise|set|add|save|record|capture|document|log|create)\b/i.test(
+        request,
+      ) &&
+      /\bsustain(?:ment)? plans?\b/i.test(request)
     )
-      return false;
-    const data = payload(c);
-    const content = Object.entries(data)
-      .filter(([k]) => !["target", "edit_mode", "closure_outcome"].includes(k))
-      .map(([, v]) => v)
-      .filter((v): v is string => typeof v === "string" && !!v);
-    // Follow-up content is not a request, even if it uses an action verb.
+      found.add("upsert_problem_solving_sustain_plan");
     if (
-      i > 0 &&
-      content.some((v) => key(v) === key(msg)) &&
-      !/^(?:instead|actually|rather|can you|could you|please)\b/i.test(msg)
+      /\b(?:record|capture|document|log|add|save|create)\b/i.test(request) &&
+      /\blessons? learned\b/i.test(request)
     )
+      found.add("create_problem_solving_lessons_learned");
+    // Closure needs a direct object referring to a case, not e.g. "close
+    // the gap on PS-12". Resolve titles/numbers without assuming a prefix.
+    const closure =
+      /\b(?:close\s+|mark\s+)(.+?)(?=\s+as\s+|\s+closed\b|\s+and\s+|[.!?;,]|$)/i.exec(
+        request,
+      );
+    if (closure) {
+      const tail = request
+        .slice(closure.index)
+        .replace(/^(?:close|mark)\s+/i, "")
+        .replace(/^the\s+/i, "");
+      const directCase = rows.some((r) =>
+        [
+          r.title,
+          r.case_number,
+          caseLabel(r),
+          shortLabel(r.title),
+          shortLabel(caseLabel(r)),
+        ]
+          .filter((v): v is string => !!v)
+          .some((v) =>
+            new RegExp(
+              "^" +
+                escapeRegex(normalRequest(v)) +
+                "(?=$|[.!?;,]|\\s+(?:as|closed|and|please)\\b)",
+              "u",
+            ).test(tail),
+          ),
+      );
+      const object = closure[1]!.trim();
+      const reference = object.replace(/^the\s+/i, "");
+      if (
+        /^(?:case(?:\s+.*)?|it|(?:ps|pps)[- ]?\d+(?:-\d+)*)$/i.test(
+          reference,
+        ) ||
+        directCase ||
+        caseMatches(rows, reference).length > 0 ||
+        (payload(c).target && key(payload(c).target!) === key(reference))
+      ) {
+        // "mark" only means closure when explicitly marked closed.
+        if (/^close\b/i.test(closure[0]) || /\bclosed\b/i.test(request))
+          found.add("close_problem_solving_case");
+      }
+    }
+  }
+  return [...found];
+}
+const withoutPunctuation = (v: string) =>
+  normalRequest(v).replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
+function followUpContent(c: Context, msg: string, index: number, rows: Case[]) {
+  if (index === 0 || withdrawn.test(normalRequest(msg))) return false;
+  const normalized = withoutPunctuation(msg);
+  if (
+    /^(?:instead|actually|rather|can you|could you|would you|please)\b/i.test(
+      normalized,
+    )
+  )
+    return false;
+  const classified = classifyRequest(msg, c, rows);
+  if (
+    classified === null &&
+    (/^(?:(?:actually|please)[, ]+)*(?:don't|do not|never|no need|stop|cancel|dismiss|never mind|what if|how|should|if|when|unless|suppose|imagine|did|is|was|were|has|have)\b/i.test(
+      normalized,
+    ) ||
+      /^(?:i|we)\s+(?:don't|do not|shouldn't|should not|never)\b.*\b(?:close|update|change|edit|save|record|mark)\b/i.test(
+        normalized,
+      ) ||
+      requestStart.test(normalized))
+  )
+    return false;
+  if (
+    classified?.length &&
+    rows.some((r) =>
+      [r.title, r.case_number].some((v) => containsReference(msg, v)),
+    )
+  )
+    return false;
+  return contentValues(c).some((v) => {
+    const supplied = withoutPunctuation(v);
+    return (
+      !!supplied &&
+      (supplied === normalized ||
+        (!requestStart.test(normalized) &&
+          normalized.includes(supplied) &&
+          supplied.length / normalized.length >= 0.6))
+    );
+  });
+}
+function intent(
+  c: Context & { userTexts: readonly string[] },
+  op: Operation,
+  rows: Case[],
+) {
+  for (let index = c.userTexts.length - 1; index >= 0; index--) {
+    const msg = c.userTexts[index]!;
+    if (msg.startsWith("My answers: ") || followUpContent(c, msg, index, rows))
       continue;
-    const classified = classifyRequest(msg);
-    if (classified === null) return false;
+    const classified = classifyRequest(msg, c, rows);
+    if (classified === null) return { accepted: false, requestIndex: index };
     if (classified.length > 1) {
       const selected = c.userTexts
-        .slice(c.userTexts.lastIndexOf(msg) + 1)
+        .slice(index + 1)
         .filter((t) => t.startsWith("My answers: "))
         .flatMap((t) => userAnswerTexts([t]));
       if (
@@ -396,12 +527,35 @@ function intent(c: Context & { userTexts: readonly string[] }, op: Operation) {
           ),
         )
       )
-        return true;
-      return "ambiguous";
+        return { accepted: true, requestIndex: index };
+      return { accepted: "ambiguous" as const, requestIndex: index };
     }
-    if (classified.length === 1) return classified[0] === op;
+    if (classified.length === 1)
+      return { accepted: classified[0] === op, requestIndex: index };
+    if (requestStart.test(normalRequest(msg)))
+      return { accepted: false, requestIndex: index };
   }
-  return false;
+  return { accepted: false, requestIndex: 0 };
+}
+function requestedEdit(text: string, c: Context, find: string | null) {
+  const request = requestingParts(text, c, true).join(" ");
+  const changeObject = /\bchang(?:e|ing|ed)\s+(.+?)\s+to\b/i.exec(request)?.[1];
+  const replace =
+    /\b(?:replace|replacing|replaced|swap|swapping|swapped)\b/i.test(request) ||
+    /\bchange\b.*\bfrom\b.*\bto\b/i.test(request) ||
+    (!!changeObject &&
+      !/\b(?:problem statement|target condition)\b/i.test(changeObject)) ||
+    (!!find &&
+      new RegExp(
+        "\\bchang(?:e|ing|ed)\\b.*" +
+          escapeRegex(normalRequest(find)) +
+          "\\s+to\\b",
+        "i",
+      ).test(request));
+  const append = /\b(?:append|appending|appended|add|adding|added)\b/i.test(
+    request,
+  );
+  return replace ? "replace" : append ? "append" : "set";
 }
 async function permitted(c: Context, row: Case, op: Operation) {
   const owner = row.owner_membership_id === c.membershipId;
@@ -746,50 +900,78 @@ export async function prepareWorkspaceCaseSustainClosure(
     const { site, unitIds } = await scope(c);
     const op = operation(c),
       d = payload(c);
-    const i = intent(c, op);
-    if (i === "ambiguous")
+    const rows = await cases(c, unitIds);
+    const i = intent(c, op, rows);
+    if (i.accepted === "ambiguous")
       return question(
         "case_sustain_closure_action",
         "Which single action should be prepared first?",
         actionOptions,
       );
     requireValid(
-      i,
+      i.accepted,
       "Ask explicitly which case update, sustain plan, lesson or closure you want.",
     );
-    const requestIndex =
-      c.userTexts
-        .map((t, index) => ({ t, index }))
-        .reverse()
-        .find(
-          ({ t, index }) =>
-            !t.startsWith("My answers: ") &&
-            classifyRequest(t)?.includes(op) &&
-            !(
-              index > 0 &&
-              Object.entries(d).some(
-                ([k, v]) =>
-                  !["target", "edit_mode", "closure_outcome"].includes(k) &&
-                  typeof v === "string" &&
-                  key(v) === key(t),
-              )
-            ),
-        )?.index ?? 0;
-    const currentTexts = c.userTexts.slice(Math.max(requestIndex, 0));
+    const currentTexts = c.userTexts.slice(i.requestIndex);
     const texts = userAnswerTexts(currentTexts);
     const supplied = (v: string | null | undefined) =>
       !!v && texts.some((t) => key(t).includes(key(v)));
     const latest = texts.at(-1) ?? "";
+    // Resolve actual references as well as number syntax. Count distinct
+    // cases, ignoring a shorter title embedded in a longer matched title.
+    const references = currentTexts
+      .flatMap((t, index) =>
+        t.startsWith("My answers: ")
+          ? userAnswerTexts([t]).filter(
+              (answer) =>
+                key(answer) === key(d.target ?? "") ||
+                !contentValues(c).some(
+                  (value) =>
+                    withoutPunctuation(value) === withoutPunctuation(answer),
+                ),
+            )
+          : index === 0 || !followUpContent(c, t, index, rows)
+            ? requestingParts(t, c)
+            : [],
+      )
+      .join(" ");
     requireValid(
-      new Set(
-        texts
-          .join(" ")
-          .match(/\b(?:PS|PPS)-\d+(?:-\d+)*\b/gi)
-          ?.map(key) ?? [],
-      ).size <= 1,
+      new Set(references.match(/\b(?:PS|PPS)-\d+(?:-\d+)*\b/gi)?.map(key) ?? [])
+        .size <= 1,
       "Choose one Problem Solving case.",
     );
-    const rows = await cases(c, unitIds);
+    const normalizedReferences = normalRequest(references);
+    const named = rows.flatMap((r) =>
+      [r.title, r.case_number, caseLabel(r)]
+        .filter((v): v is string => !!v)
+        .flatMap((v) =>
+          [
+            ...normalizedReferences.matchAll(
+              new RegExp(referencePattern(v).source, "gu"),
+            ),
+          ].map((m) => ({
+            id: r.id,
+            value: normalRequest(v),
+            start: m.index,
+            end: m.index + m[0].length,
+          })),
+        ),
+    );
+    const distinctNames = named.filter(
+      (n) =>
+        !named.some(
+          (other) =>
+            other.start <= n.start &&
+            other.end >= n.end &&
+            (other.start < n.start || other.end > n.end),
+        ),
+    );
+    const namedIds = new Set(distinctNames.map((n) => n.id));
+    requireValid(
+      namedIds.size <= 1 ||
+        new Set(distinctNames.map((n) => n.value)).size === 1,
+      "Choose one Problem Solving case.",
+    );
     const options = caseChoices(
       rows.filter((r) => canCase(op, r)),
       rows,
@@ -908,11 +1090,13 @@ export async function prepareWorkspaceCaseSustainClosure(
       const find = "find_text" in d ? d.find_text : null;
       const old = originals[field] ?? "";
       let next = trimmed(value)!;
-      if (edit === "append") {
-        requireValid(
-          texts.some((t) => /\b(?:append|add to|add)\b/i.test(t)),
-          "Ask explicitly to append text.",
+      const requested = requestedEdit(currentTexts[0] ?? "", c, find);
+      if ((edit ?? "set") !== requested)
+        return question(
+          q,
+          "Should the field be appended to or should exact text be replaced, or should it be set?",
         );
+      if (edit === "append") {
         next = [old.trim(), next].filter(Boolean).join("\n");
       } else if (edit === "replace") {
         if (!find || !grounded(find))
@@ -926,24 +1110,12 @@ export async function prepareWorkspaceCaseSustainClosure(
             q,
             "The text to replace must occur exactly once. Specify the exact text.",
           );
-        requireValid(
-          texts.some((t) => /\breplace\b/i.test(t)),
-          "Ask explicitly to replace text.",
-        );
         next = (
           old.slice(0, first) +
           next +
           old.slice(first + find.length)
         ).trim();
-      } else if (
-        /\b(?:append|add to|replace)\b/i.test(
-          (currentTexts[0] ?? "").split(/:|\s+because\b/i)[0]!,
-        )
-      )
-        return question(
-          q,
-          "Should the field be appended to or should exact text be replaced?",
-        );
+      }
       requireValid(
         next.length >= 1 && next.length <= 4000,
         "The resulting field must contain 1–4000 characters.",

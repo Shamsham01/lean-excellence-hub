@@ -3641,7 +3641,7 @@ test("LeanAI updates a Problem Solving case, records sustainment and closes only
     const { before, after } = await decide(
       "Please update the problem statement",
       "problem-statement",
-      [problem, "set", ""],
+      [problem, "s", ""],
       "Approve & Update Problem Statement",
       "Problem statement updated",
       [initialProblem, problem],
@@ -3656,7 +3656,7 @@ test("LeanAI updates a Problem Solving case, records sustainment and closes only
     const { before, after } = await decide(
       "Change the target condition by replacing 3 leaks with 1 leak",
       "target-condition",
-      ["1 leak", "replace", "3 leaks"],
+      ["1 leak", "r", "3 leaks"],
       "Approve & Update Target Condition",
       "Target condition updated",
       [initialTarget, "No more than 1 leak in 100 starts."],

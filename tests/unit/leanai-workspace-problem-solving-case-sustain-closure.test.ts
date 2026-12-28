@@ -591,6 +591,247 @@ describe("Step 30 case sustain and closure", () => {
     },
   );
   it.each([
+    "I don't want to close PS-12",
+    "I do not want you to close PS-12",
+    "We should not close PS-12",
+    "We shouldn't close PS-12",
+    "Please do not, under any circumstances, close PS-12",
+    "Did we close PS-12?",
+    "Is it possible to close PS-12?",
+    "Suppose we close PS-12",
+    "Close PS-12 if the checks pass",
+    "Close PS-12 when the checks pass",
+    "Close PS-12 as resolved. Don't close it actually",
+    "Close the gap on line 3",
+  ])("refuses closure intent: %s", async (request) => {
+    const f = fixture(closeOp, { target: "PS-12", rationale: null });
+    Object.assign(f.row, { case_number: "PS-12" });
+    f.c.userTexts = [request];
+    const r = await prepareWorkspaceCaseSustainClosure(f.c);
+    expect(r).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("Ask explicitly"),
+    });
+    expect(f.mutate).not.toHaveBeenCalled();
+  });
+  it.each([
+    "Can you close PS-12 as transferred?",
+    "I'd like to close PS-12 as transferred",
+    "Let’s close PS-12 as transferred",
+    "Mark PS-12 as closed and transferred",
+  ])("accepts polite closure: %s", async (request) => {
+    const f = fixture(closeOp, {
+      target: "PS-12",
+      closure_outcome: "transferred",
+      rationale: null,
+    });
+    Object.assign(f.row, { case_number: "PS-12" });
+    f.c.userTexts = [request];
+    expect((await prepareWorkspaceCaseSustainClosure(f.c)).ok).toBe(true);
+  });
+  it.each([
+    "Close Seal leak as transferred",
+    "Mark Seal leak closed as transferred",
+    'Close "Seal leak" as transferred',
+  ])("closes an unnumbered case by title: %s", async (request) => {
+    const f = fixture(closeOp, {
+      target: "Seal leak",
+      closure_outcome: "transferred",
+      rationale: null,
+    });
+    Object.assign(f.row, { case_number: null, title: "Seal leak" });
+    f.c.userTexts = [request];
+    const p = await prepare(f);
+    expect((await applyWorkspaceCaseSustainClosure(f.c, p)).ok).toBe(true);
+    expect(f.row.status).toBe("closed");
+  });
+  it("accepts a case title containing a conjunction", async () => {
+    const f = fixture(closeOp, {
+      target: "Seal and bearing leak",
+      closure_outcome: "transferred",
+      rationale: null,
+    });
+    Object.assign(f.row, { case_number: null, title: "Seal and bearing leak" });
+    f.c.userTexts = ["Close Seal and bearing leak as transferred"];
+    expect((await prepareWorkspaceCaseSustainClosure(f.c)).ok).toBe(true);
+  });
+  it("refuses separate references even if one title contains the other", async () => {
+    const f = fixture(closeOp, {
+      target: "Seal leak",
+      closure_outcome: "transferred",
+      rationale: null,
+    });
+    Object.assign(f.row, { case_number: null, title: "Seal leak" });
+    f.cases.push({ ...f.row, id: randomUUID(), title: "Seal" });
+    f.c.userTexts = ["Close Seal leak and Seal as transferred"];
+    expect(await prepareWorkspaceCaseSustainClosure(f.c)).toMatchObject({
+      ok: false,
+      message: "Choose one Problem Solving case.",
+    });
+  });
+  it("refuses two case titles in a single request", async () => {
+    const f = fixture(closeOp, {
+      target: "Seal leak",
+      closure_outcome: "transferred",
+      rationale: null,
+    });
+    Object.assign(f.row, { case_number: null, title: "Seal leak" });
+    f.cases.push({ ...f.row, id: randomUUID(), title: "Pump failure" });
+    f.c.userTexts = ["Close Seal leak and Pump failure as transferred"];
+    expect(await prepareWorkspaceCaseSustainClosure(f.c)).toMatchObject({
+      ok: false,
+      message: "Choose one Problem Solving case.",
+    });
+  });
+  it.each([
+    ["I don't need you to update the problem statement", false],
+    ["Update the problem statement and don't change anything else", true],
+    ["Could you please update the problem statement?", true],
+  ])("handles definition request: %s", async (request, accepted) => {
+    const f = fixture(problemOp);
+    f.c.userTexts = [request + " PS-0007: " + newProblem];
+    expect((await prepareWorkspaceCaseSustainClosure(f.c)).ok).toBe(accepted);
+  });
+  it("accepts a polite target-condition update", async () => {
+    const f = fixture(targetOp);
+    f.c.userTexts = [
+      "Could you please update the target condition?",
+      "PS-0007",
+      newTarget,
+    ];
+    expect((await prepareWorkspaceCaseSustainClosure(f.c)).ok).toBe(true);
+  });
+  it.each([
+    "close the gap",
+    "close the case after the next shift",
+    "Don't close it actually",
+    "Update the target condition and close the case",
+  ])(
+    "does not classify the supplied definition content: %s",
+    async (content) => {
+      const f = fixture(problemOp, {
+        target: "PS-12",
+        problem_statement: content,
+      });
+      Object.assign(f.row, { case_number: "PS-12" });
+      f.c.userTexts = ["Update the problem statement for PS-12 to " + content];
+      expect((await prepareWorkspaceCaseSustainClosure(f.c)).ok).toBe(true);
+    },
+  );
+  it("retains closure intent through punctuation and longer declarative rationale answers", async () => {
+    const f = fixture(closeOp, {
+      target: "PS-12",
+      closure_outcome: "transferred",
+      rationale: "The team will update the problem statement later",
+    });
+    Object.assign(f.row, { case_number: "PS-12" });
+    for (const answer of [
+      "The team will update the problem statement later.",
+      "Our reason: The team will update the problem statement later.",
+    ]) {
+      f.c.userTexts = ["Close PS-12 as transferred", answer];
+      expect((await prepareWorkspaceCaseSustainClosure(f.c)).ok).toBe(true);
+      for (const withdrawal of ["stop", "cancel", "never mind"]) {
+        f.c.userTexts = ["Close PS-12 as transferred", answer, withdrawal];
+        expect((await prepareWorkspaceCaseSustainClosure(f.c)).ok).toBe(false);
+      }
+    }
+    const g = fixture(problemOp);
+    g.c.userTexts = [
+      "Update the problem statement on PS-0007: " + newProblem,
+      "Actually, close PS-0007",
+    ];
+    expect((await prepareWorkspaceCaseSustainClosure(g.c)).ok).toBe(false);
+  });
+  it("does not mistake quoted rationale for a later withdrawal", async () => {
+    const rationale = "Don't close it actually";
+    const f = fixture(closeOp, { closure_outcome: "transferred", rationale });
+    f.c.userTexts = [
+      'Close PS-0007 as transferred because the instruction was "' +
+        rationale +
+        '"',
+    ];
+    expect((await prepareWorkspaceCaseSustainClosure(f.c)).ok).toBe(true);
+  });
+  it.each([
+    "Change the target condition by replacing 3 leaks with 1 leak",
+    "Replace 3 leaks with 1 leak in the target condition",
+    "Change the target condition so 3 leaks is replaced with 1 leak",
+    "Swap 3 leaks with 1 leak in the target condition",
+    "Change 3 leaks to 1 leak in the target condition",
+  ])("recognises natural replace and prevents set: %s", async (request) => {
+    const f = fixture(targetOp, {
+      target_condition: "1 leak",
+      edit_mode: "replace",
+      find_text: "3 leaks",
+    });
+    f.row.target_condition = "No more than 3 leaks per shift";
+    f.c.userTexts = [request + " on PS-0007"];
+    const p = await prepare(f);
+    expect(p.values.target_condition).toBe("No more than 1 leak per shift");
+    f.c.proposal = proposal(targetOp, {
+      target_condition: "1 leak",
+      edit_mode: "set",
+      find_text: "3 leaks",
+    });
+    const r = await prepareWorkspaceCaseSustainClosure(f.c);
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).toContain("questionCard");
+  });
+  it("asks rather than replacing the whole field if a change X to Y is extracted as set without find_text", async () => {
+    const f = fixture(targetOp, {
+      target_condition: "1 leak",
+      edit_mode: "set",
+      find_text: null,
+    });
+    f.row.target_condition = "No more than 3 leaks per shift";
+    f.c.userTexts = [
+      "Change 3 leaks to 1 leak in the target condition on PS-0007",
+    ];
+    const r = await prepareWorkspaceCaseSustainClosure(f.c);
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).toContain("questionCard");
+  });
+  it("accepts a supplied declarative rationale containing negation", async () => {
+    const rationale =
+      "We couldn't verify the cause and don't want to release the containment yet";
+    const f = fixture(closeOp, {
+      closure_outcome: "resolved_without_verified_cause",
+      rationale,
+    });
+    f.c.userTexts = [
+      "Close PS-0007 as resolved without a verified cause",
+      rationale + ".",
+    ];
+    expect((await prepareWorkspaceCaseSustainClosure(f.c)).ok).toBe(true);
+  });
+  it("does not ignore an informational or negated follow-up even if extracted as rationale", async () => {
+    for (const rationale of [
+      "Did we close PS-0007?",
+      "Don't close it actually",
+    ]) {
+      const f = fixture(closeOp, { closure_outcome: "transferred", rationale });
+      f.c.userTexts = ["Close PS-0007 as transferred", rationale];
+      expect((await prepareWorkspaceCaseSustainClosure(f.c)).ok).toBe(false);
+    }
+  });
+  it.each(["Append", "Edit by appending", "Add", "Edit by adding"])(
+    "recognises natural append and prevents set: %s",
+    async (verb) => {
+      const f = fixture(problemOp, { edit_mode: "append" });
+      f.c.userTexts = [
+        verb + " to the problem statement on PS-0007: " + newProblem,
+      ];
+      expect((await prepare(f)).values.problem_statement).toBe(
+        f.row.problem_statement + "\n" + newProblem,
+      );
+      f.c.proposal = proposal(problemOp, { edit_mode: "set" });
+      const r = await prepareWorkspaceCaseSustainClosure(f.c);
+      expect(r.ok).toBe(false);
+      expect(JSON.stringify(r)).toContain("questionCard");
+    },
+  );
+  it.each([
     [problemOp, "problem_statement", newProblem],
     [targetOp, "target_condition", newTarget],
   ] as const)(
