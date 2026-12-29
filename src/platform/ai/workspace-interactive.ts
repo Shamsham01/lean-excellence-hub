@@ -901,6 +901,78 @@ export function isWorkspaceLeanMaturityProposal(
 ): p is WorkspaceLeanMaturityProposal {
   return WORKSPACE_LEAN_MATURITY_TYPES.some((t) => t === p.type);
 }
+export const WORKSPACE_CI_PROJECT_BENEFIT_TYPES = [
+  "project.assign_team_member",
+  "project.complete_phase",
+] as const;
+const CI_PROJECT_BENEFIT_KEYS = [
+  "project_team_member_assign",
+  "project_phase_complete",
+] as const;
+export const WORKSPACE_CI_PROJECT_BENEFIT_QUESTION_FIELDS = [
+  "project_team_person",
+  "project_team_role",
+  "project_phase_reference",
+] as const;
+export const WORKSPACE_PROJECT_TEAM_ROLES = [
+  "owner",
+  "sponsor",
+  "facilitator",
+  "member",
+] as const;
+type CiProjectBenefitPayloads = {
+  project_team_member_assign: {
+    target: string | null;
+    person: string | null;
+    role: (typeof WORKSPACE_PROJECT_TEAM_ROLES)[number] | null;
+  };
+  project_phase_complete: {
+    target: string | null;
+    phase: string | null;
+  };
+};
+type CiProjectBenefitProposal<
+  T extends (typeof WORKSPACE_CI_PROJECT_BENEFIT_TYPES)[number],
+  K extends keyof CiProjectBenefitPayloads,
+> = GembaWalkBase & {
+  [P in keyof GembaWalkPayloads | keyof MaturityPayloads]?: null;
+} & {
+  type: T;
+} & Pick<CiProjectBenefitPayloads, K> & {
+    [P in Exclude<keyof CiProjectBenefitPayloads, K>]?: null;
+  };
+export type WorkspaceCiProjectBenefitProposal =
+  | CiProjectBenefitProposal<
+      "project.assign_team_member",
+      "project_team_member_assign"
+    >
+  | CiProjectBenefitProposal<
+      "project.complete_phase",
+      "project_phase_complete"
+    >;
+export function isWorkspaceCiProjectBenefitProposal(
+  p: WorkspaceRecordProposal,
+): p is WorkspaceCiProjectBenefitProposal {
+  return WORKSPACE_CI_PROJECT_BENEFIT_TYPES.some((t) => t === p.type);
+}
+const CI_PROJECT_BENEFIT_FIELDS = [
+  ["target", "person", "role"],
+  ["target", "phase"],
+] as const;
+export function emptyCiProjectBenefitProposal(type: string) {
+  const i = WORKSPACE_CI_PROJECT_BENEFIT_TYPES.findIndex((t) => t === type);
+  if (i < 0) return undefined;
+  return parseWorkspaceRecordProposal({
+    type,
+    why: "Check the CI Project change before approving.",
+    ...Object.fromEntries(
+      [...MATURITY_BASE_KEYS, ...CI_PROJECT_BENEFIT_KEYS].map((k) => [k, null]),
+    ),
+    [CI_PROJECT_BENEFIT_KEYS[i]!]: Object.fromEntries(
+      CI_PROJECT_BENEFIT_FIELDS[i]!.map((k) => [k, null]),
+    ),
+  });
+}
 export const WORKSPACE_GEMBA_WALK_QUESTION_FIELDS = [
   "gemba_walk_target",
   "gemba_walk_definition",
@@ -965,6 +1037,7 @@ export const WORKSPACE_BENEFIT_QUESTION_FIELDS = [
 export const WORKSPACE_QUESTION_FIELDS = [
   ...WORKSPACE_FIVE_S_AUDIT_QUESTION_FIELDS,
   ...WORKSPACE_MATURITY_QUESTION_FIELDS,
+  ...WORKSPACE_CI_PROJECT_BENEFIT_QUESTION_FIELDS,
   ...WORKSPACE_GEMBA_WALK_QUESTION_FIELDS,
   ...WORKSPACE_CASE_SUSTAIN_CLOSURE_QUESTION_FIELDS,
   ...WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_QUESTION_FIELDS,
@@ -1220,6 +1293,7 @@ export function isWorkspaceDraftProposal(
 
 export type WorkspaceRecordProposal =
   | WorkspaceLeanMaturityProposal
+  | WorkspaceCiProjectBenefitProposal
   | WorkspaceGembaWalkProposal
   | WorkspaceFiveSAuditProposal
   | WorkspaceCaseSustainClosureProposal
@@ -1353,6 +1427,9 @@ export function parseWorkspaceQuestionCard(
       const option = record(entry);
       if (!option) continue;
       const maxOption =
+        WORKSPACE_CI_PROJECT_BENEFIT_QUESTION_FIELDS.some(
+          (key) => key === field,
+        ) ||
         WORKSPACE_MATURITY_QUESTION_FIELDS.some((key) => key === field) ||
         WORKSPACE_GEMBA_WALK_QUESTION_FIELDS.some((key) => key === field) ||
         WORKSPACE_FIVE_S_AUDIT_QUESTION_FIELDS.some((key) => key === field) ||
@@ -1650,6 +1727,7 @@ export function parseWorkspaceRecordProposal(
       "action",
       "unit",
       "why",
+      ...CI_PROJECT_BENEFIT_KEYS.filter((k) => Object.hasOwn(proposal, k)),
       ...MATURITY_KEYS.filter((k) => Object.hasOwn(proposal, k)),
       ...GEMBA_WALK_KEYS.filter((k) => Object.hasOwn(proposal, k)),
       ...FIVE_S_AUDIT_KEYS.filter((k) => Object.hasOwn(proposal, k)),
@@ -1716,6 +1794,71 @@ export function parseWorkspaceRecordProposal(
     "problem_solving.complete_hypothesis_test",
     "problem_solving.cancel_hypothesis_test",
   ] as const;
+  const ciProjectBenefitIndex = WORKSPACE_CI_PROJECT_BENEFIT_TYPES.findIndex(
+    (type) => type === proposal.type,
+  );
+  if (ciProjectBenefitIndex >= 0) {
+    const selectedKey = CI_PROJECT_BENEFIT_KEYS[ciProjectBenefitIndex]!;
+    const baseKeys = MATURITY_BASE_KEYS;
+    const nullableKeys = [
+      ...testKeys,
+      ...CAUSE_COUNTERMEASURE_DECISION_KEYS,
+      ...CASE_SUSTAIN_CLOSURE_KEYS,
+      ...FIVE_S_AUDIT_KEYS,
+      ...GEMBA_WALK_KEYS,
+      ...MATURITY_KEYS,
+      ...CI_PROJECT_BENEFIT_KEYS,
+    ];
+    if (
+      baseKeys.some((k) => proposal[k] !== null) ||
+      nullableKeys.some(
+        (k) =>
+          k !== selectedKey &&
+          Object.hasOwn(proposal, k) &&
+          proposal[k] !== null,
+      )
+    )
+      return undefined;
+    const d = record(proposal[selectedKey]);
+    const fields = CI_PROJECT_BENEFIT_FIELDS[ciProjectBenefitIndex]!;
+    if (!d || !exactKeys(d, fields)) return undefined;
+    const parsed: Record<string, string | null> = {};
+    for (const field of fields) {
+      const v = d[field];
+      if (v === null) {
+        parsed[field] = null;
+        continue;
+      }
+      if (
+        typeof v !== "string" ||
+        !v.trim() ||
+        v.trim().length > 1024 ||
+        /[<>]/u.test(v) ||
+        /[\p{Cc}\p{Cf}]/u.test(v) ||
+        /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(v) ||
+        (field === "role" && !WORKSPACE_PROJECT_TEAM_ROLES.some((r) => r === v))
+      )
+        return undefined;
+      parsed[field] = v.trim();
+    }
+    return {
+      ...Object.fromEntries(baseKeys.map((k) => [k, null])),
+      ...Object.fromEntries(
+        nullableKeys
+          .filter((k) => k !== selectedKey && Object.hasOwn(proposal, k))
+          .map((k) => [k, null]),
+      ),
+      type: WORKSPACE_CI_PROJECT_BENEFIT_TYPES[ciProjectBenefitIndex],
+      [selectedKey]: parsed,
+      why,
+    } as WorkspaceCiProjectBenefitProposal;
+  }
+  if (
+    CI_PROJECT_BENEFIT_KEYS.some(
+      (k) => Object.hasOwn(proposal, k) && proposal[k] !== null,
+    )
+  )
+    return undefined;
   const maturityIndex = WORKSPACE_LEAN_MATURITY_TYPES.findIndex(
     (type) => type === proposal.type,
   );

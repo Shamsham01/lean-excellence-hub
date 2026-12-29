@@ -63,7 +63,7 @@ const input = (
 
 describe("LeanAI attachment prompt and fake provider", () => {
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v37");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v38");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
@@ -657,6 +657,33 @@ describe("LeanAI attachment prompt and fake provider", () => {
     ],
   ] as const)(
     "parses natural Maturity request %s",
+    async (request, expected) => {
+      expect(
+        (await provider.createResponse(input(request))).parsedJson,
+      ).toMatchObject({ record_proposal: expected });
+    },
+  );
+  it.each([
+    [
+      "Add Jane Smith to CI-42 as member",
+      {
+        type: "project.assign_team_member",
+        project_team_member_assign: {
+          target: "CI-42",
+          person: "Jane Smith",
+          role: "member",
+        },
+      },
+    ],
+    [
+      "Complete the Define phase of CI-42",
+      {
+        type: "project.complete_phase",
+        project_phase_complete: { target: "CI-42", phase: "Define" },
+      },
+    ],
+  ] as const)(
+    "uses a natural CI Project fixture %s",
     async (request, expected) => {
       expect(
         (await provider.createResponse(input(request))).parsedJson,

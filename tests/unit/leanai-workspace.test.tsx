@@ -2100,6 +2100,65 @@ describe("LeanAI Workspace", () => {
   );
   it.each([
     [
+      "assign_team_member",
+      "project_team_member_assign",
+      "project_team_member_assigned",
+      "Project team member assigned",
+      "Approve & Assign Team Member",
+    ],
+    [
+      "complete_phase",
+      "project_phase_complete",
+      "project_phase_completed",
+      "Project phase completed",
+      "Approve & Complete Project Phase",
+    ],
+  ])(
+    "renders CI Project operation %s with explicit approval",
+    async (op, key, recordType, title, button) => {
+      const proposal = {
+        type: "project." + op,
+        [key]: { target: "Yield improvement" },
+      };
+      send.mockResolvedValueOnce({
+        ...reply,
+        envelope: {
+          ...reply.envelope,
+          proposal: null,
+          record_proposal: proposal,
+        },
+        recordApproval: {
+          turnId: "turn",
+          proposalKey: "key",
+          token: "signed",
+          preview: {
+            title: "Review CI Project",
+            target: "CI Projects",
+            changes: [{ label: "Project", value: "Yield improvement" }],
+          },
+        },
+      });
+      apply.mockResolvedValueOnce({
+        ok: true,
+        recordType,
+        label: "Yield improvement",
+        href: "/platform/projects/test",
+      });
+      mount();
+      await ask("CI Project request", "Review CI Project");
+      expect(apply).not.toHaveBeenCalled();
+      expect(
+        screen.getByText(`Nothing is saved until you click ${button}.`),
+      ).toBeVisible();
+      fireEvent.click(await screen.findByRole("button", { name: button }));
+      const card = within(await screen.findByRole("region", { name: title }));
+      expect(
+        card.getByRole("link", { name: "Open CI Project" }),
+      ).toHaveAttribute("href", "/platform/projects/test");
+    },
+  );
+  it.each([
+    [
       "start_maturity_assessment",
       "maturity_assessment_start",
       "maturity_assessment_started",
