@@ -899,6 +899,16 @@ export function LeanAiWorkspace({
             "Open Gemba walk",
           ],
           gemba_walk_action: ["Gemba action created", "Open Gemba walk"],
+          project_charter_submitted: [
+            "Project charter submitted",
+            "Open CI Project",
+          ],
+          project_approved: ["Project approved", "Open CI Project"],
+          project_started: ["Project started", "Open CI Project"],
+          project_returned_to_draft: [
+            "Project returned to draft",
+            "Open CI Project",
+          ],
           project_team_member_assigned: [
             "Project team member added",
             "Open CI Project",

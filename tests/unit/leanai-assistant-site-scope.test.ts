@@ -6,7 +6,7 @@
  * or continued from another site.
  */
 import { LEANAI_COST_CAP_MESSAGE } from "@/modules/billing/leanai-cost-cap-denial";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetPermissionResolutionStoreForTests } from "@/modules/platform-shell/permission-resolution-store";
 
@@ -139,6 +139,15 @@ vi.mock(
     prepareWorkspaceCiProjectBenefit: vi.fn(),
     applyWorkspaceCiProjectBenefit: vi.fn(),
     validateCiProjectBenefitReceipt: vi.fn(),
+  }),
+);
+vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/ci-project-lifecycle-plan",
+  async (original) => ({
+    ...(await original<
+      typeof import("@/app/(platform)/platform/leanai/assistant/ci-project-lifecycle-plan")
+    >()),
+    prepareWorkspaceCiProjectLifecycle: vi.fn(),
   }),
 );
 vi.mock(
@@ -306,6 +315,11 @@ const snapshot: LeanAiContextualSnapshot = {
 };
 
 describe("LeanAI assistant site-scoped conversation loading", () => {
+  // Warm the large server-action module in fixture setup, so the site-scope
+  // assertions measure the request, not cold Vite transformation under load.
+  beforeAll(async () => {
+    await import("@/app/(platform)/platform/leanai/assistant/actions");
+  }, 30000);
   beforeEach(() => {
     rpc.mockReset();
     loadActiveSiteContext.mockReset();
@@ -2140,6 +2154,78 @@ describe("dedicated workspace action", () => {
     },
   );
 
+  it.each([
+    [
+      "Hi, could you submit the charter for PROJ-2026-0001 please?",
+      "submit_charter",
+    ],
+    ["Could you approve PROJ-2026-0001?", "approve"],
+    ["Start PROJ-2026-0001 today, thanks", "start"],
+    ["Return PROJ-2026-0001 to draft, cheers", "return_to_draft"],
+  ])(
+    "routes the lifecycle request through the trusted server planner: %s",
+    async (message, op) => {
+      const { sendLeanAiAssistantMessageAction } = await setup(false);
+      const planner = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/ci-project-lifecycle-plan")
+        ).prepareWorkspaceCiProjectLifecycle,
+      );
+      planner
+        .mockReset()
+        .mockResolvedValue({ ok: false, message: "Lifecycle planner reached" });
+      const result = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message,
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        envelope: {
+          message: expect.stringContaining("Lifecycle planner reached"),
+        },
+      });
+      expect(planner).toHaveBeenCalledWith(
+        expect.objectContaining({
+          proposal: expect.objectContaining({ type: "project." + op }),
+          userTexts: expect.arrayContaining([message]),
+        }),
+      );
+      expect(rpc.mock.calls.map(([name]) => name)).not.toEqual(
+        expect.arrayContaining(["submit_project"]),
+      );
+      expect(
+        rpc.mock.calls
+          .map(([name]) => name)
+          .some((name) =>
+            [
+              "submit_project",
+              "approve_project",
+              "start_project",
+              "return_project_to_draft",
+            ].includes(name),
+          ),
+      ).toBe(false);
+    },
+  );
+  it.each([
+    "Submit the charter for PROJ-2026-0001. Cancel that, thanks",
+    "Approve PROJ-2026-0001. Actually, cancel that",
+    "Start PROJ-2026-0001. Scratch that",
+    "Return PROJ-2026-0001 to draft. Never mind",
+  ])("withdraws lifecycle requests before the model: %s", async (message) => {
+    const { sendLeanAiAssistantMessageAction, runCoachAiTurn } =
+      await setup(false);
+    const result = await sendLeanAiAssistantMessageAction({
+      pathname: "/platform/leanai",
+      message,
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      envelope: { message: "OK, I won't make that change." },
+    });
+    expect(result).not.toHaveProperty("recordApproval");
+    expect(runCoachAiTurn).not.toHaveBeenCalled();
+  });
   it.each(ciProjectBenefitProposals)(
     "prepares $type using verified user text",
     async (proposal) => {

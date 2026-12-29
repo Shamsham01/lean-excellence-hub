@@ -37,11 +37,13 @@ import {
 } from "./strict-name-match";
 import { isWithdrawn } from "./withdrawal";
 
-type Context = {
+export type CiProjectAccessContext = {
   supabase: SupabaseClient<Database>;
   site: ActiveSiteContext;
   organisationId: string;
   membershipId: string;
+};
+type Context = CiProjectAccessContext & {
   proposal: WorkspaceCiProjectBenefitProposal;
 };
 type Table = keyof Database["public"]["Tables"];
@@ -84,15 +86,15 @@ const operation = (c: Context): Operation =>
   c.proposal.type === "project.assign_team_member"
     ? "assign_team_member"
     : "complete_phase";
-const visible = (v: string) =>
+export const visible = (v: string) =>
   v
     .replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, "[redacted]")
     .replace(/[<>\p{Cc}\p{Cf}]/gu, " ")
     .trim();
-const label = (p: Project) =>
+export const label = (p: Project) =>
   visible([p.project_number, p.title].filter(Boolean).join(" · "));
 const same = (a: unknown, b: unknown) => hash(a) === hash(b);
-function hash(x: unknown) {
+export function hash(x: unknown) {
   const stable = (v: unknown): unknown =>
     Array.isArray(v)
       ? v
@@ -109,7 +111,7 @@ function hash(x: unknown) {
     .update(JSON.stringify(stable(x)))
     .digest("hex");
 }
-function question(
+export function question(
   field: WorkspaceQuestion["field_key"],
   prompt: string,
   options: WorkspaceQuestion["options"] = [],
@@ -129,12 +131,12 @@ function question(
     },
   };
 }
-function choices(list: StrictNameEntry[]) {
+export function choices(list: StrictNameEntry[]) {
   return strictNameOptions(list)
     .slice(0, 6)
     .map(({ label }) => ({ label, value: label }));
 }
-async function scope(c: Context) {
+export async function scope(c: CiProjectAccessContext) {
   const site =
     c.site.mode === "site" &&
     c.site.sites.find((s) => s.id === c.site.activeSiteId);
@@ -177,8 +179,8 @@ async function scope(c: Context) {
   requireValid(resolved.unitIds?.includes(site.id), unverifiable);
   return { site, unitIds: resolved.unitIds! };
 }
-async function rows<T extends Table>(
-  c: Context,
+export async function rows<T extends Table>(
+  c: CiProjectAccessContext,
   table: T,
   filters: Record<string, string | readonly string[]>,
 ): Promise<Row<T>[]> {
@@ -224,7 +226,11 @@ async function rows<T extends Table>(
     if (r.data.length < 500) return all;
   }
 }
-async function permitted(c: Context, p: Project, units: string[]) {
+export async function permitted(
+  c: CiProjectAccessContext,
+  p: Project,
+  units: string[],
+) {
   requireValid(
     p.site_unit_id &&
       units.includes(p.site_unit_id) &&
@@ -543,39 +549,45 @@ function gate(
     );
   }
 }
+export async function loadCiProjectCatalogue(
+  c: CiProjectAccessContext,
+  unitIds: string[],
+) {
+  const projects = await rows(c, "ci_projects", { site_unit_id: unitIds });
+  requireValid(
+    projects.every((p) => unitIds.includes(p.unit_id)),
+    unverifiable,
+  );
+  const units = await rows(c, "organisation_units", { id: unitIds });
+  return projects.map((p) => ({
+    id: p.id,
+    name: p.title,
+    aliases: [p.project_number ?? "", label(p)].filter(Boolean),
+    label: visible(
+      [
+        p.title,
+        p.project_number,
+        projectStatusLabel(p.status),
+        units.find((u) => u.id === p.unit_id)?.name,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    ),
+    disambiguator: p.created_at,
+    project: p,
+  }));
+}
 export async function prepareWorkspaceCiProjectBenefit(
   c: Context & { userTexts: readonly string[] },
 ) {
   try {
     const { request, bare } = userRequest(c, c.userTexts);
     const { site, unitIds } = await scope(c);
-    const projects = await rows(c, "ci_projects", { site_unit_id: unitIds });
-    requireValid(
-      projects.every((p) => unitIds.includes(p.unit_id)),
-      unverifiable,
-    );
     const d =
       c.proposal.type === "project.assign_team_member"
         ? c.proposal.project_team_member_assign
         : c.proposal.project_phase_complete;
-    const units = await rows(c, "organisation_units", { id: unitIds });
-    const projectCatalogue = projects.map((p) => ({
-      id: p.id,
-      name: p.title,
-      aliases: [p.project_number ?? "", label(p)].filter(Boolean),
-      label: visible(
-        [
-          p.title,
-          p.project_number,
-          projectStatusLabel(p.status),
-          units.find((u) => u.id === p.unit_id)?.name,
-        ]
-          .filter(Boolean)
-          .join(" · "),
-      ),
-      disambiguator: p.created_at,
-      project: p,
-    }));
+    const projectCatalogue = await loadCiProjectCatalogue(c, unitIds);
     const found = resolveSlot(projectCatalogue, d.target, request.target, bare);
     if (!found)
       return question(
@@ -794,7 +806,7 @@ export async function prepareWorkspaceCiProjectBenefit(
     return exception(e);
   }
 }
-const locks = new Set<string>();
+export const locks = new Set<string>();
 const attempts = new Map<
   string,
   { expires: number; invalid: boolean; expected?: string }

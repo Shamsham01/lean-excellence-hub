@@ -952,6 +952,7 @@ describe("CI Project team and phase envelope", () => {
     const keys = [
       "project_team_member_assign",
       "project_phase_complete",
+      "project_lifecycle",
     ] as const;
     for (const type of WORKSPACE_CI_PROJECT_BENEFIT_TYPES) {
       expect(schema.properties.type.enum).toContain(type);

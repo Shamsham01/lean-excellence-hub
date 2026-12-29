@@ -2100,6 +2100,34 @@ describe("LeanAI Workspace", () => {
   );
   it.each([
     [
+      "submit_charter",
+      "project_lifecycle",
+      "project_charter_submitted",
+      "Project charter submitted",
+      "Approve & Submit Charter",
+    ],
+    [
+      "approve",
+      "project_lifecycle",
+      "project_approved",
+      "Project approved",
+      "Approve & Approve Project",
+    ],
+    [
+      "start",
+      "project_lifecycle",
+      "project_started",
+      "Project started",
+      "Approve & Start Project",
+    ],
+    [
+      "return_to_draft",
+      "project_lifecycle",
+      "project_returned_to_draft",
+      "Project returned to draft",
+      "Approve & Return to Draft",
+    ],
+    [
       "assign_team_member",
       "project_team_member_assign",
       "project_team_member_assigned",
@@ -2118,7 +2146,10 @@ describe("LeanAI Workspace", () => {
     async (op, key, recordType, title, button) => {
       const proposal = {
         type: "project." + op,
-        [key]: { target: "Yield improvement" },
+        [key]: {
+          target: "Yield improvement",
+          ...(key === "project_lifecycle" ? { action: op } : {}),
+        },
       };
       send.mockResolvedValueOnce({
         ...reply,
