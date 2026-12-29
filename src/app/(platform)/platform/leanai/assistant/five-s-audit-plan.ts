@@ -30,6 +30,17 @@ import type {
   WorkspaceQuestion,
 } from "@/platform/ai/workspace-interactive";
 import { key, requireValid, ScheduleRefusal } from "./schedule-create-plan";
+import {
+  cardAnswerValues,
+  matchStrictSlots,
+  normalizeStrictName,
+  resolveStrictName,
+  resolveRequestName,
+  trimRequestPoliteness,
+  stripRequestLeadingCourtesy,
+  strictNameOptions,
+} from "./strict-name-match";
+import { isWithdrawn } from "./withdrawal";
 
 export type FiveSAuditContext = {
   supabase: SupabaseClient<Database>;
@@ -128,20 +139,286 @@ function question(
     },
   };
 }
+function catalogue<T>(
+  all: readonly T[],
+  label: (r: T) => string,
+  aliases: (r: T) => readonly string[] = () => [],
+) {
+  return all.map((row, index) => ({
+    id: String(index),
+    name: label(row),
+    aliases: aliases(row),
+    label: shortLabel(label(row)),
+    row,
+  }));
+}
 const choose = <T>(all: T[], label: (r: T) => string) =>
-  all
-    .flatMap((r) => {
-      const v = shortLabel(label(r));
-      return v &&
-        all.filter((x) => key(shortLabel(label(x))) === key(v)).length === 1
-        ? [{ label: v, value: v }]
-        : [];
-    })
+  strictNameOptions(catalogue(all, label))
+    .map(({ label }) => ({ label, value: label }))
     .slice(0, 6);
-const matches = <T>(all: T[], v: string, label: (r: T) => string) =>
-  all.filter((r) =>
-    [label(r), shortLabel(label(r))].some((x) => key(x) === key(v)),
+
+type NameSlot =
+  | "standard"
+  | "area"
+  | "schedule"
+  | "target"
+  | "question"
+  | "section"
+  | "finding"
+  | "assignee";
+type Slots = Partial<Record<NameSlot, string[]>>;
+
+// These are syntactic slots of the audit operations, not a list of words
+// which can legally follow a known name. Keep the original punctuation and
+// quotes in a captured slot so that an extension cannot turn into a match.
+function requestNameSlots(
+  op: Operation,
+  message: string,
+  content?: string | null,
+  moduleNoun = false,
+): Slots {
+  const text = stripRequestLeadingCourtesy(message)
+    .trim()
+    .replace(
+      /^(?:(?:actually|please|now)[, ]+)*(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?|(?:i|we)(?:['’]d like to| would like to| want to| need to)\s+|let['’]s\s+)?/i,
+      "",
+    );
+  const m = (pattern: RegExp, value = text) => matchStrictSlots(pattern, value);
+  const slots: Slots = {};
+  const put = (slot: NameSlot, raw: string | undefined) => {
+    if (raw?.trim()) (slots[slot] ??= []).push(raw.trim());
+  };
+  if (op === "start_five_s_audit") {
+    // "Start a 5S audit using <standard> in <area>" and the scheduled
+    // "<standard> audit in <area>: <occurrence>" variant.
+    const areaFirst = m(
+      /^(?:start|begin|open|do)\b.*?\baudit\s+(?:in|at)\s+(.*?)\s+(?:using|with)\s+(.*)$/is,
+    );
+    if (areaFirst) {
+      put("area", areaFirst[1]);
+      put("standard", areaFirst[2]);
+      return slots;
+    }
+    const using =
+      m(
+        /^(?:start|begin|open|do)\b.*?\b(?:using|with)\s(.*?)\s+(?:in|at)(?:\s+(.*))?$/is,
+      ) ?? m(/^(?:start|begin|open|do)\b.*?\b(?:using|with)\s+(.*)$/is);
+    const prefixed = m(
+      /^(?:start|begin|open|do)\s+(?:(?:a|the|scheduled)\s+)*(.*?)\s+audit\b(?:\s+(?:in|at)\s+(.*))?$/is,
+    );
+    const selected = using ?? prefixed;
+    if (selected) {
+      put("standard", selected[1]);
+      if (/\bscheduled\b/i.test(text)) {
+        const place =
+          (selected[2] && m(/^(.*?)(?:\s*:\s*(.*))?$/s, selected[2])) ||
+          undefined;
+        put("area", place?.[1]);
+        put("schedule", place?.[2]);
+      } else put("area", selected[2]);
+    } else {
+      // A partial request can be completed with exact Question Card replies.
+      const area = m(
+        /^(?:start|begin|open|do)\b.*?\baudit\s+(?:in|at)\s+(.*)$/is,
+      );
+      put("area", area?.[1]);
+    }
+    return slots;
+  }
+  // A target is delimited by the audit noun (or the anaphoric "one").
+  // The whole preceding phrase belongs to the target, not just a name
+  // appearing within it. Completion also permits a bare audit label.
+  const complete = m(
+    moduleNoun
+      ? /^(?:complete|finish|submit|finalise|finalize)\s+(?:(?:the|this)\s+)?(.*?)(?:\s+(?:(?:5\s*s|five\s+s)\s+)?(?:audit|one)[?!]?[.]?)?$/is
+      : /^(?:complete|finish|submit|finalise|finalize)\s+(?:(?:the|this)\s+)?(.*?)(?:\s+(?:audit|one)[?!]?[.]?)?$/is,
   );
+  if (op === "complete_five_s_audit" && complete) {
+    const area = m(
+      /^(?:complete|finish|submit|finalise|finalize)\s+(?:the\s+)?(?:(?:5\s*s|five\s+s)\s+)?audit\s+(?:in|at|for)\s+(.*)$/is,
+    );
+    put("target", area?.[1] ?? complete[1]);
+    return slots;
+  }
+  if (op === "upsert_five_s_audit_answer") {
+    // Two complete answer grammars. The second one places the question
+    // after the audit name. Both capture whole name slots.
+    const after = m(
+      /^(?:answer|score|mark|set|change|update|record|save)\s+(?:the\s+)?(?:answer\s+for\s+)?question\s+(?:in|on)\s+(?:the\s)?(.*?)\s+audit\s+(?:question\s+)?(.*?)(?=\s+(?:with|as|to)\s+|:\s+|$)/is,
+    );
+    const before = m(
+      /^(?:answer|score|mark|set|change|update|record|save)\s+(?:the\s+)?(?:answer\s+for\s+)?(.*?)(?:\s+question)?\s+(?:in|on)\s+(?:the\s)?(.*?)\s+audit(?=\s*(?:$|:\s*|[.!?]$|(?:as|with|to|n\/a|not applicable)\b))/is,
+    );
+    put("target", after?.[1] ?? before?.[2]);
+    put("question", after?.[2] ?? before?.[1]);
+  } else {
+    // Separate the target from the optional explicitly requested linked
+    // records and from supplied content. Never scan that content for names.
+    const request = m(
+      /^(?:record|add|log|capture|create|raise)\b.*?\b(?:in|on)\s+(?:the\s)?(.*?)\s+audit(\s*(?=$|:\s*|[.!?]$|(?:under|for|linked to|assigned to)\b).*)$/is,
+    );
+    put("target", request?.[1]);
+    const audit = request?.[2] ?? "";
+    // A colon in a record name is not a content delimiter. Recognise only
+    // a colon followed by the explicitly supplied observation or action title;
+    // quote-aware captures retain any earlier colon in the complete name.
+    const delimiters = [...audit.matchAll(/:/g)].flatMap(({ index }) => {
+      const split = m(new RegExp("^(.{" + index + "}):\\s*(.*)$", "s"), audit);
+      if (!split) return [];
+      const first = m(/^(.*?);/, split[2] ?? "")?.[1] ?? split[2] ?? "";
+      return content &&
+        [split[2] ?? "", first].some(
+          (value) =>
+            normalizeContent(value) === normalizeContent(content) ||
+            normalizeContent(trimRequestPoliteness(value)) ===
+              normalizeContent(content),
+        )
+        ? [split]
+        : [];
+    });
+    const delimiter = delimiters.length === 1 ? delimiters[0] : undefined;
+    const named = delimiter?.[1] ?? audit;
+    const supplied = delimiter?.[2] ?? "";
+    const link = m(/^\s+under\s+(.*?)(?=\s+for\s+|$)/is, named);
+    put("section", link?.[1]);
+    if (op === "create_five_s_action") {
+      const finding = m(
+        /^\s+linked to\s+(?:the\s+finding\s+)?(.*?)(?=,\s+assigned to\s+|\s+assigned to\s+|$)/is,
+        named,
+      );
+      put("finding", finding?.[1]);
+      const person = m(
+        /(?:,\s*|\s+)assigned to\s+(.*?)(?=\s+and due\s+|,\s+due\s+|$)/is,
+        named,
+      );
+      put("assignee", person?.[1]);
+      // The action form also accepts the explicit compact
+      // "<title>; <assignee>; <due date>" sequence following a colon.
+      const compact = m(/^(.*?);\s*(.*?);\s*([^;]+)$/s, supplied);
+      if (compact) put("assignee", compact[2]);
+    }
+    const linkedQuestion = m(
+      /^(?:\s+under\s+.*?)?\s+for\s+(?:the\s+question\s+)?(.*?)(?=,\s+assigned to\s+|\s+assigned to\s+|$)/is,
+      named,
+    );
+    put("question", linkedQuestion?.[1]);
+  }
+  return slots;
+}
+
+// The generated question text only identifies a field; it never supplies a
+// value. A card response to that field supersedes the original slot.
+function cardField(prompt: string): NameSlot | "link" | undefined {
+  if (
+    normalizeStrictName(prompt) === "link this action to a question or finding"
+  )
+    return "link";
+  if (/^(?:which|select)\b/i.test(prompt)) {
+    if (/\bstandard\b/i.test(prompt)) return "standard";
+    if (/\b(?:area|unit)\b/i.test(prompt)) return "area";
+    if (/\b(?:schedule|scheduled|occurrence)\b/i.test(prompt))
+      return "schedule";
+    if (/\bcategory\b/i.test(prompt)) return "section";
+    if (/\bquestion\b/i.test(prompt)) return "question";
+    if (/\bfinding\b/i.test(prompt)) return "finding";
+    if (/\baudit\b/i.test(prompt)) return "target";
+  }
+  if (/\b(?:who|assign|own)\b/i.test(prompt)) return "assignee";
+  return undefined;
+}
+
+function cardNameReplies(reply: string) {
+  if (!/^my answers:\s*/i.test(reply)) return [];
+  const values = cardAnswerValues(reply);
+  const fields = reply
+    .split(/;\s*\d+\)\s*/)
+    .map((part) =>
+      cardField(
+        part.replace(/^my answers:\s*\d+\)\s*/i, "").split(" → ")[0] ?? "",
+      ),
+    );
+  return values.map((value, index) => ({ value, field: fields[index] }));
+}
+
+function resolveSlot<T>(
+  messages: readonly string[],
+  op: Operation,
+  content: string | null,
+  field: NameSlot,
+  proposed: string | null,
+  all: T[],
+  label: (r: T) => string,
+  aliases?: (r: T) => readonly string[],
+  reservedNames: readonly string[] = [],
+): T[] {
+  if (!proposed) return [];
+  const entries = catalogue(all, label, aliases);
+  const message = messages[0] ?? "";
+  const request = requestNameSlots(op, message, content)[field] ?? [];
+  // A courtesy after the operation noun ("complete the Packing audit please")
+  // may change where the name slot ends. The shared resolver still prefers
+  // any full literal raw name, including ambiguous or inapplicable matches.
+  const polite = trimRequestPoliteness(message);
+  let alternatives =
+    polite !== message.trim() || op === "complete_five_s_audit"
+      ? (requestNameSlots(op, polite, content, true)[field] ?? [])
+      : [];
+  let slots = request.length ? request : alternatives;
+  let fromRequest = slots.length > 0;
+  if (!request.length) alternatives = [];
+  for (const reply of messages.slice(1)) {
+    if (/^my answers:\s*/i.test(reply)) {
+      const replies = cardNameReplies(reply);
+      const targeted = replies.filter((item) => item.field === field);
+      if (targeted.length) {
+        slots = targeted.map((item) => item.value);
+        alternatives = [];
+        fromRequest = false;
+      } else if (
+        !slots.length &&
+        (field === "question" || field === "finding")
+      ) {
+        const links = replies.filter((item) => item.field === "link");
+        if (links.length) {
+          slots = links.map((item) => item.value);
+          alternatives = [];
+          fromRequest = false;
+        }
+      }
+    } else if (!slots.length && resolveRequestName(reply, null, entries)) {
+      slots = [reply];
+      alternatives = [];
+      fromRequest = false;
+    }
+  }
+  const found = slots.map((slot, index) => {
+    let alternative = alternatives[index];
+    // "question Cleanliness" can be a noun introducer or a literal
+    // question called "Question Cleanliness"; prefer the literal record.
+    if (field === "question" && fromRequest) {
+      const candidate = alternative ?? slot;
+      if (/^question\s+/i.test(candidate))
+        alternative = candidate.replace(/^question\s+/i, "");
+    }
+    // A compound audit noun is an alternative grammar, not permission to
+    // shorten the name of a real site area with no readable audit.
+    if (
+      alternative &&
+      !resolveRequestName(slot, null, entries) &&
+      reservedNames.some(
+        (name) => !!resolveRequestName(slot, null, [{ id: "reserved", name }]),
+      )
+    )
+      return null;
+    return resolveRequestName(slot, proposed, entries, alternative);
+  });
+  if (
+    !found.length ||
+    found.some((entry) => !entry || entry.id !== found[0]?.id)
+  )
+    return [];
+  return [found[0]!.row];
+}
 function one<T>(list: T[], message = unverifiable) {
   requireValid(list.length === 1, message);
   return list[0]!;
@@ -620,15 +897,7 @@ function payload(c: Context): Payload {
 }
 function userAnswerTexts(texts: readonly string[]) {
   return texts.flatMap((text) =>
-    text.startsWith("My answers: ")
-      ? text
-          .slice(12)
-          .split(/; (?=\d+\) )/u)
-          .flatMap((p) => {
-            const arrow = p.indexOf(" → ");
-            return arrow >= 0 ? [p.slice(arrow + 3)] : [];
-          })
-      : [text],
+    /^my answers:\s*/i.test(text) ? cardAnswerValues(text) : [text],
   );
 }
 const normal = (s: string) => key(s.replace(/[’‘]/g, "'"));
@@ -661,12 +930,12 @@ function contents(c: Context) {
 }
 const requestStart =
   /^(?:(?:actually|instead|rather|please|now)[, ]+)*(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?|(?:i|we)(?:'d like to| would like to| want to| need to)\s+|let's\s+)?(?:start|begin|open|do|answer|record|set|change|update|score|mark|add|log|capture|raise|create|complete|finish|submit|finalise|finalize|save)\b/i;
-const withdrawal =
-  /^(?:(?:actually|please|no)[, ]+)*(?:stop|cancel|dismiss|never mind)\b|^(?:no\s*[.!]?$|don't\s+do (?:it|that)\b|do not\s+do (?:it|that)\b)/i;
 const negated =
   /^(?:(?:actually|please)[, ]+)*(?:no\b|what if\b|what happens\b|how\b|should\b|if\b|when\b|unless\b|suppose\b|imagine\b|did\b|is\b|was\b|were\b|has\b|have\b|can (?:we|i)\b|could (?:we|i)\b)|\b(?:don't|doesn't|didn't|do not|does not|did not|shouldn't|should not|wouldn't|would not|cannot|can't|never|no need)\b|\b(?:if|when|unless|provided that|only after|once)\b/i;
 function requestingParts(c: Context, text: string) {
-  let value = normal(text.split(/leanai-e2e-5s-audit-/i)[0]!);
+  let value = normal(
+    stripRequestLeadingCourtesy(text.split(/leanai-e2e-5s-audit-/i)[0]!),
+  );
   for (const content of contents(c).sort((a, b) => b.length - a.length)) {
     const pattern = new RegExp(
       "(\\b(?:to|with|as|saying|because|since)\\s+|:\\s*|[\u0022“])" +
@@ -676,18 +945,11 @@ function requestingParts(c: Context, text: string) {
     );
     value = value.replace(pattern, "$1[content]");
   }
-  value = value.replace(/["“]([^"”]*)["”]/g, (_all, inner: string) =>
-    Object.entries(payload(c))
-      .filter(([k]) => ["target", "standard", "area", "schedule"].includes(k))
-      .map(([, v]) => v)
-      .some(
-        (v) =>
-          typeof v === "string" &&
-          contains(inner, v) &&
-          !contents(c).includes(v),
-      )
-      ? inner
-      : "[content]",
+  // Quoted spans are opaque for intent; the raw request and card values are
+  // independently passed to the strict resolver without changing their text.
+  value = value.replace(
+    /"[^"]*"|“[^”]*”|(?<![\p{L}\p{N}])'(?:[^']|'(?=[\p{L}\p{N}]))*'(?![\p{L}\p{N}])|‘[^’]*’/gu,
+    "[content]",
   );
   return value
     .split(/(?<=[.!?])\s+/u)
@@ -710,14 +972,10 @@ type AuditChoice = {
   label: string;
   aliases: string[];
 };
-function classify(
-  c: Context,
-  text: string,
-  existing: AuditChoice[],
-): Operation[] | null {
+function classify(c: Context, text: string): Operation[] | null {
   const ops = new Set<Operation>();
   for (const request of requestingParts(c, text)) {
-    if (withdrawal.test(request) || negated.test(request)) return null;
+    if (isWithdrawn(request) || negated.test(request)) return null;
     if (!requestStart.test(request)) continue;
     if (
       /\bgemba\b|\b(?:schedule|publish|cancel)\s+(?:a|the)?\s*(?:5\s*s|five\s+s)?\s*(?:standard|audit)\b/i.test(
@@ -727,7 +985,7 @@ function classify(
       return [];
     const context =
       /\b(?:5\s*s|five\s+s|audits?)\b/i.test(request) ||
-      existing.some((a) => a.aliases.some((x) => contains(request, x)));
+      !!requestNameSlots(operation(c), request).target?.length;
     if (!context) continue;
     if (
       /\b(?:start|begin|open|do)\b/i.test(request) &&
@@ -760,12 +1018,7 @@ function classify(
   }
   return [...ops];
 }
-function followUp(
-  c: Context,
-  msg: string,
-  index: number,
-  existing: AuditChoice[],
-) {
+function followUp(c: Context, msg: string, index: number) {
   if (index === 0) return false;
   const s = normalizeContent(msg);
   if (operation(c) === "start_five_s_audit" && s === "start a separate audit")
@@ -785,17 +1038,17 @@ function followUp(
   )
     return true;
   if (
-    withdrawal.test(s) ||
+    isWithdrawn(s) ||
     /^(?:actually|instead|rather|can you|could you|would you|please|don't|do not|never|what if|how|should|if|when|suppose|did|is)\b/i.test(
       s,
     )
   )
     return false;
-  const classification = classify(c, msg, existing);
+  const classification = classify(c, msg);
   if (
     classification?.length &&
     requestStart.test(s) &&
-    existing.some((a) => a.aliases.some((x) => contains(s, x)))
+    !!requestNameSlots(operation(c), msg).target?.length
   )
     return false;
   return contents(c).some((v) => {
@@ -809,16 +1062,37 @@ function followUp(
     );
   });
 }
-function intent(
-  c: Context & { userTexts: readonly string[] },
-  op: Operation,
-  existing: AuditChoice[],
-) {
+function answerNo(c: Context, text: string): boolean {
+  const bareNo = normalizeContent(text) === "no";
+  if (bareNo) {
+    const body = payload(c);
+    return (
+      ("answer" in body && normalizeContent(body.answer ?? "") === "no") ||
+      ("action_required" in body && body.action_required === false)
+    );
+  }
+  if (!/^my answers:\s*/i.test(text)) return false;
+  const values = cardAnswerValues(text);
+  return (
+    values.length === 1 &&
+    normalizeContent(values[0]!) === "no" &&
+    /\b(?:what answer|yes or no|yes\/no|is an action required)\b/i.test(text) &&
+    answerNo(c, values[0]!)
+  );
+}
+
+function intent(c: Context & { userTexts: readonly string[] }, op: Operation) {
   for (let index = c.userTexts.length - 1; index >= 0; index--) {
     const t = c.userTexts[index]!;
-    if (t.startsWith("My answers: ") || followUp(c, t, index, existing))
-      continue;
-    const found = classify(c, t, existing);
+    if (
+      isWithdrawn(t.split(/leanai-e2e-5s-audit-/i)[0]!, {
+        allowBareNo: answerNo(c, t),
+      })
+    )
+      return { accepted: false, index, withdrawn: true as const };
+    if (answerNo(c, t) && index > 0) continue;
+    if (/^my answers:\s*/i.test(t) || followUp(c, t, index)) continue;
+    const found = classify(c, t);
     if (found === null) return { accepted: false, index };
     if (found.length > 1) {
       const answers = userAnswerTexts(
@@ -917,11 +1191,18 @@ async function auditChoices(
   }
   return choices;
 }
-const auditMatches = (a: AuditChoice[], v: string) =>
-  a.filter((x) => x.aliases.some((t) => key(t) === key(v)));
 const auditOptions = (a: AuditChoice[], all: AuditChoice[]) =>
   choose(a, (x) => x.label).filter(
-    (x) => auditMatches(all, x.value).length === 1,
+    (option) =>
+      !!resolveStrictName(
+        option.value,
+        null,
+        catalogue(
+          all,
+          (x) => x.label,
+          (x) => x.aliases,
+        ),
+      ),
   );
 const numerical = (q: Question) =>
   ["score", "number", "percentage"].includes(q.question_type);
@@ -1034,7 +1315,9 @@ export async function prepareWorkspaceFiveSAudit(
       return fail(
         "A saved 5S answer cannot be cleared through chat. Open the audit page.",
       );
-    const i = intent(c, op, existing);
+    const i = intent(c, op);
+    if ("withdrawn" in i && i.withdrawn)
+      return fail("OK, I won't make that change.");
     if (i.accepted === "ambiguous")
       return question(
         "five_s_audit_action",
@@ -1045,9 +1328,36 @@ export async function prepareWorkspaceFiveSAudit(
       i.accepted,
       "Ask explicitly which 5S audit operation you want.",
     );
-    const current = c.userTexts.slice(i.index),
-      texts = userAnswerTexts(
-        current.map((t) => t.split(/leanai-e2e-5s-audit-/i)[0]!),
+    const current = c.userTexts
+        .slice(i.index)
+        .map((t) => t.split(/leanai-e2e-5s-audit-/i)[0]!),
+      texts = userAnswerTexts(current);
+    const content =
+      "observation" in d ? d.observation : "title" in d ? d.title : null;
+    const requestedNames = requestNameSlots(op, current[0] ?? "", content);
+    const reservedTargetNames =
+      op === "complete_five_s_audit"
+        ? (await rows(c, "organisation_units", { id: unitIds })).flatMap(
+            (unit) => [unit.name, ...(unit.code ? [unit.code] : [])],
+          )
+        : [];
+    const select = <T>(
+      field: NameSlot,
+      value: string | null,
+      all: T[],
+      label: (r: T) => string,
+      aliases?: (r: T) => readonly string[],
+    ) =>
+      resolveSlot(
+        current,
+        op,
+        content,
+        field,
+        value,
+        all,
+        label,
+        aliases,
+        field === "target" ? reservedTargetNames : [],
       );
     const supplied = (v: string | null | undefined) =>
       !!v && texts.some((t) => contains(t, v));
@@ -1080,9 +1390,8 @@ export async function prepareWorkspaceFiveSAudit(
     const ask = (field: WorkspaceQuestion["field_key"], prompt: string) =>
       question(field, prompt);
     if (op === "start_five_s_audit" && "standard" in d) {
-      const areas = (
-        await rows(c, "organisation_units", { id: unitIds })
-      ).filter((u) => u.status === "active");
+      const allAreas = await rows(c, "organisation_units", { id: unitIds });
+      const areas = allAreas.filter((u) => u.status === "active");
       const standards = await rows(c, "five_s_standards");
       const mappings = await rows(c, "five_s_standard_applicable_units");
       const visibleStandards = standards.filter((s) =>
@@ -1092,11 +1401,16 @@ export async function prepareWorkspaceFiveSAudit(
           unitIds,
         ),
       );
-      const standard =
-        d.standard && supplied(d.standard)
-          ? matches(visibleStandards, d.standard, (s) => s.display_name)
-          : [];
-      if (standard.length !== 1)
+      const standard = select(
+        "standard",
+        d.standard,
+        standards,
+        (s) => s.display_name,
+      );
+      if (
+        standard.length !== 1 ||
+        !visibleStandards.some((s) => s.id === standard[0]!.id)
+      )
         return question(
           "five_s_audit_standard",
           "Which 5S standard?",
@@ -1113,15 +1427,17 @@ export async function prepareWorkspaceFiveSAudit(
         areas.map((a) => a.id),
       );
       const choices = areas.filter((a) => applicable.has(a.id));
-      const selected =
-        d.area && supplied(d.area)
-          ? choices.filter((a) =>
-              [a.name, a.code, shortLabel(a.name)].some(
-                (v) => v && key(v) === key(d.area!),
-              ),
-            )
-          : [];
-      if (selected.length !== 1)
+      const selected = select(
+        "area",
+        d.area,
+        allAreas,
+        (a) => a.name,
+        (a) => (a.code ? [a.code] : []),
+      );
+      if (
+        selected.length !== 1 ||
+        !choices.some((a) => a.id === selected[0]!.id)
+      )
         return question(
           "five_s_audit_area",
           "Which active applicable area?",
@@ -1152,17 +1468,16 @@ export async function prepareWorkspaceFiveSAudit(
           defs.find((x) => x.id === o.schedule_definition_id)!.title +
           " · " +
           o.planned_local_date;
-        const found =
-          d.schedule && supplied(d.schedule)
-            ? occurrences.filter((o) =>
-                [
-                  label(o),
-                  shortLabel(label(o)),
-                  o.planned_local_date,
-                  defs.find((x) => x.id === o.schedule_definition_id)!.title,
-                ].some((t) => key(t) === key(d.schedule!)),
-              )
-            : [];
+        const found = select(
+          "schedule",
+          d.schedule,
+          occurrences,
+          label,
+          (o) => [
+            o.planned_local_date,
+            defs.find((x) => x.id === o.schedule_definition_id)!.title,
+          ],
+        );
         if (found.length !== 1)
           return question(
             "five_s_audit_schedule",
@@ -1219,16 +1534,13 @@ export async function prepareWorkspaceFiveSAudit(
         note =
           "LeanAI will not be able to read or save this audit's answers later. Open the audit page.";
     } else if ("target" in d) {
-      const request = requestingParts(c, current[0] ?? "").join(" ");
-      // Count distinct references only when they identify different audit records uniquely.
-      const mentioned = existing.filter((a) =>
-        a.aliases.some(
-          (v) => contains(request, v) && auditMatches(existing, v).length === 1,
-        ),
+      const found = select(
+        "target",
+        d.target,
+        existing,
+        (a) => a.label,
+        (a) => a.aliases,
       );
-      requireValid(mentioned.length <= 1, "Choose one 5S audit.");
-      const found =
-        d.target && supplied(d.target) ? auditMatches(existing, d.target) : [];
       if (found.length !== 1) {
         const opts = auditOptions(
           existing.filter((a) => a.audit.status === "in_progress"),
@@ -1244,22 +1556,11 @@ export async function prepareWorkspaceFiveSAudit(
       gate(c, snapshot, op);
       add("Audit", a.label);
       const selectQuestion = (v: string | null) =>
-        v && supplied(v) ? matches(snapshot.questions, v, (q) => q.prompt) : [];
+        select("question", v, snapshot.questions, (q) => q.prompt);
       const selectSection = (v: string | null) =>
-        v && supplied(v) ? matches(snapshot.sections, v, (s) => s.title) : [];
+        select("section", v, snapshot.sections, (s) => s.title);
       const questionChoices = () => choose(snapshot.questions, (q) => q.prompt);
       if (op === "upsert_five_s_audit_answer" && "not_applicable" in d) {
-        const namedQuestions = snapshot.questions.filter(
-          (q) =>
-            contains(request, q.prompt) ||
-            contains(request, shortLabel(q.prompt)),
-        );
-        if (namedQuestions.length > 1)
-          return question(
-            "five_s_audit_question",
-            "Choose one question to answer.",
-            questionChoices(),
-          );
         const qs = selectQuestion(d.question);
         if (qs.length !== 1)
           return question(
@@ -1332,9 +1633,9 @@ export async function prepareWorkspaceFiveSAudit(
                 new RegExp(
                   "(?:\\b(?:to|with|as|is|score)\\s+|:\\s*)" +
                     escape(normal(d.answer!)) +
-                    "(?![\\d.])",
+                    "(?=$|[^\\d.]|\\.\\s*$)",
                   "i",
-                ).test(normal(t)),
+                ).test(normal(trimRequestPoliteness(t))),
             )
           )
             return ask(
@@ -1393,13 +1694,13 @@ export async function prepareWorkspaceFiveSAudit(
           return ask("five_s_finding_observation", "What was observed?");
         const qs = selectQuestion(d.question),
           ss = selectSection(d.section);
-        if (d.question && qs.length !== 1)
+        if ((d.question || requestedNames.question?.length) && qs.length !== 1)
           return question(
             "five_s_audit_question",
             "Which question?",
             questionChoices(),
           );
-        if (d.section && ss.length !== 1)
+        if ((d.section || requestedNames.section?.length) && ss.length !== 1)
           return question(
             "five_s_audit_question",
             "Which category?",
@@ -1491,12 +1792,13 @@ export async function prepareWorkspaceFiveSAudit(
         const issue = optional(d.description, "five_s_action_title");
         if (issue) return issue;
         const eligible = await assignable(c);
-        const selected =
-          d.assignee && supplied(d.assignee)
-            ? key(d.assignee) === "me"
-              ? eligible.filter((p) => p.membership_id === c.membershipId)
-              : matches(eligible, d.assignee, personLabel)
-            : [];
+        const selected = select(
+          "assignee",
+          d.assignee,
+          eligible,
+          personLabel,
+          (p) => (p.membership_id === c.membershipId ? ["me"] : []),
+        );
         if (selected.length !== 1)
           return question(
             "five_s_action_assignee",
@@ -1513,11 +1815,38 @@ export async function prepareWorkspaceFiveSAudit(
             "five_s_action_title",
             "What priority should this action use?",
           );
-        const findings =
-          d.finding && supplied(d.finding)
-            ? matches(snapshot.findings, d.finding, (f) => f.observation)
-            : [];
-        if (d.finding && findings.length !== 1)
+        const genericLink = current
+          .flatMap(cardNameReplies)
+          .filter((item) => item.field === "link")
+          .map((item) => item.value);
+        if (
+          genericLink.some(
+            (value) =>
+              resolveStrictName(
+                value,
+                null,
+                catalogue(snapshot.questions, (q) => q.prompt),
+              ) &&
+              resolveStrictName(
+                value,
+                null,
+                catalogue(snapshot.findings, (f) => f.observation),
+              ),
+          )
+        )
+          return fail(
+            "This name identifies both a question and a finding. Choose the link on the audit page.",
+          );
+        const findings = select(
+          "finding",
+          d.finding,
+          snapshot.findings,
+          (f) => f.observation,
+        );
+        if (
+          (d.finding || requestedNames.finding?.length) &&
+          findings.length !== 1
+        )
           return question(
             "five_s_action_link",
             "Which finding?",
@@ -1526,13 +1855,13 @@ export async function prepareWorkspaceFiveSAudit(
         const finding = findings[0],
           qs = selectQuestion(d.question),
           ss = selectSection(d.section);
-        if (d.question && qs.length !== 1)
+        if ((d.question || requestedNames.question?.length) && qs.length !== 1)
           return question(
             "five_s_audit_question",
             "Which question?",
             questionChoices(),
           );
-        if (d.section && ss.length !== 1)
+        if ((d.section || requestedNames.section?.length) && ss.length !== 1)
           return question(
             "five_s_action_link",
             "Which category?",
@@ -1565,7 +1894,16 @@ export async function prepareWorkspaceFiveSAudit(
             [
               ...questionChoices(),
               ...choose(snapshot.findings, (f) => f.observation),
-            ].slice(0, 6),
+            ]
+              .filter(
+                (option, _index, all) =>
+                  all.filter(
+                    (other) =>
+                      normalizeStrictName(other.label) ===
+                      normalizeStrictName(option.label),
+                  ).length === 1,
+              )
+              .slice(0, 6),
           );
         values = {
           target_title: d.title.trim(),

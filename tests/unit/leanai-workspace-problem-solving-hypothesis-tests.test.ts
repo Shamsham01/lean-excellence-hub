@@ -1,3 +1,13 @@
+import { REQUEST_COURTESY_PHRASES } from "@/app/(platform)/platform/leanai/assistant/strict-name-match";
+import {
+  nameVariants,
+  nameModes,
+  nameMessages,
+  cancelPhrases,
+  cancelModes,
+  cancelMessages,
+  expectUniqueReportCard,
+} from "../fixtures/leanai-name-review-matrix";
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -868,4 +878,294 @@ describe("Step 28 hypothesis tests", () => {
       vi.unstubAllEnvs();
     }
   });
+});
+
+describe("Required generated Step 28 strict name and withdrawal matrix", () => {
+  const operations = ["create", "complete", "cancel"] as const;
+  it.each(operations)(
+    "resolves only exact catalogue slots for %s",
+    async (op) => {
+      const failures: string[] = [];
+      const targets = [
+        ["PS-0007", "Which case?"],
+        ["Filler", "Which case?"],
+        [statement, "Which hypothesis?"],
+        ...(op !== "create"
+          ? [[question, "Which pending hypothesis test?"]]
+          : [["Alex Smith", "Which owner?"]]),
+      ];
+      for (const [name, prompt] of targets) {
+        const f =
+          name === "Alex Smith"
+            ? fixture(op, { owner: name, planned_date: date })
+            : name === "Filler"
+              ? fixture(op, { target: "Filler" })
+              : fixture(op);
+        const request =
+          (name === "Filler"
+            ? f.c.userTexts[0]!.replace("PS-0007", "Filler")
+            : f.c.userTexts[0]!) +
+          (name === "Alex Smith"
+            ? "; owner: Alex Smith, planned date " + date
+            : "");
+        const variants = [
+          ...nameVariants(name!),
+          { value: name!.replaceAll(" ", "  "), ok: true },
+          ...(name === "PS-0007"
+            ? [{ value: "PS-0007 · Filler", ok: true }]
+            : []),
+          ...(name === "PS-0007"
+            ? ["PS-00070", "PS-0007-B", "North PS-0007"].map((value) => ({
+                value,
+                ok: false,
+              }))
+            : []),
+        ];
+        for (const variant of variants)
+          for (const mode of nameModes) {
+            f.c.userTexts = nameMessages(
+              request,
+              name!,
+              variant.value,
+              mode,
+              prompt!,
+            );
+            if (mode === "card" && prompt === "Which case?")
+              f.c.userTexts[0] = request.replace(name!, "the case");
+            const result = await prepareWorkspaceHypothesisTest(f.c);
+            expectUniqueReportCard(result);
+            if (result.ok !== variant.ok)
+              failures.push(
+                `${name} / ${variant.value} / ${mode}: ${result.ok ? "prepared" : result.message}`,
+              );
+            expect(f.mutate).not.toHaveBeenCalled();
+          }
+      }
+      expect(failures).toEqual([]);
+    },
+    60000,
+  );
+  it.each(operations)("cancels every withdrawn %s request", async (op) => {
+    const f = fixture(op);
+    const request = f.c.userTexts[0]!;
+    for (const phrase of cancelPhrases)
+      for (const mode of cancelModes) {
+        f.c.userTexts = cancelMessages(request, phrase, mode);
+        expect(await prepareWorkspaceHypothesisTest(f.c)).toEqual({
+          ok: false,
+          message: "OK, I won't make that change.",
+        });
+        expect(f.mutate).not.toHaveBeenCalled();
+      }
+  });
+});
+
+it("rejects a later nonexact case selection instead of falling back", async () => {
+  const f = fixture("create");
+  const original = f.c.userTexts[0]!;
+  for (const value of [
+    "PS-00070",
+    "PS-0007 Phase Two",
+    "North PS-0007",
+    "PS-0007-B",
+  ]) {
+    f.c.userTexts = [
+      original,
+      "My answers: 1) Which Problem Solving case? → " + value,
+    ];
+    expect((await prepareWorkspaceHypothesisTest(f.c)).ok).toBe(false);
+    expect(f.mutate).not.toHaveBeenCalled();
+  }
+});
+
+it.each(["create", "complete", "cancel"] as const)(
+  "keeps quoted withdrawal words as %s test content",
+  async (op) => {
+    for (const phrase of cancelPhrases) {
+      const field =
+        op === "create"
+          ? "expected_result"
+          : op === "complete"
+            ? "actual_result"
+            : "reason";
+      const original =
+        op === "create" ? expected : op === "complete" ? actual : reason;
+      const f = fixture(op, { [field]: phrase });
+      f.c.userTexts = [f.c.userTexts[0]!.replace(original, '"' + phrase + '"')];
+      expect((await prepareWorkspaceHypothesisTest(f.c)).ok).toBe(true);
+      expect(f.mutate).not.toHaveBeenCalled();
+    }
+  },
+);
+
+it.each(["create", "complete", "cancel"] as const)(
+  "accepts natural request before fake E2E fixture marker: %s",
+  async (op) => {
+    const f = fixture(op, { target: "Filler" });
+    f.c.userTexts = [
+      f.c.userTexts[0]!.replace("PS-0007", "Filler") +
+        "\nfixture " +
+        ["Filler", statement, question].join("|"),
+    ];
+    expect((await prepareWorkspaceHypothesisTest(f.c)).ok).toBe(true);
+  },
+);
+
+describe("review natural requests and later corrections", () => {
+  it.each(["create", "complete", "cancel"] as const)(
+    "preserves natural polite request and exact case variants %s",
+    async (op) => {
+      const f = fixture(op);
+      const request = f.c.userTexts[0]!;
+      const namedCase = String(f.row.title);
+      for (const message of [
+        "Could you " + request[0]!.toLowerCase() + request.slice(1) + "?",
+        request + ". Thanks",
+        request + " please",
+        request + ", thank you",
+        request.replace("PS-0007", namedCase + " (PS-0007)"),
+        ...["case number ", "case #", "problem solving case "].map((prefix) =>
+          request.replace("PS-0007", prefix + "PS-0007"),
+        ),
+        request + ". Please proceed",
+        request + ", Go ahead",
+        request + " pls",
+        request + "!",
+        "Please, " + request,
+        "Kindly " + request,
+        ...REQUEST_COURTESY_PHRASES.flatMap((courtesy) =>
+          [" ", ", ", ". ", "! ", "\n"].flatMap((separator) => [
+            request + separator + courtesy,
+            courtesy + separator + request,
+          ]),
+        ),
+      ]) {
+        f.c.userTexts = [message];
+        const result = await prepareWorkspaceHypothesisTest(f.c);
+        expect(result.ok, JSON.stringify({ message, result })).toBe(true);
+        expect(f.mutate).not.toHaveBeenCalled();
+      }
+      for (const earlier of ["target: PS-0007", "The case is PS-0007"]) {
+        f.c.userTexts = [
+          earlier,
+          request.replace("PS-0007", "the selected case"),
+        ];
+        const result = await prepareWorkspaceHypothesisTest(f.c);
+        expect(result.ok, JSON.stringify({ earlier, result })).toBe(true);
+        expect(f.mutate).not.toHaveBeenCalled();
+      }
+      f.c.userTexts = [request.replace("PS-0007", namedCase + " (PS-0008)")];
+      expect((await prepareWorkspaceHypothesisTest(f.c)).ok).toBe(false);
+      expect(f.mutate).not.toHaveBeenCalled();
+    },
+    60000,
+  );
+
+  it.each(["create", "complete", "cancel"] as const)(
+    "honours later case corrections without falling back %s",
+    async (op) => {
+      const f = fixture(op);
+      const request = f.c.userTexts[0]!;
+      f.cases.push({
+        ...f.row,
+        id: randomUUID(),
+        case_number: "PS-0008",
+        title: "Different filler",
+      });
+      for (const correction of [
+        ...[
+          "No, use",
+          "Actually",
+          "Make it",
+          "Sorry",
+          "Instead",
+          "Rather",
+          "Switch to",
+          "Change to",
+          "Use",
+          "I mean",
+          "I meant",
+          "Select",
+        ].flatMap((word) =>
+          ["PS-0008", "PS-0009", "Different filler"].map(
+            (value) => word + " " + value,
+          ),
+        ),
+        "My answers: 1) Confirm? → PS-0008",
+        "Actually use PS-0008",
+        "Actually, use PS-0008 instead",
+        "Use PS-0008 instead",
+        "I meant PS-0008",
+        "Actually use PS-0009",
+        "Actually, use Unknown Filler instead",
+        "Switch to PS-0008 please",
+        "My answers: 1) Which Problem Solving case? → Actually, use PS-0008 instead",
+      ]) {
+        f.c.userTexts = [request, correction];
+        const result = await prepareWorkspaceHypothesisTest(f.c);
+        expect(result.ok, JSON.stringify({ correction, result })).toBe(false);
+        expectUniqueReportCard(result);
+        expect(f.mutate).not.toHaveBeenCalled();
+      }
+      f.c.userTexts = [request, 'Reason: "Actually use PS-0008 instead"'];
+      expect((await prepareWorkspaceHypothesisTest(f.c)).ok).toBe(true);
+      for (const followup of [
+        "Use gloves when handling the seal",
+        "Change gloves when handling the seal",
+        "Select gloves when handling the seal",
+      ]) {
+        f.c.userTexts = [request, followup];
+        const result = await prepareWorkspaceHypothesisTest(f.c);
+        expect(result.ok, JSON.stringify({ followup, result })).toBe(true);
+        expect(f.mutate).not.toHaveBeenCalled();
+      }
+      const correctedCase = fixture(op, { target: "PS-0008" });
+      const original = correctedCase.c.userTexts[0]!;
+      correctedCase.row.case_number = "PS-0008";
+      correctedCase.cases.push({
+        ...correctedCase.row,
+        id: randomUUID(),
+        case_number: "PS-0007",
+        title: "Old filler",
+      });
+      for (const correction of [
+        "Actually use PS-0008",
+        "Actually, use PS-0008 instead",
+        "I meant PS-0008",
+        "My answers: 1) Which Problem Solving case? → Actually, use PS-0008 instead",
+      ]) {
+        correctedCase.c.userTexts = [original, correction];
+        const result = await prepareWorkspaceHypothesisTest(correctedCase.c);
+        expect(result.ok, JSON.stringify({ correction, result })).toBe(true);
+        expect(correctedCase.mutate).not.toHaveBeenCalled();
+      }
+    },
+    60000,
+  );
+
+  it.each(["create", "complete", "cancel"] as const)(
+    "cancels polite withdrawals in every turn mode %s",
+    async (op) => {
+      const f = fixture(op);
+      const request = f.c.userTexts[0]!;
+      for (const phrase of cancelPhrases)
+        for (const cancellation of [
+          ...REQUEST_COURTESY_PHRASES.flatMap((word) => [
+            phrase + ", " + word,
+            word + ", " + phrase,
+          ]),
+          phrase + " please",
+        ])
+          for (const mode of cancelModes) {
+            f.c.userTexts = cancelMessages(request, cancellation + ".", mode);
+            const result = await prepareWorkspaceHypothesisTest(f.c);
+            expect(result, JSON.stringify({ phrase, mode })).toEqual({
+              ok: false,
+              message: "OK, I won't make that change.",
+            });
+            expect(f.mutate).not.toHaveBeenCalled();
+          }
+    },
+    60000,
+  );
 });

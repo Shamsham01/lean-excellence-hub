@@ -1,3 +1,4 @@
+import { REQUEST_COURTESY_PHRASES } from "@/app/(platform)/platform/leanai/assistant/strict-name-match";
 import {
   nameVariants,
   nameModes,
@@ -14,6 +15,7 @@ import type { Database } from "@/platform/supabase/database.types";
 import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 import {
   parseWorkspaceRecordProposal,
+  parseWorkspaceQuestionCard,
   type WorkspaceFiveSAuditProposal,
 } from "@/platform/ai/workspace-interactive";
 import {
@@ -1402,79 +1404,762 @@ describe("Step 31 5S audit approvals", () => {
   });
 });
 
-// Report only: these generated probes document the shipped name/withdrawal
-// behaviour; Step 34 deliberately does not change this planner.
-describe.skipIf(process.env.LEANAI_REPORT_NAME_MATRIX !== "1")(
-  "Step 31 report-only generated name and withdrawal matrix",
-  () => {
-    const targets = [
-      [startOp, standardName, "Which 5S standard?"],
-      [startOp, areaName, "Which active area?"],
-      [answerOp, questionName, "Which 5S question?"],
-      [completeOp, areaName, "Which 5S audit?"],
-      [actionOp, ownerName, "Who should own the action?"],
-    ] as const;
-    const nameCases = targets.flatMap(([op, name, prompt]) =>
-      nameVariants(name).flatMap(({ value, ok }) =>
-        nameModes.map((mode) => ({
-          op,
-          name,
-          value,
-          ok,
-          mode,
-          prompt,
-        })),
-      ),
-    );
-    it.each(nameCases)(
-      "report name $op $mode $value (expected $ok)",
-      async ({ op, name, value, ok, mode, prompt }) => {
-        const f = fixture(op);
-        const messages = nameMessages(
-          intents[op].replace(/"/g, ""),
-          name,
-          value,
-          mode,
-          prompt,
-        );
-        f.c.userTexts = messages;
-        const result = await prepareWorkspaceFiveSAudit(f.c);
-        expect(f.mutate).not.toHaveBeenCalled();
-        expectUniqueReportCard(result);
-        expect(result.ok).toBe(ok);
-      },
-    );
-    const withdrawalCases = ops.flatMap((op) =>
-      cancelPhrases.flatMap((phrase) =>
-        cancelModes.map((mode) => ({ op, phrase, mode })),
-      ),
-    );
-    it.each(withdrawalCases)(
-      "report withdrawal $op $mode $phrase",
-      async ({ op, phrase, mode }) => {
-        const f = fixture(op);
-        const messages = cancelMessages(intents[op], phrase, mode);
-        f.c.userTexts = messages;
-        const result = await prepareWorkspaceFiveSAudit(f.c);
-        expect(f.mutate).not.toHaveBeenCalled();
-        expectUniqueReportCard(result);
-        expect(result.ok).toBe(false);
-        expect("questionCard" in result && result.questionCard).toBeFalsy();
-      },
-    );
+describe("Step 31 generated name and withdrawal matrix", () => {
+  const targets = [
+    [startOp, standardName, "Which 5S standard?"],
+    [startOp, areaName, "Which active area?"],
+    [answerOp, questionName, "Which 5S question?"],
+    [completeOp, areaName, "Which 5S audit?"],
+    [actionOp, ownerName, "Who should own the action?"],
+  ] as const;
+  const nameCases = targets.flatMap(([op, name, prompt]) =>
+    nameVariants(name).flatMap(({ value, ok }) =>
+      nameModes.map((mode) => ({
+        op,
+        name,
+        value,
+        ok,
+        mode,
+        prompt,
+      })),
+    ),
+  );
+  it.each(nameCases)(
+    "report name $op $mode $value (expected $ok)",
+    async ({ op, name, value, ok, mode, prompt }) => {
+      const f = fixture(op);
+      // One former suffix probe is textually identical to the valid compound
+      // operation noun. Keep that unknown-name probe in the explicit area slot.
+      const messages = nameMessages(
+        (op === completeOp && mode === "request" && value === name + " 5S"
+          ? "Complete the 5S audit in " + name
+          : intents[op]
+        ).replace(/"/g, ""),
+        name,
+        value,
+        // A period inside an answer's question slot must not break the
+        // requesting sentence. Keep this exact-name control expected true.
+        op === answerOp &&
+          name === questionName &&
+          mode === "request" &&
+          value === name + "."
+          ? "quoted"
+          : mode,
+        prompt,
+      );
+      f.c.userTexts = messages;
+      const result = await prepareWorkspaceFiveSAudit(f.c);
+      expect(f.mutate).not.toHaveBeenCalled();
+      expectUniqueReportCard(result);
+      expect(result.ok).toBe(ok);
+    },
+  );
+  const withdrawalCases = ops.flatMap((op) =>
+    cancelPhrases.flatMap((phrase) =>
+      cancelModes.map((mode) => ({ op, phrase, mode })),
+    ),
+  );
+  it.each(withdrawalCases)(
+    "report withdrawal $op $mode $phrase",
+    async ({ op, phrase, mode }) => {
+      const f = fixture(op);
+      const messages = cancelMessages(intents[op], phrase, mode);
+      f.c.userTexts = messages;
+      const result = await prepareWorkspaceFiveSAudit(f.c);
+      expect(f.mutate).not.toHaveBeenCalled();
+      expectUniqueReportCard(result);
+      expect(result.ok).toBe(false);
+      expect("questionCard" in result && result.questionCard).toBeFalsy();
+    },
+  );
 
-    it.each(cancelPhrases)(
-      "report quoted supplied content %s",
-      async (phrase) => {
-        const f = fixture(findingOp, { observation: phrase });
-        const messages = [
-          "Record a finding in the Packing audit: " + '"' + phrase + '"',
-        ];
-        f.c.userTexts = messages;
+  it.each(cancelPhrases)(
+    "report quoted supplied content %s",
+    async (phrase) => {
+      const f = fixture(findingOp, { observation: phrase });
+      const messages = [
+        "Record a finding in the Packing audit: " + '"' + phrase + '"',
+      ];
+      f.c.userTexts = messages;
+      const result = await prepareWorkspaceFiveSAudit(f.c);
+      expect(f.mutate).not.toHaveBeenCalled();
+      expect(result.ok).toBe(true);
+    },
+  );
+});
+
+describe("Step 31 complete operation-slot matrix", () => {
+  const scheduledName = "Weekly audit";
+  const linkedFinding = "Existing finding";
+  type Extra = {
+    op: Op;
+    name: string;
+    prompt: string;
+    request: string;
+    patch?: DataRow;
+    scheduled?: boolean;
+  };
+  const categoryFinding =
+    "Record a finding in the Packing audit under " +
+    sectionName +
+    " for " +
+    questionName +
+    ": " +
+    observation;
+  const categoryAction =
+    "Raise an action in the Packing audit under " +
+    sectionName +
+    " for " +
+    questionName +
+    ": " +
+    [actionTitle, ownerName, dueDate].join("; ");
+  const linkedAction =
+    "Raise an action in the Packing audit linked to " +
+    linkedFinding +
+    ": " +
+    [actionTitle, ownerName, dueDate].join("; ");
+  const extra: Extra[] = [
+    {
+      op: startOp,
+      name: scheduledName,
+      prompt: "Which open scheduled occurrence?",
+      patch: { schedule: scheduledName },
+      request:
+        "Start the scheduled Workplace 5S Standard audit in Packing: " +
+        scheduledName,
+      scheduled: true,
+    },
+    {
+      op: answerOp,
+      name: areaName,
+      prompt: "Which 5S audit?",
+      request: intents[answerOp],
+    },
+    {
+      op: findingOp,
+      name: areaName,
+      prompt: "Which 5S audit?",
+      request: intents[findingOp],
+    },
+    {
+      op: findingOp,
+      name: sectionName,
+      prompt: "Which category?",
+      request: categoryFinding,
+      patch: { section: sectionName, question: questionName },
+    },
+    {
+      op: findingOp,
+      name: questionName,
+      prompt: "Which question?",
+      request: categoryFinding,
+      patch: { section: sectionName, question: questionName },
+    },
+    {
+      op: actionOp,
+      name: areaName,
+      prompt: "Which 5S audit?",
+      request: intents[actionOp],
+    },
+    {
+      op: actionOp,
+      name: sectionName,
+      prompt: "Which category?",
+      request: categoryAction,
+      patch: { section: sectionName },
+    },
+    {
+      op: actionOp,
+      name: questionName,
+      prompt: "Which question?",
+      request: categoryAction,
+      patch: { section: sectionName },
+    },
+    {
+      op: actionOp,
+      name: linkedFinding,
+      prompt: "Which finding?",
+      request: linkedAction,
+      patch: { question: null, finding: linkedFinding },
+    },
+  ];
+  for (const target of extra) {
+    it.each(
+      nameVariants(target.name).flatMap(({ value, ok }) =>
+        nameModes.map((mode) => ({ value, ok, mode })),
+      ),
+    )(
+      "strict " +
+        target.op +
+        " " +
+        target.prompt +
+        " $mode $value (expected $ok)",
+      async ({ value, ok, mode }) => {
+        const f = fixture(target.op, target.patch);
+        if (target.scheduled) {
+          const definitionId = randomUUID();
+          f.tables.schedule_definitions!.push({
+            id: definitionId,
+            organisation_id: f.org,
+            activity_resource_id: f.standardId,
+            title: scheduledName,
+            unit_id: f.unitId,
+          });
+          f.tables.schedule_occurrences!.push({
+            id: randomUUID(),
+            organisation_id: f.org,
+            schedule_definition_id: definitionId,
+            planned_local_date: "2026-12-20",
+            planned_at: f.row.started_at,
+            unit_id: f.unitId,
+            site_unit_id: f.siteId,
+            lifecycle_status: "open",
+            completion_resource_id: null,
+          });
+        }
+        f.c.userTexts = nameMessages(
+          target.request,
+          target.name,
+          value,
+          // Keep the trailing period inside the name slot rather than
+          // generating a sentence break in the middle of the request.
+          mode === "request" && value === target.name + "." ? "quoted" : mode,
+          target.prompt,
+        );
         const result = await prepareWorkspaceFiveSAudit(f.c);
+        expectUniqueReportCard(result);
         expect(f.mutate).not.toHaveBeenCalled();
-        expect(result.ok).toBe(true);
+        expect(result.ok, JSON.stringify(result)).toBe(ok);
       },
     );
+  }
+  it.each(["PACK", "pack", '"PACK"', "PACK."])(
+    "uses an exact area code alias %s",
+    async (variant) => {
+      const f = fixture(startOp, { area: "PACK" });
+      f.c.userTexts = [intents[startOp].replace(areaName, variant)];
+      expect((await prepareWorkspaceFiveSAudit(f.c)).ok).toBe(true);
+      expect(f.mutate).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["request", "card"] as const)(
+    "accepts the exact shortened question option from %s",
+    async (mode) => {
+      const full =
+        "A long 5S question: " +
+        "Is the bench clear and ready for safe efficient work? ".repeat(4);
+      const f = fixture(answerOp, { question: null });
+      f.question.prompt = full;
+      f.c.userTexts = ["Score a question in the Packing audit as 4"];
+      const clarify = await prepareWorkspaceFiveSAudit(f.c);
+      expect(clarify.ok).toBe(false);
+      expectUniqueReportCard(clarify);
+      const option =
+        "questionCard" in clarify
+          ? parseWorkspaceQuestionCard(clarify.questionCard)?.questions[0]
+              ?.options[0]
+          : undefined;
+      expect(option?.label.endsWith("…")).toBe(true);
+      if (!option) throw Error("Expected a shortened question option");
+      f.c.proposal = proposal(answerOp, { question: option.value });
+      f.c.userTexts =
+        mode === "card"
+          ? [
+              "Score a question in the Packing audit as 4",
+              "My answers: 1) Which question? → " + option.value,
+            ]
+          : [
+              'Score the "' +
+                option.value +
+                '" question in the Packing audit as 4',
+            ];
+      expect((await prepareWorkspaceFiveSAudit(f.c)).ok).toBe(true);
+      expect(f.mutate).not.toHaveBeenCalled();
+    },
+  );
+  it("does not interpret an exact no answer on its question card as a withdrawal", async () => {
+    const f = fixture(answerOp, { answer: "no" });
+    f.question.question_type = "yes_no";
+    f.c.userTexts = [
+      "Answer Cleanliness of benches in the Packing audit",
+      "My answers: 1) What answer should be saved? → No",
+    ];
+    expect((await prepareWorkspaceFiveSAudit(f.c)).ok).toBe(true);
+    f.c.userTexts[1] = "My answers: 1) Confirm? → No";
+    const cancelled = await prepareWorkspaceFiveSAudit(f.c);
+    expect(cancelled.ok).toBe(false);
+    expect("questionCard" in cancelled && cancelled.questionCard).toBeFalsy();
+    expect(f.mutate).not.toHaveBeenCalled();
+  });
+});
+
+describe("Step 31 unique exact catalogue choices", () => {
+  const long =
+    "A detailed 5S catalogue label " +
+    "with verified workplace controls ".repeat(6);
+  const fields = [
+    "standard",
+    "area",
+    "schedule",
+    "target",
+    "section",
+    "finding",
+    "assignee",
+  ] as const;
+  it.each(fields)(
+    "accepts the actual shortened offered %s label",
+    async (field) => {
+      let f: ReturnType<typeof fixture>;
+      let op: Op;
+      let patch: DataRow;
+      let request: string;
+      switch (field) {
+        case "standard":
+          op = startOp;
+          patch = { standard: null };
+          request = "Start a 5S audit in Packing";
+          f = fixture(op, patch);
+          f.standard.display_name = long;
+          break;
+        case "area":
+          op = startOp;
+          patch = { area: null };
+          request = "Start a 5S audit using Workplace 5S Standard";
+          f = fixture(op, patch);
+          f.area.name = long;
+          break;
+        case "schedule": {
+          op = startOp;
+          patch = { schedule: null };
+          request =
+            "Start the scheduled Workplace 5S Standard audit in Packing";
+          f = fixture(op, patch);
+          const id = randomUUID();
+          f.tables.schedule_definitions!.push({
+            id,
+            organisation_id: f.org,
+            activity_resource_id: f.standardId,
+            title: long,
+            unit_id: f.unitId,
+          });
+          f.tables.schedule_occurrences!.push({
+            id: randomUUID(),
+            organisation_id: f.org,
+            schedule_definition_id: id,
+            planned_local_date: "2026-12-20",
+            planned_at: f.row.started_at,
+            unit_id: f.unitId,
+            site_unit_id: f.siteId,
+            lifecycle_status: "open",
+            completion_resource_id: null,
+          });
+          break;
+        }
+        case "target":
+          op = completeOp;
+          patch = { target: null };
+          request = "Complete the 5S audit";
+          f = fixture(op, patch);
+          f.standard.display_name = long;
+          break;
+        case "section":
+          op = findingOp;
+          patch = { section: "unknown category" };
+          request =
+            "Record a finding in Packing audit under unknown category: " +
+            observation;
+          f = fixture(op, patch);
+          f.tables.template_sections![0]!.title = long;
+          break;
+        case "finding":
+          op = actionOp;
+          patch = { question: null, finding: "unknown finding" };
+          request =
+            "Raise an action in Packing audit linked to unknown finding: " +
+            [actionTitle, ownerName, dueDate].join("; ");
+          f = fixture(op, patch);
+          f.tables.five_s_audit_findings![0]!.observation = long;
+          break;
+        case "assignee":
+          op = actionOp;
+          patch = { assignee: null };
+          request =
+            "Raise an action in Packing audit for Cleanliness of benches: " +
+            [actionTitle, "", dueDate].join("; ");
+          f = fixture(op, patch);
+          f.people[1]!.display_name = long;
+          break;
+      }
+      f.c.userTexts = [request];
+      const clarify = await prepareWorkspaceFiveSAudit(f.c);
+      expectUniqueReportCard(clarify);
+      expect(clarify.ok).toBe(false);
+      const question =
+        "questionCard" in clarify
+          ? parseWorkspaceQuestionCard(clarify.questionCard)?.questions[0]
+          : undefined;
+      const option = question?.options.find((o) => o.label.endsWith("…"));
+      expect(option, JSON.stringify(clarify)).toBeDefined();
+      if (!question || !option) throw Error("Missing exact offered label");
+      f.c.proposal = proposal(op, { ...patch, [field]: option.value });
+      f.c.userTexts.push(
+        "My answers: 1) " + question.prompt + " → " + option.value,
+      );
+      const result = await prepareWorkspaceFiveSAudit(f.c);
+      expect(result.ok, result.ok ? "prepared" : result.message).toBe(true);
+      expect(f.mutate).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not guess a generic link label identifying a question and a finding", async () => {
+    const f = fixture(actionOp, { question: null, finding: null });
+    f.question.prompt = "Existing finding";
+    f.c.userTexts = [
+      "Raise an action in Packing audit: " +
+        [actionTitle, ownerName, dueDate].join("; "),
+    ];
+    const clarify = await prepareWorkspaceFiveSAudit(f.c);
+    expect(clarify.ok).toBe(false);
+    expectUniqueReportCard(clarify);
+    f.c.proposal = proposal(actionOp, {
+      question: null,
+      finding: "Existing finding",
+    });
+    f.c.userTexts.push(
+      "My answers: 1) Link this action to a question or finding. → Existing finding",
+    );
+    expect((await prepareWorkspaceFiveSAudit(f.c)).ok).toBe(false);
+    expect(f.mutate).not.toHaveBeenCalled();
+  });
+
+  it("does not resolve two colliding shortened question options", async () => {
+    const f = fixture(answerOp, {
+      question: long.slice(0, 159).trimEnd() + "…",
+    });
+    f.question.prompt = long + " variant A";
+    f.tables.template_questions!.push({
+      ...f.question,
+      id: randomUUID(),
+      prompt: long + " variant B",
+      position: 2,
+    });
+    f.c.userTexts = [
+      "Score a question in Packing audit as 4",
+      "My answers: 1) Which question? → " + long.slice(0, 159).trimEnd() + "…",
+    ];
+    const result = await prepareWorkspaceFiveSAudit(f.c);
+    expect(result.ok).toBe(false);
+    expectUniqueReportCard(result);
+    expect(f.mutate).not.toHaveBeenCalled();
+  });
+
+  it.each(
+    ops
+      .filter((op) => op !== startOp)
+      .flatMap((op) =>
+        ["PACK", "pack", '"PACK"', "PACK."].map((alias) => ({ op, alias })),
+      ),
+  )(
+    "resolves an exact audit area code for $op: $alias",
+    async ({ op, alias }) => {
+      const f = fixture(op, { target: "PACK" });
+      f.c.userTexts = [
+        intents[op].replace(
+          areaName,
+          alias.endsWith(".") ? '"' + alias + '"' : alias,
+        ),
+      ];
+      expect((await prepareWorkspaceFiveSAudit(f.c)).ok).toBe(true);
+      expect(f.mutate).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    "Start a 5S audit using “Workplace 5S Standard” in “Packing”",
+    "Start a 5S audit using 'Workplace 5S Standard' in 'Packing'",
+    "Start a 5S audit using Workplace  5S Standard in Packing",
+    "Start a 5S audit in Packing using Workplace 5S Standard",
+  ])("preserves an exact natural start request: %s", async (message) => {
+    const f = fixture(startOp);
+    f.c.userTexts = [message];
+    expect((await prepareWorkspaceFiveSAudit(f.c)).ok).toBe(true);
+    expect(f.mutate).not.toHaveBeenCalled();
+  });
+});
+
+describe("5S natural request courtesy regressions", () => {
+  const courteousRequests = [
+    (request: string) =>
+      "Could you " + request[0]!.toLowerCase() + request.slice(1) + "?",
+    (request: string) =>
+      "Could you please " + request[0]!.toLowerCase() + request.slice(1) + "?",
+    (request: string) => request + " please",
+    (request: string) => request + ", thanks",
+    (request: string) => request + ". Thanks",
+    (request: string) => request + ", thank you",
+    (request: string) => request + "?",
+  ];
+  it.each(ops)("preserves natural polite request for %s", async (op) => {
+    for (const polite of courteousRequests) {
+      const f = fixture(op);
+      const request = polite(intents[op]);
+      f.c.userTexts = [request];
+      const result = await prepareWorkspaceFiveSAudit(f.c);
+      expect(result.ok, request + ": " + JSON.stringify(result)).toBe(true);
+      expect(f.mutate).not.toHaveBeenCalled();
+    }
+  });
+  it.each(ops)("recognises polite cancellation for %s", async (op) => {
+    for (const phrase of cancelPhrases) {
+      for (const mode of cancelModes) {
+        const f = fixture(op);
+        f.c.userTexts = cancelMessages(intents[op], phrase + " please.", mode);
+        const result = await prepareWorkspaceFiveSAudit(f.c);
+        expect(result.ok, JSON.stringify(result)).toBe(false);
+        expect("questionCard" in result && result.questionCard).toBeFalsy();
+        expect(f.mutate).not.toHaveBeenCalled();
+      }
+    }
+  });
+  it.each([
+    "Parking please",
+    "Packing?",
+    "Packing thanks",
+    "Packing thank you",
+  ])(
+    "preserves an exact full area name ending in courtesy or punctuation: %s",
+    async (name) => {
+      const f = fixture(startOp, { area: name });
+      f.area.name = name;
+      f.c.userTexts = [intents[startOp].replace(areaName, name)];
+      expect((await prepareWorkspaceFiveSAudit(f.c)).ok).toBe(true);
+      expect(f.mutate).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["Packing please", "Packing?", "Packing thanks"])(
+    "does not strip quoted literal area names to a shorter model proposal: %s",
+    async (name) => {
+      const f = fixture(startOp);
+      f.c.userTexts = [intents[startOp].replace(areaName, '"' + name + '"')];
+      expect((await prepareWorkspaceFiveSAudit(f.c)).ok).toBe(false);
+      expect(f.mutate).not.toHaveBeenCalled();
+    },
+  );
+  it.each([" please", " thanks", ", thank you"])(
+    "preserves courtesy inside supplied free content %s",
+    async (suffix) => {
+      const content = observation + suffix;
+      const f = fixture(findingOp, { observation: content });
+      f.c.userTexts = [intents[findingOp].replace(observation, content)];
+      const result = await prepareWorkspaceFiveSAudit(f.c);
+      expect(result.ok).toBe(true);
+      expect(f.mutate).not.toHaveBeenCalled();
+      expect(JSON.stringify(result)).toContain(content);
+    },
+  );
+});
+
+describe("5S original fixture wording comparison", () => {
+  it.each([
+    {
+      op: startOp,
+      request:
+        "Could you start a 5S audit in Packing using " + standardName + "?",
+    },
+    { op: startOp, request: "Start the " + standardName + " audit in Packing" },
+    {
+      op: startOp,
+      request: "Please start a 5S audit at Packing with " + standardName,
+    },
+    {
+      op: completeOp,
+      request: "Please complete the 5S audit in Packing, thank you",
+    },
+    {
+      op: answerOp,
+      request:
+        "Could you score question " +
+        questionName +
+        " in the Packing audit as 4?",
+    },
+    {
+      op: answerOp,
+      request:
+        "Could you score the question in the Packing audit " +
+        questionName +
+        " with 4?",
+    },
+    {
+      op: findingOp,
+      request: intents[findingOp].replace(
+        "in the Packing audit",
+        "on the Packing audit",
+      ),
+    },
+    {
+      op: actionOp,
+      request: intents[actionOp].replace(
+        "Raise an action",
+        "Create a corrective action",
+      ),
+    },
+  ])("prepares $request", async ({ op, request }) => {
+    const f = fixture(op);
+    f.c.userTexts = [request];
+    const result = await prepareWorkspaceFiveSAudit(f.c);
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    expect(f.mutate).not.toHaveBeenCalled();
+  });
+});
+
+describe("5S literal-name and polite-content controls", () => {
+  it.each(["Packing please", "Packing?", "Packing.", "Packing thanks"])(
+    "does not shorten a real longer area name to a conflicting model proposal: %s",
+    async (name) => {
+      const f = fixture(startOp);
+      const literalId = randomUUID();
+      f.tables.organisation_units!.push({
+        ...f.area,
+        id: literalId,
+        name,
+        code: "LITERAL",
+      });
+      f.tables.five_s_standard_applicable_units!.push({
+        id: randomUUID(),
+        organisation_id: f.org,
+        standard_id: f.standardId,
+        unit_id: literalId,
+      });
+      scope.mockResolvedValue({ unitIds: [f.siteId, f.unitId, literalId] });
+      f.c.userTexts = [intents[startOp].replace(areaName, name)];
+      const conflict = await prepareWorkspaceFiveSAudit(f.c);
+      expect(conflict.ok).toBe(false);
+      f.c.proposal = proposal(startOp, { area: name });
+      const selected = await prepareWorkspaceFiveSAudit(f.c);
+      expect(selected.ok, JSON.stringify(selected)).toBe(true);
+      expect(JSON.stringify(selected)).toContain(literalId);
+      expect(f.mutate).not.toHaveBeenCalled();
+    },
+  );
+  it("keeps the polite cancellation phrase when explicitly supplied as quoted content", async () => {
+    const f = fixture(findingOp, { observation: "Cancel that please" });
+    f.c.userTexts = [
+      intents[findingOp].replace(observation, '"Cancel that please"'),
+    ];
+    const result = await prepareWorkspaceFiveSAudit(f.c);
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    expect(JSON.stringify(result)).toContain("Cancel that please");
+    expect(f.mutate).not.toHaveBeenCalled();
+  });
+  it("keeps polite wording in a supplied linked finding/observation", async () => {
+    const actual = observation + ", thanks";
+    const f = fixture(findingOp, {
+      observation: actual,
+      question: questionName,
+      section: sectionName,
+    });
+    f.c.userTexts = [
+      intents[findingOp].replace(
+        ": " + observation,
+        " under " + sectionName + " for " + questionName + ": " + actual,
+      ),
+    ];
+    const result = await prepareWorkspaceFiveSAudit(f.c);
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    expect(JSON.stringify(result)).toContain(actual);
+    expect(f.mutate).not.toHaveBeenCalled();
+  });
+});
+
+it("5S preserves polite words in an actual authored action title", async () => {
+  const title = actionTitle + " please";
+  const f = fixture(actionOp, { title });
+  f.c.userTexts = [intents[actionOp].replace(actionTitle, title)];
+  const result = await prepareWorkspaceFiveSAudit(f.c);
+  expect(result.ok, JSON.stringify(result)).toBe(true);
+  expect(JSON.stringify(result)).toContain(title);
+  expect(f.mutate).not.toHaveBeenCalled();
+});
+
+describe("5S shared courtesy round 2", () => {
+  const separators = [" ", ", ", ". ", "! ", "\n"];
+  const requests = REQUEST_COURTESY_PHRASES.flatMap((courtesy) =>
+    separators.flatMap((separator) => [
+      (request: string) => courtesy + separator + request,
+      (request: string) => request + separator + courtesy,
+    ]),
+  );
+  it.each(ops)(
+    "preserves all courtesy forms for %s",
+    async (op) => {
+      const failures: string[] = [];
+      for (const transform of requests) {
+        const f = fixture(op);
+        const request = transform(intents[op]);
+        f.c.userTexts = [request];
+        const result = await prepareWorkspaceFiveSAudit(f.c);
+        if (!result.ok) failures.push(request + ": " + JSON.stringify(result));
+        expect(f.mutate).not.toHaveBeenCalled();
+      }
+      expect(failures).toEqual([]);
+    },
+    60000,
+  );
+  it.each(ops)(
+    "all courtesy cancellations for %s",
+    async (op) => {
+      const failures: string[] = [];
+      for (const phrase of cancelPhrases) {
+        for (const courtesy of REQUEST_COURTESY_PHRASES) {
+          for (const ending of [
+            phrase + ", " + courtesy,
+            courtesy + ", " + phrase,
+          ]) {
+            for (const mode of cancelModes) {
+              const f = fixture(op);
+              f.c.userTexts = cancelMessages(intents[op], ending, mode);
+              const result = await prepareWorkspaceFiveSAudit(f.c);
+              if (
+                result.ok ||
+                ("questionCard" in result && result.questionCard)
+              )
+                failures.push(
+                  JSON.stringify(f.c.userTexts) + ": " + JSON.stringify(result),
+                );
+              expect(f.mutate).not.toHaveBeenCalled();
+            }
+          }
+        }
+      }
+      expect(failures).toEqual([]);
+    },
+    60000,
+  );
+});
+
+it.each(["Complete the Packing 5S audit", "Complete the Packing five S audit"])(
+  "accepts %s",
+  async (request) => {
+    const f = fixture(completeOp);
+    f.c.userTexts = [request];
+    const result = await prepareWorkspaceFiveSAudit(f.c);
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    expect(f.mutate).not.toHaveBeenCalled();
   },
 );
+
+it("does not interpret a real longer area with no audit as the compound audit noun", async () => {
+  const f = fixture(completeOp);
+  const literalId = randomUUID();
+  f.tables.organisation_units!.push({
+    ...f.area,
+    id: literalId,
+    name: "Packing 5S",
+    code: "LITERAL",
+  });
+  scope.mockResolvedValue({ unitIds: [f.siteId, f.unitId, literalId] });
+  f.c.userTexts = ["Complete the Packing 5S audit"];
+  const result = await prepareWorkspaceFiveSAudit(f.c);
+  expect(result.ok).toBe(false);
+  expect(f.mutate).not.toHaveBeenCalled();
+});

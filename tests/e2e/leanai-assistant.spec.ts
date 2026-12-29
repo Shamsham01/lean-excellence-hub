@@ -2963,7 +2963,8 @@ test("LeanAI plans, completes and cancels hypothesis tests only after approval",
     expect(before).toHaveLength(1);
     expect(await readHypothesis(hypothesis.data)).toBe("proposed");
     await ask(
-      "leanai-e2e-ps-hypothesis-test-create " +
+      `Create hypothesis test on ${caseTitle} for ${statement}; test: ${question}; expected: ${expectedResult}; method: ${method}.\n` +
+        "leanai-e2e-ps-hypothesis-test-create " +
         [caseTitle, statement, question, expectedResult, method].join("|"),
     );
     const approve = workspace.getByRole("button", {
@@ -3011,7 +3012,8 @@ test("LeanAI plans, completes and cancels hypothesis tests only after approval",
   await test.step("Record the result of only the selected pending test", async () => {
     const before = await readTests();
     await ask(
-      "leanai-e2e-ps-hypothesis-test-complete " +
+      `Complete hypothesis test on ${caseTitle} for ${statement}; test: ${question}; result: ${actualResult}; conclusion: supports.\n` +
+        "leanai-e2e-ps-hypothesis-test-complete " +
         [caseTitle, statement, question, actualResult, "supports"].join("|"),
     );
     const approve = workspace.getByRole("button", {
@@ -3050,7 +3052,8 @@ test("LeanAI plans, completes and cancels hypothesis tests only after approval",
   await test.step("Cancel the other pending test without deleting or completing it", async () => {
     const before = await readTests();
     await ask(
-      "leanai-e2e-ps-hypothesis-test-cancel " +
+      `Cancel hypothesis test on ${caseTitle} for ${otherStatement}; test: ${cancelQuestion}; reason: ${cancellationReason}.\n` +
+        "leanai-e2e-ps-hypothesis-test-cancel " +
         [caseTitle, otherStatement, cancelQuestion, cancellationReason].join(
           "|",
         ),
@@ -3285,8 +3288,8 @@ test("LeanAI records six Problem Solving decisions only after explicit approval"
     await workspace
       .getByRole("textbox", { name: "Ask LeanAI" })
       .fill(
-        intent +
-          ": leanai-e2e-ps-decision-" +
+        `${intent} on ${caseTitle}: ${fields[0]}; ${mode === "link-causes" ? "cause" : "reason"}: ${fields[1]}\n` +
+          "leanai-e2e-ps-decision-" +
           mode +
           " " +
           [caseTitle, ...fields].join("|"),
@@ -3594,8 +3597,14 @@ test("LeanAI updates a Problem Solving case, records sustainment and closes only
     await workspace
       .getByRole("textbox", { name: "Ask LeanAI" })
       .fill(
-        intent +
-          ": leanai-e2e-ps-case-" +
+        (mode === "close"
+          ? `Close ${caseTitle} as transferred: ${fields[1]}`
+          : mode === "target-condition"
+            ? `${intent} on ${caseTitle}`
+            : mode === "lessons-learned"
+              ? `Record lessons learned on ${caseTitle}: ${fields[0]}; learned: ${fields[1]}; notes: ${fields[4]}`
+              : `${mode === "sustain-plan" ? "Update the sustain plan" : intent} on ${caseTitle}: ${mode === "sustain-plan" ? fields[2] : fields[0]}`) +
+          "\nleanai-e2e-ps-case-" +
           mode +
           " " +
           [caseTitle, ...fields].join("|"),

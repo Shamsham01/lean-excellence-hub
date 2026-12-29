@@ -1,3 +1,4 @@
+import { REQUEST_COURTESY_PHRASES } from "@/app/(platform)/platform/leanai/assistant/strict-name-match";
 import {
   nameVariants,
   nameModes,
@@ -344,13 +345,11 @@ function fixture(op: Op, patch: DataRow = {}) {
       return {
         order: () => ({
           range: () => ({
-            data: [
-              {
-                unit_id: siteId,
-                unit_type: tables.organisation_units![0]!.unit_type,
-                unit_name: unit,
-              },
-            ],
+            data: tables.organisation_units!.map((u) => ({
+              unit_id: u.id,
+              unit_type: u.unit_type,
+              unit_name: u.name,
+            })),
             error: null,
           }),
         }),
@@ -1668,82 +1667,617 @@ describe("Step 34 restored criterion and framework phrasing", () => {
   });
 });
 
-// Report only: these generated probes document the shipped name/withdrawal
-// behaviour; Step 34 deliberately does not change this planner.
-describe.skipIf(process.env.LEANAI_REPORT_NAME_MATRIX !== "1")(
-  "Step 33 report-only generated name and withdrawal matrix",
-  () => {
-    const targets = [
-      [start, framework, "Which framework?"],
-      [start, unit, "Which active unit should I use?"],
-      [answer, prompt, "Which Maturity question?"],
-      [note, criterion, "Which criterion?"],
-      [action, criterion, "Which criterion?"],
-    ] as const;
-    const nameCases = targets.flatMap(([op, name, prompt]) =>
-      nameVariants(name).flatMap(({ value, ok }) =>
-        nameModes.map((mode) => ({
-          op,
-          name,
-          value,
-          ok,
-          mode,
-          prompt,
-        })),
+describe("Step 33 required generated name and withdrawal matrix", () => {
+  const targets = [
+    [start, framework, "Which framework?"],
+    [start, unit, "Which active unit should I use?"],
+    [answer, prompt, "Which Maturity question?"],
+    [note, criterion, "Which criterion?"],
+    [action, criterion, "Which criterion?"],
+  ] as const;
+  const nameCases = targets.flatMap(([op, name, prompt]) =>
+    nameVariants(name).flatMap(({ value, ok }) =>
+      nameModes.map((mode) => ({
+        op,
+        name,
+        value,
+        ok,
+        mode,
+        prompt,
+      })),
+    ),
+  );
+  it.each(nameCases)(
+    "report name $op $mode $value (expected $ok)",
+    async ({ op, name, value, ok, mode, prompt }) => {
+      const f = fixture(op);
+      const messages = nameMessages(
+        intents[op].replace(/"/g, ""),
+        name,
+        value,
+        mode,
+        prompt,
+      );
+
+      const result = await f.prepare(...messages);
+      expect(f.writes).not.toHaveBeenCalled();
+      expectUniqueReportCard(result);
+      expect(result.ok).toBe(ok);
+    },
+  );
+  const withdrawalCases = ops.flatMap((op) =>
+    cancelPhrases.flatMap((phrase) =>
+      cancelModes.map((mode) => ({ op, phrase, mode })),
+    ),
+  );
+  it.each(withdrawalCases)(
+    "report withdrawal $op $mode $phrase",
+    async ({ op, phrase, mode }) => {
+      const f = fixture(op);
+      const messages = cancelMessages(intents[op], phrase, mode);
+
+      const result = await f.prepare(...messages);
+      expect(f.writes).not.toHaveBeenCalled();
+      expectUniqueReportCard(result);
+      expect(result.ok).toBe(false);
+      expect("questionCard" in result && result.questionCard).toBeFalsy();
+    },
+  );
+
+  it.each(cancelPhrases)(
+    "report quoted supplied content %s",
+    async (phrase) => {
+      const f = fixture(note, { note: phrase });
+      const messages = [
+        "Add a criterion note for Standard Work in the self maturity assessment: " +
+          '"' +
+          phrase +
+          '"',
+      ];
+
+      const result = await f.prepare(...messages);
+      expect(f.writes).not.toHaveBeenCalled();
+      expect(result.ok).toBe(true);
+    },
+  );
+});
+
+describe("Maturity reference grammar across remaining operation and slot combinations", () => {
+  const lifecycleTargets = [complete, submit].flatMap((op) =>
+    [framework, unit].map((name) => ({
+      op,
+      name,
+      request: intents[op] + (name === framework ? " using " : " at ") + name,
+      patch: {},
+    })),
+  );
+  const otherTargets = [
+    {
+      op: answer,
+      name: "Defined",
+      request: intents[answer].replace("to 3", "to Defined"),
+      patch: { answer: "Defined" },
+    },
+    {
+      op: note,
+      name: prompt,
+      request: intents[note]
+        .replace("criterion", "question")
+        .replace(criterion, prompt),
+      patch: { note_kind: "question", item: prompt },
+    },
+    {
+      op: action,
+      name: prompt,
+      request: intents[action].replace(criterion, prompt),
+      patch: { criterion: null, question: prompt },
+    },
+    {
+      op: action,
+      name: "Operations",
+      request: intents[action].replace(
+        criterion,
+        criterion + " in pillar Operations",
       ),
-    );
-    it.each(nameCases)(
-      "report name $op $mode $value (expected $ok)",
-      async ({ op, name, value, ok, mode, prompt }) => {
-        const f = fixture(op);
-        const messages = nameMessages(
-          intents[op].replace(/"/g, ""),
-          name,
-          value,
-          mode,
-          prompt,
+      patch: { pillar: "Operations" },
+    },
+    {
+      op: answer,
+      name: framework,
+      request:
+        'Set the self maturity assessment using Lean Standard question "Are checks visible?" to 3',
+      patch: {},
+    },
+    {
+      op: answer,
+      name: unit,
+      request:
+        'Set the self maturity assessment at Packing question "Are checks visible?" to 3',
+      patch: {},
+    },
+    {
+      op: note,
+      name: framework,
+      request: intents[note].replace(
+        "assessment:",
+        "assessment using Lean Standard:",
+      ),
+      patch: {},
+    },
+    {
+      op: note,
+      name: unit,
+      request: intents[note].replace("assessment:", "assessment at Packing:"),
+      patch: {},
+    },
+    {
+      op: action,
+      name: framework,
+      request: intents[action].replace(
+        "assessment:",
+        "assessment using Lean Standard:",
+      ),
+      patch: {},
+    },
+    {
+      op: action,
+      name: unit,
+      request: intents[action].replace("assessment:", "assessment at Packing:"),
+      patch: {},
+    },
+  ];
+  it.each([...lifecycleTargets, ...otherTargets])(
+    "strict variants for $op $name",
+    async ({ op, name, request, patch }) => {
+      const failures: string[] = [];
+      const f = fixture(op, patch);
+      for (const variant of nameVariants(name)) {
+        for (const mode of nameModes) {
+          const messages = nameMessages(
+            request,
+            name,
+            variant.value,
+            mode,
+            "Choose exact record",
+          );
+          const result = await f.prepare(...messages);
+          expect(f.writes).not.toHaveBeenCalled();
+          expectUniqueReportCard(result);
+          if (result.ok !== variant.ok)
+            failures.push(
+              mode + " " + variant.value + ": " + JSON.stringify(result),
+            );
+        }
+      }
+      expect(failures).toEqual([]);
+    },
+  );
+});
+
+describe("Maturity offered assessment selectors", () => {
+  it.each([answer, note, action, complete, submit])(
+    "resolves the actual offered label for %s or rejects extensions",
+    async (op) => {
+      const f = fixture(op, { target: null });
+      // Force the initial assessment card, so labels come from the planner,
+      // not from independently constructed test strings.
+      f.tables.maturity_assessments!.push({
+        ...f.a,
+        id: randomUUID(),
+        started_at: "2026-01-02T00:00:00Z",
+      });
+      const initial = await f.prepare();
+      expect(initial.ok).toBe(false);
+      const opts =
+        "questionCard" in initial
+          ? initial.questionCard?.questions[0]?.options
+          : [];
+      expect(opts).toHaveLength(2);
+      const failures: string[] = [];
+      for (const { value } of opts ?? []) {
+        if (!value) throw new Error("Expected an offered assessment label");
+        const request = intents[op].replace(
+          "maturity assessment",
+          "maturity assessment " + value,
         );
+        for (const variant of nameVariants(value)) {
+          for (const mode of nameModes) {
+            const result = await f.prepare(
+              ...nameMessages(
+                request,
+                value,
+                variant.value,
+                mode,
+                "Which assessment?",
+              ),
+            );
+            expect(f.writes).not.toHaveBeenCalled();
+            expectUniqueReportCard(result);
+            if (result.ok !== variant.ok)
+              failures.push(
+                mode + " " + variant.value + ": " + JSON.stringify(result),
+              );
+          }
+        }
+      }
+      expect(failures).toEqual([]);
+    },
+  );
+});
 
-        const result = await f.prepare(...messages);
-        expect(f.writes).not.toHaveBeenCalled();
-        expectUniqueReportCard(result);
-        expect(result.ok).toBe(ok);
+it("requires an exact typed card reply and rejects unknown lifecycle selectors", async () => {
+  const startFixture = fixture(start);
+  const request = "Start a self maturity assessment using Lean Standard";
+  expect(
+    await startFixture.prepare(
+      request,
+      "My answers: 1) Which active unit should I use? → at Packing",
+    ),
+  ).toMatchObject({ ok: false });
+  expect(
+    await startFixture.prepare(
+      request,
+      "My answers: 1) Which active unit should I use? → Packing",
+    ),
+  ).toMatchObject({ ok: true });
+  const completion = fixture(complete);
+  expect(
+    await completion.prepare(
+      "Complete the self maturity assessment using Unknown Framework",
+    ),
+  ).toMatchObject({ ok: false });
+  expect(
+    await completion.prepare(
+      'Complete the self maturity assessment "Unknown Framework"',
+    ),
+  ).toMatchObject({ ok: false });
+  expect(startFixture.writes).not.toHaveBeenCalled();
+  expect(completion.writes).not.toHaveBeenCalled();
+});
+
+it("treats a time inside an offered assessment label as a reference instead of a content separator", () => {
+  expect(
+    maturityIntent(
+      "Set the self maturity assessment Lean Standard v1 · Self · Packing · started 1 Jan 2026, 00:00:00 · in progress question Are checks visible? to 3",
+    ),
+  ).toBe(answer);
+});
+
+describe("Step 33 review natural request grammar", () => {
+  it("distinguishes an actual punctuated area from its shorter sibling", async () => {
+    const setup = (requested: string) => {
+      const f = fixture(start, { unit: requested });
+      const id = randomUUID();
+      const siteId = f.c.site.activeSiteId!;
+      f.tables.organisation_units!.push({
+        ...f.tables.organisation_units![0],
+        id,
+        name: "Packing.",
+        code: "PK2",
+        parent_unit_id: siteId,
+        unit_type: "area",
+      });
+      f.tables.maturity_model_version_assessment_scopes!.push({
+        ...f.tables.maturity_model_version_assessment_scopes![0],
+        id: randomUUID(),
+        scope_type: "area",
+      });
+      scope.mockResolvedValue({ unitIds: [siteId, id] });
+      return { f, id };
+    };
+    const request = intents[start].replace(unit, "Packing.");
+    expect([...maturityNames(["Packing."], ["Packing", "Packing."])]).toEqual([
+      "packing.",
+    ]);
+    const { f, id } = setup("Packing.");
+    expect(await f.prepare(request)).toMatchObject({
+      ok: true,
+      leanMaturityPlan: { values: { target_unit_id: id } },
+    });
+    const wrong = setup("Packing").f;
+    expect(await wrong.prepare(request)).toMatchObject({ ok: false });
+    expect(wrong.writes).not.toHaveBeenCalled();
+  });
+  it("retains authored punctuation and courtesy omitted by a shortened note proposal", async () => {
+    const f = fixture(note, { note: "Check tomorrow." });
+    const result = await f.prepare(intents[note] + ". Thanks");
+    expect(result, JSON.stringify(result)).toMatchObject({
+      ok: true,
+      leanMaturityPlan: {
+        values: { target_comment_text: "Check tomorrow. Thanks" },
       },
+    });
+    expect(f.writes).not.toHaveBeenCalled();
+  });
+  it("preserves a text answer's trailing courtesy as authored", async () => {
+    const f = fixture(answer, { answer: "Check tomorrow" });
+    f.tables.template_questions![0]!.question_type = "long_text";
+    const result = await f.prepare(
+      intents[answer].replace(" to 3", " to Check tomorrow please"),
     );
-    const withdrawalCases = ops.flatMap((op) =>
-      cancelPhrases.flatMap((phrase) =>
-        cancelModes.map((mode) => ({ op, phrase, mode })),
+    expect(result, JSON.stringify(result)).toMatchObject({
+      ok: true,
+      leanMaturityPlan: {
+        values: { target_text_value: "Check tomorrow please" },
+      },
+    });
+    expect(f.writes).not.toHaveBeenCalled();
+  });
+  it("preserves question punctuation before exterior courtesy in a card reply", async () => {
+    const f = fixture(answer);
+    const r = intents[answer].replace('"' + prompt + '"', "");
+    expect(
+      await f.prepare(
+        r,
+        "My answers: 1) Which question? → " + prompt + " please",
       ),
-    );
-    it.each(withdrawalCases)(
-      "report withdrawal $op $mode $phrase",
-      async ({ op, phrase, mode }) => {
-        const f = fixture(op);
-        const messages = cancelMessages(intents[op], phrase, mode);
+    ).toMatchObject({
+      ok: true,
+      leanMaturityPlan: { values: { target_number_value: 3 } },
+    });
+  });
+  const requests = ops.flatMap((op) =>
+    [
+      { prefix: "", suffix: " please" },
+      { prefix: "", suffix: ", thanks" },
+      { prefix: "", suffix: ". Thanks" },
+      { prefix: "", suffix: " thank you" },
+      { prefix: "Could you ", suffix: "?" },
+      { prefix: "Can you please ", suffix: "?" },
+      { prefix: "Would you ", suffix: "?" },
+      { prefix: "Please ", suffix: "" },
+    ].map(({ prefix, suffix }) => {
+      const request = prefix
+        ? prefix + intents[op][0]!.toLowerCase() + intents[op].slice(1) + suffix
+        : intents[op] + suffix;
+      return { op, request };
+    }),
+  );
+  it.each(requests)("prepares $op for $request", async ({ op, request }) => {
+    const f = fixture(op);
+    const result = await f.prepare(request);
+    expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+    // Terminal courtesy after the explicit free-text delimiter is data, not
+    // part of the criterion slot. Retain the full value from the user.
+    if (op === note || op === action) {
+      const literal = request.split(": ")[1]!;
+      expect(result).toMatchObject({
+        leanMaturityPlan: {
+          values: {
+            [op === note ? "target_comment_text" : "target_title"]: literal,
+          },
+        },
+      });
+    }
+    expect(f.writes).not.toHaveBeenCalled();
+  });
+  it.each([note, action])(
+    "retains full and quoted courtesy content for %s",
+    async (op) => {
+      const field = op === note ? "note" : "title";
+      const content =
+        op === note ? "Check tomorrow please" : "Train staff please";
+      const f = fixture(op, { [field]: content });
+      const command = intents[op].split(": ")[0] + ': "' + content + '"';
+      expect(await f.prepare(command)).toMatchObject({
+        ok: true,
+        leanMaturityPlan: {
+          values: {
+            [op === note ? "target_comment_text" : "target_title"]: content,
+          },
+        },
+      });
+      expect(f.writes).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["Defined please", "Defined?"])(
+    "prefers the actual score level %s over a shorter level",
+    async (name) => {
+      const request = intents[answer].replace(" to 3", " to " + name);
+      const f = fixture(answer, { answer: name });
+      f.tables.maturity_levels![1]!.name = name;
+      expect(await f.prepare(request)).toMatchObject({
+        ok: true,
+        leanMaturityPlan: { values: { target_number_value: 5 } },
+      });
+      const wrong = fixture(answer, { answer: "Defined" });
+      wrong.tables.maturity_levels![1]!.name = name;
+      expect(await wrong.prepare(request)).toMatchObject({ ok: false });
+    },
+  );
+  it.each(["Lean Standard please", "Lean Standard?", "Lean Standard, thanks"])(
+    "prefers actual framework name %s, including quotes",
+    async (name) => {
+      const f = fixture(start, { framework: name });
+      f.tables.maturity_models![0]!.display_name = name;
+      f.tables.maturity_model_versions![0]!.display_name = name;
+      for (const raw of [name, '"' + name + '"']) {
+        expect(
+          await f.prepare(intents[start].replace(framework, raw)),
+        ).toMatchObject({ ok: true });
+      }
+      const shortened = fixture(start);
+      shortened.tables.maturity_models![0]!.display_name = name;
+      shortened.tables.maturity_model_versions![0]!.display_name = name;
+      expect(
+        await shortened.prepare(intents[start].replace(framework, name)),
+      ).toMatchObject({ ok: false });
+    },
+  );
+  it.each(
+    ops.flatMap((op) =>
+      ["Cancel that please.", "Actually cancel that, please."].flatMap(
+        (phrase) =>
+          (["same message", "card", "next turn"] as const).map((mode) => ({
+            op,
+            phrase,
+            mode,
+          })),
+      ),
+    ),
+  )(
+    "recognises polite withdrawal $op / $mode / $phrase",
+    async ({ op, phrase, mode }) => {
+      const f = fixture(op);
+      const result = await f.prepare(
+        ...cancelMessages(intents[op], phrase, mode),
+      );
+      expect(result).toMatchObject({
+        ok: false,
+        message: "Maturity request cancelled.",
+      });
+      expect(result).not.toHaveProperty("questionCard");
+      expect(f.writes).not.toHaveBeenCalled();
+    },
+  );
+  it.each([note, action])(
+    "retains a quoted polite cancellation as literal content: %s",
+    async (op) => {
+      const content = "Cancel that please.";
+      const f = fixture(op, { [op === note ? "note" : "title"]: content });
+      expect(
+        await f.prepare(intents[op].split(": ")[0] + ': "' + content + '"'),
+      ).toMatchObject({
+        ok: true,
+        leanMaturityPlan: {
+          values: {
+            [op === note ? "target_comment_text" : "target_title"]: content,
+          },
+        },
+      });
+      expect(f.writes).not.toHaveBeenCalled();
+    },
+  );
+});
 
-        const result = await f.prepare(...messages);
+describe("Step 33 second review shared courtesy grammar", () => {
+  const separators = [" ", ", ", ". ", "! ", "\n"] as const;
+  it("prefers literal framework names ending in any shared courtesy", async () => {
+    for (const courtesy of REQUEST_COURTESY_PHRASES) {
+      const name = framework + " " + courtesy;
+      for (const literal of [name, '"' + name + '"']) {
+        const f = fixture(start, { framework: name });
+        f.tables.maturity_models![0]!.display_name = name;
+        f.tables.maturity_model_versions![0]!.display_name = name;
+        expect(
+          await f.prepare(intents[start].replace(framework, literal)),
+        ).toMatchObject({ ok: true });
         expect(f.writes).not.toHaveBeenCalled();
-        expectUniqueReportCard(result);
-        expect(result.ok).toBe(false);
-        expect("questionCard" in result && result.questionCard).toBeFalsy();
-      },
-    );
+        const wrong = fixture(start);
+        wrong.tables.maturity_models![0]!.display_name = name;
+        wrong.tables.maturity_model_versions![0]!.display_name = name;
+        expect(
+          await wrong.prepare(intents[start].replace(framework, literal)),
+        ).toMatchObject({ ok: false });
+        expect(wrong.writes).not.toHaveBeenCalled();
+      }
+    }
+  });
+  it("recognises the main object independent of an exterior courtesy", () => {
+    for (const courtesy of REQUEST_COURTESY_PHRASES)
+      for (const separator of separators) {
+        expect(
+          otherMaturityModule(
+            courtesy +
+              separator +
+              "Start a Gemba walk before the maturity assessment",
+          ),
+        ).toBe(true);
+        expect(
+          otherMaturityModule(
+            courtesy +
+              separator +
+              "Start a 5S audit for the maturity assessment area",
+          ),
+        ).toBe(true);
+        expect(
+          otherMaturityModule(
+            courtesy +
+              separator +
+              "Start a skills assessment for the maturity assessment",
+          ),
+        ).toBe(true);
+      }
+  });
 
-    it.each(cancelPhrases)(
-      "report quoted supplied content %s",
-      async (phrase) => {
-        const f = fixture(note, { note: phrase });
-        const messages = [
-          "Add a criterion note for Standard Work in the self maturity assessment: " +
-            '"' +
-            phrase +
-            '"',
-        ];
-
-        const result = await f.prepare(...messages);
+  it.each(ops)(
+    "accepts shared courtesy at either request edge for %s",
+    async (op) => {
+      const failures: string[] = [];
+      for (const courtesy of REQUEST_COURTESY_PHRASES)
+        for (const separator of separators)
+          for (const edge of ["leading", "trailing"] as const) {
+            const request =
+              edge === "leading"
+                ? courtesy + separator + intents[op]
+                : intents[op] + separator + courtesy;
+            const f = fixture(op);
+            const result = await f.prepare(request);
+            if (!result.ok) {
+              failures.push(request + ": " + JSON.stringify(result));
+            } else if ((op === note || op === action) && edge === "trailing") {
+              expect(result).toMatchObject({
+                leanMaturityPlan: {
+                  values: {
+                    [op === note ? "target_comment_text" : "target_title"]:
+                      request.split(": ")[1],
+                  },
+                },
+              });
+            }
+            expect(f.writes).not.toHaveBeenCalled();
+          }
+      expect(failures).toEqual([]);
+    },
+    60000,
+  );
+  it.each(ops)(
+    "cancels courtesy-qualified withdrawals for %s",
+    async (op) => {
+      const failures: string[] = [];
+      for (const phrase of cancelPhrases)
+        for (const courtesy of REQUEST_COURTESY_PHRASES)
+          for (const mode of cancelModes)
+            for (const cancel of [
+              courtesy + ", " + phrase,
+              phrase + ", " + courtesy,
+            ]) {
+              const f = fixture(op);
+              const result = await f.prepare(
+                ...cancelMessages(intents[op], cancel, mode),
+              );
+              if (
+                result.ok ||
+                "questionCard" in result ||
+                result.message !== "Maturity request cancelled."
+              )
+                failures.push(
+                  cancel + " / " + mode + ": " + JSON.stringify(result),
+                );
+              expect(f.writes).not.toHaveBeenCalled();
+            }
+      expect(failures).toEqual([]);
+    },
+    60000,
+  );
+  it.each([note, action])(
+    "preserves quoted courtesy/cancellation text in %s",
+    async (op) => {
+      for (const courtesy of REQUEST_COURTESY_PHRASES) {
+        const content = "Cancel that, " + courtesy;
+        const f = fixture(op, { [op === note ? "note" : "title"]: content });
+        expect(
+          await f.prepare(intents[op].split(": ")[0] + ': "' + content + '"'),
+        ).toMatchObject({
+          ok: true,
+          leanMaturityPlan: {
+            values: {
+              [op === note ? "target_comment_text" : "target_title"]: content,
+            },
+          },
+        });
         expect(f.writes).not.toHaveBeenCalled();
-        expect(result.ok).toBe(true);
-      },
-    );
-  },
-);
+      }
+    },
+  );
+});

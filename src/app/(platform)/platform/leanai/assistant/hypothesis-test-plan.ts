@@ -23,6 +23,14 @@ import type {
   WorkspaceQuestion,
 } from "@/platform/ai/workspace-interactive";
 import { key, requireValid, ScheduleRefusal } from "./schedule-create-plan";
+import { normalizeStrictName } from "./strict-name-match";
+import {
+  groundCaseReference,
+  resolveCaseProposal,
+  groundCatalogueReference,
+  nameSlot,
+} from "./problem-solving-name-slots";
+import { isWithdrawn } from "./withdrawal";
 
 type Context = {
   supabase: SupabaseClient<Database>;
@@ -317,7 +325,8 @@ async function tests(c: Context, id: string, hs: Hypothesis[]) {
 function match<T>(all: T[], value: string, label: (r: T) => string) {
   return all.filter(
     (r) =>
-      key(label(r)) === key(value) || key(shortLabel(label(r))) === key(value),
+      normalizeStrictName(label(r)) === normalizeStrictName(value) ||
+      normalizeStrictName(shortLabel(label(r))) === normalizeStrictName(value),
   );
 }
 function choices<T>(rows: T[], all: T[], label: (r: T) => string) {
@@ -342,15 +351,17 @@ function caseChoices(rows: Case[], all: Case[]) {
 }
 function caseMatches(all: Case[], s: string) {
   const numbers = all.filter(
-    (r) => r.case_number && key(r.case_number) === key(s),
+    (r) =>
+      r.case_number &&
+      normalizeStrictName(r.case_number) === normalizeStrictName(s),
   );
   return numbers.length
     ? numbers
     : all.filter(
         (r) =>
-          key(r.title) === key(s) ||
-          key(caseLabel(r)) === key(s) ||
-          key(shortLabel(r.title)) === key(s),
+          normalizeStrictName(r.title) === normalizeStrictName(s) ||
+          normalizeStrictName(caseLabel(r)) === normalizeStrictName(s) ||
+          normalizeStrictName(shortLabel(r.title)) === normalizeStrictName(s),
       );
 }
 function choose<T>(
@@ -372,9 +383,35 @@ type Person = {
   display_name: string | null;
   status: string;
 };
-async function resolveOwner(c: Context, name: string | null) {
-  if (name === null || key(name) === "me")
+async function resolveOwner(
+  c: Context,
+  name: string | null,
+  texts?: readonly string[],
+) {
+  const ownerSlots = (text: string) => [
+    nameSlot(
+      text,
+      /\b(?:owner\s*[:=]?|owned\s+by|assign\s+(?:it|the test)\s+to)\s+/i,
+      /,\s*planned date\b|;\s*(?:planned date|date)\b/i,
+    ),
+  ];
+  if (
+    name === null ||
+    (texts ? normalizeStrictName(name) : key(name)) === "me"
+  ) {
+    if (name && texts)
+      requireValid(
+        groundCatalogueReference(
+          texts,
+          name,
+          [{ id: c.membershipId, name: "Me" }],
+          ownerSlots,
+          /(?:who|which|what).*owner/i,
+        ),
+        "The owner was not uniquely found.",
+      );
     return { id: c.membershipId, label: "Me" };
+  }
   const found = new Map<string, Person>();
   for (let page = 1; ; page++) {
     const r = await c.supabase.rpc(
@@ -400,8 +437,7 @@ async function resolveOwner(c: Context, name: string | null) {
       if (
         p.status === "active" &&
         uuid.safeParse(p.membership_id).success &&
-        p.display_name &&
-        key(p.display_name) === key(name)
+        p.display_name
       )
         found.set(p.membership_id, p);
     if (
@@ -410,11 +446,29 @@ async function resolveOwner(c: Context, name: string | null) {
     )
       break;
   }
+  const entries = [...found.values()].map((person) => ({
+    ...person,
+    id: person.membership_id,
+    name: person.display_name!,
+  }));
+  const exactSavedOwner = entries.filter(
+    (entry) => key(entry.name) === key(name),
+  );
+  const person = texts
+    ? groundCatalogueReference(
+        texts,
+        name,
+        entries,
+        ownerSlots,
+        /(?:who|which|what).*owner/i,
+      )
+    : exactSavedOwner.length === 1
+      ? exactSavedOwner[0]
+      : null;
   requireValid(
-    found.size === 1,
+    person,
     "The owner was not uniquely found in the active site directory. Try the exact name or Me.",
   );
-  const person = [...found.values()][0]!;
   return { id: person.membership_id, label: person.display_name! };
 }
 const realDate = (v: string) =>
@@ -440,6 +494,16 @@ function createGate(ts: Test[], question: string) {
 export async function prepareWorkspaceHypothesisTest(
   c: Context & { userTexts: readonly string[] },
 ) {
+  for (const message of [...c.userTexts].reverse()) {
+    if (isWithdrawn(message, { allowBareNo: /^my answers:/i.test(message) }))
+      return fail("OK, I won't make that change.");
+    if (
+      /^(?:(?:please|actually)[, ]+)*(?:(?:can|could|would)\s+you\s+)?(?:create|plan|add|complete|record|finish|cancel)\s+(?:an?\s+|the\s+)?(?:hypothesis\s+)?test\b/i.test(
+        message,
+      )
+    )
+      break;
+  }
   try {
     const { site, unitIds } = await scope(c);
     const texts = userAnswerTexts(c.userTexts);
@@ -447,8 +511,6 @@ export async function prepareWorkspaceHypothesisTest(
       c.userTexts.filter((t) => t.startsWith("My answers: ")),
     );
     const latest = userAnswerTexts(c.userTexts.slice(-1)).join(" ");
-    const supplied = (v: string | null | undefined): v is string =>
-      !!v && texts.some((t) => key(t).includes(key(v)));
     const isCreate =
       c.proposal.type === "problem_solving.create_hypothesis_test";
     const isComplete =
@@ -488,7 +550,8 @@ export async function prepareWorkspaceHypothesisTest(
         caseChoices(all.filter(open), all),
       );
     if (!d.target) return askCase();
-    const matches = caseMatches(all, d.target);
+    const exactCase = resolveCaseProposal(all, d.target);
+    const matches = exactCase ? [exactCase] : caseMatches(all, d.target);
     if (!matches.length) return fail(notFound);
     if (matches.length !== 1) {
       const opts = caseChoices(matches, all);
@@ -503,12 +566,39 @@ export async function prepareWorkspaceHypothesisTest(
     const row = matches[0]!;
     requireValid(open(row), closed);
     await permitted(c, row);
-    if (
-      !supplied(d.target) &&
-      !supplied(row.case_number) &&
-      !supplied(row.title)
-    )
-      return askCase();
+    const groundedCase = groundCaseReference(
+      c.userTexts,
+      d.target,
+      all,
+      (text) => {
+        const explicitCase = nameSlot(
+          text,
+          /\b(?:on|in|for)\s+(?=(?:the\s+)?case\s+)/i,
+          /\s+for\s+|;\s*(?:test|hypothesis|result|reason)\s*:/i,
+        );
+        if (explicitCase) return [explicitCase];
+        return [
+          nameSlot(
+            text,
+            /\b(?:create|plan|add|complete|cancel|record|finish)\s+(?:an?\s+|the\s+)?(?:hypothesis\s+)?test\s+(?:on|in|for)\s+/i,
+            /\s+for\s+|;\s*test\s*:|\s+hypothesis\s*:/i,
+          ),
+          nameSlot(text, /\bcase\s*:\s*/i, /;\s*(?:hypothesis|test)\s*:/i),
+        ];
+      },
+      Object.entries(d)
+        .filter(([field]) =>
+          [
+            "test_question",
+            "expected_result",
+            "method",
+            "actual_result",
+            "reason",
+          ].includes(field),
+        )
+        .map(([, value]) => (typeof value === "string" ? value : null)),
+    );
+    if (groundedCase?.id !== row.id) return askCase();
     const hs = await hypotheses(c, row.id);
     const ts = await tests(c, row.id, hs);
     const askH = () =>
@@ -521,9 +611,35 @@ export async function prepareWorkspaceHypothesisTest(
       );
     let h: Hypothesis | undefined;
     if (d.hypothesis) {
-      const matched = match(hs, d.hypothesis, (r) => r.statement);
-      if (matched.length !== 1 || !supplied(d.hypothesis)) return askH();
-      h = matched[0];
+      const selectedHypothesis = groundCatalogueReference(
+        c.userTexts,
+        d.hypothesis,
+        hs.map((row) => ({
+          ...row,
+          name: row.statement,
+          label: shortLabel(row.statement),
+        })),
+        (text) => [
+          nameSlot(
+            text,
+            /\bhypothesis\s*:\s*/i,
+            /;\s*(?:test|expected|method|result|reason)\s*:/i,
+          ),
+          nameSlot(
+            text,
+            /\b(?:create|plan|add|complete|cancel|record|finish)\s+(?:an?\s+|the\s+)?(?:hypothesis\s+)?test\s+(?:on|in|for)\s+.*?\bfor\s+(?:the\s+)?(?:hypothesis\s+)?/i,
+            /;\s*test\s*:/i,
+          ),
+          nameSlot(
+            text,
+            /\bfor\s+(?:the\s+)?hypothesis\s+/i,
+            /\s+(?:on|in)\s+(?:the\s+)?case\s+|;\s*test\s*:/i,
+          ),
+        ],
+        /(?:which|what).*hypothesis(?!\s+test)/i,
+      );
+      if (!selectedHypothesis) return askH();
+      h = selectedHypothesis;
       requireValid(h && testable(h), terminal);
     }
     let selected: Test | undefined;
@@ -543,9 +659,30 @@ export async function prepareWorkspaceHypothesisTest(
           (t) => t.test_question,
         );
       if ("test" in d && d.test) {
-        const matched = match(ts, d.test, (r) => r.test_question);
-        if (matched.length !== 1 || !supplied(d.test)) return askTest();
-        selected = matched[0];
+        const groundedTest = groundCatalogueReference(
+          c.userTexts,
+          d.test,
+          ts.map((row) => ({
+            ...row,
+            name: row.test_question,
+            label: shortLabel(row.test_question),
+          })),
+          (text) => [
+            nameSlot(
+              text,
+              /(?:^|;\s*)test\s*:\s*/i,
+              /;\s*(?:expected|method|result|reason)\s*:/i,
+            ),
+            nameSlot(
+              text,
+              /\b(?:complete|cancel|finish)\s+(?:the\s+)?(?:hypothesis\s+)?test\s+(?!on\s|for\s|in\s)/i,
+              /\s+(?:on|in|for)\s+(?:the\s+)?(?:case\s+)?|;\s*(?:result|reason)\s*:/i,
+            ),
+          ],
+          /(?:which|what).*(?:pending.*test|hypothesis test)/i,
+        );
+        if (!groundedTest) return askTest();
+        selected = groundedTest;
         requireValid(selected && isPending(selected), notPending);
         if (h && selected.hypothesis_id !== h.id) return askTest();
       } else if (h && eligible.length === 1) selected = eligible[0];
@@ -621,12 +758,10 @@ export async function prepareWorkspaceHypothesisTest(
           "How will the test be performed?",
         );
       if (
-        (d.owner &&
-          !ground(d.owner, [d.test_question, d.expected_result, d.method])) ||
-        (!d.owner &&
-          /\b(?:owner\s*[:=]|assign\s+(?:it|the test)\s+to|owned\s+by)\s*\S/i.test(
-            latest,
-          ))
+        !d.owner &&
+        /\b(?:owner\s*[:=]|assign\s+(?:it|the test)\s+to|owned\s+by)\s*\S/i.test(
+          latest,
+        )
       )
         return question(
           "hypothesis_test_owner",
@@ -634,7 +769,7 @@ export async function prepareWorkspaceHypothesisTest(
         );
       let owner;
       try {
-        owner = await resolveOwner(c, d.owner);
+        owner = await resolveOwner(c, d.owner, c.userTexts);
       } catch {
         return question(
           "hypothesis_test_owner",

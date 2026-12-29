@@ -10,6 +10,17 @@ import type {
   WorkspaceQuestion,
 } from "@/platform/ai/workspace-interactive";
 import { key, requireValid, ScheduleRefusal } from "./schedule-create-plan";
+import { normalizeStrictName, resolveRequestName } from "./strict-name-match";
+import {
+  caseNameCatalogue,
+  resolveCaseProposal,
+  earlyCaseSlots,
+  groundCaseReference,
+  pairedCaseRequest,
+  problemSolvingRequestWithdrawn,
+  groundCatalogueReference,
+  nameSlot,
+} from "./problem-solving-name-slots";
 
 type Context = {
   supabase: SupabaseClient<Database>;
@@ -317,11 +328,12 @@ function userAnswerTexts(texts: readonly string[]) {
 export async function prepareWorkspaceCaseActivation(
   c: Context & { userTexts: readonly string[] },
 ) {
+  if (problemSolvingRequestWithdrawn(c.userTexts, "activation"))
+    return fail("OK, I won't make that change.");
   try {
     const { site, unitIds } = await scope(c);
     const d = c.proposal.case_activation;
     const all = await cases(c, unitIds);
-    const userTexts = userAnswerTexts(c.userTexts);
     const latest = userAnswerTexts(c.userTexts.slice(-1)).join(" ");
     const requested = new Set(
       latest.match(/\b(?:PS|PPS)-\d+(?:-\d+)*\b/giu)?.map(key) ?? [],
@@ -336,14 +348,21 @@ export async function prepareWorkspaceCaseActivation(
       );
     if (!d.target) return askCase();
     const numbers = all.filter(
-      (r) => r.case_number && key(r.case_number) === key(d.target!),
+      (r) =>
+        r.case_number &&
+        normalizeStrictName(r.case_number) === normalizeStrictName(d.target!),
     );
-    const matches = numbers.length
-      ? numbers
-      : all.filter(
-          (r) =>
-            key(r.title) === key(d.target!) || key(label(r)) === key(d.target!),
-        );
+    const exact = resolveCaseProposal(all, d.target!);
+    const matches = exact
+      ? [exact]
+      : numbers.length
+        ? numbers
+        : caseNameCatalogue(all).filter((r) =>
+            [r.name, ...r.aliases].some(
+              (value) =>
+                normalizeStrictName(value) === normalizeStrictName(d.target!),
+            ),
+          );
     if (!matches.length) return fail(notFound);
     if (matches.length > 1) {
       const opts = choices(
@@ -368,18 +387,28 @@ export async function prepareWorkspaceCaseActivation(
     const row = matches[0]!;
     requireValid(eligible(row), closed);
     await permitted(c, row, unitIds);
-    const supplied = (v: string | null): v is string =>
-      !!v && userTexts.some((text) => key(text).includes(key(v)));
-    // Never accept a case the model invented from its own output.
-    if (
-      !supplied(d.target) &&
-      !supplied(row.case_number) &&
-      !supplied(row.title)
-    )
-      return askCase();
 
     const list = await methods(c, row);
     requireValid(list.length > 0, methodMissing);
+    const methodCatalogue = list.map((m) => ({
+      ...m,
+      name: m.name,
+      aliases: [m.code, m.builtin_code].filter((v): v is string => !!v),
+      label:
+        methodChoices(list).find(
+          (option) => option.value === m.code || option.value === m.name,
+        )?.label ?? m.name,
+    }));
+    if (
+      !groundCaseReference(
+        c.userTexts,
+        d.target,
+        all,
+        earlyCaseSlots("activation", undefined, all, methodCatalogue),
+      )
+    )
+      return askCase();
+
     const askMethod = () =>
       question(
         "case_activation_method",
@@ -387,11 +416,22 @@ export async function prepareWorkspaceCaseActivation(
         methodChoices(list),
       );
     if (!d.method) return askMethod();
-    const found = list.filter((m) =>
-      [m.name, m.code, m.builtin_code].some(
-        (v) => v && key(v) === key(d.method!),
-      ),
-    );
+    const exactMethod = resolveRequestName(d.method, null, methodCatalogue);
+    const found = exactMethod
+      ? [exactMethod]
+      : list.filter((m) =>
+          [
+            m.name,
+            m.code,
+            m.builtin_code,
+            ...methodChoices(list)
+              .filter((o) => o.value === m.code || o.value === m.name)
+              .map((o) => o.label),
+          ].some(
+            (v) =>
+              v && normalizeStrictName(v) === normalizeStrictName(d.method!),
+          ),
+        );
     if (!found.length)
       return row.method_version_id
         ? fail("Activation must use the case's pinned Problem Solving method.")
@@ -403,17 +443,17 @@ export async function prepareWorkspaceCaseActivation(
             "That Problem Solving method is ambiguous. Choose an exact method name.",
           );
     const method = found[0]!;
-    const methodSupplied = (value: string) =>
-      userTexts.some((text) => {
-        let remaining = key(text);
-        for (const phrase of [d.target, row.title, row.case_number])
-          if (phrase) remaining = remaining.replaceAll(key(phrase), " ");
-        return remaining.includes(key(value));
-      });
     if (
-      !methodSupplied(d.method) &&
-      !methodSupplied(method.name) &&
-      !methodSupplied(method.code)
+      !groundCatalogueReference(
+        c.userTexts,
+        d.method,
+        methodCatalogue,
+        (text) => [
+          nameSlot(text, /\bmethod:\s*/i),
+          pairedCaseRequest(text, "activation", all, methodCatalogue).value,
+        ],
+        /which.*\bmethod\b/i,
+      )
     )
       return askMethod();
     const stage = await firstStage(c, method.version.id);

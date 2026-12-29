@@ -1,5 +1,4 @@
-// Opt-in diagnostic matrix for already shipped planners. These tests deliberately
-// do not gate CI: run with LEANAI_REPORT_NAME_MATRIX=1 when reviewing regressions.
+// Shared required name and withdrawal regression matrix for workspace planners.
 const suffixes = [
   " Phase Two",
   " Team B",

@@ -27,6 +27,19 @@ import type {
   WorkspaceQuestion,
 } from "@/platform/ai/workspace-interactive";
 import { key, requireValid, ScheduleRefusal } from "./schedule-create-plan";
+import {
+  normalizeStrictName,
+  stripRequestLeadingCourtesy,
+} from "./strict-name-match";
+import {
+  groundCaseReference,
+  resolveCaseProposal,
+  isCaseCorrection,
+  caseCorrectionTurn,
+  groundCatalogueReference,
+  nameSlot,
+} from "./problem-solving-name-slots";
+import { isWithdrawn } from "./withdrawal";
 
 type Context = {
   supabase: SupabaseClient<Database>;
@@ -204,7 +217,8 @@ async function readCase(c: Context, id: string, units: string[]) {
 function match<T>(all: T[], value: string, label: (r: T) => string) {
   return all.filter(
     (r) =>
-      key(label(r)) === key(value) || key(shortLabel(label(r))) === key(value),
+      normalizeStrictName(label(r)) === normalizeStrictName(value) ||
+      normalizeStrictName(shortLabel(label(r))) === normalizeStrictName(value),
   );
 }
 function choices<T>(rows: T[], all: T[], label: (r: T) => string) {
@@ -232,16 +246,19 @@ function caseChoices(rows: Case[], all: Case[]) {
 }
 function caseMatches(all: Case[], s: string) {
   const numbers = all.filter(
-    (r) => r.case_number && key(r.case_number) === key(s),
+    (r) =>
+      r.case_number &&
+      normalizeStrictName(r.case_number) === normalizeStrictName(s),
   );
   return numbers.length
     ? numbers
     : all.filter(
         (r) =>
-          key(r.title) === key(s) ||
-          key(caseLabel(r)) === key(s) ||
-          key(shortLabel(caseLabel(r))) === key(s) ||
-          key(shortLabel(r.title)) === key(s),
+          normalizeStrictName(r.title) === normalizeStrictName(s) ||
+          normalizeStrictName(caseLabel(r)) === normalizeStrictName(s) ||
+          normalizeStrictName(shortLabel(caseLabel(r))) ===
+            normalizeStrictName(s) ||
+          normalizeStrictName(shortLabel(r.title)) === normalizeStrictName(s),
       );
 }
 
@@ -341,8 +358,6 @@ const contentValues = (c: Context, keepFind = false) =>
     .filter((v): v is string => typeof v === "string" && !!v);
 const requestStart =
   /^(?:(?:actually|instead|rather|please|now)[, ]+)*(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?|(?:i|we)(?:'d like to| would like to| want to| need to)\s+|let's\s+)?(?:update|change|edit|rewrite|revise|set|add|append|replace|swap|save|record|capture|document|log|create|close|mark)\b/i;
-const withdrawn =
-  /^(?:(?:actually|please|no)[, ]+)*(?:stop|cancel|dismiss|never mind)\b|^(?:(?:actually|please)[, ]+)*(?:no\s*[.!]?$|don't\s+do (?:it|that)\b|do not\s+do (?:it|that)\b)/i;
 const notARequest =
   /^(?:(?:actually|please)[, ]+)*(?:no\b|what if\b|what happens\b|how\b|should\b|if\b|when\b|unless\b|suppose\b|imagine\b|did\b|is\b|was\b|were\b|has\b|have\b|can (?:we|i)\b|could (?:we|i)\b|would (?:we|i)\b)|\b(?:don't|doesn't|didn't|do not|does not|did not|shouldn't|should not|wouldn't|would not|cannot|can't|never|no need)\b|\b(?:if|when|unless|provided that|only after|once)\b/i;
 
@@ -358,7 +373,7 @@ function requestingParts(text: string, c: Context, keepFind = false) {
     // Do not mask a leading instruction or a separate withdrawal. Only mask
     // values introduced within a request as its content.
     const pattern = new RegExp(
-      "(\\b(?:to|with|as|saying|because|since|replace|replacing|swap|swapping)\\s+|:\\s*|[\\u0022“‘])" +
+      "(\\b(?:to|with|as|saying|because|since|replace|replacing|swap|swapping)\\s+|:\\s*|\\s+-\\s+|[\\u0022“‘])" +
         escapeRegex(norm) +
         "(?=$|[\\s.,;!?\\u0022”’])",
       "gu",
@@ -377,7 +392,7 @@ function requestingParts(text: string, c: Context, keepFind = false) {
     .split(/(?<=[.!?])\s+|\n+/u)
     .map((part) =>
       part
-        .split(/\s+(?:because|since|so that)\b|:/i)[0]!
+        .split(/\s+(?:because|since|so that)\b|:|\s+-\s+/i)[0]!
         .replace(
           /\s+(?:and|but)\s+(?:please\s+)?(?:don't|do not)\s+(?:change|touch|update|edit)\s+(?:anything|other things|everything)\s+else\b.*$/i,
           "",
@@ -393,8 +408,9 @@ function classifyRequest(
   rows: Case[],
 ): Operation[] | null {
   const found = new Set<Operation>();
-  for (const request of requestingParts(text, c)) {
-    if (withdrawn.test(request) || notARequest.test(request)) return null;
+  for (const part of requestingParts(text, c)) {
+    const request = stripRequestLeadingCourtesy(part);
+    if (isWithdrawn(request) || notARequest.test(request)) return null;
     if (!requestStart.test(request)) continue;
     const edit =
       /\b(?:update|change|edit|rewrite|revise|set|add|append|replace|swap)\b/i;
@@ -446,10 +462,11 @@ function classifyRequest(
       const object = closure[1]!.trim();
       const reference = object.replace(/^the\s+/i, "");
       if (
-        /^(?:case(?:\s+.*)?|it|(?:ps|pps)[- ]?\d+(?:-\d+)*)$/i.test(
+        /^(?:(?:selected|this|that)\s+case|case(?:\s+.*)?|it|(?:ps|pps)[- ]?\d+(?:-\d+)*)$/i.test(
           reference,
         ) ||
         directCase ||
+        !!resolveCaseProposal(rows, reference) ||
         caseMatches(rows, reference).length > 0 ||
         (payload(c).target && key(payload(c).target!) === key(reference))
       ) {
@@ -464,7 +481,7 @@ function classifyRequest(
 const withoutPunctuation = (v: string) =>
   normalRequest(v).replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
 function followUpContent(c: Context, msg: string, index: number, rows: Case[]) {
-  if (index === 0 || withdrawn.test(normalRequest(msg))) return false;
+  if (index === 0 || isWithdrawn(msg)) return false;
   const normalized = withoutPunctuation(msg);
   if (
     /^(?:instead|actually|rather|can you|could you|would you|please)\b/i.test(
@@ -509,10 +526,31 @@ function intent(
 ) {
   for (let index = c.userTexts.length - 1; index >= 0; index--) {
     const msg = c.userTexts[index]!;
-    if (msg.startsWith("My answers: ") || followUpContent(c, msg, index, rows))
+    if (isWithdrawn(msg, { allowBareNo: /^my answers:/i.test(msg) }))
+      return { accepted: false, requestIndex: index, withdrawn: true };
+    if (
+      msg.startsWith("My answers: ") ||
+      (index > 0 && isCaseCorrection(msg)) ||
+      followUpContent(c, msg, index, rows)
+    )
+      continue;
+    // Unrelated follow-up text is not a replacement request.
+    if (
+      index > 0 &&
+      /^(?:use|change|select)\s+/i.test(normalRequest(msg)) &&
+      !/\b(?:problem statements?|target conditions?|sustain(?:ment)? plans?|lessons? learned|case)\b/i.test(
+        msg,
+      )
+    )
       continue;
     const classified = classifyRequest(msg, c, rows);
     if (classified === null) return { accepted: false, requestIndex: index };
+    if (
+      index > 0 &&
+      classified.length === 0 &&
+      caseCorrectionTurn(msg, rows, contentValues(c))
+    )
+      continue;
     if (classified.length > 1) {
       const selected = c.userTexts
         .slice(index + 1)
@@ -532,6 +570,8 @@ function intent(
     }
     if (classified.length === 1)
       return { accepted: classified[0] === op, requestIndex: index };
+    if (index > 0 && /^(?:use|change|select)\s+/i.test(normalRequest(msg)))
+      continue;
     if (requestStart.test(normalRequest(msg)))
       return { accepted: false, requestIndex: index };
   }
@@ -896,12 +936,19 @@ const display = (v: string | null | undefined) => visible(v ?? "Not set");
 export async function prepareWorkspaceCaseSustainClosure(
   c: Context & { userTexts: readonly string[] },
 ) {
+  for (const message of [...c.userTexts].reverse()) {
+    if (isWithdrawn(message, { allowBareNo: /^my answers:/i.test(message) }))
+      return fail("OK, I won't make that change.");
+    if (requestStart.test(stripRequestLeadingCourtesy(message))) break;
+  }
   try {
     const { site, unitIds } = await scope(c);
     const op = operation(c),
       d = payload(c);
     const rows = await cases(c, unitIds);
     const i = intent(c, op, rows);
+    if ("withdrawn" in i && i.withdrawn)
+      return fail("OK, I won't make that change.");
     if (i.accepted === "ambiguous")
       return question(
         "case_sustain_closure_action",
@@ -914,12 +961,19 @@ export async function prepareWorkspaceCaseSustainClosure(
     );
     const currentTexts = c.userTexts.slice(i.requestIndex);
     const texts = userAnswerTexts(currentTexts);
-    const supplied = (v: string | null | undefined) =>
-      !!v && texts.some((t) => key(t).includes(key(v)));
     const latest = texts.at(-1) ?? "";
     // Resolve actual references as well as number syntax. Count distinct
     // cases, ignoring a shorter title embedded in a longer matched title.
-    const references = currentTexts
+    let correctedAt = -1;
+    for (let index = currentTexts.length - 1; index > 0; index--) {
+      if (caseCorrectionTurn(currentTexts[index]!, rows, contentValues(c))) {
+        correctedAt = index;
+        break;
+      }
+    }
+    const referenceTurns =
+      correctedAt >= 0 ? currentTexts.slice(correctedAt) : currentTexts;
+    const references = referenceTurns
       .flatMap((t, index) =>
         t.startsWith("My answers: ")
           ? userAnswerTexts([t]).filter(
@@ -983,18 +1037,53 @@ export async function prepareWorkspaceCaseSustainClosure(
             "No unique safe case choice is available. Open the Problem Solving case page.",
           );
     if (!d.target) return askCase();
-    const found = caseMatches(rows, d.target);
+    const exactCase = resolveCaseProposal(rows, d.target);
+    const found = exactCase ? [exactCase] : caseMatches(rows, d.target);
     if (!found.length) return fail(notFound);
     if (found.length !== 1) return askCase();
     const row = found[0]!;
-    if (
-      !supplied(d.target) &&
-      !supplied(row.title) &&
-      !supplied(row.case_number) &&
-      !supplied(caseLabel(row)) &&
-      !supplied(shortLabel(caseLabel(row)))
-    )
-      return askCase();
+    const groundedCase = groundCaseReference(
+      c.userTexts,
+      d.target,
+      rows,
+      (text) => {
+        if (isClose(op))
+          return [
+            nameSlot(
+              text,
+              /\b(?:close|mark)\s+/i,
+              /\s+as\s+|\s+closed\b|\s+(?:because|since|so that)\b/i,
+            ),
+          ];
+        const field = isSustain(op)
+          ? "sustain(?:ment)? plans?"
+          : isLesson(op)
+            ? "lessons? learned"
+            : op === "update_problem_solving_problem_statement"
+              ? "problem statements?"
+              : "target conditions?";
+        const explicit = nameSlot(
+          text,
+          new RegExp("\\b" + field + "\\s+(?:on|for|in)\\s+", "i"),
+          /:(?![^:]*:)|\s+-\s+|,\s*(?:replace|append)\b|\s+to\s+/i,
+        );
+        // Partial edits may put the case at the end of the requesting clause.
+        if (explicit) return [explicit];
+        return [
+          /\s+on\s+/i.test(text.split(":")[0]!)
+            ? nameSlot(text, /\s+on\s+/i, /:(?![^:\n]*:)|\s+-\s+|\n/i)
+            : null,
+          // "Update the problem statement and don't change anything else PS-12: ..."
+          nameSlot(
+            text,
+            /^.*?\b(?:statement|condition|plan|lessons? learned|anything else)\??\s+(?=(?:PS|PPS)-)/i,
+            /:(?![^:\n]*:)|\s+-\s+|\n/i,
+          ),
+        ];
+      },
+      contentValues(c),
+    );
+    if (groundedCase?.id !== row.id) return askCase();
     gate(op, row);
     await permitted(c, row, op);
     const originals = currentValues(op, row);
@@ -1165,17 +1254,37 @@ export async function prepareWorkspaceCaseSustainClosure(
           choices(eligible, eligible, personLabel),
         );
       if (d.owner) {
-        if (!grounded(d.owner)) return askOwner();
-        const matched =
-          key(d.owner) === "case owner"
-            ? eligible.filter(
-                (p) => p.membership_id === row.owner_membership_id,
-              )
-            : key(d.owner) === "me"
-              ? eligible.filter((p) => p.membership_id === c.membershipId)
-              : match(eligible, d.owner, personLabel);
-        if (matched.length !== 1) return askOwner();
-        v.owner = matched[0]!.membership_id;
+        const candidates = eligible.map((p) => ({
+          ...p,
+          id: p.membership_id,
+          name: personLabel(p),
+          aliases: [
+            ...(p.membership_id === row.owner_membership_id
+              ? ["case owner"]
+              : []),
+            ...(p.membership_id === c.membershipId ? ["me"] : []),
+          ],
+        }));
+        const matched = groundCatalogueReference(
+          currentTexts,
+          d.owner,
+          candidates,
+          (text) => {
+            const owner = nameSlot(
+              text,
+              /\bowner\s*[:=]?\s+|\bowned\s+by\s+/i,
+              /;\s*|,\s*(?:monitoring|review date)\b/i,
+            );
+            if (owner) return [owner];
+            // Positional full sustain plan (standardised; owner; monitoring;
+            // review date) is one explicit grammar used by Question Cards.
+            const parts = text.split(/;\s*/);
+            return parts.length === 4 ? [parts[1]!.trim()] : [];
+          },
+          /(?:who|which|what).*owner/i,
+        );
+        if (!matched) return askOwner();
+        v.owner = matched.membership_id;
       }
       const owner = all.find((p) => p.membership_id === v.owner);
       if (!owner) return askOwner();
@@ -1260,8 +1369,8 @@ export async function prepareWorkspaceCaseSustainClosure(
         value: x,
       }));
       const outcomeGrounded = (v: string) =>
-        supplied(v) ||
-        supplied(closureOutcomeLabel(v)) ||
+        grounded(v) ||
+        grounded(closureOutcomeLabel(v)) ||
         texts.some((t) => {
           const norm = key(t);
           return v === "transferred"

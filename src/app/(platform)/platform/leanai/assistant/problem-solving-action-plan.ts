@@ -16,6 +16,16 @@ import type {
 
 import { dateInputToDueAt } from "@/lib/actions/status";
 import { key, requireValid, ScheduleRefusal } from "./schedule-create-plan";
+import { normalizeStrictName } from "./strict-name-match";
+import {
+  caseNameCatalogue,
+  resolveCaseProposal,
+  earlyCaseSlots,
+  groundCaseReference,
+  problemSolvingRequestWithdrawn,
+  groundCatalogueReference,
+  nameSlot,
+} from "./problem-solving-name-slots";
 
 type Context = {
   supabase: SupabaseClient<Database>;
@@ -317,8 +327,13 @@ type Person = {
   display_name: string | null;
   status: string;
 };
-async function resolveAssignee(c: Context, name: string | null) {
-  if (name === null || key(name) === "me")
+async function resolveAssignee(
+  c: Context,
+  name: string | null,
+  strict = false,
+) {
+  const normalize = strict ? normalizeStrictName : key;
+  if (name === null || normalize(name) === "me")
     return { id: c.membershipId, label: "Me" };
   const result = new Map<string, Person>();
   for (let page = 1; ; page++) {
@@ -346,7 +361,7 @@ async function resolveAssignee(c: Context, name: string | null) {
         p.status === "active" &&
         z.string().uuid().safeParse(p.membership_id).success &&
         p.display_name &&
-        key(p.display_name) === key(name)
+        normalize(p.display_name) === normalize(name)
       )
         result.set(p.membership_id, p);
     if (
@@ -381,6 +396,8 @@ function userAnswerTexts(texts: readonly string[]) {
 export async function prepareWorkspaceProblemSolvingAction(
   c: Context & { userTexts: readonly string[] },
 ) {
+  if (problemSolvingRequestWithdrawn(c.userTexts, "action"))
+    return fail("OK, I won't make that change.");
   try {
     const { site, unitIds } = await scope(c);
     const d = c.proposal.problem_solving_action;
@@ -402,14 +419,21 @@ export async function prepareWorkspaceProblemSolvingAction(
       );
     if (!d.target) return askCase();
     const numbers = all.filter(
-      (r) => r.case_number && key(r.case_number) === key(d.target!),
+      (r) =>
+        r.case_number &&
+        normalizeStrictName(r.case_number) === normalizeStrictName(d.target!),
     );
-    const matches = numbers.length
-      ? numbers
-      : all.filter(
-          (r) =>
-            key(r.title) === key(d.target!) || key(label(r)) === key(d.target!),
-        );
+    const exact = resolveCaseProposal(all, d.target!);
+    const matches = exact
+      ? [exact]
+      : numbers.length
+        ? numbers
+        : caseNameCatalogue(all).filter((r) =>
+            [r.name, ...r.aliases].some(
+              (value) =>
+                normalizeStrictName(value) === normalizeStrictName(d.target!),
+            ),
+          );
     if (!matches.length) return fail(notFound);
     if (matches.length > 1) {
       const opts = choices(
@@ -434,13 +458,14 @@ export async function prepareWorkspaceProblemSolvingAction(
     const row = matches[0]!;
     requireValid(eligible(row), inactive);
     await permitted(c, row, unitIds);
-    const supplied = (v: string | null): v is string =>
-      !!v && userTexts.some((text) => key(text).includes(key(v)));
-    // Never accept a case the model invented from its own output.
     if (
-      !supplied(d.target) &&
-      !supplied(row.case_number) &&
-      !supplied(row.title)
+      !groundCaseReference(
+        c.userTexts,
+        d.target,
+        all,
+        earlyCaseSlots("action"),
+        [d.title, d.description],
+      )
     )
       return askCase();
     // Context labels are grounded independently, not usable as evidence for
@@ -546,26 +571,36 @@ export async function prepareWorkspaceProblemSolvingAction(
       )
       .slice(0, 6)
       .map((x) => ({ label: x.label, value: x.label }));
-    const matchesParent = parentRows.filter(
-      (x) => d.linked_item && key(x.label) === key(d.linked_item),
-    );
-    const itemSupplied = suppliedApart(
+    const item = groundCatalogueReference(
+      c.userTexts,
       d.linked_item,
-      [d.target, row.case_number, row.title, label(row)],
-      /\bitem:\s*(.+)/u,
-      "Which exact linked item should this action belong to?",
+      parentRows.map((x) => ({ ...x, name: x.label })),
+      (text) => [
+        nameSlot(text, /\bitem:\s*/i, /\s+title:\s*/i),
+        nameSlot(
+          text,
+          /\baction\b.*?\s+item\s+(?!:)/i,
+          /\s+title:\s*|:\s*/i,
+          d.title,
+        ),
+      ],
+      /which.*\blinked item\s+should\b/i,
     );
-    if (matchesParent.length > 1 && itemSupplied)
+    const matchesParent = parentRows.filter(
+      (x) =>
+        d.linked_item &&
+        normalizeStrictName(x.label) === normalizeStrictName(d.linked_item),
+    );
+    if (!item && matchesParent.length > 1)
       return fail(
         "That linked item reference is ambiguous. Select the item directly on the case.",
       );
-    if (!itemSupplied || matchesParent.length !== 1)
+    if (!item)
       return question(
         "ps_action_item",
         "Which exact linked item should this action belong to?",
         options,
       );
-    const item = matchesParent[0]!;
     if (
       !suppliedApart(
         d.title,
@@ -620,18 +655,25 @@ export async function prepareWorkspaceProblemSolvingAction(
       return question("due_date", "What due date in YYYY-MM-DD?");
     if (
       d.assignee &&
-      !suppliedApart(
+      !groundCatalogueReference(
+        c.userTexts,
         d.assignee,
-        [...contextTexts, title, description, expectedResult, d.due_date],
-        /\bassign(?:ee)?(?: to)?:?\s*(.+)/u,
-        "Who should be assigned? Enter a name or Me.",
+        [{ id: "requested", name: d.assignee }],
+        (text) => [
+          nameSlot(
+            text,
+            /\bassign(?:ee)?(?:\s+to)?\s*:?\s+/i,
+            /,\s*(?:due|priority|description|expected(?: result)?)\b|\s+(?:due date|priority|description|expected result):\s*/i,
+          ),
+        ],
+        /who.*\bassigned\b/i,
       )
     )
       return question(
         "action_assignee",
         "Who should be assigned? Enter a name or Me.",
       );
-    const assignee = await resolveAssignee(c, d.assignee);
+    const assignee = await resolveAssignee(c, d.assignee, true);
     const existing = await items(c, row.id);
     const plan: ProblemSolvingActionPlan = {
       siteId: site.id,

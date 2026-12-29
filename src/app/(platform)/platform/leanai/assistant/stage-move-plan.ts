@@ -10,6 +10,17 @@ import type {
   WorkspaceQuestion,
 } from "@/platform/ai/workspace-interactive";
 import { key, requireValid, ScheduleRefusal } from "./schedule-create-plan";
+import { normalizeStrictName } from "./strict-name-match";
+import {
+  caseNameCatalogue,
+  resolveCaseProposal,
+  earlyCaseSlots,
+  groundCaseReference,
+  pairedCaseRequest,
+  problemSolvingRequestWithdrawn,
+  groundCatalogueReference,
+  nameSlot,
+} from "./problem-solving-name-slots";
 
 type Context = {
   supabase: SupabaseClient<Database>;
@@ -222,11 +233,12 @@ function userAnswerTexts(texts: readonly string[]) {
 export async function prepareWorkspaceStageMove(
   c: Context & { userTexts: readonly string[] },
 ) {
+  if (problemSolvingRequestWithdrawn(c.userTexts, "stage"))
+    return fail("OK, I won't make that change.");
   try {
     const { site, unitIds } = await scope(c);
     const d = c.proposal.stage_move;
     const all = await cases(c, unitIds);
-    const userTexts = userAnswerTexts(c.userTexts);
     const latest = userAnswerTexts(c.userTexts.slice(-1)).join(" ");
     const requested = new Set(
       latest.match(/\b(?:PS|PPS)-\d+(?:-\d+)*\b/giu)?.map(key) ?? [],
@@ -241,14 +253,21 @@ export async function prepareWorkspaceStageMove(
       );
     if (!d.target) return askCase();
     const numbers = all.filter(
-      (r) => r.case_number && key(r.case_number) === key(d.target!),
+      (r) =>
+        r.case_number &&
+        normalizeStrictName(r.case_number) === normalizeStrictName(d.target!),
     );
-    const matches = numbers.length
-      ? numbers
-      : all.filter(
-          (r) =>
-            key(r.title) === key(d.target!) || key(label(r)) === key(d.target!),
-        );
+    const exact = resolveCaseProposal(all, d.target!);
+    const matches = exact
+      ? [exact]
+      : numbers.length
+        ? numbers
+        : caseNameCatalogue(all).filter((r) =>
+            [r.name, ...r.aliases].some(
+              (value) =>
+                normalizeStrictName(value) === normalizeStrictName(d.target!),
+            ),
+          );
     if (!matches.length) return fail(notFound);
     if (matches.length > 1) {
       const opts = choices(
@@ -273,15 +292,6 @@ export async function prepareWorkspaceStageMove(
     const row = matches[0]!;
     requireValid(eligible(row), inactive);
     await permitted(c, row, unitIds);
-    const supplied = (v: string | null): v is string =>
-      !!v && userTexts.some((text) => key(text).includes(key(v)));
-    // Never accept a case the model invented from its own output.
-    if (
-      !supplied(d.target) &&
-      !supplied(row.case_number) &&
-      !supplied(row.title)
-    )
-      return askCase();
     requireValid(row.method_version_id, inactive);
     const list = await stages(c, row.method_version_id);
     const from = list.find((r) => r.id === row.current_method_stage_id);
@@ -313,40 +323,43 @@ export async function prepareWorkspaceStageMove(
         return [{ label: label.slice(0, 160) || "Stage", value }];
       })
       .slice(0, 6);
+    const stageCatalogue = list.map((r) => ({
+      ...r,
+      name: r.title,
+      aliases: [r.semantic_stage_key],
+      label:
+        validOptions.find(
+          (option) =>
+            option.value === r.semantic_stage_key || option.value === r.title,
+        )?.label ?? r.title,
+    }));
+    if (
+      !groundCaseReference(
+        c.userTexts,
+        d.target,
+        all,
+        earlyCaseSlots("stage", undefined, all, stageCatalogue),
+      )
+    )
+      return askCase();
     const askStage = () =>
       question(
         "case_stage",
         "Which stage should the case move to?",
         validOptions,
       );
-    const stageSupplied = (value: string) => {
-      const escaped = key(value).replace(/[.*+?^$${}()|[\]\\]/g, "\\$&");
-      if (!escaped) return false;
-      return userTexts.some((text) => {
-        let remaining = key(text);
-        for (const phrase of [d.target, row.title, row.case_number]) {
-          if (phrase) remaining = remaining.replace(key(phrase), " ");
-        }
-        return new RegExp(
-          "(^|[^\\p{L}\\p{N}_])" + escaped + "($|[^\\p{L}\\p{N}_])",
-          "u",
-        ).test(remaining);
-      });
-    };
     if (!d.stage) return askStage();
-    const matching = list.filter(
-      (r) =>
-        key(r.title) === key(d.stage!) ||
-        key(r.semantic_stage_key) === key(d.stage!),
+    const to = groundCatalogueReference(
+      c.userTexts,
+      d.stage,
+      stageCatalogue,
+      (text) => [
+        nameSlot(text, /\bstage:\s*/i),
+        pairedCaseRequest(text, "stage", all, stageCatalogue).value,
+      ],
+      /which.*\bstage\b/i,
     );
-    if (matching.length !== 1) return askStage();
-    const to = matching[0]!;
-    if (
-      !stageSupplied(d.stage) &&
-      !stageSupplied(to.title) &&
-      !stageSupplied(to.semantic_stage_key)
-    )
-      return askStage();
+    if (!to) return askStage();
     requireValid(to.id !== from?.id, "The case is already at that stage.");
     const plan: StageMovePlan = {
       siteId: site.id,

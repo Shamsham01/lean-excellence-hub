@@ -36,6 +36,11 @@ import {
   emptyCiProjectBenefitProposal,
   isWorkspaceGembaWalkProposal,
   isWorkspaceDraftProposal,
+  WORKSPACE_FIVE_S_AUDIT_QUESTION_FIELDS,
+  WORKSPACE_GEMBA_WALK_QUESTION_FIELDS,
+  WORKSPACE_HYPOTHESIS_TEST_QUESTION_FIELDS,
+  WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_QUESTION_FIELDS,
+  WORKSPACE_CASE_SUSTAIN_CLOSURE_QUESTION_FIELDS,
 } from "@/platform/ai/workspace-interactive";
 import { leanAiCostCapDenial } from "@/modules/billing/leanai-cost-cap-denial";
 import "server-only";
@@ -839,9 +844,11 @@ export async function sendLeanAiAssistantMessage(
         .slice(history.map(maturityText).lastIndexOf(true) + 1)
         .some((t) => otherMaturityModule(t) && !/^My answers:/i.test(t));
 
-    const withdrawal = pendingMaturity
-      ? maturityWithdrawal(resolved.sessionId, lastTurn, message)
-      : null;
+    const withdrawal =
+      pendingMaturity ||
+      (dedicatedWorkspace && !hasAttachments && moduleRoute === "maturity")
+        ? maturityWithdrawal(resolved.sessionId, lastTurn, message)
+        : null;
     const maturityTurn =
       dedicatedWorkspace &&
       !hasAttachments &&
@@ -1312,6 +1319,36 @@ export async function sendLeanAiAssistantMessage(
       envelope = { ...rest };
       const notes: string[] = [];
       const formOptions = workspaceKnowledge?.formOptions;
+      if (
+        dedicatedWorkspace &&
+        !hasAttachments &&
+        !record_proposal &&
+        question_card &&
+        isWithdrawn(message, { allowBareNo: true }) &&
+        question_card.questions.some(({ field_key }) =>
+          [
+            ...WORKSPACE_FIVE_S_AUDIT_QUESTION_FIELDS,
+            ...WORKSPACE_GEMBA_WALK_QUESTION_FIELDS,
+            ...WORKSPACE_HYPOTHESIS_TEST_QUESTION_FIELDS,
+            ...WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_QUESTION_FIELDS,
+            ...WORKSPACE_CASE_SUSTAIN_CLOSURE_QUESTION_FIELDS,
+            "case_stage",
+            "case_reference",
+            "case_activation_method",
+            "containment_description",
+            "current_condition_category",
+            "current_condition_statement",
+            "hypothesis_statement",
+            "countermeasure_title",
+            "ps_action_context",
+            "ps_action_item",
+          ].some((field) => field === field_key),
+        )
+      ) {
+        // A model-only clarification cannot revive an explicit withdrawal
+        // of a supported planner request. Bare No remains an answer.
+        return direct("OK, I won't make that change.");
+      }
       if (question_card) {
         const grounded = groundWorkspaceQuestionCard(
           question_card,
@@ -1890,10 +1927,21 @@ export async function sendLeanAiAssistantMessage(
                                                                       })();
           if (!valid.ok) {
             if (
-              isWorkspaceCiProjectBenefitProposal(record_proposal) &&
-              valid.message === "OK, I won't make that change."
+              valid.message === "OK, I won't make that change." &&
+              (isWorkspaceCiProjectBenefitProposal(record_proposal) ||
+                isWorkspaceFiveSAuditProposal(record_proposal) ||
+                isWorkspaceGembaWalkProposal(record_proposal) ||
+                record_proposal.type.startsWith("problem_solving."))
             ) {
+              // A verified withdrawal ends this request, even if the model
+              // returned its own question or proposal on the same turn.
               return direct(valid.message);
+            }
+            if (
+              isWorkspaceLeanMaturityProposal(record_proposal) &&
+              valid.message === cancelMessage
+            ) {
+              return direct(cancelMessage);
             }
             notes.push(valid.message);
             if ("questionCard" in valid && valid.questionCard) {
