@@ -4845,14 +4845,14 @@ test("LeanAI assigns a CI Project team member and completes a phase only after a
   };
   await ask("Add me to " + title + " as sponsor");
   const assign = workspace.getByRole("button", {
-    name: "Approve & Assign Team Member",
+    name: "Approve & Add Team Member",
     exact: true,
   });
   await expect(assign).toBeEnabled({ timeout: 45000 });
   expect(await sponsorCount()).toBe(0);
   await assign.click();
   await expect(
-    workspace.getByText("Project team member assigned", { exact: true }),
+    workspace.getByText("Project team member added", { exact: true }),
   ).toBeVisible({ timeout: 45000 });
   expect(await sponsorCount()).toBe(1);
   // Prepare the active project through the existing product lifecycle, never through LeanAI.
@@ -4871,7 +4871,7 @@ test("LeanAI assigns a CI Project team member and completes a phase only after a
   await workspace.getByRole("button", { name: "New conversation" }).click();
   await ask("Complete the Define phase of " + title);
   const complete = workspace.getByRole("button", {
-    name: "Approve & Complete Project Phase",
+    name: "Approve & Complete Phase",
     exact: true,
   });
   await expect(complete).toBeEnabled({ timeout: 45000 });

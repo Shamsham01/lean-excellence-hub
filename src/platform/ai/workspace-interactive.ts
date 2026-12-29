@@ -913,6 +913,9 @@ export const WORKSPACE_CI_PROJECT_BENEFIT_QUESTION_FIELDS = [
   "project_team_person",
   "project_team_role",
   "project_phase_reference",
+  "project_status_target",
+  "benefit_status_target",
+  "project_benefit_confirmation",
 ] as const;
 export const WORKSPACE_PROJECT_TEAM_ROLES = [
   "owner",

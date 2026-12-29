@@ -1,6 +1,8 @@
+import { isWithdrawn } from "./withdrawal";
 import {
   prepareWorkspaceCiProjectBenefit,
   ciProjectWriteIntent,
+  ciProjectWithdrawalRequest,
 } from "./ci-project-benefit-plan";
 import {
   ciProjectBenefitReadIntent,
@@ -564,6 +566,17 @@ export type AssistantChatInput = {
   workspaceRecordLinkTokens?: unknown;
 };
 
+// Direct status reads do not create an AI turn. Bind the pending read card
+// to the same organisation, member, site, conversation and last trusted turn.
+const pendingProjectWrites = new Map<
+  string,
+  { operation: "assign_team_member" | "complete_phase"; until: number }
+>();
+const pendingProjectReads = new Map<
+  string,
+  { request: string; prompt: string; until: number }
+>();
+
 export async function sendLeanAiAssistantMessage(
   input: AssistantChatInput,
   attachments: readonly WorkspaceAttachment[] = [],
@@ -756,21 +769,61 @@ export async function sendLeanAiAssistantMessage(
       (resolved.detail as { messages?: { id: string }[] }).messages?.at(-1)
         ?.id ?? "";
     const maturityText = (v: string) => maturityModuleRoute(v) === "maturity";
+    const projectTurnKey = (turn: string) =>
+      JSON.stringify([
+        view.organisationId,
+        view.membershipId,
+        resolved.sessionId,
+        siteUnitId,
+        conversationStartedAt,
+        turn,
+      ]);
+    const projectReadKey = projectTurnKey(lastTurn);
+    for (const [key, value] of pendingProjectWrites) {
+      if (value.until < Date.now()) pendingProjectWrites.delete(key);
+    }
+    const pendingWrite = pendingProjectWrites.get(projectReadKey);
+    pendingProjectWrites.delete(projectReadKey);
+    for (const [key, value] of pendingProjectReads) {
+      if (value.until < Date.now()) pendingProjectReads.delete(key);
+    }
+    const pendingRead = pendingProjectReads.get(projectReadKey);
+    const readContinuation =
+      pendingRead &&
+      (isWithdrawn(message) ||
+        (/^My answers:/i.test(message) && message.includes(pendingRead.prompt)))
+        ? [pendingRead.request]
+        : undefined;
+    pendingProjectReads.delete(projectReadKey);
     const projectRead =
       dedicatedWorkspace &&
       !hasAttachments &&
-      ciProjectBenefitReadIntent(message);
+      (readContinuation
+        ? ciProjectBenefitReadIntent(message, readContinuation)
+        : ciProjectBenefitReadIntent(message));
     const requestedProjectWrite =
-      dedicatedWorkspace &&
-      !hasAttachments &&
-      !/^My answers:/i.test(message) &&
-      /\bproject\b/i.test(message)
-        ? ciProjectWriteIntent(message)
+      dedicatedWorkspace && !hasAttachments
+        ? /^My answers:/i.test(message)
+          ? (pendingWrite?.operation ?? null)
+          : ciProjectWriteIntent(message)
         : null;
+    // Coordinated start requests are multiple actions, not a Maturity
+    // qualifier. Keep the shipped catalogue-name routing unchanged.
+    const coordinatedStarts =
+      /^(?:(?:please|can you|could you|would you)\s+)*(?:start|begin|open)\s+(?:an? |the )?(gemba walks?|5s audits?|skills? assessments?|maturity assessments?)\s*(?:,?\s*(?:and|then)\s+)(?:(?:start|begin|open)\s+)?(?:an? |the )?(gemba walks?|5s audits?|skills? assessments?|maturity assessments?)\b/i.exec(
+        message,
+      );
+    const multipleModuleStart = Boolean(
+      coordinatedStarts &&
+      /^maturity/i.test(coordinatedStarts[1]!) !==
+        /^maturity/i.test(coordinatedStarts[2]!),
+    );
     const moduleRoute =
       projectRead || requestedProjectWrite
         ? "unspecified"
-        : maturityModuleRoute(message);
+        : multipleModuleStart
+          ? "ambiguous"
+          : maturityModuleRoute(message);
     const ambiguousMaturity =
       dedicatedWorkspace &&
       !hasAttachments &&
@@ -820,16 +873,43 @@ export async function sendLeanAiAssistantMessage(
           : null,
       },
     });
+    const lastProjectRequest = [...history]
+      .reverse()
+      .find((text) => !/^My answers:/i.test(text));
+    if (
+      dedicatedWorkspace &&
+      !hasAttachments &&
+      isWithdrawn(message) &&
+      (readContinuation ||
+        pendingWrite ||
+        requestedProjectWrite ||
+        ciProjectWithdrawalRequest(message) ||
+        (lastProjectRequest && ciProjectWriteIntent(lastProjectRequest)))
+    ) {
+      return direct("OK, I won't make that change.");
+    }
     if (projectRead) {
-      const read = await readWorkspaceCiProjectBenefit(
-        maturityContext,
-        message,
-      );
+      const read = readContinuation
+        ? await readWorkspaceCiProjectBenefit(
+            maturityContext,
+            message,
+            readContinuation,
+          )
+        : await readWorkspaceCiProjectBenefit(maturityContext, message);
+      const card = parseWorkspaceQuestionCard(read.questionCard);
+      if (card?.questions[0]) {
+        pendingProjectReads.set(projectReadKey, {
+          request: readContinuation?.[0] ?? message,
+          prompt: card.questions[0].prompt,
+          until: Date.now() + 30 * 60 * 1000,
+        });
+      }
       const response = direct(read.message, read.href);
       return {
         ...response,
         envelope: {
           ...response.envelope,
+          ...(card ? { question_card: card } : {}),
           suggested_next_step: read.href
             ? {
                 label: read.href.startsWith("/platform/benefits")
@@ -1809,6 +1889,12 @@ export async function sendLeanAiAssistantMessage(
                                                                         };
                                                                       })();
           if (!valid.ok) {
+            if (
+              isWorkspaceCiProjectBenefitProposal(record_proposal) &&
+              valid.message === "OK, I won't make that change."
+            ) {
+              return direct(valid.message);
+            }
             notes.push(valid.message);
             if ("questionCard" in valid && valid.questionCard) {
               const verifiedQuestion = parseWorkspaceQuestionCard(
@@ -2168,6 +2254,17 @@ export async function sendLeanAiAssistantMessage(
       );
     }
 
+    if (
+      dedicatedWorkspace &&
+      !hasAttachments &&
+      (recordApproval || envelope.question_card) &&
+      requestedProjectWrite
+    ) {
+      pendingProjectWrites.set(projectTurnKey(result.assistantMessageId), {
+        operation: requestedProjectWrite,
+        until: Date.now() + 30 * 60 * 1000,
+      });
+    }
     return {
       ok: true,
       sessionId: resolved.sessionId,

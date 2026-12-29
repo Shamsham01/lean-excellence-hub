@@ -7,6 +7,7 @@ import {
   parseWorkspaceRecordProposal,
   emptyCiProjectBenefitProposal,
   type WorkspaceCiProjectBenefitProposal,
+  parseWorkspaceQuestionCard,
 } from "@/platform/ai/workspace-interactive";
 import {
   prepareWorkspaceCiProjectBenefit,
@@ -730,16 +731,16 @@ describe("Step 34 proposal grounding and approval safeguards", () => {
 });
 
 describe("project mutation permission matrix", () => {
-  it("allows a pre-active creator with product manage permission but no project-unit grant", async () => {
+  it("denies a pre-active creator with product manage permission but no project-unit grant", async () => {
     const f = fixture("assign_team_member");
     scoped.mockResolvedValue(false);
     f.row.created_by_membership_id = f.c.membershipId;
-    expect((await prepareWorkspaceCiProjectBenefit(f.c)).ok).toBe(true);
+    expect((await prepareWorkspaceCiProjectBenefit(f.c)).ok).toBe(false);
     permission.mockResolvedValue(false);
     expect((await prepareWorkspaceCiProjectBenefit(f.c)).ok).toBe(false);
   });
   it.each(["assign_team_member", "complete_phase"] as const)(
-    "requires the correct scoped manage grant unless the pre-active creator exception applies (%s)",
+    "requires the correct scoped manage grant (%s)",
     async (op) => {
       const f = fixture(op);
       scoped.mockResolvedValue(false);
@@ -772,5 +773,281 @@ describe("routing does not replace legacy proposals", () => {
     expect(ciProjectWriteIntent("Complete the project phase Define")).toBe(
       "complete_phase",
     );
+  });
+});
+
+const nameVariants = (name: string) => [
+  ...[
+    "Phase Two",
+    "Team B",
+    "Project X",
+    "Member Drive",
+    "and more",
+    "then before",
+    "after",
+    "owner",
+    "sponsor",
+    "facilitator",
+    "role",
+    "completed",
+    "submitted",
+    "5S",
+    "Gemba",
+    "maturity",
+    "skill",
+    "Extended",
+    "(night)",
+    ") North",
+    '" North',
+  ].map((x) => name + " " + x),
+  ...["?", ".", "!", ":", ";", ",", "+", "→", "=", "|", "~", "/", "—"].flatMap(
+    (x) => [name + x + " North", "North" + x + " " + name],
+  ),
+];
+function assertQuestion(
+  r: Awaited<ReturnType<typeof prepareWorkspaceCiProjectBenefit>>,
+) {
+  expect(r.ok).toBe(false);
+  expect(r).toHaveProperty("questionCard");
+  if ("questionCard" in r && r.questionCard) {
+    const card = parseWorkspaceQuestionCard(r.questionCard);
+    expect(card).toBeDefined();
+    const labels = card!.questions.flatMap((q) =>
+      q.options.map((o) => o.label.toLowerCase()),
+    );
+    expect(new Set(labels).size).toBe(labels.length);
+  }
+}
+describe("generated write-name variants", () => {
+  const records = [
+    { kind: "target", name: "Guard retrofit", op: "assign_team_member" },
+    { kind: "target", name: "PROJ-2026-0007", op: "assign_team_member" },
+    { kind: "person", name: "Ada Smith", op: "assign_team_member" },
+    { kind: "person", name: "Old Owner", op: "assign_team_member" },
+    { kind: "phase", name: "Define", op: "complete_phase" },
+    { kind: "phase", name: "Measure", op: "complete_phase" },
+  ] as const;
+  const request = (kind: string, name: string) =>
+    kind === "target"
+      ? "Add Ada Smith to the team of " + name + " as member"
+      : kind === "person"
+        ? "Add " + name + " to the team of PROJ-2026-0007 as member"
+        : "Complete " + name + " phase of PROJ-2026-0007";
+  const prompt = (kind: string) =>
+    kind === "target"
+      ? "Which CI Project?"
+      : kind === "person"
+        ? "Who should join the CI Project team?"
+        : "Which current phase should be completed?";
+  for (const { kind, name, op } of records) {
+    for (const longer of nameVariants(name)) {
+      for (const format of ["request", "quoted", "card"]) {
+        it("rejects " + kind + " " + format + " " + longer, async () => {
+          const f = fixture(op, { [kind]: name });
+          if (kind === "phase" && name === "Measure") {
+            f.phase.status = "completed";
+            f.next.status = "in_progress";
+          }
+          f.c.userTexts =
+            format === "card"
+              ? [
+                  request(kind, name),
+                  "My answers: 1) " + prompt(kind) + " → " + longer,
+                ]
+              : [
+                  request(
+                    kind,
+                    format === "quoted" ? '"' + longer + '"' : longer,
+                  ),
+                ];
+          assertQuestion(await prepareWorkspaceCiProjectBenefit(f.c));
+          expect(f.write).not.toHaveBeenCalled();
+        });
+      }
+    }
+    for (const exact of [
+      name,
+      name.toUpperCase(),
+      '"' + name + '"',
+      name + ".",
+    ]) {
+      it("accepts exact " + kind + " " + exact, async () => {
+        const f = fixture(op, { [kind]: name });
+        if (kind === "phase" && name === "Measure") {
+          f.phase.status = "completed";
+          f.next.status = "in_progress";
+        }
+        f.c.userTexts = [request(kind, exact)];
+        expect((await prepareWorkspaceCiProjectBenefit(f.c)).ok).toBe(true);
+      });
+    }
+  }
+});
+describe("generated project withdrawals", () => {
+  for (const op of ["assign_team_member", "complete_phase"] as const)
+    for (const ending of [
+      "Actually, leave it",
+      "Actually, cancel that",
+      "Cancel that",
+      "Scratch that",
+      "No, cancel",
+      "Never mind",
+      "Forget it",
+      "Don't bother",
+      "Stop",
+      "Leave it",
+      "Cancel",
+    ])
+      for (const format of ["same message", "card", "next turn"])
+        it(op + " refuses " + ending + " " + format, async () => {
+          const f = fixture(op);
+          if (format === "same message") f.c.userTexts[0] += ". " + ending;
+          else
+            f.c.userTexts.push(
+              format === "card"
+                ? "My answers: 1) Continue? → " + ending
+                : ending,
+            );
+          const r = await prepareWorkspaceCiProjectBenefit(f.c);
+          expect(r).toMatchObject({
+            ok: false,
+            message: "OK, I won't make that change.",
+          });
+          expect(r).not.toHaveProperty("questionCard");
+          expect(f.write).not.toHaveBeenCalled();
+        });
+  it("allows quoted cancellation words within a project name", async () => {
+    const f = fixture("assign_team_member", {
+      target: "Guard retrofit. Cancel that",
+    });
+    f.row.title = "Guard retrofit. Cancel that";
+    f.c.userTexts = [
+      'Add Ada Smith to the team of "Guard retrofit. Cancel that" as member',
+    ];
+    expect((await prepareWorkspaceCiProjectBenefit(f.c)).ok).toBe(true);
+  });
+});
+describe("review phase messages and owner details", () => {
+  it.each([
+    "Move PROJ-2026-0007 to the next phase",
+    "Close the Define phase of PROJ-2026-0007",
+    "Complete the phase of PROJ-2026-0007",
+  ])("accepts %s", async (text) => {
+    const f = fixture("complete_phase", { phase: null });
+    f.c.userTexts = [text];
+    expect((await prepareWorkspaceCiProjectBenefit(f.c)).ok).toBe(true);
+  });
+  it("gives the other phase status and current phase, without a card", async () => {
+    const f = fixture("complete_phase", { phase: "Measure" });
+    f.c.userTexts = ["Complete Measure phase of PROJ-2026-0007"];
+    const r = await prepareWorkspaceCiProjectBenefit(f.c);
+    expect(r).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/Measure.*Not started.*Define/i),
+    });
+    expect(r).not.toHaveProperty("questionCard");
+  });
+  it("names the current owner", async () => {
+    const f = fixture("assign_team_member", { role: "owner" });
+    f.c.userTexts = ["Assign Ada Smith as owner of PROJ-2026-0007"];
+    expect(await prepareWorkspaceCiProjectBenefit(f.c)).toMatchObject({
+      ok: true,
+      preview: {
+        note: expect.stringContaining(
+          "This replaces Old Owner as project owner",
+        ),
+      },
+    });
+  });
+});
+describe("scoped permissions at every write boundary", () => {
+  for (const op of ["assign_team_member", "complete_phase"] as const)
+    for (const grant of ["creator", "another unit", "org-wide", "none"])
+      it(op + " " + grant, async () => {
+        const f = fixture(op);
+        if (grant === "creator")
+          f.row.created_by_membership_id = f.c.membershipId;
+        const grantPermission = () =>
+          scoped.mockImplementation(
+            async (_key, unit) => grant === "org-wide" && !unit,
+          );
+        const p = await prepare(f);
+        grantPermission();
+        expect((await prepareWorkspaceCiProjectBenefit(f.c)).ok).toBe(
+          grant === "org-wide",
+        );
+        const token = randomUUID();
+        expect((await applyWorkspaceCiProjectBenefit(f.c, p, token)).ok).toBe(
+          grant === "org-wide",
+        );
+        scoped.mockResolvedValue(true);
+        const lostToken = randomUUID();
+        f.mode.lost = true;
+        if (grant !== "org-wide")
+          expect(
+            (await applyWorkspaceCiProjectBenefit(f.c, p, lostToken)).ok,
+          ).toBe(true);
+        grantPermission();
+        expect(
+          (await validateCiProjectBenefitReceipt(f.c, p, f.projectId)).ok,
+        ).toBe(grant === "org-wide");
+        expect(
+          (
+            await applyWorkspaceCiProjectBenefit(
+              f.c,
+              p,
+              grant === "org-wide" ? token : lostToken,
+            )
+          ).ok,
+        ).toBe(grant === "org-wide");
+        expect(f.write).toHaveBeenCalledTimes(1);
+      });
+});
+
+describe("explicit corrections and unique project options", () => {
+  it("accepts a corrected option for an originally unresolved project name", async () => {
+    const f = fixture("assign_team_member", { target: "Guard retrofit" });
+    f.c.userTexts = [
+      "Add Ada Smith to the team of Guard retrofit Phase Two as member",
+    ];
+    const result = await prepareWorkspaceCiProjectBenefit(f.c);
+    assertQuestion(result);
+    if (!("questionCard" in result) || !result.questionCard)
+      throw Error("Missing card");
+    const option = parseWorkspaceQuestionCard(result.questionCard)!
+      .questions[0]!.options[0]!.label;
+    f.c.userTexts.push("My answers: 1) Which CI Project? → " + option);
+    expect((await prepareWorkspaceCiProjectBenefit(f.c)).ok).toBe(true);
+  });
+  it("disambiguates duplicate titles and accepts the selected label", async () => {
+    const f = fixture("assign_team_member", { target: "Guard retrofit" });
+    f.tables.ci_projects!.push({
+      ...f.row,
+      id: randomUUID(),
+      project_number: "PROJ-2026-0008",
+      status: "submitted",
+    });
+    f.c.userTexts = ["Add Ada Smith to the team of Guard retrofit as member"];
+    const result = await prepareWorkspaceCiProjectBenefit(f.c);
+    assertQuestion(result);
+    if (!("questionCard" in result) || !result.questionCard)
+      throw Error("Missing card");
+    const options = parseWorkspaceQuestionCard(result.questionCard)!
+      .questions[0]!.options;
+    expect(options).toHaveLength(2);
+    const selected = options.find((o) => o.label.includes("0007"))!;
+    f.c.userTexts.push("My answers: 1) Which CI Project? → " + selected.label);
+    expect(await prepareWorkspaceCiProjectBenefit(f.c)).toMatchObject({
+      ok: true,
+      ciProjectBenefitPlan: { projectId: f.projectId },
+    });
+  });
+  it("selects the current phase after a project card, without forcing a phase selection", async () => {
+    const f = fixture("complete_phase", { phase: null });
+    f.c.userTexts = [
+      "Complete the current phase of the CI Project",
+      "My answers: 1) Which CI Project? → PROJ-2026-0007",
+    ];
+    expect((await prepareWorkspaceCiProjectBenefit(f.c)).ok).toBe(true);
   });
 });

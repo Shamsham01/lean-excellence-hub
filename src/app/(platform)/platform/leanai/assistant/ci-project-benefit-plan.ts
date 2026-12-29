@@ -27,7 +27,15 @@ import type {
   WorkspaceCiProjectBenefitProposal,
   WorkspaceQuestion,
 } from "@/platform/ai/workspace-interactive";
-import { key, requireValid, ScheduleRefusal } from "./schedule-create-plan";
+import { requireValid, ScheduleRefusal } from "./schedule-create-plan";
+import {
+  cardAnswerValues,
+  normalizeStrictName as normal,
+  resolveStrictName,
+  strictNameOptions,
+  type StrictNameEntry,
+} from "./strict-name-match";
+import { isWithdrawn } from "./withdrawal";
 
 type Context = {
   supabase: SupabaseClient<Database>;
@@ -83,18 +91,6 @@ const visible = (v: string) =>
     .trim();
 const label = (p: Project) =>
   visible([p.project_number, p.title].filter(Boolean).join(" · "));
-const shortLabel = (v: string) =>
-  visible(v).length > 160
-    ? visible(v).slice(0, 159).trimEnd() + "…"
-    : visible(v);
-const literal = (v: string) => v.replace(/[.*+?^$${}()|[\]\\]/g, "\\$&");
-const normal = (v: string) => key(v.replace(/[‘’]/g, "'"));
-const contains = (t: string, v: string) =>
-  !!v &&
-  new RegExp(
-    "(?<![\\p{L}\\p{N}])" + literal(normal(v)) + "(?![\\p{L}\\p{N}])",
-    "u",
-  ).test(normal(t));
 const same = (a: unknown, b: unknown) => hash(a) === hash(b);
 function hash(x: unknown) {
   const stable = (v: unknown): unknown =>
@@ -133,17 +129,10 @@ function question(
     },
   };
 }
-function choices<T>(list: T[], get: (v: T) => string) {
-  return list
-    .flatMap((v) => {
-      const text = shortLabel(get(v));
-      return text &&
-        list.filter((x) => normal(shortLabel(get(x))) === normal(text))
-          .length === 1
-        ? [{ label: text, value: text }]
-        : [];
-    })
-    .slice(0, 6);
+function choices(list: StrictNameEntry[]) {
+  return strictNameOptions(list)
+    .slice(0, 6)
+    .map(({ label }) => ({ label, value: label }));
 }
 async function scope(c: Context) {
   const site =
@@ -245,13 +234,7 @@ async function permitted(c: Context, p: Project, units: string[]) {
   const manage =
     (await currentMemberHasScopedPermission("projects.manage")) ||
     (await currentMemberHasScopedPermission("projects.manage", p.unit_id));
-  requireValid(
-    manage ||
-      (operation(c) === "assign_team_member" &&
-        isPreActiveProjectStatus(p.status) &&
-        p.created_by_membership_id === c.membershipId),
-    denied,
-  );
+  requireValid(manage, denied);
 }
 async function state(c: Context, project: Project, units: string[]) {
   await permitted(c, project, units);
@@ -308,184 +291,227 @@ async function people(c: Context) {
   return [...found.values()];
 }
 const roles = ["owner", "sponsor", "facilitator", "member"];
-function projectAliases(p: Project) {
-  return [
-    p.project_number ?? "",
-    p.title,
-    label(p),
-    shortLabel(label(p)),
-  ].filter(Boolean);
-}
-function phaseAliases(p: Phase) {
-  return [
-    p.title_snapshot,
-    p.phase_key_snapshot,
-    shortLabel(p.title_snapshot),
-  ].filter(Boolean);
-}
-function resolve<T>(
-  list: T[],
-  name: string | null,
-  texts: string[],
-  aliases: (x: T) => string[],
-) {
-  if (!name) return [];
-  const exact = list.filter((x) =>
-    aliases(x).some((a) => normal(a) === normal(name)),
+type Slots = {
+  operation: Operation;
+  target?: string | undefined;
+  person?: string | undefined;
+  role?: string | undefined;
+  phase?: string | undefined;
+};
+function parseRequest(text: string): Slots | null {
+  const r = text
+    .trim()
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/[.!?]$/, "")
+    .replace(
+      /^(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:i'd like to\s+|let's\s+)?/i,
+      "",
+    );
+  // A complete slot is captured before resolving any catalogue entry.
+  // Delimiters are the operation's grammatical syntax, not name keywords.
+  const team = r.match(
+    /^(?:add|assign|put|appoint|make)\s+(.+?)\s+(?:to|on|onto)\s+(?:the\s+)?team\s+(?:of|for|on)\s+(.+?)\s+as\s+(?:(?:a|an|the)\s+)?(owner|sponsor|facilitator|member)$/i,
   );
-  const refs = new Set<T>();
-  for (const t of texts) {
-    // Suppress a shorter name when it appears inside a longer catalogue name.
-    const hits = list.flatMap((x) =>
-      aliases(x).flatMap((a) =>
-        Array.from(
-          normal(t).matchAll(
-            new RegExp(
-              "(?<![\\p{L}\\p{N}])" + literal(normal(a)) + "(?![\\p{L}\\p{N}])",
-              "gu",
-            ),
-          ),
-          (m) => ({ x, start: m.index!, end: m.index! + m[0].length }),
-        ),
-      ),
-    );
-    const longest = hits.filter(
-      (h) =>
-        !hits.some(
-          (o) =>
-            o.start <= h.start &&
-            o.end >= h.end &&
-            (o.start < h.start || o.end > h.end),
-        ),
-    );
-    for (const h of longest) {
-      const prefix = normal(t).slice(0, h.start);
-      const before = prefix.replace(/[\s\p{P}\p{S}]+$/u, "");
-      const prior = longest.some(
-        (o) =>
-          o.end <= h.start &&
-          !normal(t)
-            .slice(o.end, h.start)
-            .replace(/[\s,·]/g, ""),
-      );
-      if (
-        !prior &&
-        /[\p{L}\p{N}]$/u.test(before) &&
-        !/(?:^|\s)(?:the|a|an|at|to|for|in|on|of|as|with|from|project|team|role|member|owner|sponsor|facilitator|phase|assign|add|appoint|make|complete|finish|please|and|then|named|called|question)\b$/i.test(
-          before,
-        )
-      )
-        return [];
-      const suffix = normal(t).slice(h.end);
-      const tail = suffix.replace(/^[\s\p{P}\p{S}]+/u, "");
-      const separated =
-        /^\s*,/.test(suffix) &&
-        longest.some(
-          (o) =>
-            o.start >= h.end &&
-            !normal(t).slice(h.end, o.start).replace(/[\s,]/g, ""),
-        );
-      // An unknown extension to an otherwise recognisable selector is not
-      // evidence for the shorter name. A normal command clause may follow it.
-      if (
-        !separated &&
-        /^[\p{L}\p{N}]/u.test(tail) &&
-        !/^(?:as|to|for|in|on|of|at|with|from|please|thanks|now|immediately|phase|project|ci project|team|role|owner|member|sponsor|facilitator|and|then|before|after)\b/i.test(
-          tail,
-        )
-      ) {
-        return [];
-      }
-      refs.add(h.x);
-    }
+  if (team)
+    return {
+      operation: "assign_team_member",
+      person: team[1],
+      target: team[2],
+      role: team[3],
+    };
+  const teamAfter = r.match(
+    /^(?:add|assign|put|appoint|make)\s+(.+?)\s+(?:to|on|onto)\s+(?:the\s+)?(.+?)\s+as\s+(?:(?:a|an|the)\s+)?(owner|sponsor|facilitator|member)$/i,
+  );
+  if (teamAfter)
+    return {
+      operation: "assign_team_member",
+      person: teamAfter[1],
+      target: teamAfter[2]!.replace(/\s+team$/i, ""),
+      role: teamAfter[3],
+    };
+  const teamWithoutRole = r.match(
+    /^(?:add|assign|put|appoint|make)\s+(.+?)\s+(?:to|on|onto)\s+(?:the\s+)?team\s+(?:of|for|on)\s+(.+)$/i,
+  );
+  if (teamWithoutRole)
+    return {
+      operation: "assign_team_member",
+      person: teamWithoutRole[1],
+      target: teamWithoutRole[2],
+    };
+  const roleFirst = r.match(
+    /^(?:add|assign|put|appoint|make)\s+(.+?)\s+as\s+(?:(?:a|an|the)\s+)?(owner|sponsor|facilitator|member)\s+(?:of|to|on|for)\s+(.+)$/i,
+  );
+  if (roleFirst)
+    return {
+      operation: "assign_team_member",
+      person: roleFirst[1],
+      role: roleFirst[2],
+      target: roleFirst[3],
+    };
+  const next = r.match(/^move\s+(.+?)\s+to\s+the\s+next\s+phase$/i);
+  if (next) return { operation: "complete_phase", target: next[1] };
+  const phase = r.match(
+    /^(?:complete|finish|close)\s+(?:the\s+)?(.+?)\s+(?:of|on|for)\s+(.+)$/i,
+  );
+  if (phase && (/\bphase\b/i.test(phase[1]!) || /^PROJ-/i.test(phase[2]!))) {
+    const named = phase[1]!.replace(/\s+phase$/i, "");
+    return {
+      operation: "complete_phase",
+      target: phase[2],
+      phase: /^(?:current(?: in.progress)?|phase|project phase)$/i.test(named)
+        ? undefined
+        : named,
+    };
   }
-  const selectedRefs = texts
-    .slice(1)
-    .flatMap((t) =>
-      list.filter((x) => aliases(x).some((a) => normal(a) === normal(t))),
-    );
-  const selected = selectedRefs.length ? new Set(selectedRefs) : refs;
-  return exact.filter(
-    (x) =>
-      selected.size === 1 &&
-      selected.has(x) &&
-      (!selectedRefs.length || refs.size !== 1 || refs.has(x)),
+  const current = r.match(
+    /^(?:complete|finish|close)\s+(?:the\s+)?(?:current\s+)?phase\s+(?:of|on|for)\s+(.+)$/i,
   );
+  if (current) return { operation: "complete_phase", target: current[1] };
+  // Incomplete requests may ask a question, but supply no inferred selectors.
+  if (
+    /^(?:complete|finish|close)\s+(?:the\s+)?(?:current\s+)?(?:project\s+)?phase(?:\s+[^.]+)?$/i.test(
+      r,
+    )
+  )
+    return { operation: "complete_phase" };
+  if (
+    /^(?:add|assign|put|appoint|make)\s+.+\b(?:ci project team|project team|team of|team for|team on)\b/i.test(
+      r,
+    )
+  )
+    return { operation: "assign_team_member" };
+  return null;
+}
+export function ciProjectWithdrawalRequest(text: string): boolean {
+  if (!isWithdrawn(text) || /^my answers:/i.test(text)) return false;
+  const clauses = text.split(
+    /[.!?;\n]+\s*|,\s*(?=(?:actually|no\b|cancel\b|scratch\b|never mind\b|forget\b|don't bother\b|stop\b|leave it\b))/i,
+  );
+  return clauses
+    .slice(0, -1)
+    .some((part) => ciProjectWriteIntent(part) !== null);
 }
 export function ciProjectWriteIntent(text: string): Operation | null {
-  const r = normal(text).replace(/"[^"]*"|“[^”]*”/g, " ");
+  if (isWithdrawn(text)) return null;
+  const r = text.replace(/[‘’]/g, "'").replace(/["“][^"”]*["”]/g, " ");
   if (
-    /\b(?:don't|do not|shouldn't|should not|never|no need|if|when|unless|suppose|imagine|skip|remove|delete)\b/.test(
+    /\b(?:don't|do not|shouldn't|should not|never|no need|if|when|unless|suppose|imagine|skip|remove|delete)\b/i.test(
       r,
     ) ||
-    /^(?:what|how|did|is|should|would it|could we)\b/.test(r) ||
-    /\b(?:add|assign|create|raise|make)\s+(?:(?:an?|the|new|linked|ci|project)\s+)*(?:action|benefit)\b/.test(
+    /^(?:what|how|did|is|should|would it|could we)\b/i.test(r) ||
+    /\b(?:add|assign|create|raise|make)\s+(?:(?:an?|the|new|linked|ci|project)\s+)*(?:action|benefit)\b/i.test(
       r,
     ) ||
-    /\b(?:add|create|make)\s+(?:(?:an?|the|new|ci|standalone)\s+)*project\b/.test(
+    /\b(?:add|create|make)\s+(?:(?:an?|the|new|ci|standalone)\s+)*project\b/i.test(
       r,
     ) ||
-    /\b(?:complete|finish)\s+(?:(?:an?|the|ci)\s+)*project\b(?!\s+(?:current\s+)?phase\b)/.test(
+    /\b(?:complete|finish)\s+(?:(?:an?|the|ci)\s+)*project\b(?!\s+(?:current\s+)?phase\b)/i.test(
+      r,
+    ) ||
+    /\b(?:complete|finish|close)\s+(?:an? |the )?(?:action|gemba walk|5s audit|maturity assessment|skills assessment)\b/i.test(
       r,
     )
   )
     return null;
-  const team =
-    /\b(?:assign|add|appoint|make)\b/.test(r) &&
-    /\b(?:team|owner|sponsor|facilitator|member)\b/.test(r) &&
-    !/\b(?:add|assign|create) (?:an? )?(?:action|benefit)\b/.test(r);
-  const phase =
-    /\b(?:complete|finish)\b/.test(r) &&
-    /\bphase\b/.test(r) &&
-    !/\b(?:complete|finish) (?:an? |the )?action\b/.test(r);
-  return team === phase ? null : team ? "assign_team_member" : "complete_phase";
+  return parseRequest(text)?.operation ?? null;
+}
+type SlotName = "target" | "person" | "role" | "phase";
+function cardSlot(prompt: string): SlotName | undefined {
+  if (/which ci project/i.test(prompt)) return "target";
+  if (/who should join/i.test(prompt)) return "person";
+  if (/which team role/i.test(prompt)) return "role";
+  if (/which (?:current )?phase|confirm the current phase/i.test(prompt))
+    return "phase";
 }
 function userRequest(c: Context, all: readonly string[]) {
-  let request = "";
-  let texts: string[] = [];
+  let request: Slots | null = null;
+  let withdrawn = false;
+  let bare: string[] = [];
   for (const t of all) {
     if (t.includes("\n\n[Attached:")) {
-      request = "";
-      texts = [];
+      request = null;
+      bare = [];
+      continue;
+    }
+    if (isWithdrawn(t)) {
+      request = null;
+      bare = [];
+      withdrawn = true;
       continue;
     }
     if (/^my answers:/i.test(t)) {
-      const vs = t
-        .split(/;\s*\d+\)\s*/)
-        .flatMap((v) =>
-          v.includes(" → ") ? [v.slice(v.indexOf(" → ") + 3).trim()] : [],
-        );
-      if (
-        vs.some((v) =>
-          /^(?:cancel|stop|never mind|actually[, ]+leave it|no)$/i.test(
-            v.trim(),
-          ),
-        )
-      ) {
-        request = "";
-        texts = [];
-      } else texts.push(...vs);
+      if (request) {
+        const prompts = t.split(/;\s*\d+\)\s*/);
+        const answers = cardAnswerValues(t);
+        for (const [i, prompt] of prompts.entries()) {
+          const slot = cardSlot(prompt.split(" → ")[0]!);
+          const value = answers[i];
+          if (slot && value) request[slot] = value;
+          else if (value) bare.push(value);
+        }
+      }
       continue;
     }
-    const s = normal(t);
-    if (/^(?:stop|cancel|never mind|no|actually[, ]+leave it)[.!]?$/.test(s)) {
-      request = "";
-      texts = [];
-      continue;
-    }
-    if (
-      /\b(?:add|assign|appoint|make|complete|finish|skip)\b/i.test(t) ||
-      /^(?:how|did|what if|should|if|when|suppose|don't|do not)\b/i.test(s)
+    const parsed = ciProjectWriteIntent(t) && parseRequest(t);
+    if (parsed) {
+      request = parsed;
+      bare = [];
+      withdrawn = false;
+    } else if (
+      /^(?:(?:please|actually)[, ]+)?(?:add|assign|put|appoint|make|complete|finish|close|move|skip|how|did|what if|should|if|when|suppose|don't|do not)\b/i.test(
+        t,
+      )
     ) {
-      request = t;
-      texts = [t];
-    } else texts.push(t);
+      request = null;
+      bare = [];
+    } else {
+      bare.push(t);
+    }
   }
+  requireValid(!withdrawn || request, "OK, I won't make that change.");
   requireValid(
-    !!request && ciProjectWriteIntent(request) === operation(c),
+    request && request.operation === operation(c),
     "Make one explicit CI Project team assignment or phase completion request.",
   );
-  return { request, texts };
+  return { request, bare };
+}
+function resolveSlot<T extends StrictNameEntry>(
+  catalogue: T[],
+  value: string | null | undefined,
+  slot: string | undefined,
+  bare: string[],
+) {
+  // An explicit slot must match exactly. Follow-ups can supply missing slots;
+  // they cannot silently shorten a slot already specified by the requester.
+  if (slot) return resolveStrictName(slot, value, catalogue);
+  const matches = bare.flatMap((text) => {
+    const candidate = resolveStrictName(text, value, catalogue);
+    return candidate ? [candidate] : [];
+  });
+  return matches.length && matches.every((x) => x.id === matches[0]!.id)
+    ? matches[0]!
+    : null;
+}
+function phaseGate(project: Project, phases: Phase[]) {
+  requireValid(
+    project.status !== "on_hold",
+    "The project is on hold. Resume it on the project page first.",
+  );
+  requireValid(
+    project.status === "active",
+    isPreActiveProjectStatus(project.status)
+      ? "The project has not started. Start it on the project page first."
+      : "Only active CI Projects can complete phases.",
+  );
+  requireValid(
+    phases.length > 0,
+    "Phases appear after the project is started.",
+  );
+  requireValid(
+    !phases.every((p) => p.status === "completed" || p.status === "skipped"),
+    "All project phases are completed or skipped.",
+  );
 }
 function gate(
   c: Context,
@@ -507,10 +533,7 @@ function gate(
       "This person already has an active assignment in that role.",
     );
   } else {
-    requireValid(
-      x.project.status === "active",
-      "Only active CI Projects can complete phases.",
-    );
+    phaseGate(x.project, x.phases);
     requireValid(
       x.phases.filter((p) => p.status === "in_progress").length === 1 &&
         x.phases.some(
@@ -524,7 +547,7 @@ export async function prepareWorkspaceCiProjectBenefit(
   c: Context & { userTexts: readonly string[] },
 ) {
   try {
-    const { request, texts } = userRequest(c, c.userTexts);
+    const { request, bare } = userRequest(c, c.userTexts);
     const { site, unitIds } = await scope(c);
     const projects = await rows(c, "ci_projects", { site_unit_id: unitIds });
     requireValid(
@@ -535,14 +558,32 @@ export async function prepareWorkspaceCiProjectBenefit(
       c.proposal.type === "project.assign_team_member"
         ? c.proposal.project_team_member_assign
         : c.proposal.project_phase_complete;
-    const found = resolve(projects, d.target, texts, projectAliases);
-    if (found.length !== 1)
+    const units = await rows(c, "organisation_units", { id: unitIds });
+    const projectCatalogue = projects.map((p) => ({
+      id: p.id,
+      name: p.title,
+      aliases: [p.project_number ?? "", label(p)].filter(Boolean),
+      label: visible(
+        [
+          p.title,
+          p.project_number,
+          projectStatusLabel(p.status),
+          units.find((u) => u.id === p.unit_id)?.name,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      ),
+      disambiguator: p.created_at,
+      project: p,
+    }));
+    const found = resolveSlot(projectCatalogue, d.target, request.target, bare);
+    if (!found)
       return question(
         "project_reference",
-        "Which CI Project?",
-        choices(projects, label),
+        "Which CI Project? The project name wasn't found exactly.",
+        choices(projectCatalogue),
       );
-    const project = found[0]!;
+    const project = found.project;
     const x = await state(c, project, unitIds);
     const changes: {
       label: string;
@@ -563,37 +604,31 @@ export async function prepareWorkspaceCiProjectBenefit(
       );
       const d = c.proposal.project_team_member_assign;
       const directory = await people(c);
-      const personAliases = (p: Person) => [
-        p.display_name ?? "",
-        ...(p.membership_id === c.membershipId ? ["Me"] : []),
-      ];
-      const persons = resolve(directory, d.person, texts, personAliases);
-      if (persons.length !== 1)
+      const directoryCatalogue = directory.map((p) => ({
+        id: p.membership_id,
+        name: p.display_name ?? "",
+        aliases: p.membership_id === c.membershipId ? ["Me"] : [],
+        person: p,
+      }));
+      const selectedPerson = resolveSlot(
+        directoryCatalogue,
+        d.person,
+        request.person,
+        bare,
+      );
+      if (!selectedPerson)
         return question(
           "project_team_person",
-          "Who should join the CI Project team?",
-          choices(directory, (p) =>
-            p.membership_id === c.membershipId ? "Me" : (p.display_name ?? ""),
-          ),
+          "Who should join the CI Project team? The name wasn't found exactly.",
+          choices(directoryCatalogue),
         );
-      person = persons[0]!;
+      person = selectedPerson.person;
       const role = d.role && normal(d.role);
-      const roleNamed = roles.filter((r) => texts.some((t) => contains(t, r)));
-      // "team member" can be the object rather than the requested role.
-      const explicitRole = roleNamed.filter(
-        (r) => r !== "member" || roleNamed.length === 1,
-      );
+      const roleCatalogue = roles.map((r) => ({ id: r, name: r }));
       if (
         !role ||
         !roles.includes(role) ||
-        explicitRole.length !== 1 ||
-        explicitRole[0] !== role ||
-        (role === "member" &&
-          !texts.some(
-            (t) =>
-              /\b(?:as|role(?: of)?)\s+(?:a )?member\b/i.test(t) ||
-              /^member$/i.test(t.trim()),
-          ))
+        !resolveSlot(roleCatalogue, role, request.role, bare)
       )
         return question(
           "project_team_role",
@@ -613,14 +648,42 @@ export async function prepareWorkspaceCiProjectBenefit(
       if (
         role === "owner" &&
         x.team.some((t) => t.team_role === "owner" && t.valid_to === null)
-      )
+      ) {
+        const owners = x.team.filter(
+          (t) => t.team_role === "owner" && t.valid_to === null,
+        );
+        const missing = owners.filter(
+          (t) =>
+            !directory.some(
+              (p) => p.membership_id === t.membership_id && p.display_name,
+            ),
+        );
+        const memberships = missing.length
+          ? await rows(c, "organisation_memberships", {
+              id: [...new Set(missing.map((t) => t.membership_id))],
+            })
+          : [];
+        const names = [
+          ...new Set(
+            owners.map(
+              (t) =>
+                directory.find((p) => p.membership_id === t.membership_id)
+                  ?.display_name ??
+                memberships.find((p) => p.id === t.membership_id)?.display_name,
+            ),
+          ),
+        ];
+        requireValid(
+          names.every(Boolean),
+          "The current project owner could not be verified. Open the CI Project to check.",
+        );
         warning =
-          "This replaces the current project owner assignment(s). Existing owner assignments will be ended.";
+          "This replaces " +
+          names.map((n) => visible(n!)).join(", ") +
+          " as project owner. Existing owner assignments will be ended.";
+      }
     } else {
-      requireValid(
-        project.status === "active",
-        "Only active CI Projects can complete phases.",
-      );
+      phaseGate(project, x.phases);
       const current = x.phases.filter((p) => p.status === "in_progress");
       requireValid(
         current.length === 1,
@@ -628,43 +691,52 @@ export async function prepareWorkspaceCiProjectBenefit(
       );
       const p = current[0]!;
       const d = c.proposal.project_phase_complete;
-      const explicitCurrent = texts.some((t) =>
-        /\bcurrent(?: in.progress)? phase\b/i.test(t),
+      const phaseCatalogue = x.phases.map((p) => ({
+        id: p.id,
+        name: p.title_snapshot,
+        aliases: [p.phase_key_snapshot],
+        label: visible(
+          [p.title_snapshot, phaseStatusLabel(p.status)].join(" · "),
+        ),
+        disambiguator: String(p.display_order),
+        phase: p,
+      }));
+      const phaseReplies = bare.filter(
+        (t) => !resolveStrictName(t, null, projectCatalogue),
       );
-      const selected = resolve(x.phases, d.phase, texts, phaseAliases);
-      if (
-        d.phase &&
-        !/^(?:current|current phase)$/i.test(d.phase) &&
-        (selected.length !== 1 || selected[0]?.id !== p.id)
-      )
-        return question(
-          "project_phase_reference",
-          "Which current phase should be completed?",
-          choices(current, (p) => p.title_snapshot),
+      if (request.phase || phaseReplies.length) {
+        const selected = resolveSlot(
+          phaseCatalogue,
+          d.phase,
+          request.phase,
+          phaseReplies,
         );
-      if (
-        (!d.phase && !explicitCurrent) ||
-        (d.phase &&
-          /^(?:current|current phase)$/i.test(d.phase) &&
-          !explicitCurrent)
-      )
-        return question(
-          "project_phase_reference",
-          "Which current phase should be completed?",
-          choices(current, (p) => p.title_snapshot),
+        if (!selected)
+          return question(
+            "project_phase_reference",
+            "Which current phase should be completed? The phase name wasn't found exactly.",
+            choices(phaseCatalogue),
+          );
+        requireValid(
+          selected.id === p.id,
+          visible(selected.phase.title_snapshot) +
+            " is " +
+            phaseStatusLabel(selected.phase.status) +
+            ". The current phase is " +
+            visible(p.title_snapshot) +
+            ".",
         );
-      if (
-        explicitCurrent &&
-        x.phases.some(
-          (q) =>
-            q.id !== p.id && phaseAliases(q).some((n) => contains(request, n)),
-        )
-      )
-        return question(
-          "project_phase_reference",
-          "Confirm the current phase only.",
-          choices(current, (p) => p.title_snapshot),
+      } else if (d.phase && !/^(?:current|current phase)$/i.test(d.phase)) {
+        // The user asked for the current phase implicitly. A model may repeat
+        // the current phase, but must not select any other one.
+        requireValid(
+          resolveStrictName(p.title_snapshot, d.phase, phaseCatalogue)?.id ===
+            p.id,
+          "The current phase is " +
+            visible(p.title_snapshot) +
+            ". Confirm it before completing.",
         );
+      }
       values.target_phase_id = p.id;
       values.target_mark_skipped = false;
       gate(c, x, values);

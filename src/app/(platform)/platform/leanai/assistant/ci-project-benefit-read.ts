@@ -1,4 +1,17 @@
 import "server-only";
+import {
+  cardAnswerValues,
+  normalizeStrictName,
+  resolveStrictName,
+  strictNameOptions,
+} from "./strict-name-match";
+import { isWithdrawn } from "./withdrawal";
+import type { WorkspaceQuestionCard } from "@/platform/ai/workspace-interactive";
+import {
+  AWAITING_VALIDATION_BENEFIT_STATUS,
+  AWAITING_VALIDATION_REALISATION_STATUS,
+  benefitsAwaitingValidationHref,
+} from "@/lib/benefits/awaiting-validation";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/platform/supabase/database.types";
@@ -41,7 +54,13 @@ type Context = {
   membershipId: string;
 };
 type Kind = "project" | "benefit";
-type Target = { kind: Kind; title: string };
+type Target = {
+  kind: Kind;
+  title: string;
+  history?: boolean;
+  validation?: boolean;
+  withdrawn?: boolean;
+};
 const root = (kind: Kind) =>
   "/platform/" + (kind === "project" ? "projects" : "benefits");
 const safe = (value: unknown) =>
@@ -49,8 +68,6 @@ const safe = (value: unknown) =>
     .replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, "[redacted]")
     .replace(/[<>\p{Cc}\p{Cf}]/gu, " ")
     .trim();
-const key = (v: string) =>
-  v.toLowerCase().replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
 const uuid = (v: string) =>
   /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v);
 const unverifiable =
@@ -67,56 +84,135 @@ function parseRead(text: string): Target | null {
     .trim()
     .replace(/[’]/g, "'")
     .replace(/\?\s*$/, "");
-  const explicit =
-    /^(?:(?:please\s+)?(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?)(?:show(?:\s+me)?|tell\s+me|give\s+me|read|report|summari[sz]e|what(?:'s|\s+is)|how(?:'s|\s+is)|check)\s+/i.exec(
-      input,
-    );
-  const body = explicit ? input.slice(explicit[0].length) : input;
+  const polite =
+    /^(?:please\s+)?(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?/i;
+  const body = input.replace(polite, "");
+  const read =
+    "(?:show(?:\\s+me)?|tell\\s+me|give\\s+me|read|report|summari[sz]e|what(?:'s|\\s+is)|how(?:'s|\\s+is)|check)";
+  const type = "(?:CI\\s+)?project|(?:improvement\\s+)?benefit";
   const metric =
-    "(?:status|progress|update|lifecycle|phases?|team(?: members?)?|metrics?|linked actions?|linked benefits?|benefits?|forecast(?: history)?|realisation(?: summary)?|realization(?: summary)?|details?|summary)";
-  const prefix = new RegExp(
-    "^(?:(?:the|an?)\\s+)?(?:" +
-      metric +
-      "(?:\\s*(?:,|and)\\s*" +
-      metric +
-      ")*\\s+(?:of|for|on)\\s+)?(?:the\\s+)?(?:(CI\\s+)?project|(?:improvement\\s+)?benefit)\\b\\s*:?\\s*",
-    "i",
-  );
-  const match = prefix.exec(body);
-  if (!match) return null;
-  const kind: Kind = /\bproject\b/i.test(match[0]) ? "project" : "benefit";
-  let title = body.slice(match[0].length).trim();
-  const suffix = new RegExp(
-    "\\s+(?:" + metric + "|doing|going)\\s*[?.]?$",
-    "i",
-  );
+    "(?:status|progress|update|lifecycle|phases?|team(?: members?)?|metrics?|linked actions?|linked benefits?|benefits?|forecast(?: history)?|realisation(?: summary)?|realization(?: summary)?|details?|summary|team history)";
+  const valid = (kind: Kind, title: string): Target | null => {
+    if (
+      !title.trim() ||
+      /\b(?:and|then)\s+(?:create|assign|complete|cancel|delete|add|change|update|submit|approve|start|close|remove|skip)\b/i.test(
+        title,
+      )
+    )
+      return null;
+    return {
+      kind,
+      title: title.trim(),
+      history:
+        /\b(?:team history|assignment history|ended assignments)\b/i.test(body),
+    };
+  };
+  const fromType = (v: string): Kind =>
+    /project/i.test(v) ? "project" : "benefit";
+  const fromNumber = (v: string): Kind | null =>
+    /^(?:["“])?(?:PROJ-\d{4}-\d+|CI-\d+)\b/i.test(v)
+      ? "project"
+      : /^(?:["“])?BEN-\d+(?:-\d+)?\b/i.test(v)
+        ? "benefit"
+        : null;
   if (
-    !explicit &&
-    !suffix.test(title) &&
-    !new RegExp("^(?:the\\s+)?" + metric + "\\s+", "i").test(body) &&
-    !new RegExp("^" + metric + "\\s+", "i").test(title)
-  )
-    return null;
-  // Prefer the exact unmodified target before a suffix interpretation later.
-  // Side-effect requests remain under the standard approval dispatcher.
-  if (
-    !title ||
-    /^(?:to\s+)?(?:create|assign|complete|cancel|delete|add|change|update|submit|approve|start|close|remove|skip)\b/i.test(
-      title,
+    /^(?:which|show(?: me)?)\s+benefits\s+(?:are\s+)?(?:waiting|awaiting)\s+(?:for\s+)?validation[.]?$/i.test(
+      body,
     )
   )
-    return null;
+    return { kind: "benefit", title: "", validation: true };
+  // Slot boundaries are grammar productions, not arbitrary suffix exceptions.
+  // A command with an explicit type prefix captures the full remaining name.
+  const patterns = [
+    new RegExp("^(?:which|what) phase is (?:the )?(.+) project on$", "i"),
+    new RegExp("^who is on (?:the )?project team (?:for|of|on) (.+)$", "i"),
+    new RegExp("^" + read + " (?:the )?benefits linked to (.+)$", "i"),
+  ];
+  for (const pattern of patterns) {
+    const match = pattern.exec(body);
+    if (match) return valid("project", match[1]!);
+  }
+  const suffixType = new RegExp(
+    "^" +
+      read +
+      " (?:the )?" +
+      metric +
+      " (?:of|for|on) (?:the )?(.+) (" +
+      type +
+      ")$",
+    "i",
+  ).exec(body);
+  if (suffixType) return valid(fromType(suffixType[2]!), suffixType[1]!);
+  const named = new RegExp(
+    "^(?:" +
+      read +
+      " )?(?:the )?(?:" +
+      metric +
+      " (?:of|for|on) (?:the )?)?(" +
+      type +
+      ")\\b\\s*:?\\s+(.+)$",
+    "i",
+  ).exec(body);
   if (
-    /\b(?:and|then)\s+(?:create|assign|complete|cancel|delete|add|change|update|submit|approve|start|close|remove|skip)\b/i.test(
-      title,
-    )
-  )
-    return null;
-  title = title.replace(/\s*\.\s*$/, "").trim();
-  return { kind, title };
+    named &&
+    (new RegExp("^" + read + " ", "i").test(body) ||
+      new RegExp("^(?:the )?" + metric + " ", "i").test(body))
+  ) {
+    // Preserve the pre-existing explicit 'show project <number> status'
+    // and 'how is ... doing' views without shortening arbitrary title slots.
+    let title = named[2]!;
+    if (/^how(?:'s| is) /i.test(body)) title = title.replace(/\s+doing$/i, "");
+    if (fromNumber(title)) title = title.replace(/\s+status$/i, "");
+    return valid(fromType(named[1]!), title);
+  }
+  const numbered = new RegExp(
+    "^(?:" + read + " )?(?:the )?" + metric + " (?:of|for|on) (?:the )?(.+)$",
+    "i",
+  ).exec(body);
+  if (numbered) {
+    const kind = fromNumber(numbered[1]!);
+    if (kind) return valid(kind, numbered[1]!);
+  }
+  return null;
 }
-export function ciProjectBenefitReadIntent(text: string): Kind | null {
-  return parseRead(text)?.kind ?? null;
+function readRequest(
+  text: string,
+  history: readonly string[] = [],
+): Target | null {
+  const direct = parseRead(text);
+  if (direct)
+    return isWithdrawn(text) ? { ...direct, withdrawn: true } : direct;
+  const previous = [...history]
+    .reverse()
+    .map(parseRead)
+    .find((x) => x && !x.validation);
+  // The prompt identifies only a read view, never its record. A process
+  // restart need not lose this harmless read continuation: re-resolve the
+  // supplied label against the currently readable site catalogue.
+  const standaloneCard =
+    /^my answers:\s*(?:1\)\s*)?Which (CI Project|Benefit) status should I show\?\s*→\s*/i.exec(
+      text,
+    );
+  const fallback: Target | null = standaloneCard
+    ? {
+        kind:
+          standaloneCard[1]!.toLowerCase() === "benefit"
+            ? "benefit"
+            : "project",
+        title: "",
+      }
+    : null;
+  const context = previous ?? fallback;
+  if (!context) return null;
+  if (isWithdrawn(text)) return { ...context, withdrawn: true };
+  const answers = /^my answers:/i.test(text) ? cardAnswerValues(text) : [text];
+  return { ...context, title: answers.length === 1 ? answers[0]! : "" };
+}
+export function ciProjectBenefitReadIntent(
+  text: string,
+  history: readonly string[] = [],
+): Kind | null {
+  return readRequest(text, history)?.kind ?? null;
 }
 
 async function scope(c: Context, kind: Kind) {
@@ -229,37 +325,34 @@ type RecordRow = {
   title: string;
   number: string | null;
   unitId: string;
+  status: string;
+  createdAt: string;
+  unitName: string;
 };
-function resolve(records: RecordRow[], target: string) {
-  const unquote = (v: string) =>
-    v.replace(/^(?:"([^"]+)"|“([^”]+)”)$/, (_all, a, b) => a ?? b);
-  const t = key(target);
-  check(
-    !uuid(unquote(t)),
-    "Use the project or benefit number or title, not a record ID.",
-  );
-  const matches = (name: string) =>
-    records.filter((r) =>
-      [r.title, r.number, r.number ? r.number + " · " + r.title : null].some(
-        (v) => v && key(v) === unquote(name),
-      ),
-    );
-  // A whole title/number wins before interpreting a view qualifier as a suffix.
-  const exact = matches(t);
-  if (exact.length) return exact;
-  const without = t.replace(
-    /\s+(?:status|progress|lifecycle|phases?|team(?: members?)?|metrics?|linked actions?|linked benefits?|forecast(?: history)?|realisation(?: summary)?|realization(?: summary)?|details?|summary|doing|going)$/i,
-    "",
-  );
-  if (without !== t) return matches(without);
-  const noLeadingQualifier = t.replace(
-    /^(?:status|progress|lifecycle|phases?|team(?: members?)?|metrics?|forecast(?: history)?|realisation(?: summary)?|realization(?: summary)?|details?|summary)\s+(?:of\s+|for\s+|on\s+)?/i,
-    "",
-  );
-  return noLeadingQualifier === t ? [] : matches(noLeadingQualifier);
-}
 const recordLabel = (r: RecordRow) =>
   safe([r.number, r.title].filter(Boolean).join(" · "));
+function catalogue(records: RecordRow[], kind: Kind) {
+  return records.map((r) => ({
+    ...r,
+    name: r.title,
+    aliases: [r.number, r.number ? r.number + " · " + r.title : null].filter(
+      (v): v is string => !!v,
+    ),
+    label: safe(
+      [
+        r.title,
+        r.number,
+        kind === "project"
+          ? projectStatusLabel(r.status)
+          : benefitStatusLabel(r.status),
+        r.unitName,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    ),
+    disambiguator: safe(r.createdAt),
+  }));
+}
 const limited = <T>(list: T[], format: (row: T) => string) =>
   list.length
     ? list
@@ -293,6 +386,7 @@ async function project(
   units: string[],
   benefitsAllowed: boolean,
   actionsAllowed: boolean,
+  includeHistory: boolean,
 ) {
   const result = await c.supabase.rpc("get_ci_project_detail", {
     target_project_id: r.id,
@@ -310,6 +404,32 @@ async function project(
     metric_id: d.metrics.map((x) => x.id),
   });
   const activeTeam = d.team_members.filter((x) => x.valid_to === null);
+  const distinctTeam = [
+    ...new Map(
+      activeTeam.map((x) => [
+        JSON.stringify([x.membership_id, x.team_role]),
+        x,
+      ]),
+    ).values(),
+  ];
+  let methodology = "Not set";
+  if (d.methodology_version_id) {
+    const version = (
+      await rows(c, "ci_project_methodology_versions", {
+        id: d.methodology_version_id,
+      })
+    )[0];
+    if (version) {
+      const method = (
+        await rows(c, "ci_project_methodologies", {
+          id: version.methodology_id,
+        })
+      )[0];
+      methodology = method
+        ? safe(method.name) + " v" + safe(version.version_number)
+        : "Not visible";
+    } else methodology = "Not visible";
+  }
   let linkedActions = "Not available with your plan.";
   if (actionsAllowed) {
     const contexts = await rows(c, "ci_project_action_context", {
@@ -360,10 +480,14 @@ async function project(
     history
       ? `Latest status change: ${safe(projectStatusLabel(history.from_status))} → ${safe(projectStatusLabel(history.to_status))} (${safe(history.changed_at.slice(0, 10))}).`
       : "",
+    `Unit: ${safe(r.unitName) || "Not visible"}; site: ${safe(c.site.sites.find((x) => x.id === c.site.activeSiteId)?.name)}.`,
+    `Methodology: ${methodology}; charter submitted: ${safe(d.charter_submitted_at) || "Not submitted"}.`,
     "Phases:",
     current.length
       ? "Current: " + current.map((x) => safe(x.title_snapshot)).join(", ")
-      : "No in-progress phase.",
+      : phaseRows.length
+        ? "No in-progress phase."
+        : "Phases appear after the project is started.",
     limited(
       phaseRows,
       (p) =>
@@ -371,12 +495,24 @@ async function project(
     ),
     "Active team:",
     limited(
-      activeTeam,
+      distinctTeam,
       (t) =>
-        `• ${safe(names.find((x) => x.id === t.membership_id)?.display_name) || "Colleague"} — ${safe(teamRoleLabel(t.team_role))}`,
+        `• ${safe(names.find((x) => x.id === t.membership_id)?.display_name) || "Colleague"} — ${safe(teamRoleLabel(t.team_role))}${activeTeam.filter((x) => x.membership_id === t.membership_id && x.team_role === t.team_role).length > 1 ? (activeTeam.filter((x) => x.membership_id === t.membership_id && x.team_role === t.team_role).length === 2 ? " (listed twice)" : " (listed " + activeTeam.filter((x) => x.membership_id === t.membership_id && x.team_role === t.team_role).length + " times)") : ""}`,
     ),
-    d.team_members.length > activeTeam.length
-      ? `${d.team_members.length - activeTeam.length} ended assignment(s).`
+    includeHistory
+      ? "Ended assignments:\n" +
+        limited(
+          d.team_members.filter((x) => x.valid_to !== null),
+          (t) =>
+            `• ${safe(names.find((x) => x.id === t.membership_id)?.display_name) || "Colleague"} — ${safe(teamRoleLabel(t.team_role))}; ended ${safe(t.valid_to)}`,
+        )
+      : "",
+    d.completion_snapshot
+      ? "Completion snapshot:\n" +
+        ["outcome_summary", "lessons_learned", "sustainment_summary"]
+          .map((k) => safe(d.completion_snapshot?.[k]))
+          .filter(Boolean)
+          .join("\n")
       : "",
     "Metrics:",
     limited(d.metrics, (m) => {
@@ -437,18 +573,58 @@ async function benefit(c: Context, r: RecordRow, units: string[]) {
             current?.target_measure_unit ??
             d.baseline_measure_unit,
         );
+  const owners = d.owner_membership_id
+    ? await rows(c, "organisation_memberships", { id: d.owner_membership_id })
+    : [];
+  const sourceLinks = Array.isArray(d.source_links) ? d.source_links : [];
+  const projectSources = await rows(c, "ci_projects", {
+    id: sourceLinks
+      .filter((l) => l.resource_type === "ci_project")
+      .map((l) => l.source_resource_id),
+    site_unit_id: units,
+    unit_id: units,
+  });
+  const suggestionSources = await rows(c, "improvement_suggestions", {
+    id: sourceLinks
+      .filter((l) => l.resource_type === "improvement_suggestion")
+      .map((l) => l.source_resource_id),
+    site_unit_id: units,
+    origin_unit_id: units,
+  });
+  const sourceNames = [
+    ...projectSources.map(
+      (p) => `CI Project: ${safe(p.project_number)} ${safe(p.title)}`,
+    ),
+    ...suggestionSources.map(
+      (p) => `Suggestion: ${safe(p.suggestion_number)} ${safe(p.title)}`,
+    ),
+  ];
   return [
     recordLabel(r),
+    `Owner: ${safe(owners[0]?.display_name) || "Not visible"}; unit: ${safe(d.unit_name || r.unitName) || "Not visible"}.`,
+    d.is_standalone_initiative
+      ? "Standalone Benefit."
+      : "Source: " + limited(sourceNames, (l) => l),
     `Status: ${safe(benefitStatusLabel(d.status))}. ${safe(benefitClassLabel(d.benefit_class))} — ${safe(benefitTypeLabel(d.benefit_class, d.financial_type, d.non_financial_type))}.`,
     `Planned realisation: ${safe(d.planned_realisation_start) || "Not set"} to ${safe(d.planned_realisation_end) || "Not set"}.`,
     current
       ? `Current forecast: v${safe(current.version_number)} (${safe(forecastLifecycleLabel(current.lifecycle))}); ${financial ? money(current.forecast_total_amount, d.reporting_currency_snapshot) : value(current.target_measure_value, current.target_measure_unit)}.`
-      : "No current forecast.",
+      : versions.length
+        ? "No current forecast."
+        : "No forecast has been added yet.",
     "Forecast versions:",
     limited(
       versions,
       (v) =>
         `• v${safe(v.version_number)} — ${safe(forecastLifecycleLabel(v.lifecycle))}; ${safe(v.forecast_start_date)} to ${safe(v.forecast_end_date)}; ${financial ? money(v.forecast_total_amount, d.reporting_currency_snapshot) : value(v.target_measure_value, v.target_measure_unit)}.`,
+    ),
+    "Forecast periods:",
+    limited(
+      versions.flatMap((v) =>
+        (v.periods ?? []).map((p) => ({ ...p, version: v.version_number })),
+      ),
+      (p) =>
+        `• v${p.version}: ${safe(p.period_start)} to ${safe(p.period_end)} — ${format(p.forecast_amount)}`,
     ),
     "Realisation summary (validated actuals):",
     forecast
@@ -467,16 +643,28 @@ async function benefit(c: Context, r: RecordRow, units: string[]) {
 export async function readWorkspaceCiProjectBenefit(
   c: Context,
   text: string,
-): Promise<{ message: string; href: string }> {
-  const request = parseRead(text);
+  history: readonly string[] = [],
+): Promise<{
+  message: string;
+  href: string;
+  questionCard?: WorkspaceQuestionCard;
+}> {
+  const request = readRequest(text, history);
   if (!request)
     return {
       message: "Ask explicitly to read a CI Project or Benefit status.",
       href: "/platform/projects",
     };
   const href = root(request.kind);
+  if (request.withdrawn)
+    return { message: "OK, I won't make that change.", href };
   try {
     const { units, entitlements } = await scope(c, request.kind);
+    const unitRows = await rows(c, "organisation_units", { id: units });
+    const unitName = (id: string) =>
+      unitRows.find((x) => x.id === id)?.name ??
+      c.site.sites.find((x) => x.id === id)?.name ??
+      "Unit not visible";
     const records =
       request.kind === "project"
         ? (
@@ -489,6 +677,9 @@ export async function readWorkspaceCiProjectBenefit(
             title: x.title,
             number: x.project_number,
             unitId: x.unit_id,
+            status: x.status ?? "unknown",
+            createdAt: x.created_at ?? "",
+            unitName: unitName(x.unit_id),
           }))
         : (
             await rows(c, "improvement_benefits", {
@@ -500,17 +691,79 @@ export async function readWorkspaceCiProjectBenefit(
             title: x.title,
             number: x.benefit_number,
             unitId: x.organisational_unit_id,
+            status: x.status ?? "unknown",
+            createdAt: x.created_at ?? "",
+            unitName: unitName(x.organisational_unit_id),
           }));
-    const selected = resolve(records, request.title);
-    if (selected.length !== 1)
+    if (request.validation) {
+      const entries = await rows(c, "benefit_realisation_entries", {
+        benefit_id: records.map((r) => r.id),
+        status: AWAITING_VALIDATION_REALISATION_STATUS,
+      });
+      const awaiting = records.filter(
+        (r) =>
+          r.status === AWAITING_VALIDATION_BENEFIT_STATUS ||
+          entries.some((e) => e.benefit_id === r.id),
+      );
       return {
-        message: selected.length
-          ? "Several records match. Specify the exact title or number:\n" +
-            limited(selected, recordLabel)
-          : "No matching record at this site. Specify the exact title or number.",
-        href,
+        message:
+          "Benefits waiting for validation at this site:\n" +
+          limited(
+            awaiting,
+            (r) =>
+              `• ${recordLabel(r)} — ${safe(benefitStatusLabel(r.status))}${entries.some((e) => e.benefit_id === r.id) ? "; submitted realisation entries" : ""}`,
+          ),
+        href: benefitsAwaitingValidationHref(),
       };
-    const record = selected[0]!;
+    }
+    check(
+      !uuid(normalizeStrictName(request.title)),
+      "Use the project or benefit number or title, not a record ID.",
+    );
+    const entries = catalogue(records, request.kind);
+    const record = resolveStrictName(request.title, null, entries);
+    if (!record) {
+      const exact = entries.filter((e) =>
+        [e.name, ...e.aliases, e.label].some(
+          (v) => normalizeStrictName(v) === normalizeStrictName(request.title),
+        ),
+      );
+      const options = strictNameOptions(entries)
+        .filter((o) => !exact.length || exact.some((e) => e.id === o.id))
+        .slice(0, 6);
+      const message = exact.length
+        ? "Several records match. Choose an exact option."
+        : "No matching record at this site. The name wasn't found exactly.";
+      const project = request.kind === "project";
+      return {
+        message,
+        href,
+        ...(options.length
+          ? {
+              questionCard: {
+                questions: [
+                  {
+                    id: project
+                      ? "project_status_target"
+                      : "benefit_status_target",
+                    field_key: project
+                      ? ("project_status_target" as const)
+                      : ("benefit_status_target" as const),
+                    prompt: project
+                      ? "Which CI Project status should I show?"
+                      : "Which Benefit status should I show?",
+                    options: options.map((o) => ({
+                      label: o.label,
+                      value: o.label,
+                    })),
+                    allow_custom: true,
+                  },
+                ],
+              },
+            }
+          : {}),
+      };
+    }
     check(uuid(record.id));
     const message =
       request.kind === "project"
@@ -520,6 +773,7 @@ export async function readWorkspaceCiProjectBenefit(
             units,
             organisationHasModuleEntitlement(entitlements, "benefits"),
             organisationHasModuleEntitlement(entitlements, "actions"),
+            request.history === true,
           )
         : await benefit(c, record, units);
     return { message, href: href + "/" + record.id };

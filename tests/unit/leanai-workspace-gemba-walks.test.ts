@@ -1,3 +1,12 @@
+import {
+  nameVariants,
+  nameModes,
+  cancelPhrases,
+  cancelModes,
+  nameMessages,
+  cancelMessages,
+  expectUniqueReportCard,
+} from "../fixtures/leanai-name-review-matrix";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
@@ -1597,3 +1606,83 @@ describe("Step 32 Gemba walk approvals", () => {
     expect(f.mutate).toHaveBeenCalledTimes(1);
   });
 });
+
+// Report only: these generated probes document the shipped name/withdrawal
+// behaviour; Step 34 deliberately does not change this planner.
+describe.skipIf(process.env.LEANAI_REPORT_NAME_MATRIX !== "1")(
+  "Step 32 report-only generated name and withdrawal matrix",
+  () => {
+    const targets = [
+      [startOp, definitionName, "Which Gemba definition?"],
+      [startOp, areaName, "Which active area?"],
+      [answerOp, questionName, "Which Gemba question?"],
+      [completeOp, areaName, "Which Gemba walk?"],
+      [actionOp, ownerName, "Who should own the action?"],
+    ] as const;
+    const nameCases = targets.flatMap(([op, name, prompt]) =>
+      nameVariants(name).flatMap(({ value, ok }) =>
+        nameModes.map((mode) => ({
+          op,
+          name,
+          value,
+          ok,
+          mode,
+          prompt,
+        })),
+      ),
+    );
+    it.each(nameCases)(
+      "report name $op $mode $value (expected $ok)",
+      async ({ op, name, value, ok, mode, prompt }) => {
+        const f = fixture(op);
+        const messages = nameMessages(
+          intents[op].replace(/"/g, ""),
+          name,
+          value,
+          mode,
+          prompt,
+        );
+        f.c.userTexts = messages;
+        const result = await prepareWorkspaceGembaWalk(f.c);
+        expect(f.mutate).not.toHaveBeenCalled();
+        expectUniqueReportCard(result);
+        expect(result.ok).toBe(ok);
+      },
+    );
+    const withdrawalCases = ops.flatMap((op) =>
+      cancelPhrases.flatMap((phrase) =>
+        cancelModes.map((mode) => ({ op, phrase, mode })),
+      ),
+    );
+    it.each(withdrawalCases)(
+      "report withdrawal $op $mode $phrase",
+      async ({ op, phrase, mode }) => {
+        const f = fixture(op);
+        const messages = cancelMessages(intents[op], phrase, mode);
+        f.c.userTexts = messages;
+        const result = await prepareWorkspaceGembaWalk(f.c);
+        expect(f.mutate).not.toHaveBeenCalled();
+        expectUniqueReportCard(result);
+        expect(result.ok).toBe(false);
+        expect("questionCard" in result && result.questionCard).toBeFalsy();
+      },
+    );
+
+    it.each(cancelPhrases)(
+      "report quoted supplied content %s",
+      async (phrase) => {
+        const f = fixture(observationOp, { observation: phrase });
+        const messages = [
+          "Record an issue observation in the Packing walk: " +
+            '"' +
+            phrase +
+            '"',
+        ];
+        f.c.userTexts = messages;
+        const result = await prepareWorkspaceGembaWalk(f.c);
+        expect(f.mutate).not.toHaveBeenCalled();
+        expect(result.ok).toBe(true);
+      },
+    );
+  },
+);

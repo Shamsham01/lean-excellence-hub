@@ -900,7 +900,7 @@ export function LeanAiWorkspace({
           ],
           gemba_walk_action: ["Gemba action created", "Open Gemba walk"],
           project_team_member_assigned: [
-            "Project team member assigned",
+            "Project team member added",
             "Open CI Project",
           ],
           project_phase_completed: [

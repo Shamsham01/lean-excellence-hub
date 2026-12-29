@@ -2103,15 +2103,15 @@ describe("LeanAI Workspace", () => {
       "assign_team_member",
       "project_team_member_assign",
       "project_team_member_assigned",
-      "Project team member assigned",
-      "Approve & Assign Team Member",
+      "Project team member added",
+      "Approve & Add Team Member",
     ],
     [
       "complete_phase",
       "project_phase_complete",
       "project_phase_completed",
       "Project phase completed",
-      "Approve & Complete Project Phase",
+      "Approve & Complete Phase",
     ],
   ])(
     "renders CI Project operation %s with explicit approval",
