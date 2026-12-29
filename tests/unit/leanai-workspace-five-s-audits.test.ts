@@ -14,6 +14,7 @@ import type { Database } from "@/platform/supabase/database.types";
 import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 import {
   parseWorkspaceRecordProposal,
+  parseWorkspaceQuestionCard,
   type WorkspaceFiveSAuditProposal,
 } from "@/platform/ai/workspace-interactive";
 import {
@@ -1649,7 +1650,8 @@ describe("Step 31 complete operation-slot matrix", () => {
       expectUniqueReportCard(clarify);
       const option =
         "questionCard" in clarify
-          ? clarify.questionCard?.questions[0]?.options[0]
+          ? parseWorkspaceQuestionCard(clarify.questionCard)?.questions[0]
+              ?.options[0]
           : undefined;
       expect(option?.label.endsWith("…")).toBe(true);
       if (!option) throw Error("Expected a shortened question option");
@@ -1788,7 +1790,7 @@ describe("Step 31 unique exact catalogue choices", () => {
       expect(clarify.ok).toBe(false);
       const question =
         "questionCard" in clarify
-          ? clarify.questionCard?.questions[0]
+          ? parseWorkspaceQuestionCard(clarify.questionCard)?.questions[0]
           : undefined;
       const option = question?.options.find((o) => o.label.endsWith("…"));
       expect(option, JSON.stringify(clarify)).toBeDefined();

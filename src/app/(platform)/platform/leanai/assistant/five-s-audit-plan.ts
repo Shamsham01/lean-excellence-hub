@@ -1007,7 +1007,7 @@ function followUp(c: Context, msg: string, index: number) {
     );
   });
 }
-function answerNo(c: Context, text: string) {
+function answerNo(c: Context, text: string): boolean {
   const bareNo = normalizeContent(text) === "no";
   if (bareNo) {
     const body = payload(c);

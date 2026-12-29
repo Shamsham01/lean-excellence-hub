@@ -737,14 +737,15 @@ function causeListSlots<T extends StrictNameEntry>(
   // or commas. Accept only one complete, uniquely resolved list matching
   // the complete requested set. An unknown suffix never yields a member.
   const results: T[][] = [];
+  const completeSlot = slot;
   function visit(start: number, prefix: T[]) {
     if (prefix.length >= requested.length) return;
-    const tail = resolveStrictName(slot.slice(start), null, catalogue);
+    const tail = resolveStrictName(completeSlot.slice(start), null, catalogue);
     if (tail) results.push([...prefix, tail]);
     for (const boundary of boundaries) {
       if (boundary.index <= start) continue;
       const member = resolveStrictName(
-        slot.slice(start, boundary.index),
+        completeSlot.slice(start, boundary.index),
         null,
         catalogue,
       );
