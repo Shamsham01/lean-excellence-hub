@@ -1970,3 +1970,200 @@ describe("Step 32 valid exact slots", () => {
     expect(f.mutate).not.toHaveBeenCalled();
   });
 });
+
+describe("Gemba natural request courtesy regressions", () => {
+  const courteousRequests = [
+    (request: string) =>
+      "Could you " + request[0]!.toLowerCase() + request.slice(1) + "?",
+    (request: string) =>
+      "Could you please " + request[0]!.toLowerCase() + request.slice(1) + "?",
+    (request: string) => request + " please",
+    (request: string) => request + ", thanks",
+    (request: string) => request + ". Thanks",
+    (request: string) => request + ", thank you",
+    (request: string) => request + "?",
+  ];
+  it.each(ops)("preserves natural polite request for %s", async (op) => {
+    for (const polite of courteousRequests) {
+      const f = fixture(op);
+      const request = polite(intents[op]);
+      f.c.userTexts = [request];
+      const result = await prepareWorkspaceGembaWalk(f.c);
+      expect(result.ok, request + ": " + JSON.stringify(result)).toBe(true);
+      expect(f.mutate).not.toHaveBeenCalled();
+    }
+  });
+  it.each(ops)("recognises polite cancellation for %s", async (op) => {
+    for (const phrase of cancelPhrases) {
+      for (const mode of cancelModes) {
+        const f = fixture(op);
+        f.c.userTexts = cancelMessages(intents[op], phrase + " please.", mode);
+        const result = await prepareWorkspaceGembaWalk(f.c);
+        expect(result.ok, JSON.stringify(result)).toBe(false);
+        expect("questionCard" in result && result.questionCard).toBeFalsy();
+        expect(f.mutate).not.toHaveBeenCalled();
+      }
+    }
+  });
+  it.each([
+    "Parking please",
+    "Packing?",
+    "Packing thanks",
+    "Packing thank you",
+  ])(
+    "preserves an exact full area name ending in courtesy or punctuation: %s",
+    async (name) => {
+      const f = fixture(startOp, { area: name });
+      f.area.name = name;
+      f.c.userTexts = [intents[startOp].replace(areaName, name)];
+      expect((await prepareWorkspaceGembaWalk(f.c)).ok).toBe(true);
+      expect(f.mutate).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["Packing please", "Packing?", "Packing thanks"])(
+    "does not strip quoted literal area names to a shorter model proposal: %s",
+    async (name) => {
+      const f = fixture(startOp);
+      f.c.userTexts = [intents[startOp].replace(areaName, '"' + name + '"')];
+      expect((await prepareWorkspaceGembaWalk(f.c)).ok).toBe(false);
+      expect(f.mutate).not.toHaveBeenCalled();
+    },
+  );
+  it.each([" please", " thanks", ", thank you"])(
+    "preserves courtesy inside supplied free content %s",
+    async (suffix) => {
+      const content = observation + suffix;
+      const f = fixture(observationOp, { observation: content });
+      f.c.userTexts = [intents[observationOp].replace(observation, content)];
+      const result = await prepareWorkspaceGembaWalk(f.c);
+      expect(result.ok).toBe(true);
+      expect(f.mutate).not.toHaveBeenCalled();
+      expect(JSON.stringify(result)).toContain(content);
+    },
+  );
+});
+
+describe("Gemba original fixture wording comparison", () => {
+  it.each([
+    {
+      op: startOp,
+      request:
+        "Could you start a Gemba walk in Packing using " + definitionName + "?",
+    },
+    {
+      op: startOp,
+      request: "Start the " + definitionName + " walk in Packing",
+    },
+    {
+      op: startOp,
+      request: "Please start a Gemba walk at Packing with " + definitionName,
+    },
+    {
+      op: completeOp,
+      request: "Please complete the Gemba walk in Packing, thank you",
+    },
+    {
+      op: answerOp,
+      request:
+        "Could you answer question " +
+        questionName +
+        " in the Packing walk : Benches clean?",
+    },
+    {
+      op: answerOp,
+      request:
+        "Could you answer the question in the Packing walk " +
+        questionName +
+        " with Benches clean?",
+    },
+    {
+      op: observationOp,
+      request: intents[observationOp].replace(
+        "in the Packing walk",
+        "on the Packing walk",
+      ),
+    },
+    {
+      op: actionOp,
+      request: intents[actionOp].replace(
+        "Raise an action",
+        "Create a corrective action",
+      ),
+    },
+  ])("prepares $request", async ({ op, request }) => {
+    const f = fixture(op);
+    f.c.userTexts = [request];
+    const result = await prepareWorkspaceGembaWalk(f.c);
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    expect(f.mutate).not.toHaveBeenCalled();
+  });
+});
+
+describe("Gemba literal-name and polite-content controls", () => {
+  it.each(["Packing please", "Packing?", "Packing.", "Packing thanks"])(
+    "does not shorten a real longer area name to a conflicting model proposal: %s",
+    async (name) => {
+      const f = fixture(startOp);
+      const literalId = randomUUID();
+      f.tables.organisation_units!.push({
+        ...f.area,
+        id: literalId,
+        name,
+        code: "LITERAL",
+      });
+      f.tables.gemba_definition_applicable_units!.push({
+        id: randomUUID(),
+        organisation_id: f.org,
+        definition_id: f.definitionId,
+        unit_id: literalId,
+      });
+      scope.mockResolvedValue({ unitIds: [f.siteId, f.unitId, literalId] });
+      f.c.userTexts = [intents[startOp].replace(areaName, name)];
+      const conflict = await prepareWorkspaceGembaWalk(f.c);
+      expect(conflict.ok).toBe(false);
+      f.c.proposal = proposal(startOp, { area: name });
+      const selected = await prepareWorkspaceGembaWalk(f.c);
+      expect(selected.ok, JSON.stringify(selected)).toBe(true);
+      expect(JSON.stringify(selected)).toContain(literalId);
+      expect(f.mutate).not.toHaveBeenCalled();
+    },
+  );
+  it("keeps the polite cancellation phrase when explicitly supplied as quoted content", async () => {
+    const f = fixture(observationOp, { observation: "Cancel that please" });
+    f.c.userTexts = [
+      intents[observationOp].replace(observation, '"Cancel that please"'),
+    ];
+    const result = await prepareWorkspaceGembaWalk(f.c);
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    expect(JSON.stringify(result)).toContain("Cancel that please");
+    expect(f.mutate).not.toHaveBeenCalled();
+  });
+  it("keeps polite wording in a supplied linked finding/observation", async () => {
+    const actual = observation + ", thanks";
+    const f = fixture(observationOp, {
+      observation: actual,
+      question: questionName,
+      section: sectionName,
+    });
+    f.c.userTexts = [
+      intents[observationOp].replace(
+        ": " + observation,
+        " under " + sectionName + " for " + questionName + ": " + actual,
+      ),
+    ];
+    const result = await prepareWorkspaceGembaWalk(f.c);
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    expect(JSON.stringify(result)).toContain(actual);
+    expect(f.mutate).not.toHaveBeenCalled();
+  });
+});
+
+it("Gemba preserves polite words in an actual authored action title", async () => {
+  const title = actionTitle + " please";
+  const f = fixture(actionOp, { title });
+  f.c.userTexts = [intents[actionOp].replace(actionTitle, title)];
+  const result = await prepareWorkspaceGembaWalk(f.c);
+  expect(result.ok, JSON.stringify(result)).toBe(true);
+  expect(JSON.stringify(result)).toContain(title);
+  expect(f.mutate).not.toHaveBeenCalled();
+});

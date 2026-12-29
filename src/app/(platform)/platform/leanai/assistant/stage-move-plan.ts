@@ -13,8 +13,10 @@ import { key, requireValid, ScheduleRefusal } from "./schedule-create-plan";
 import { normalizeStrictName } from "./strict-name-match";
 import {
   caseNameCatalogue,
+  resolveCaseProposal,
   earlyCaseSlots,
   groundCaseReference,
+  pairedCaseRequest,
   problemSolvingRequestWithdrawn,
   groundCatalogueReference,
   nameSlot,
@@ -255,14 +257,17 @@ export async function prepareWorkspaceStageMove(
         r.case_number &&
         normalizeStrictName(r.case_number) === normalizeStrictName(d.target!),
     );
-    const matches = numbers.length
-      ? numbers
-      : caseNameCatalogue(all).filter((r) =>
-          [r.name, ...r.aliases].some(
-            (value) =>
-              normalizeStrictName(value) === normalizeStrictName(d.target!),
-          ),
-        );
+    const exact = resolveCaseProposal(all, d.target!);
+    const matches = exact
+      ? [exact]
+      : numbers.length
+        ? numbers
+        : caseNameCatalogue(all).filter((r) =>
+            [r.name, ...r.aliases].some(
+              (value) =>
+                normalizeStrictName(value) === normalizeStrictName(d.target!),
+            ),
+          );
     if (!matches.length) return fail(notFound);
     if (matches.length > 1) {
       const opts = choices(
@@ -287,10 +292,6 @@ export async function prepareWorkspaceStageMove(
     const row = matches[0]!;
     requireValid(eligible(row), inactive);
     await permitted(c, row, unitIds);
-    if (
-      !groundCaseReference(c.userTexts, d.target, all, earlyCaseSlots("stage"))
-    )
-      return askCase();
     requireValid(row.method_version_id, inactive);
     const list = await stages(c, row.method_version_id);
     const from = list.find((r) => r.id === row.current_method_stage_id);
@@ -322,6 +323,25 @@ export async function prepareWorkspaceStageMove(
         return [{ label: label.slice(0, 160) || "Stage", value }];
       })
       .slice(0, 6);
+    const stageCatalogue = list.map((r) => ({
+      ...r,
+      name: r.title,
+      aliases: [r.semantic_stage_key],
+      label:
+        validOptions.find(
+          (option) =>
+            option.value === r.semantic_stage_key || option.value === r.title,
+        )?.label ?? r.title,
+    }));
+    if (
+      !groundCaseReference(
+        c.userTexts,
+        d.target,
+        all,
+        earlyCaseSlots("stage", undefined, all, stageCatalogue),
+      )
+    )
+      return askCase();
     const askStage = () =>
       question(
         "case_stage",
@@ -332,19 +352,10 @@ export async function prepareWorkspaceStageMove(
     const to = groundCatalogueReference(
       c.userTexts,
       d.stage,
-      list.map((r) => ({
-        ...r,
-        name: r.title,
-        aliases: [r.semantic_stage_key],
-        label:
-          validOptions.find(
-            (option) =>
-              option.value === r.semantic_stage_key || option.value === r.title,
-          )?.label ?? r.title,
-      })),
+      stageCatalogue,
       (text) => [
         nameSlot(text, /\bstage:\s*/i),
-        nameSlot(text, /\bmove\s+.*?\s+to\s+/i),
+        pairedCaseRequest(text, "stage", all, stageCatalogue).value,
       ],
       /which.*\bstage\b/i,
     );

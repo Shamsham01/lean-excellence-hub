@@ -3,6 +3,8 @@ import {
   normalizeStrictName,
   matchStrictSlots,
   resolveStrictName,
+  resolveRequestName,
+  trimRequestPoliteness,
   strictNameOptions,
   cardAnswerValues,
   type StrictNameEntry,
@@ -218,6 +220,135 @@ describe("strict complete-slot name matching", () => {
   });
 });
 
+describe("request-edge courtesy without shortening catalogue names", () => {
+  const endings = [
+    "?",
+    " please",
+    ", thanks",
+    ". Thanks",
+    " thank you",
+    " please?",
+  ];
+  it.each(
+    catalogue.flatMap((entry) => endings.map((ending) => ({ entry, ending }))),
+  )(
+    "resolves $entry.name with exterior $ending only after exact lookup",
+    ({ entry, ending }) => {
+      expect(
+        resolveRequestName(entry.name + ending, entry.name, catalogue),
+      ).toEqual(entry);
+      expect(
+        resolveRequestName(
+          '"' + entry.name + '"' + ending,
+          entry.name,
+          catalogue,
+        ),
+      ).toEqual(entry);
+      expect(
+        resolveRequestName(
+          entry.name + " Extended" + ending,
+          entry.name,
+          catalogue,
+        ),
+      ).toBeNull();
+    },
+  );
+  it.each(["please", "thanks", "thank you", "?"] as const)(
+    "does not shorten an exact catalogue name ending in %s",
+    (ending) => {
+      const name = ending === "?" ? "Packing?" : "Packing " + ending;
+      const entries = [
+        { id: "short", name: "Packing" },
+        { id: "long", name },
+      ];
+      expect(resolveRequestName(name, null, entries)?.id).toBe("long");
+      expect(resolveRequestName(name, "Packing", entries)).toBeNull();
+      expect(resolveRequestName('"' + name + '"', name, entries)?.id).toBe(
+        "long",
+      );
+      expect(
+        resolveRequestName('"' + name + '"', "Packing", entries.slice(0, 1)),
+      ).toBeNull();
+    },
+  );
+  it("prefers the longest exact literal after removing only exterior courtesy", () => {
+    for (const [name, request] of [
+      ["Packing?", "Packing? thanks"],
+      ["Packing.", "Packing. Thanks"],
+      ["Packing,", "Packing, thanks"],
+      ["Packing please", "Packing please please"],
+    ] as const) {
+      const entries = [
+        { id: "short", name: "Packing" },
+        { id: "long", name },
+      ];
+      expect(resolveRequestName(request, name, entries)?.id).toBe("long");
+      expect(resolveRequestName(request, "Packing", entries)).toBeNull();
+    }
+  });
+  it("prefers actual punctuation over period normalization", () => {
+    const entries = [
+      { id: "short", name: "Packing" },
+      { id: "dot", name: "Packing." },
+    ];
+    expect(resolveRequestName("Packing.", null, entries)?.id).toBe("dot");
+    expect(resolveRequestName("Packing.", "Packing", entries)).toBeNull();
+    expect(
+      resolveRequestName('"Packing." please', "Packing.", entries)?.id,
+    ).toBe("dot");
+    expect(resolveRequestName('"Packing" please', "Packing", entries)?.id).toBe(
+      "short",
+    );
+  });
+  it("only uses alternate grammar when no raw name matches", () => {
+    const entries = [
+      { id: "short", name: "Packing" },
+      { id: "long", name: "Packing audit please" },
+    ];
+    expect(
+      resolveRequestName("Packing audit please", "Packing", entries, "Packing"),
+    ).toBeNull();
+    expect(
+      resolveRequestName(
+        "Packing audit please",
+        "Packing",
+        entries.slice(0, 1),
+        "Packing",
+      )?.id,
+    ).toBe("short");
+    expect(
+      resolveRequestName(
+        '"Packing audit please',
+        "Packing",
+        entries.slice(0, 1),
+        "Packing",
+      ),
+    ).toBeNull();
+    expect(
+      resolveRequestName(
+        "Packing audit please",
+        "Packing",
+        [...entries, { id: "duplicate", name: "Packing audit please" }],
+        "Packing",
+      ),
+    ).toBeNull();
+  });
+  it("does not strip an ambiguous exact name or malformed quote", () => {
+    const entries = [
+      { id: "short", name: "Packing" },
+      { id: "long1", name: "Packing please" },
+      { id: "long2", name: "Packing please" },
+    ];
+    expect(resolveRequestName("Packing please", "Packing", entries)).toBeNull();
+    expect(
+      resolveRequestName('"Packing please', "Packing", entries),
+    ).toBeNull();
+    expect(trimRequestPoliteness('"Packing please"')).toBe('"Packing please"');
+    expect(trimRequestPoliteness('"Packing?" please')).toBe('"Packing?"');
+    expect(trimRequestPoliteness("Packing. Thanks")).toBe("Packing");
+  });
+});
+
 const requests = [
   "Add Ada Smith to the team of Guard retrofit as member",
   "Complete Define phase of PROJ-2026-0007",
@@ -249,6 +380,25 @@ describe("withdrawal detector", () => {
     expect(isWithdrawn(ending)).toBe(true);
     expect(isWithdrawn(request + ': "' + ending + '"')).toBe(false);
   });
+  it.each(
+    requests.flatMap((request) =>
+      endings
+        .filter((ending) => ending !== "no")
+        .map((ending) => ({ request, ending })),
+    ),
+  )(
+    "$request withdraws politely with $ending please",
+    ({ request, ending }) => {
+      const polite = ending + " please.";
+      expect(isWithdrawn(request + ". " + polite)).toBe(true);
+      expect(isWithdrawn("My answers: 1) Confirm? → " + polite)).toBe(true);
+      expect(isWithdrawn(polite)).toBe(true);
+      expect(isWithdrawn(request + ': "' + polite + '"')).toBe(false);
+      expect(isWithdrawn('My answers: 1) Note? → "' + polite + '"')).toBe(
+        false,
+      );
+    },
+  );
   it("distinguishes a bare No answer from an explicit cancellation", () => {
     for (const reply of ["No", "No.", "My answers: 1) Is this safe? → No"]) {
       expect(isWithdrawn(reply)).toBe(true);

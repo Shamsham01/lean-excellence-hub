@@ -2078,6 +2078,68 @@ describe("dedicated workspace action", () => {
     },
   );
 
+  it.each(
+    (
+      [
+        [
+          "Add containment to PS-0007: Quarantine the affected batch",
+          "case_reference",
+        ],
+        ["Activate PS-0007 with A3", "case_activation_method"],
+        ["Complete the Packing audit", "five_s_audit_target"],
+        ["Complete the Packing walk", "gemba_walk_target"],
+      ] as const
+    ).flatMap(([request, field]) =>
+      [
+        request + ". Cancel that please.",
+        "My answers: 1) Confirm? → Cancel that please.",
+        "Cancel that please.",
+      ].map((message) => ({ message, field })),
+    ),
+  )(
+    "suppresses model-only clarification on a polite withdrawal ($field)",
+    async ({ message, field }) => {
+      const { runCoachAiTurn } = await setup(false);
+      const { sendLeanAiAssistantMessage } =
+        await import("@/app/(platform)/platform/leanai/assistant/assistant-service");
+      vi.mocked(runCoachAiTurn).mockResolvedValueOnce({
+        runId: "run-1",
+        assistantMessageId: "assistant-1",
+        envelope: {
+          message: "Please choose a target.",
+          suggested_next_step: null,
+          permission_note: null,
+          follow_up_prompts: [],
+          question_card: {
+            questions: [
+              {
+                id: "target",
+                field_key: field,
+                prompt: "Which target?",
+                options: [{ label: "Packing", value: "Packing" }],
+                allow_custom: true,
+              },
+            ],
+          },
+        },
+        model: "test-model",
+        logicalModelClass: "economy",
+        externalSources: [],
+        usedWebSearch: false,
+      });
+      const result = await sendLeanAiAssistantMessage(
+        { pathname: "/platform/leanai", message },
+        [],
+      );
+      expect(result).toMatchObject({
+        ok: true,
+        envelope: { message: "OK, I won't make that change." },
+      });
+      expect(result).not.toHaveProperty("recordApproval");
+      expect(result).not.toHaveProperty("envelope.question_card");
+    },
+  );
+
   it.each(ciProjectBenefitProposals)(
     "prepares $type using verified user text",
     async (proposal) => {

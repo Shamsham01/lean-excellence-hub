@@ -24,7 +24,11 @@ import { requireValid, ScheduleRefusal } from "./schedule-create-plan";
 import {
   cardAnswerValues,
   normalizeStrictName,
+  normalizeLiteralName,
   resolveStrictName,
+  resolveRequestName,
+  trimRequestPoliteness,
+  requestPolitenessCandidates,
 } from "./strict-name-match";
 import { isWithdrawn } from "./withdrawal";
 
@@ -116,15 +120,26 @@ const choose = <T>(all: T[], label: (r: T) => string) =>
       return v &&
         all.filter(
           (x) =>
-            normalizeStrictName(shortLabel(label(x))) ===
-            normalizeStrictName(v),
+            normalizeLiteralName(shortLabel(label(x))) ===
+            normalizeLiteralName(v),
         ).length === 1
         ? [{ label: v, value: v }]
         : [];
     })
     .slice(0, 6);
-const matches = <T>(all: T[], v: string, label: (r: T) => string) =>
-  all.filter((r) => [label(r), shortLabel(label(r))].some((x) => exact(x, v)));
+const matches = <T>(all: T[], v: string, label: (r: T) => string) => {
+  const literal = normalizeLiteralName(v);
+  const exactMatches = all.filter((r) =>
+    [label(r), shortLabel(label(r))].some(
+      (x) => literal && normalizeLiteralName(x) === literal,
+    ),
+  );
+  return exactMatches.length
+    ? exactMatches
+    : all.filter((r) =>
+        [label(r), shortLabel(label(r))].some((x) => exact(x, v)),
+      );
+};
 function one<T>(list: T[], message = unverifiable) {
   requireValid(list.length === 1, message);
   return list[0]!;
@@ -908,6 +923,25 @@ const exact = (x: string, y: string) => {
   const n = normalizeStrictName(x);
   return Boolean(n) && n === normalizeStrictName(y);
 };
+// Keep punctuation that really occurs in the readable catalogue. Only a
+// user's unmatched spelling may fall back to normalized request matching.
+function distinctNames(names: string[]) {
+  return [
+    ...new Map(
+      names.filter(Boolean).map((name) => [normalizeLiteralName(name), name]),
+    ).entries(),
+  ]
+    .filter(([id]) => Boolean(id))
+    .map(([id, name]) => ({ id, name }));
+}
+function proposedName(value: string | null | undefined, names: string[]) {
+  if (!value) return null;
+  const id = normalizeLiteralName(value);
+  if (id && names.some((name) => normalizeLiteralName(name) === id)) return id;
+  return resolveRequestName(value, null, distinctNames(names))?.id ?? null;
+}
+const literalRef = (reference: string, name: string) =>
+  reference === normalizeLiteralName(name);
 const aliases = (b: Catalog, v: Structure["v"]) =>
   [v.display_name || "", b.model(v.model_id).display_name]
     .filter(Boolean)
@@ -926,7 +960,6 @@ const unitFramework = `(?:at|using|in|on|under|with)(?: (?:the )?(?:(?:site|area
 const scopeClause = `(?:in|of|for|on) ${assessment}(?: ${slot})?(?: ${unitFramework})*(?: about (?:5s|gemba|skills?))?`;
 const contentMarker = '(?:# *\\.?|["“] *# *\\.? *["”])';
 const scoreValue = `(?:${contentMarker}(?: ${slot})?|(?:[+-]?\\d+(?:\\.\\d+)?|yes|no|n/a|not applicable)(?: ${slot})?|${slot})`;
-const ending = "(?:[.!?]? ?(?:thanks|thank you)[.!?]?)?";
 const lead =
   "(?:(?:please|(?:could|can|would) you(?: please)?|i(?:\'d| would) like to|i want to|let\'s) )?";
 const priorityClause = "(?:,? (?:low|normal|high|urgent) priority)?";
@@ -946,16 +979,10 @@ const syntax = [
   `${lead}(?:add|save|update|change|write|record|set|raise|create|open) (?:an? |the )?(?:(?:criterion|question) )?(?:note|comment|action)s?(?: ${scopeClause})? (?:for|on|to) (?:the )?(?:(?:question|criterion) )?${slot}(?: in (?:the )?pillar(?: ${slot})?)?${priorityClause}(?: ${scopeClause})?(?: *[:=] ?${contentMarker}| (?:saying|titled|called|reading|because) ${contentMarker})?(?: due (?:${contentMarker}|\\d{4}-\\d\\d-\\d\\d))?`,
   `(?:at|using) ${slot}`,
   `${slot}(?:, ${slot})+`,
-].map((pattern) => new RegExp("^" + pattern + ending + "[.!?]?$", "iu"));
+].map((pattern) => new RegExp("^" + pattern + "[.!?]?$", "iu"));
 
 function maturityNameResolver(names: string[]) {
-  const catalogue = [
-    ...new Map(
-      names.filter(Boolean).map((name) => [normalizeStrictName(name), name]),
-    ).entries(),
-  ]
-    .filter(([id]) => Boolean(id))
-    .map(([id, name]) => ({ id, name }))
+  const catalogue = distinctNames(names)
     .sort((a, b) => b.name.length - a.name.length)
     .map((entry) => {
       const name = entry.name
@@ -977,9 +1004,14 @@ function maturityNameResolver(names: string[]) {
         for (const id of cached) found.add(id);
         continue;
       }
-      const normalized = normalizeStrictName(raw);
-      const directEntry = directEntries.get(normalized);
-      const direct = directEntry && resolveStrictName(raw, null, [directEntry]);
+      const literal = normalizeLiteralName(raw);
+      const directEntry = directEntries.get(literal);
+      const direct = directEntry
+        ? resolveRequestName(raw, null, [directEntry])
+        : normalizeStrictName(raw) !== literal ||
+            trimRequestPoliteness(raw) !== raw.trim()
+          ? resolveRequestName(raw, null, catalogue)
+          : null;
       if (direct) {
         found.add(direct.id);
         cache.set(cacheKey, [direct.id]);
@@ -1014,10 +1046,12 @@ function maturityNameResolver(names: string[]) {
         cache.set(cacheKey, []);
         continue;
       }
+      const grammatical = trimRequestPoliteness(t);
       requireValid(
         cardTexts.has(raw)
           ? /^\uFFFC(?:, \uFFFC)+$/u.test(t)
-          : syntax.some((pattern) => pattern.test(t)),
+          : syntax.some((pattern) => pattern.test(t)) ||
+              syntax.some((pattern) => pattern.test(grammatical)),
         "Please confirm the full name. I won't use part of a longer name.",
       );
       for (const n of matches) found.add(n);
@@ -1054,7 +1088,7 @@ function candidates(
   labels.push(
     ...b.assessments.filter((a) =>
       [b.label(a), shortLabel(b.label(a))].some((n) =>
-        refs.has(normalizeStrictName(n)),
+        refs.has(normalizeLiteralName(n)),
       ),
     ),
   );
@@ -1063,7 +1097,7 @@ function candidates(
   // when the request explicitly names an unknown framework or unit.
   for (const [i, raw] of rest.entries()) {
     if (parsed[i]?.size) continue;
-    const t = raw;
+    const t = trimRequestPoliteness(raw);
     if (
       refs.size &&
       new RegExp(
@@ -1081,8 +1115,12 @@ function candidates(
       "Confirm the full unit or framework name.",
     );
   }
-  const units = [...refs].filter((n) => b.unitNames.some((v) => exact(v, n)));
-  const frameworks = [...refs].filter((n) => b.names.some((v) => exact(v, n)));
+  const units = [...refs].filter((n) =>
+    b.unitNames.some((v) => literalRef(n, v)),
+  );
+  const frameworks = [...refs].filter((n) =>
+    b.names.some((v) => literalRef(n, v)),
+  );
   // A selected assessment label is authoritative; never re-interpret words
   // inside its title or the question as status or version filters.
   if (labels.length) return [...new Set(labels)];
@@ -1109,11 +1147,11 @@ function candidates(
       statuses.every((k) => a.status === k.replaceAll(" ", "_")) &&
       units.every((n) =>
         [b.unit(a.unit_id).name, b.unit(a.unit_id).code || ""].some((v) =>
-          exact(v, n),
+          literalRef(n, v),
         ),
       ) &&
       frameworks.every((n) =>
-        aliases(b, b.version(a.model_version_id)).some((v) => exact(v, n)),
+        aliases(b, b.version(a.model_version_id)).some((v) => literalRef(n, v)),
       ) &&
       versions.every(
         (v) => v === b.version(a.model_version_id).version_number,
@@ -1355,7 +1393,7 @@ export async function readWorkspaceLeanMaturity(c: Context, text: string) {
         else {
           const r = readiness(s, data.answers);
           const refs = resolveNames([text]);
-          const ps = s.ps.filter((p) => refs.has(normalizeStrictName(p.name)));
+          const ps = s.ps.filter((p) => refs.has(normalizeLiteralName(p.name)));
           const qs = r.required.filter(
             (q) =>
               !ps.length ||
@@ -1439,6 +1477,57 @@ const supplied = (texts: string[], v: string) =>
       "u",
     ).test(t),
   );
+// Courtesy belongs to the request grammar, not to explicitly supplied free
+// text. Recover literal trailing words when the model abbreviated an
+// unambiguous content slot, rather than stripping those words from the value
+// that will be shown in the approval preview.
+function retainExplicitContent(
+  texts: string[],
+  value: string | null | undefined,
+  limit: number,
+  otherValues: (string | null | undefined)[] = [],
+) {
+  if (!value) return value;
+  for (const text of [...texts].reverse()) {
+    const index = text.lastIndexOf(value);
+    if (index < 0) continue;
+    let before = text.slice(0, index).trimEnd();
+    let actual = text.slice(index).trimEnd();
+    const opener = before.at(-1);
+    if (
+      (opener === '"' || opener === "“" || opener === "'" || opener === "‘") &&
+      actual.endsWith(opener === "“" ? "”" : opener === "‘" ? "’" : opener)
+    ) {
+      before = before.slice(0, -1).trimEnd();
+      actual = actual.slice(0, -1);
+    }
+    if (
+      before &&
+      !/(?:[:=]|\b(?:saying|titled|called|reading|because|to|as|with|answer|value))$/i.test(
+        before,
+      )
+    )
+      continue;
+    if (actual === value) return value;
+    if (!requestPolitenessCandidates(actual).includes(value)) continue;
+    requireValid(
+      text.indexOf(value) === index &&
+        !otherValues.some(
+          (other) => other === actual || (other && other === value),
+        ),
+      "Please confirm the exact text for this change.",
+    );
+    requireValid(
+      actual.length <= limit &&
+        !/[<>]/u.test(actual) &&
+        !/[\p{Cc}\p{Cf}]/u.test(actual.replace(/[\t\r\n]/g, "")) &&
+        !/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(actual),
+      "Please confirm text within the allowed length.",
+    );
+    return actual;
+  }
+  return value;
+}
 export function maturityRequest(texts: string[], names = canonicalItemNames) {
   const values: string[] = [];
   for (const text of texts) {
@@ -1549,9 +1638,23 @@ export async function prepareWorkspaceLeanMaturity(
     let x: State;
     let warning = "";
     let original: LeanMaturityPlan["original"] = null;
-    const data = Object.entries(p).find(
-      ([k, v]) => k.startsWith("maturity_") && v,
-    )?.[1] as Record<string, string | null>;
+    const data = {
+      ...(Object.entries(p).find(
+        ([k, v]) => k.startsWith("maturity_") && v,
+      )?.[1] as Record<string, string | null>),
+    };
+    for (const field of ["note", "title", "description"] as const) {
+      if (data[field])
+        data[field] =
+          retainExplicitContent(
+            texts,
+            data[field],
+            field === "title" ? 200 : 4000,
+            ["note", "title", "description"]
+              .filter((other) => other !== field)
+              .map((other) => data[other]),
+          ) ?? null;
+    }
     const refs = texts.map((t) => {
       for (const k of ["title", "description", "note", "due_date", "answer"])
         if (data[k]) {
@@ -1603,12 +1706,19 @@ export async function prepareWorkspaceLeanMaturity(
         [...b.names, ...b.unitNames],
         cardTexts,
       );
-      const us = [...names].filter((n) => b.unitNames.some((m) => exact(n, m)));
+      const us = [...names].filter((n) =>
+        b.unitNames.some((m) => literalRef(n, m)),
+      );
+      const modelUnit = proposedName(d.unit, b.unitNames);
       const units = b.units.filter(
         (u) =>
           us.length &&
-          us.every((n) => [u.name, u.code || ""].some((m) => exact(n, m))) &&
-          (!d.unit || [u.name, u.code || ""].some((m) => exact(d.unit!, m))),
+          us.every((n) =>
+            [u.name, u.code || ""].some((m) => literalRef(n, m)),
+          ) &&
+          (!d.unit ||
+            (!!modelUnit &&
+              [u.name, u.code || ""].some((m) => literalRef(modelUnit, m)))),
       );
       if (units.length !== 1)
         return question(
@@ -1622,7 +1732,10 @@ export async function prepareWorkspaceLeanMaturity(
           ),
         );
       const unit = units[0]!;
-      const fs = [...names].filter((n) => b.names.some((m) => exact(n, m)));
+      const fs = [...names].filter((n) =>
+        b.names.some((m) => literalRef(n, m)),
+      );
+      const modelFramework = proposedName(d.framework, b.names);
       const nums = Array.from(
         texts.join(" ").matchAll(/\b(?:v|version\s*)(\d+)\b/gi),
         (m) => Number(m[1]),
@@ -1634,9 +1747,11 @@ export async function prepareWorkspaceLeanMaturity(
         .filter(
           (v) =>
             fs.length &&
-            fs.every((n) => aliases(b, v).some((m) => exact(m, n))) &&
+            fs.every((n) => aliases(b, v).some((m) => literalRef(n, m))) &&
             nums.every((n) => n === v.version_number) &&
-            (!d.framework || aliases(b, v).some((m) => exact(d.framework!, m))),
+            (!d.framework ||
+              (!!modelFramework &&
+                aliases(b, v).some((m) => literalRef(modelFramework, m)))),
         )
         .sort((a, b) => b.version_number - a.version_number);
       if (
@@ -1726,7 +1841,7 @@ export async function prepareWorkspaceLeanMaturity(
       const pickedAssessment =
         texts.some((t) => exact(t, label) || exact(t, shortLabel(label))) ||
         [label, shortLabel(label)].some((n) =>
-          allRefs.has(normalizeStrictName(n)),
+          allRefs.has(normalizeLiteralName(n)),
         );
       if (
         target &&
@@ -1757,7 +1872,7 @@ export async function prepareWorkspaceLeanMaturity(
           typeOfRequest(refs.map((t) => withoutItemNames(t, itemNames))) ||
           refs.some((t) => exact(t, label) || exact(t, shortLabel(label))) ||
           [...allRefs].some((n) =>
-            [...b.names, ...b.unitNames].some((m) => exact(n, m)),
+            [...b.names, ...b.unitNames].some((m) => literalRef(n, m)),
           ),
         "Specify the assessment type, framework or unit.",
       );
@@ -1802,14 +1917,22 @@ export async function prepareWorkspaceLeanMaturity(
         cardTexts,
       );
       const named = (n: string) =>
-        mentioned.has(normalizeStrictName(n)) ||
-        texts.some((t) => exact(t, shortLabel(n)));
+        mentioned.has(normalizeLiteralName(n)) ||
+        texts.some(
+          (t) =>
+            !!normalizeLiteralName(t) &&
+            normalizeLiteralName(t) === normalizeLiteralName(shortLabel(n)),
+        );
       const criteria = s.cs.filter((r) => named(r.name));
       const pillars = s.ps.filter((r) => named(r.name));
       const byLabel = s.qs.filter(
         (q) =>
-          texts.some(
-            (t) => exact(t, s.qLabel(q)) || exact(t, shortLabel(s.qLabel(q))),
+          texts.some((t) =>
+            [s.qLabel(q), shortLabel(s.qLabel(q))].some(
+              (label) =>
+                !!normalizeLiteralName(t) &&
+                normalizeLiteralName(t) === normalizeLiteralName(label),
+            ),
           ) ||
           named(s.qLabel(q)) ||
           named(shortLabel(s.qLabel(q))),
@@ -1849,9 +1972,28 @@ export async function prepareWorkspaceLeanMaturity(
               ? data.item
               : null
             : data.criterion;
+        const criterionNames = s.cs.flatMap((r) => [
+          r.name,
+          shortLabel(r.name),
+        ]);
+        const modelCriterion = proposedName(cname, criterionNames);
+        const questionNames = [
+          ...s.names,
+          ...s.qs.map((q) => shortLabel(q.prompt)),
+          ...criterionNames,
+        ];
+        const modelQuestion = proposedName(qname, questionNames);
+        const modelPillar = proposedName(
+          data.pillar ?? null,
+          s.ps.map((r) => r.name),
+        );
         const cs = criteria.filter(
           (r) =>
-            !cname || exact(cname, r.name) || exact(cname, shortLabel(r.name)),
+            !cname ||
+            (!!modelCriterion &&
+              [r.name, shortLabel(r.name)].some((n) =>
+                literalRef(modelCriterion, n),
+              )),
         );
         const selectedQuestions = qs.length
           ? qs
@@ -1865,7 +2007,11 @@ export async function prepareWorkspaceLeanMaturity(
               q.prompt,
               s.qLabel(q),
               ...s.forQuestion(q.id).map((r) => r.name),
-            ].some((n) => exact(qname, n) || exact(qname, shortLabel(n))),
+            ].some(
+              (n) =>
+                !!modelQuestion &&
+                [n, shortLabel(n)].some((v) => literalRef(modelQuestion, v)),
+            ),
         );
         const needsQ =
           op === answer ||
@@ -1892,7 +2038,9 @@ export async function prepareWorkspaceLeanMaturity(
             (criteria.length || cname ? cs.includes(r) : !!q) &&
             (!pillars.length || pillars.includes(s.pillar(r.id))) &&
             (!data.pillar ||
-              (exact(data.pillar, s.pillar(r.id).name) && named(data.pillar))),
+              (!!modelPillar &&
+                literalRef(modelPillar, s.pillar(r.id).name) &&
+                named(data.pillar))),
         );
         if (
           !possible.length ||
@@ -1913,10 +2061,12 @@ export async function prepareWorkspaceLeanMaturity(
         if (p.type === "maturity.upsert_maturity_assessment_answer" && q) {
           const d = p.maturity_answer_upsert;
           const na = !!d.not_applicable;
-          const v =
+          let v =
             na && /^(?:n\/a|not applicable)$/i.test(d.answer ?? "")
               ? null
               : d.answer;
+          if (q.question_type.endsWith("_text"))
+            v = retainExplicitContent(texts, v, 4000) ?? null;
           const prompt =
             q.question_type === "yes_no"
               ? yesPrompt
@@ -1947,10 +2097,10 @@ export async function prepareWorkspaceLeanMaturity(
             const explicit = content.some((t) =>
               new RegExp(
                 "(?:^|(?:\\b(?:to|with|as|score|answer|level|value)\\s*|[:=])\\s*)" +
-                  safeContent(v) +
+                  safeContent(v!) +
                   "(?![\\d.]|\\w)",
                 "i",
-              ).test(t),
+              ).test(trimRequestPoliteness(t)),
             );
             if (!explicit) return question("maturity_answer", prompt);
           }
@@ -1978,7 +2128,12 @@ export async function prepareWorkspaceLeanMaturity(
               (!v ||
                 !(q.question_type.endsWith("_text")
                   ? supplied(content, v)
-                  : content.some((t) => contains(t, v) || exact(t, v)))))
+                  : content.some(
+                      (t) =>
+                        contains(t, v!) ||
+                        exact(t, v!) ||
+                        contains(trimRequestPoliteness(t), v!),
+                    ))))
           )
             return question(
               "maturity_answer",
@@ -2012,14 +2167,16 @@ export async function prepareWorkspaceLeanMaturity(
                     .replace(/\s+based on the 5s audit$/i, ""),
               ),
             ];
-            const level = resolveStrictName(v, null, levels);
+            const level = resolveRequestName(v, null, levels);
             requireValid(
               level &&
                 suppliedSlots.some(
-                  (slot) => resolveStrictName(slot, v, levels)?.id === level.id,
+                  (slot) =>
+                    resolveRequestName(slot, v, levels)?.id === level.id,
                 ),
               "Use one exact framework level.",
             );
+            v = level!.id;
           }
           const next = maturityValue(s, q, v, na);
           const old = x.answers.find((y) => y.question_id === q.id);
@@ -2045,7 +2202,7 @@ export async function prepareWorkspaceLeanMaturity(
               'Save "No" as the text or cancel this request?',
               options('Save "No"', "Cancel"),
             );
-          const v = p.maturity_note_upsert.note;
+          const v = data.note ?? null;
           if (!v || !supplied(texts, v))
             return question("maturity_note_text", notePrompt);
           const old = q
@@ -2064,7 +2221,11 @@ export async function prepareWorkspaceLeanMaturity(
             target_comment_text: v,
           };
         } else if (p.type === "maturity.create_maturity_action") {
-          const d = p.maturity_action_create;
+          const d = {
+            ...p.maturity_action_create,
+            title: data.title ?? null,
+            description: data.description ?? null,
+          };
           const priorities = ["low", "normal", "high", "urgent"].filter(
             (priority) => refs.some((t) => contains(t, priority)),
           );

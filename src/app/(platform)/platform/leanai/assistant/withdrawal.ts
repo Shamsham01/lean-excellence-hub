@@ -29,6 +29,8 @@ export function isWithdrawn(
   const message = maskQuotes(text)
     .trim()
     .replace(/[.!?]+$/, "")
+    // A final courtesy is not a separate comma-delimited clause.
+    .replace(/,?\s+please$/i, "")
     .trim();
   if (allowBareNo && /^no$/i.test(message)) return false;
   if (cancel.test(message)) return true;

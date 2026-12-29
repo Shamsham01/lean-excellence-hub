@@ -8,14 +8,16 @@ export interface StrictNameEntry {
   disambiguator?: string;
 }
 
-export function normalizeStrictName(value: string): string {
+function normalizeName(value: string, ignoreTerminalPeriod: boolean): string {
   let text = value
     .replace(/[“”]/g, '"')
     .replace(/[‘’]/g, "'")
     .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
-  text = text.replace(/\.$/, "").trim();
+  if (ignoreTerminalPeriod) text = text.replace(/\.$/, "").trim();
+  else if (/^".*"\.$|^'.*'\.$/u.test(text)) text = text.slice(0, -1);
+
   // A quote may enclose the entire slot, or occur in the real name. Never
   // repair a malformed slot by throwing away the unmatched part.
   if ((text.match(/"/g)?.length ?? 0) % 2 !== 0) return "";
@@ -41,9 +43,54 @@ export function normalizeStrictName(value: string): string {
     (text.startsWith('"') && text.endsWith('"')) ||
     (text.startsWith("'") && text.endsWith("'"))
   ) {
-    text = text.slice(1, -1).trim().replace(/\.$/, "").trim();
+    text = text.slice(1, -1).trim();
+    if (ignoreTerminalPeriod) text = text.replace(/\.$/, "").trim();
   }
   return text;
+}
+
+export function normalizeStrictName(value: string): string {
+  return normalizeName(value, true);
+}
+
+export function normalizeLiteralName(value: string): string {
+  return normalizeName(value, false);
+}
+
+// Remove only a courtesy at the *outside* edge of a requesting clause.
+// The caller must prefer the full literal slot first and must never use this
+// for free-text content. A quote at the edge shields the text inside it.
+export function requestPolitenessCandidates(value: string): string[] {
+  const original = value.trim();
+  if (!normalizeStrictName(original)) return [];
+  const candidates: string[] = [];
+  let text = original;
+  for (;;) {
+    // First remove the courtesy word, preserving the punctuation immediately
+    // before it as a possible literal part of a real catalogue name.
+    const withoutCourtesy = text
+      .replace(
+        /(?:\s+|(?<=[,.;])\s*)(?:please|thanks|thank you)[.!?]?\s*$/i,
+        "",
+      )
+      .trimEnd();
+    if (withoutCourtesy !== text) {
+      candidates.push(withoutCourtesy);
+      const withoutSeparator = withoutCourtesy.replace(/[,.;]$/, "").trimEnd();
+      if (withoutSeparator !== withoutCourtesy)
+        candidates.push(withoutSeparator);
+      text = withoutSeparator;
+      continue;
+    }
+    const next = text.replace(/\?\s*$/, "").trimEnd();
+    if (next === text) return candidates;
+    candidates.push(next);
+    text = next;
+  }
+}
+
+export function trimRequestPoliteness(value: string): string {
+  return requestPolitenessCandidates(value).at(-1) ?? value.trim();
 }
 
 function safeLabel(value: string, limit = 160): string {
@@ -133,6 +180,60 @@ export function resolveStrictName<T extends StrictNameEntry>(
   return proposed &&
     (!normalizeStrictName(proposed) ||
       !names(match).includes(normalizeStrictName(proposed)))
+    ? null
+    : match;
+}
+
+// Request slots may include exterior politeness or terminal question
+// punctuation. Literal catalogue matches take precedence, including real
+// names ending in "please" or punctuation, and ambiguity is never a reason
+// to shorten a slot. The strict resolver used by existing Step 34 callers
+// remains unchanged.
+export function resolveRequestName<T extends StrictNameEntry>(
+  slot: string | null | undefined,
+  proposed: string | null | undefined,
+  catalogue: readonly T[],
+  alternateSlot?: string | null,
+): T | null {
+  // Alternate grammar is only considered when the raw slot did not identify
+  // any entry. It cannot disambiguate or override a real (possibly longer)
+  // name. Malformed quoting also never triggers fallback.
+  if (slot && !normalizeStrictName(slot)) return null;
+  if (!slot && !alternateSlot) return null;
+  const labels = new Map(
+    strictNameOptions(catalogue).map((option) => [option.id, option.label]),
+  );
+  const named = catalogue.map((entry) => ({
+    entry,
+    names: [entry.name, ...(entry.aliases ?? []), labels.get(entry.id) ?? ""],
+  }));
+  function exact(value: string, terminalPeriod: boolean) {
+    const key = normalizeName(value, terminalPeriod);
+    if (!key) return [];
+    return named
+      .filter(({ names }) =>
+        names.some((name) => normalizeName(name, terminalPeriod) === key),
+      )
+      .map(({ entry }) => entry);
+  }
+  function matches(value: string): T[] {
+    const literal = exact(value, false);
+    if (literal.length) return literal;
+    const normalized = exact(value, true);
+    if (normalized.length) return normalized;
+    for (const courtesy of requestPolitenessCandidates(value)) {
+      const courteousLiteral = exact(courtesy, false);
+      if (courteousLiteral.length) return courteousLiteral;
+      const courteousNormalized = exact(courtesy, true);
+      if (courteousNormalized.length) return courteousNormalized;
+    }
+    return [];
+  }
+  const raw = slot ? matches(slot) : [];
+  const found = raw.length ? raw : alternateSlot ? matches(alternateSlot) : [];
+  if (found.length !== 1) return null;
+  const match = found[0]!;
+  return proposed && !matches(proposed).some((entry) => entry.id === match.id)
     ? null
     : match;
 }

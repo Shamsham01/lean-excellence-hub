@@ -26,6 +26,7 @@ import { key, requireValid, ScheduleRefusal } from "./schedule-create-plan";
 import { normalizeStrictName } from "./strict-name-match";
 import {
   groundCaseReference,
+  resolveCaseProposal,
   groundCatalogueReference,
   nameSlot,
 } from "./problem-solving-name-slots";
@@ -549,7 +550,8 @@ export async function prepareWorkspaceHypothesisTest(
         caseChoices(all.filter(open), all),
       );
     if (!d.target) return askCase();
-    const matches = caseMatches(all, d.target);
+    const exactCase = resolveCaseProposal(all, d.target);
+    const matches = exactCase ? [exactCase] : caseMatches(all, d.target);
     if (!matches.length) return fail(notFound);
     if (matches.length !== 1) {
       const opts = caseChoices(matches, all);
@@ -584,6 +586,17 @@ export async function prepareWorkspaceHypothesisTest(
           nameSlot(text, /\bcase\s*:\s*/i, /;\s*(?:hypothesis|test)\s*:/i),
         ];
       },
+      Object.entries(d)
+        .filter(([field]) =>
+          [
+            "test_question",
+            "expected_result",
+            "method",
+            "actual_result",
+            "reason",
+          ].includes(field),
+        )
+        .map(([, value]) => (typeof value === "string" ? value : null)),
     );
     if (groundedCase?.id !== row.id) return askCase();
     const hs = await hypotheses(c, row.id);

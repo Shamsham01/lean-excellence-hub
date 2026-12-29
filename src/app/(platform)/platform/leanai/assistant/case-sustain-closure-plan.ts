@@ -30,6 +30,9 @@ import { key, requireValid, ScheduleRefusal } from "./schedule-create-plan";
 import { normalizeStrictName } from "./strict-name-match";
 import {
   groundCaseReference,
+  resolveCaseProposal,
+  isCaseCorrection,
+  caseCorrectionTurn,
   groundCatalogueReference,
   nameSlot,
 } from "./problem-solving-name-slots";
@@ -459,6 +462,7 @@ function classifyRequest(
           reference,
         ) ||
         directCase ||
+        !!resolveCaseProposal(rows, reference) ||
         caseMatches(rows, reference).length > 0 ||
         (payload(c).target && key(payload(c).target!) === key(reference))
       ) {
@@ -520,7 +524,11 @@ function intent(
     const msg = c.userTexts[index]!;
     if (isWithdrawn(msg, { allowBareNo: /^my answers:/i.test(msg) }))
       return { accepted: false, requestIndex: index, withdrawn: true };
-    if (msg.startsWith("My answers: ") || followUpContent(c, msg, index, rows))
+    if (
+      msg.startsWith("My answers: ") ||
+      isCaseCorrection(msg) ||
+      followUpContent(c, msg, index, rows)
+    )
       continue;
     const classified = classifyRequest(msg, c, rows);
     if (classified === null) return { accepted: false, requestIndex: index };
@@ -935,7 +943,16 @@ export async function prepareWorkspaceCaseSustainClosure(
     const latest = texts.at(-1) ?? "";
     // Resolve actual references as well as number syntax. Count distinct
     // cases, ignoring a shorter title embedded in a longer matched title.
-    const references = currentTexts
+    let correctedAt = -1;
+    for (let index = currentTexts.length - 1; index >= 0; index--) {
+      if (caseCorrectionTurn(currentTexts[index]!, rows, contentValues(c))) {
+        correctedAt = index;
+        break;
+      }
+    }
+    const referenceTurns =
+      correctedAt >= 0 ? currentTexts.slice(correctedAt) : currentTexts;
+    const references = referenceTurns
       .flatMap((t, index) =>
         t.startsWith("My answers: ")
           ? userAnswerTexts([t]).filter(
@@ -999,7 +1016,8 @@ export async function prepareWorkspaceCaseSustainClosure(
             "No unique safe case choice is available. Open the Problem Solving case page.",
           );
     if (!d.target) return askCase();
-    const found = caseMatches(rows, d.target);
+    const exactCase = resolveCaseProposal(rows, d.target);
+    const found = exactCase ? [exactCase] : caseMatches(rows, d.target);
     if (!found.length) return fail(notFound);
     if (found.length !== 1) return askCase();
     const row = found[0]!;
@@ -1049,6 +1067,7 @@ export async function prepareWorkspaceCaseSustainClosure(
           ),
         ];
       },
+      contentValues(c),
     );
     if (groundedCase?.id !== row.id) return askCase();
     gate(op, row);

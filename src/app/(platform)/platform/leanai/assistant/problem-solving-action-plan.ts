@@ -19,6 +19,7 @@ import { key, requireValid, ScheduleRefusal } from "./schedule-create-plan";
 import { normalizeStrictName } from "./strict-name-match";
 import {
   caseNameCatalogue,
+  resolveCaseProposal,
   earlyCaseSlots,
   groundCaseReference,
   problemSolvingRequestWithdrawn,
@@ -422,14 +423,17 @@ export async function prepareWorkspaceProblemSolvingAction(
         r.case_number &&
         normalizeStrictName(r.case_number) === normalizeStrictName(d.target!),
     );
-    const matches = numbers.length
-      ? numbers
-      : caseNameCatalogue(all).filter((r) =>
-          [r.name, ...r.aliases].some(
-            (value) =>
-              normalizeStrictName(value) === normalizeStrictName(d.target!),
-          ),
-        );
+    const exact = resolveCaseProposal(all, d.target!);
+    const matches = exact
+      ? [exact]
+      : numbers.length
+        ? numbers
+        : caseNameCatalogue(all).filter((r) =>
+            [r.name, ...r.aliases].some(
+              (value) =>
+                normalizeStrictName(value) === normalizeStrictName(d.target!),
+            ),
+          );
     if (!matches.length) return fail(notFound);
     if (matches.length > 1) {
       const opts = choices(
@@ -455,7 +459,13 @@ export async function prepareWorkspaceProblemSolvingAction(
     requireValid(eligible(row), inactive);
     await permitted(c, row, unitIds);
     if (
-      !groundCaseReference(c.userTexts, d.target, all, earlyCaseSlots("action"))
+      !groundCaseReference(
+        c.userTexts,
+        d.target,
+        all,
+        earlyCaseSlots("action"),
+        [d.title, d.description],
+      )
     )
       return askCase();
     // Context labels are grounded independently, not usable as evidence for

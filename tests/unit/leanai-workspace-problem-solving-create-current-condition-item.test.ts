@@ -910,3 +910,101 @@ describe("required strict current condition name and withdrawal matrix", () => {
     }
   });
 });
+
+describe("review natural requests and later corrections", () => {
+  it("preserves natural polite request and exact case variants", async () => {
+    const f = fixture();
+    const request = f.c.userTexts[0]!;
+    const namedCase = String(f.row.title);
+    for (const message of [
+      "Could you " + request[0]!.toLowerCase() + request.slice(1) + "?",
+      request + ". Thanks",
+      request + " please",
+      request + ", thank you",
+      request.replace("PS-0007", namedCase + " (PS-0007)"),
+    ]) {
+      f.c.userTexts = [message];
+      const result = await prepareWorkspaceCurrentConditionItem(f.c);
+      expect(result.ok, JSON.stringify({ message, result })).toBe(true);
+      expect(f.mutate).not.toHaveBeenCalled();
+    }
+    f.c.userTexts = [request.replace("PS-0007", namedCase + " (PS-0008)")];
+    expect((await prepareWorkspaceCurrentConditionItem(f.c)).ok).toBe(false);
+    expect(f.mutate).not.toHaveBeenCalled();
+  }, 60000);
+
+  it("honours later case corrections without falling back", async () => {
+    const f = fixture();
+    const request = f.c.userTexts[0]!;
+    f.cases.push({
+      ...f.row,
+      id: randomUUID(),
+      case_number: "PS-0008",
+      title: "Different filler",
+    });
+    for (const correction of [
+      "Actually use PS-0008",
+      "Actually, use PS-0008 instead",
+      "Use PS-0008 instead",
+      "I meant PS-0008",
+      "Actually use PS-0009",
+      "Actually, use Unknown Filler instead",
+      "Switch to PS-0008 please",
+      "My answers: 1) Which Problem Solving case? → Actually, use PS-0008 instead",
+    ]) {
+      f.c.userTexts = [request, correction];
+      const result = await prepareWorkspaceCurrentConditionItem(f.c);
+      expect(result.ok, JSON.stringify({ correction, result })).toBe(false);
+      expectUniqueReportCard(result);
+      expect(f.mutate).not.toHaveBeenCalled();
+    }
+    f.c.userTexts = [request, 'Reason: "Actually use PS-0008 instead"'];
+    expect((await prepareWorkspaceCurrentConditionItem(f.c)).ok).toBe(true);
+    const correctedCase = fixture({ target: "PS-0008" });
+    const original = correctedCase.c.userTexts[0]!;
+    correctedCase.row.case_number = "PS-0008";
+    correctedCase.cases.push({
+      ...correctedCase.row,
+      id: randomUUID(),
+      case_number: "PS-0007",
+      title: "Old filler",
+    });
+    for (const correction of [
+      "Actually use PS-0008",
+      "Actually, use PS-0008 instead",
+      "I meant PS-0008",
+      "My answers: 1) Which Problem Solving case? → Actually, use PS-0008 instead",
+    ]) {
+      correctedCase.c.userTexts = [original, correction];
+      const result = await prepareWorkspaceCurrentConditionItem(
+        correctedCase.c,
+      );
+      expect(result.ok, JSON.stringify({ correction, result })).toBe(true);
+      expect(correctedCase.mutate).not.toHaveBeenCalled();
+    }
+  }, 60000);
+
+  it("cancels polite withdrawals in every turn mode", async () => {
+    const f = fixture();
+    const request = f.c.userTexts[0]!;
+    for (const phrase of cancelPhrases)
+      for (const mode of cancelModes) {
+        f.c.userTexts = cancelMessages(request, phrase + " please.", mode);
+        const result = await prepareWorkspaceCurrentConditionItem(f.c);
+        expect(result, JSON.stringify({ phrase, mode })).toEqual({
+          ok: false,
+          message: "OK, I won't make that change.",
+        });
+        expect(f.mutate).not.toHaveBeenCalled();
+      }
+  }, 60000);
+});
+
+it("review natural supplied free text beginning Use is not a case correction", async () => {
+  const text = "Use tape on bad batch";
+  const f = fixture({ statement: text });
+  f.c.userTexts = ["Add current condition item to PS-0007 observation:", text];
+  const result = await prepareWorkspaceCurrentConditionItem(f.c);
+  expect(result.ok, JSON.stringify(result)).toBe(true);
+  expect(f.mutate).not.toHaveBeenCalled();
+});

@@ -39,6 +39,8 @@ import {
   matchStrictSlots,
   normalizeStrictName,
   resolveStrictName,
+  resolveRequestName,
+  trimRequestPoliteness,
   strictNameOptions,
 } from "./strict-name-match";
 import { isWithdrawn } from "./withdrawal";
@@ -188,14 +190,21 @@ function strictSelection<T>(
   all: T[],
   label: (r: T) => string,
   aliases: (r: T) => string[] = () => [],
+  alternatives: string[] = [],
 ) {
   if (!proposed || !slots.length) return [];
   const catalogue = namedCatalogue(all, label, aliases);
-  const selected = resolveStrictName(slots[0], proposed, catalogue);
+  const selected = resolveRequestName(
+    slots[0],
+    proposed,
+    catalogue,
+    alternatives[0],
+  );
   return selected &&
     slots.every(
-      (slot) =>
-        resolveStrictName(slot, proposed, catalogue)?.id === selected.id,
+      (slot, index) =>
+        resolveRequestName(slot, proposed, catalogue, alternatives[index])
+          ?.id === selected.id,
     )
     ? [selected.item]
     : [];
@@ -813,7 +822,10 @@ function contentClause(
     "i",
   );
   const match = expression.exec(text);
-  return match ? text.slice(0, match.index).trimEnd() : text;
+  if (match) return text.slice(0, match.index).trimEnd();
+  const courteous = trimRequestPoliteness(text);
+  const alternate = expression.exec(courteous);
+  return alternate ? courteous.slice(0, alternate.index).trimEnd() : text;
 }
 
 // Operation grammar captures entire noun slots. Punctuation inside a slot
@@ -827,14 +839,21 @@ function extractSlots(c: Context, messages: readonly string[]): Slots {
   const d = payload(c);
   const op = operation(c);
   if (op === "start_gemba_walk") {
+    const areaFirst = matchStrictSlots(
+      /\b(?:start|begin|open|do)\b.*?\bwalk\s+(?:in|at)\s+(.*?)\s+(?:using|with)\s+(.*)$/i,
+      raw,
+    );
     const m =
-      matchStrictSlots(/\busing\s+(.*?)\s+(?:in|at)\s+(.*)$/i, raw) ??
+      matchStrictSlots(/\b(?:using|with)\s+(.*?)\s+(?:in|at)\s+(.*)$/i, raw) ??
       matchStrictSlots(
-        /\bstart\s+(?:the\s+)?scheduled\s+(.*?)\s+walk\s+(?:in|at)\s+(.*)$/i,
+        /\b(?:start|begin|open|do)\s+(?:(?:a|the|scheduled)\s+)*(.*?)\s+walk\s+(?:in|at)\s+(.*)$/i,
         raw,
       );
-    if (m) {
-      add("definition", m[1]);
+    if (areaFirst) {
+      add("area", areaFirst[1]);
+      add("definition", areaFirst[2]);
+    } else if (m) {
+      if (!/^(?:gemba|genba)$/i.test(m[1] ?? "")) add("definition", m[1]);
       // A colon is a schedule separator only in an explicitly scheduled start.
       const areaAndSchedule = /\bscheduled\b/i.test(raw)
         ? matchStrictSlots(/^(.*?):(?:\s+(.+))?$/s, m[2] ?? "")
@@ -844,13 +863,15 @@ function extractSlots(c: Context, messages: readonly string[]): Slots {
     } else {
       add(
         "definition",
-        matchStrictSlots(/\busing\s+(.*?)\s+(?:in|at)\s*$/i, raw)?.[1] ??
-          matchStrictSlots(/\busing\s+(.*)$/i, raw)?.[1],
+        matchStrictSlots(
+          /\b(?:using|with)\s+(.*?)\s+(?:in|at)\s*$/i,
+          raw,
+        )?.[1] ?? matchStrictSlots(/\b(?:using|with)\s+(.*)$/i, raw)?.[1],
       );
       add("area", matchStrictSlots(/\b(?:in|at)\s+(.*)$/i, raw)?.[1]);
     }
     // A blank definition on a card continuation leaves the preposition alone.
-    if (!m && /\busing\s+(?:in|at)\s+/i.test(raw)) {
+    if (!m && /\b(?:using|with)\s+(?:in|at)\s+/i.test(raw)) {
       delete slots.definition;
     }
   } else {
@@ -939,7 +960,8 @@ function extractSlots(c: Context, messages: readonly string[]): Slots {
           /\b(?:answer|score|mark|set|change|update|record|save)\s+(?:(?:the\s+)?answer\s+for\s+)?(?:the\s+)?(.*?)\s+in\s+/i,
           raw,
         ))?.[1];
-      if (before && !/^question$/i.test(before)) add("question", before);
+      if (before && !slots.question?.length && !/^question$/i.test(before))
+        add("question", before);
     }
     if (op === "create_gemba_action") {
       const assigned = matchStrictSlots(
@@ -1005,7 +1027,8 @@ function extractSlots(c: Context, messages: readonly string[]): Slots {
     if (typeof proposed !== "string") continue;
     const replies = userAnswerTexts(messages.slice(1));
     const exact = replies.filter(
-      (reply) => normalizeStrictName(reply) === normalizeStrictName(proposed),
+      (reply) =>
+        !!resolveRequestName(reply, proposed, [{ id: "name", name: proposed }]),
     );
     if (exact.length) slots[field] = exact;
   }
@@ -1097,14 +1120,16 @@ function classify(
     const context =
       /\b(?:gemba|genba|walks?)\b/i.test(request) ||
       /\b(?:gemba|genba)\s+walks?\b/i.test(text) ||
-      !!resolveStrictName(
-        slots.target?.[0],
+      !!resolveRequestName(
+        slots.target?.[0] ??
+          extractSlots(c, [trimRequestPoliteness(text)]).target?.[0],
         null,
         namedCatalogue(
           existing,
           (a) => a.label,
           (a) => a.aliases,
         ),
+        extractSlots(c, [trimRequestPoliteness(text)]).target?.[0],
       );
     if (!context) continue;
     if (
@@ -1438,11 +1463,20 @@ export async function prepareWorkspaceGembaWalk(
     const allAreas = await rows(c, "organisation_units", { id: unitIds });
     const allDefinitions = await rows(c, "gemba_definitions");
     const slots = extractSlots(c, current);
+    const courteous = trimRequestPoliteness(current[0] ?? "");
+    const alternatives = extractSlots(c, [courteous, ...current.slice(1)]);
     const identifiers = identifierCatalogue(allDefinitions, allAreas, existing);
-    const refsFor = (field: Slot) =>
-      (slots[field] ?? []).map((slot) =>
-        resolveStrictName(slot, null, identifiers),
+    const refsFor = (field: Slot) => {
+      const primary = slots[field] ?? alternatives[field] ?? [];
+      return primary.map((slot, index) =>
+        resolveRequestName(
+          slot,
+          null,
+          identifiers,
+          alternatives[field]?.[index],
+        ),
       );
+    };
     const supplied = (v: string | null | undefined) =>
       !!v && texts.some((t) => contains(t, v));
     const optional = (
@@ -1653,7 +1687,7 @@ export async function prepareWorkspaceGembaWalk(
         );
       const candidates = refs.length ? existing.filter(matchesReferences) : [];
       const found = d.target
-        ? resolveStrictName(
+        ? resolveRequestName(
             d.target,
             null,
             namedCatalogue(
@@ -1678,12 +1712,27 @@ export async function prepareWorkspaceGembaWalk(
       await permitted(c, snapshot, op);
       gate(c, snapshot, op);
       add("Walk", a.label);
+      const questionFromRequest =
+        !!extractSlots(c, current.slice(0, 1)).question?.length &&
+        !current
+          .slice(1)
+          .some((message) =>
+            questionCardAnswers(message).some(({ prompt }) =>
+              /(?:gemba_walk_question|which .*question)/i.test(prompt),
+            ),
+          );
       const selectQuestion = (v: string | null) =>
         strictSelection(
           slots.question ?? [],
           v,
           snapshot.questions,
           (q) => q.prompt,
+          undefined,
+          questionFromRequest
+            ? (slots.question ?? []).map((slot) =>
+                slot.replace(/^question\s+/i, ""),
+              )
+            : [],
         );
       const selectSection = (v: string | null) =>
         strictSelection(

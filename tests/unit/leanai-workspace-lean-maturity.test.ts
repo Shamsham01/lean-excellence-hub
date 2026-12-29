@@ -344,13 +344,11 @@ function fixture(op: Op, patch: DataRow = {}) {
       return {
         order: () => ({
           range: () => ({
-            data: [
-              {
-                unit_id: siteId,
-                unit_type: tables.organisation_units![0]!.unit_type,
-                unit_name: unit,
-              },
-            ],
+            data: tables.organisation_units!.map((u) => ({
+              unit_id: u.id,
+              unit_type: u.unit_type,
+              unit_name: u.name,
+            })),
             error: null,
           }),
         }),
@@ -1942,4 +1940,211 @@ it("treats a time inside an offered assessment label as a reference instead of a
       "Set the self maturity assessment Lean Standard v1 · Self · Packing · started 1 Jan 2026, 00:00:00 · in progress question Are checks visible? to 3",
     ),
   ).toBe(answer);
+});
+
+describe("Step 33 review natural request grammar", () => {
+  it("distinguishes an actual punctuated area from its shorter sibling", async () => {
+    const setup = (requested: string) => {
+      const f = fixture(start, { unit: requested });
+      const id = randomUUID();
+      const siteId = f.c.site.activeSiteId!;
+      f.tables.organisation_units!.push({
+        ...f.tables.organisation_units![0],
+        id,
+        name: "Packing.",
+        code: "PK2",
+        parent_unit_id: siteId,
+        unit_type: "area",
+      });
+      f.tables.maturity_model_version_assessment_scopes!.push({
+        ...f.tables.maturity_model_version_assessment_scopes![0],
+        id: randomUUID(),
+        scope_type: "area",
+      });
+      scope.mockResolvedValue({ unitIds: [siteId, id] });
+      return { f, id };
+    };
+    const request = intents[start].replace(unit, "Packing.");
+    expect([...maturityNames(["Packing."], ["Packing", "Packing."])]).toEqual([
+      "packing.",
+    ]);
+    const { f, id } = setup("Packing.");
+    expect(await f.prepare(request)).toMatchObject({
+      ok: true,
+      leanMaturityPlan: { values: { target_unit_id: id } },
+    });
+    const wrong = setup("Packing").f;
+    expect(await wrong.prepare(request)).toMatchObject({ ok: false });
+    expect(wrong.writes).not.toHaveBeenCalled();
+  });
+  it("retains authored punctuation and courtesy omitted by a shortened note proposal", async () => {
+    const f = fixture(note, { note: "Check tomorrow." });
+    const result = await f.prepare(intents[note] + ". Thanks");
+    expect(result, JSON.stringify(result)).toMatchObject({
+      ok: true,
+      leanMaturityPlan: {
+        values: { target_comment_text: "Check tomorrow. Thanks" },
+      },
+    });
+    expect(f.writes).not.toHaveBeenCalled();
+  });
+  it("preserves a text answer's trailing courtesy as authored", async () => {
+    const f = fixture(answer, { answer: "Check tomorrow" });
+    f.tables.template_questions![0]!.question_type = "long_text";
+    const result = await f.prepare(
+      intents[answer].replace(" to 3", " to Check tomorrow please"),
+    );
+    expect(result, JSON.stringify(result)).toMatchObject({
+      ok: true,
+      leanMaturityPlan: {
+        values: { target_text_value: "Check tomorrow please" },
+      },
+    });
+    expect(f.writes).not.toHaveBeenCalled();
+  });
+  it("preserves question punctuation before exterior courtesy in a card reply", async () => {
+    const f = fixture(answer);
+    const r = intents[answer].replace('"' + prompt + '"', "");
+    expect(
+      await f.prepare(
+        r,
+        "My answers: 1) Which question? → " + prompt + " please",
+      ),
+    ).toMatchObject({
+      ok: true,
+      leanMaturityPlan: { values: { target_number_value: 3 } },
+    });
+  });
+  const requests = ops.flatMap((op) =>
+    [
+      { prefix: "", suffix: " please" },
+      { prefix: "", suffix: ", thanks" },
+      { prefix: "", suffix: ". Thanks" },
+      { prefix: "", suffix: " thank you" },
+      { prefix: "Could you ", suffix: "?" },
+      { prefix: "Can you please ", suffix: "?" },
+      { prefix: "Would you ", suffix: "?" },
+      { prefix: "Please ", suffix: "" },
+    ].map(({ prefix, suffix }) => {
+      const request = prefix
+        ? prefix + intents[op][0]!.toLowerCase() + intents[op].slice(1) + suffix
+        : intents[op] + suffix;
+      return { op, request };
+    }),
+  );
+  it.each(requests)("prepares $op for $request", async ({ op, request }) => {
+    const f = fixture(op);
+    const result = await f.prepare(request);
+    expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+    // Terminal courtesy after the explicit free-text delimiter is data, not
+    // part of the criterion slot. Retain the full value from the user.
+    if (op === note || op === action) {
+      const literal = request.split(": ")[1]!;
+      expect(result).toMatchObject({
+        leanMaturityPlan: {
+          values: {
+            [op === note ? "target_comment_text" : "target_title"]: literal,
+          },
+        },
+      });
+    }
+    expect(f.writes).not.toHaveBeenCalled();
+  });
+  it.each([note, action])(
+    "retains full and quoted courtesy content for %s",
+    async (op) => {
+      const field = op === note ? "note" : "title";
+      const content =
+        op === note ? "Check tomorrow please" : "Train staff please";
+      const f = fixture(op, { [field]: content });
+      const command = intents[op].split(": ")[0] + ': "' + content + '"';
+      expect(await f.prepare(command)).toMatchObject({
+        ok: true,
+        leanMaturityPlan: {
+          values: {
+            [op === note ? "target_comment_text" : "target_title"]: content,
+          },
+        },
+      });
+      expect(f.writes).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["Defined please", "Defined?"])(
+    "prefers the actual score level %s over a shorter level",
+    async (name) => {
+      const request = intents[answer].replace(" to 3", " to " + name);
+      const f = fixture(answer, { answer: name });
+      f.tables.maturity_levels![1]!.name = name;
+      expect(await f.prepare(request)).toMatchObject({
+        ok: true,
+        leanMaturityPlan: { values: { target_number_value: 5 } },
+      });
+      const wrong = fixture(answer, { answer: "Defined" });
+      wrong.tables.maturity_levels![1]!.name = name;
+      expect(await wrong.prepare(request)).toMatchObject({ ok: false });
+    },
+  );
+  it.each(["Lean Standard please", "Lean Standard?", "Lean Standard, thanks"])(
+    "prefers actual framework name %s, including quotes",
+    async (name) => {
+      const f = fixture(start, { framework: name });
+      f.tables.maturity_models![0]!.display_name = name;
+      f.tables.maturity_model_versions![0]!.display_name = name;
+      for (const raw of [name, '"' + name + '"']) {
+        expect(
+          await f.prepare(intents[start].replace(framework, raw)),
+        ).toMatchObject({ ok: true });
+      }
+      const shortened = fixture(start);
+      shortened.tables.maturity_models![0]!.display_name = name;
+      shortened.tables.maturity_model_versions![0]!.display_name = name;
+      expect(
+        await shortened.prepare(intents[start].replace(framework, name)),
+      ).toMatchObject({ ok: false });
+    },
+  );
+  it.each(
+    ops.flatMap((op) =>
+      ["Cancel that please.", "Actually cancel that, please."].flatMap(
+        (phrase) =>
+          (["same message", "card", "next turn"] as const).map((mode) => ({
+            op,
+            phrase,
+            mode,
+          })),
+      ),
+    ),
+  )(
+    "recognises polite withdrawal $op / $mode / $phrase",
+    async ({ op, phrase, mode }) => {
+      const f = fixture(op);
+      const result = await f.prepare(
+        ...cancelMessages(intents[op], phrase, mode),
+      );
+      expect(result).toMatchObject({
+        ok: false,
+        message: "Maturity request cancelled.",
+      });
+      expect(result).not.toHaveProperty("questionCard");
+      expect(f.writes).not.toHaveBeenCalled();
+    },
+  );
+  it.each([note, action])(
+    "retains a quoted polite cancellation as literal content: %s",
+    async (op) => {
+      const content = "Cancel that please.";
+      const f = fixture(op, { [op === note ? "note" : "title"]: content });
+      expect(
+        await f.prepare(intents[op].split(": ")[0] + ': "' + content + '"'),
+      ).toMatchObject({
+        ok: true,
+        leanMaturityPlan: {
+          values: {
+            [op === note ? "target_comment_text" : "target_title"]: content,
+          },
+        },
+      });
+      expect(f.writes).not.toHaveBeenCalled();
+    },
+  );
 });

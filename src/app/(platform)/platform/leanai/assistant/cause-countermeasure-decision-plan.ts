@@ -29,6 +29,8 @@ import {
 } from "./strict-name-match";
 import {
   groundCaseReference,
+  resolveCaseProposal,
+  isCaseCorrection,
   groundCatalogueReference,
   nameSlot,
 } from "./problem-solving-name-slots";
@@ -620,7 +622,9 @@ function explicitIntent(
   texts: readonly string[],
   identifyingText: (string | null)[],
 ) {
-  const natural = texts.filter((t) => !t.startsWith("My answers: "));
+  const natural = texts.filter(
+    (t) => !t.startsWith("My answers: ") && !isCaseCorrection(t),
+  );
 
   // Record titles may themselves contain imperative verbs ("Replace seal").
   // Strip selected labels before classifying the user request.
@@ -814,7 +818,8 @@ export async function prepareWorkspaceCauseCountermeasureDecision(
         ),
       );
     if (!d.target) return askCase();
-    const matched = caseMatches(all, d.target);
+    const exactCase = resolveCaseProposal(all, d.target);
+    const matched = exactCase ? [exactCase] : caseMatches(all, d.target);
     if (!matched.length) return fail(notFound);
     if (matched.length !== 1) {
       const opts = caseChoices(matched, all);
@@ -834,6 +839,7 @@ export async function prepareWorkspaceCauseCountermeasureDecision(
           /:(?=[^:;]*(?:;\s*(?:reason|cause)\s*:|$))|;\s*(?:reason|cause)\s*:/i,
         ),
       ],
+      [d.rationale],
     );
     if (groundedCase?.id !== row.id) return askCase();
     requireValid(

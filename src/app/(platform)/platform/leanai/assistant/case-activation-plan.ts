@@ -10,11 +10,13 @@ import type {
   WorkspaceQuestion,
 } from "@/platform/ai/workspace-interactive";
 import { key, requireValid, ScheduleRefusal } from "./schedule-create-plan";
-import { normalizeStrictName } from "./strict-name-match";
+import { normalizeStrictName, resolveRequestName } from "./strict-name-match";
 import {
   caseNameCatalogue,
+  resolveCaseProposal,
   earlyCaseSlots,
   groundCaseReference,
+  pairedCaseRequest,
   problemSolvingRequestWithdrawn,
   groundCatalogueReference,
   nameSlot,
@@ -350,14 +352,17 @@ export async function prepareWorkspaceCaseActivation(
         r.case_number &&
         normalizeStrictName(r.case_number) === normalizeStrictName(d.target!),
     );
-    const matches = numbers.length
-      ? numbers
-      : caseNameCatalogue(all).filter((r) =>
-          [r.name, ...r.aliases].some(
-            (value) =>
-              normalizeStrictName(value) === normalizeStrictName(d.target!),
-          ),
-        );
+    const exact = resolveCaseProposal(all, d.target!);
+    const matches = exact
+      ? [exact]
+      : numbers.length
+        ? numbers
+        : caseNameCatalogue(all).filter((r) =>
+            [r.name, ...r.aliases].some(
+              (value) =>
+                normalizeStrictName(value) === normalizeStrictName(d.target!),
+            ),
+          );
     if (!matches.length) return fail(notFound);
     if (matches.length > 1) {
       const opts = choices(
@@ -382,18 +387,28 @@ export async function prepareWorkspaceCaseActivation(
     const row = matches[0]!;
     requireValid(eligible(row), closed);
     await permitted(c, row, unitIds);
+
+    const list = await methods(c, row);
+    requireValid(list.length > 0, methodMissing);
+    const methodCatalogue = list.map((m) => ({
+      ...m,
+      name: m.name,
+      aliases: [m.code, m.builtin_code].filter((v): v is string => !!v),
+      label:
+        methodChoices(list).find(
+          (option) => option.value === m.code || option.value === m.name,
+        )?.label ?? m.name,
+    }));
     if (
       !groundCaseReference(
         c.userTexts,
         d.target,
         all,
-        earlyCaseSlots("activation"),
+        earlyCaseSlots("activation", undefined, all, methodCatalogue),
       )
     )
       return askCase();
 
-    const list = await methods(c, row);
-    requireValid(list.length > 0, methodMissing);
     const askMethod = () =>
       question(
         "case_activation_method",
@@ -401,18 +416,22 @@ export async function prepareWorkspaceCaseActivation(
         methodChoices(list),
       );
     if (!d.method) return askMethod();
-    const found = list.filter((m) =>
-      [
-        m.name,
-        m.code,
-        m.builtin_code,
-        ...methodChoices(list)
-          .filter((o) => o.value === m.code || o.value === m.name)
-          .map((o) => o.label),
-      ].some(
-        (v) => v && normalizeStrictName(v) === normalizeStrictName(d.method!),
-      ),
-    );
+    const exactMethod = resolveRequestName(d.method, null, methodCatalogue);
+    const found = exactMethod
+      ? [exactMethod]
+      : list.filter((m) =>
+          [
+            m.name,
+            m.code,
+            m.builtin_code,
+            ...methodChoices(list)
+              .filter((o) => o.value === m.code || o.value === m.name)
+              .map((o) => o.label),
+          ].some(
+            (v) =>
+              v && normalizeStrictName(v) === normalizeStrictName(d.method!),
+          ),
+        );
     if (!found.length)
       return row.method_version_id
         ? fail("Activation must use the case's pinned Problem Solving method.")
@@ -428,18 +447,10 @@ export async function prepareWorkspaceCaseActivation(
       !groundCatalogueReference(
         c.userTexts,
         d.method,
-        list.map((m) => ({
-          ...m,
-          name: m.name,
-          aliases: [m.code, m.builtin_code].filter((v): v is string => !!v),
-          label:
-            methodChoices(list).find(
-              (option) => option.value === m.code || option.value === m.name,
-            )?.label ?? m.name,
-        })),
+        methodCatalogue,
         (text) => [
           nameSlot(text, /\bmethod:\s*/i),
-          nameSlot(text, /\bactivate\s+.*?\s+(?:with|using)\s+/i),
+          pairedCaseRequest(text, "activation", all, methodCatalogue).value,
         ],
         /which.*\bmethod\b/i,
       )

@@ -14,6 +14,7 @@ import { key, requireValid, ScheduleRefusal } from "./schedule-create-plan";
 import { normalizeStrictName } from "./strict-name-match";
 import {
   caseNameCatalogue,
+  resolveCaseProposal,
   earlyCaseSlots,
   groundCaseReference,
   problemSolvingRequestWithdrawn,
@@ -266,14 +267,17 @@ export async function prepareWorkspaceHypothesis(
         r.case_number &&
         normalizeStrictName(r.case_number) === normalizeStrictName(d.target!),
     );
-    const matches = numbers.length
-      ? numbers
-      : caseNameCatalogue(all).filter((r) =>
-          [r.name, ...r.aliases].some(
-            (value) =>
-              normalizeStrictName(value) === normalizeStrictName(d.target!),
-          ),
-        );
+    const exact = resolveCaseProposal(all, d.target!);
+    const matches = exact
+      ? [exact]
+      : numbers.length
+        ? numbers
+        : caseNameCatalogue(all).filter((r) =>
+            [r.name, ...r.aliases].some(
+              (value) =>
+                normalizeStrictName(value) === normalizeStrictName(d.target!),
+            ),
+          );
     if (!matches.length) return fail(notFound);
     if (matches.length > 1) {
       const opts = choices(
@@ -306,6 +310,7 @@ export async function prepareWorkspaceHypothesis(
         d.target,
         all,
         earlyCaseSlots("hypothesis", d.statement),
+        [d.statement, d.rationale],
       )
     )
       return askCase();

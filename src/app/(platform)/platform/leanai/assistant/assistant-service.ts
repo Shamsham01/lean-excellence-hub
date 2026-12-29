@@ -36,6 +36,11 @@ import {
   emptyCiProjectBenefitProposal,
   isWorkspaceGembaWalkProposal,
   isWorkspaceDraftProposal,
+  WORKSPACE_FIVE_S_AUDIT_QUESTION_FIELDS,
+  WORKSPACE_GEMBA_WALK_QUESTION_FIELDS,
+  WORKSPACE_HYPOTHESIS_TEST_QUESTION_FIELDS,
+  WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_QUESTION_FIELDS,
+  WORKSPACE_CASE_SUSTAIN_CLOSURE_QUESTION_FIELDS,
 } from "@/platform/ai/workspace-interactive";
 import { leanAiCostCapDenial } from "@/modules/billing/leanai-cost-cap-denial";
 import "server-only";
@@ -1314,6 +1319,36 @@ export async function sendLeanAiAssistantMessage(
       envelope = { ...rest };
       const notes: string[] = [];
       const formOptions = workspaceKnowledge?.formOptions;
+      if (
+        dedicatedWorkspace &&
+        !hasAttachments &&
+        !record_proposal &&
+        question_card &&
+        isWithdrawn(message, { allowBareNo: true }) &&
+        question_card.questions.some(({ field_key }) =>
+          [
+            ...WORKSPACE_FIVE_S_AUDIT_QUESTION_FIELDS,
+            ...WORKSPACE_GEMBA_WALK_QUESTION_FIELDS,
+            ...WORKSPACE_HYPOTHESIS_TEST_QUESTION_FIELDS,
+            ...WORKSPACE_CAUSE_COUNTERMEASURE_DECISION_QUESTION_FIELDS,
+            ...WORKSPACE_CASE_SUSTAIN_CLOSURE_QUESTION_FIELDS,
+            "case_stage",
+            "case_reference",
+            "case_activation_method",
+            "containment_description",
+            "current_condition_category",
+            "current_condition_statement",
+            "hypothesis_statement",
+            "countermeasure_title",
+            "ps_action_context",
+            "ps_action_item",
+          ].some((field) => field === field_key),
+        )
+      ) {
+        // A model-only clarification cannot revive an explicit withdrawal
+        // of a supported planner request. Bare No remains an answer.
+        return direct("OK, I won't make that change.");
+      }
       if (question_card) {
         const grounded = groundWorkspaceQuestionCard(
           question_card,

@@ -35,6 +35,8 @@ import {
   matchStrictSlots,
   normalizeStrictName,
   resolveStrictName,
+  resolveRequestName,
+  trimRequestPoliteness,
   strictNameOptions,
 } from "./strict-name-match";
 import { isWithdrawn } from "./withdrawal";
@@ -262,7 +264,10 @@ function requestNameSlots(
       const first = m(/^(.*?);/, split[2] ?? "")?.[1] ?? split[2] ?? "";
       return content &&
         [split[2] ?? "", first].some(
-          (value) => normalizeContent(value) === normalizeContent(content),
+          (value) =>
+            normalizeContent(value) === normalizeContent(content) ||
+            normalizeContent(trimRequestPoliteness(value)) ===
+              normalizeContent(content),
         )
         ? [split]
         : [];
@@ -343,22 +348,55 @@ function resolveSlot<T>(
 ): T[] {
   if (!proposed) return [];
   const entries = catalogue(all, label, aliases);
-  const request = requestNameSlots(op, messages[0] ?? "", content)[field] ?? [];
-  let slots = request;
+  const message = messages[0] ?? "";
+  const request = requestNameSlots(op, message, content)[field] ?? [];
+  // A courtesy after the operation noun ("complete the Packing audit please")
+  // may change where the name slot ends. The shared resolver still prefers
+  // any full literal raw name, including ambiguous or inapplicable matches.
+  const polite = trimRequestPoliteness(message);
+  let alternatives =
+    polite !== message.trim()
+      ? (requestNameSlots(op, polite, content)[field] ?? [])
+      : [];
+  let slots = request.length ? request : alternatives;
+  let fromRequest = slots.length > 0;
+  if (!request.length) alternatives = [];
   for (const reply of messages.slice(1)) {
     if (/^my answers:\s*/i.test(reply)) {
       const replies = cardNameReplies(reply);
       const targeted = replies.filter((item) => item.field === field);
-      if (targeted.length) slots = targeted.map((item) => item.value);
-      else if (!slots.length && (field === "question" || field === "finding")) {
+      if (targeted.length) {
+        slots = targeted.map((item) => item.value);
+        alternatives = [];
+        fromRequest = false;
+      } else if (
+        !slots.length &&
+        (field === "question" || field === "finding")
+      ) {
         const links = replies.filter((item) => item.field === "link");
-        if (links.length) slots = links.map((item) => item.value);
+        if (links.length) {
+          slots = links.map((item) => item.value);
+          alternatives = [];
+          fromRequest = false;
+        }
       }
-    } else if (!slots.length && resolveStrictName(reply, null, entries)) {
+    } else if (!slots.length && resolveRequestName(reply, null, entries)) {
       slots = [reply];
+      alternatives = [];
+      fromRequest = false;
     }
   }
-  const found = slots.map((slot) => resolveStrictName(slot, proposed, entries));
+  const found = slots.map((slot, index) => {
+    let alternative = alternatives[index];
+    // "question Cleanliness" can be a noun introducer or a literal
+    // question called "Question Cleanliness"; prefer the literal record.
+    if (field === "question" && fromRequest) {
+      const candidate = alternative ?? slot;
+      if (/^question\s+/i.test(candidate))
+        alternative = candidate.replace(/^question\s+/i, "");
+    }
+    return resolveRequestName(slot, proposed, entries, alternative);
+  });
   if (
     !found.length ||
     found.some((entry) => !entry || entry.id !== found[0]?.id)
@@ -1318,9 +1356,8 @@ export async function prepareWorkspaceFiveSAudit(
     const ask = (field: WorkspaceQuestion["field_key"], prompt: string) =>
       question(field, prompt);
     if (op === "start_five_s_audit" && "standard" in d) {
-      const areas = (
-        await rows(c, "organisation_units", { id: unitIds })
-      ).filter((u) => u.status === "active");
+      const allAreas = await rows(c, "organisation_units", { id: unitIds });
+      const areas = allAreas.filter((u) => u.status === "active");
       const standards = await rows(c, "five_s_standards");
       const mappings = await rows(c, "five_s_standard_applicable_units");
       const visibleStandards = standards.filter((s) =>
@@ -1333,10 +1370,13 @@ export async function prepareWorkspaceFiveSAudit(
       const standard = select(
         "standard",
         d.standard,
-        visibleStandards,
+        standards,
         (s) => s.display_name,
       );
-      if (standard.length !== 1)
+      if (
+        standard.length !== 1 ||
+        !visibleStandards.some((s) => s.id === standard[0]!.id)
+      )
         return question(
           "five_s_audit_standard",
           "Which 5S standard?",
@@ -1356,11 +1396,14 @@ export async function prepareWorkspaceFiveSAudit(
       const selected = select(
         "area",
         d.area,
-        choices,
+        allAreas,
         (a) => a.name,
         (a) => (a.code ? [a.code] : []),
       );
-      if (selected.length !== 1)
+      if (
+        selected.length !== 1 ||
+        !choices.some((a) => a.id === selected[0]!.id)
+      )
         return question(
           "five_s_audit_area",
           "Which active applicable area?",
@@ -1556,9 +1599,9 @@ export async function prepareWorkspaceFiveSAudit(
                 new RegExp(
                   "(?:\\b(?:to|with|as|is|score)\\s+|:\\s*)" +
                     escape(normal(d.answer!)) +
-                    "(?![\\d.])",
+                    "(?=$|[^\\d.]|\\.\\s*$)",
                   "i",
-                ).test(normal(t)),
+                ).test(normal(trimRequestPoliteness(t))),
             )
           )
             return ask(
