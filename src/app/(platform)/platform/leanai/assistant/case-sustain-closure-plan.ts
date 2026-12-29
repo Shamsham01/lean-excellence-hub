@@ -27,7 +27,10 @@ import type {
   WorkspaceQuestion,
 } from "@/platform/ai/workspace-interactive";
 import { key, requireValid, ScheduleRefusal } from "./schedule-create-plan";
-import { normalizeStrictName } from "./strict-name-match";
+import {
+  normalizeStrictName,
+  stripRequestLeadingCourtesy,
+} from "./strict-name-match";
 import {
   groundCaseReference,
   resolveCaseProposal,
@@ -370,7 +373,7 @@ function requestingParts(text: string, c: Context, keepFind = false) {
     // Do not mask a leading instruction or a separate withdrawal. Only mask
     // values introduced within a request as its content.
     const pattern = new RegExp(
-      "(\\b(?:to|with|as|saying|because|since|replace|replacing|swap|swapping)\\s+|:\\s*|[\\u0022“‘])" +
+      "(\\b(?:to|with|as|saying|because|since|replace|replacing|swap|swapping)\\s+|:\\s*|\\s+-\\s+|[\\u0022“‘])" +
         escapeRegex(norm) +
         "(?=$|[\\s.,;!?\\u0022”’])",
       "gu",
@@ -389,7 +392,7 @@ function requestingParts(text: string, c: Context, keepFind = false) {
     .split(/(?<=[.!?])\s+|\n+/u)
     .map((part) =>
       part
-        .split(/\s+(?:because|since|so that)\b|:/i)[0]!
+        .split(/\s+(?:because|since|so that)\b|:|\s+-\s+/i)[0]!
         .replace(
           /\s+(?:and|but)\s+(?:please\s+)?(?:don't|do not)\s+(?:change|touch|update|edit)\s+(?:anything|other things|everything)\s+else\b.*$/i,
           "",
@@ -405,7 +408,8 @@ function classifyRequest(
   rows: Case[],
 ): Operation[] | null {
   const found = new Set<Operation>();
-  for (const request of requestingParts(text, c)) {
+  for (const part of requestingParts(text, c)) {
+    const request = stripRequestLeadingCourtesy(part);
     if (isWithdrawn(request) || notARequest.test(request)) return null;
     if (!requestStart.test(request)) continue;
     const edit =
@@ -458,7 +462,7 @@ function classifyRequest(
       const object = closure[1]!.trim();
       const reference = object.replace(/^the\s+/i, "");
       if (
-        /^(?:case(?:\s+.*)?|it|(?:ps|pps)[- ]?\d+(?:-\d+)*)$/i.test(
+        /^(?:(?:selected|this|that)\s+case|case(?:\s+.*)?|it|(?:ps|pps)[- ]?\d+(?:-\d+)*)$/i.test(
           reference,
         ) ||
         directCase ||
@@ -526,12 +530,27 @@ function intent(
       return { accepted: false, requestIndex: index, withdrawn: true };
     if (
       msg.startsWith("My answers: ") ||
-      isCaseCorrection(msg) ||
+      (index > 0 && isCaseCorrection(msg)) ||
       followUpContent(c, msg, index, rows)
+    )
+      continue;
+    // Unrelated follow-up text is not a replacement request.
+    if (
+      index > 0 &&
+      /^(?:use|change|select)\s+/i.test(normalRequest(msg)) &&
+      !/\b(?:problem statements?|target conditions?|sustain(?:ment)? plans?|lessons? learned|case)\b/i.test(
+        msg,
+      )
     )
       continue;
     const classified = classifyRequest(msg, c, rows);
     if (classified === null) return { accepted: false, requestIndex: index };
+    if (
+      index > 0 &&
+      classified.length === 0 &&
+      caseCorrectionTurn(msg, rows, contentValues(c))
+    )
+      continue;
     if (classified.length > 1) {
       const selected = c.userTexts
         .slice(index + 1)
@@ -551,6 +570,8 @@ function intent(
     }
     if (classified.length === 1)
       return { accepted: classified[0] === op, requestIndex: index };
+    if (index > 0 && /^(?:use|change|select)\s+/i.test(normalRequest(msg)))
+      continue;
     if (requestStart.test(normalRequest(msg)))
       return { accepted: false, requestIndex: index };
   }
@@ -918,7 +939,7 @@ export async function prepareWorkspaceCaseSustainClosure(
   for (const message of [...c.userTexts].reverse()) {
     if (isWithdrawn(message, { allowBareNo: /^my answers:/i.test(message) }))
       return fail("OK, I won't make that change.");
-    if (requestStart.test(message)) break;
+    if (requestStart.test(stripRequestLeadingCourtesy(message))) break;
   }
   try {
     const { site, unitIds } = await scope(c);
@@ -944,7 +965,7 @@ export async function prepareWorkspaceCaseSustainClosure(
     // Resolve actual references as well as number syntax. Count distinct
     // cases, ignoring a shorter title embedded in a longer matched title.
     let correctedAt = -1;
-    for (let index = currentTexts.length - 1; index >= 0; index--) {
+    for (let index = currentTexts.length - 1; index > 0; index--) {
       if (caseCorrectionTurn(currentTexts[index]!, rows, contentValues(c))) {
         correctedAt = index;
         break;
@@ -1022,7 +1043,7 @@ export async function prepareWorkspaceCaseSustainClosure(
     if (found.length !== 1) return askCase();
     const row = found[0]!;
     const groundedCase = groundCaseReference(
-      currentTexts,
+      c.userTexts,
       d.target,
       rows,
       (text) => {
@@ -1030,7 +1051,7 @@ export async function prepareWorkspaceCaseSustainClosure(
           return [
             nameSlot(
               text,
-              /\b(?:close|mark)\s+(?:the\s+)?(?:case\s+)?/i,
+              /\b(?:close|mark)\s+/i,
               /\s+as\s+|\s+closed\b|\s+(?:because|since|so that)\b/i,
             ),
           ];
@@ -1043,27 +1064,20 @@ export async function prepareWorkspaceCaseSustainClosure(
               : "target conditions?";
         const explicit = nameSlot(
           text,
-          new RegExp(
-            "\\b" + field + "\\s+(?:on|for|in)\\s+(?:the\\s+)?(?:case\\s+)?",
-            "i",
-          ),
-          /:(?![^:]*:)|,\s*(?:replace|append)\b|\s+to\s+/i,
+          new RegExp("\\b" + field + "\\s+(?:on|for|in)\\s+", "i"),
+          /:(?![^:]*:)|\s+-\s+|,\s*(?:replace|append)\b|\s+to\s+/i,
         );
         // Partial edits may put the case at the end of the requesting clause.
         if (explicit) return [explicit];
         return [
           /\s+on\s+/i.test(text.split(":")[0]!)
-            ? nameSlot(
-                text,
-                /\s+on\s+(?:the\s+)?(?:case\s+)?/i,
-                /:(?![^:\n]*:)|\n/i,
-              )
+            ? nameSlot(text, /\s+on\s+/i, /:(?![^:\n]*:)|\s+-\s+|\n/i)
             : null,
           // "Update the problem statement and don't change anything else PS-12: ..."
           nameSlot(
             text,
             /^.*?\b(?:statement|condition|plan|lessons? learned|anything else)\??\s+(?=(?:PS|PPS)-)/i,
-            /:(?![^:\n]*:)|\n/i,
+            /:(?![^:\n]*:)|\s+-\s+|\n/i,
           ),
         ];
       },

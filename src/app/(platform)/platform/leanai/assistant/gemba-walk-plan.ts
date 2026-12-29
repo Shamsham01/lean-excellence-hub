@@ -41,6 +41,7 @@ import {
   resolveStrictName,
   resolveRequestName,
   trimRequestPoliteness,
+  stripRequestLeadingCourtesy,
   strictNameOptions,
 } from "./strict-name-match";
 import { isWithdrawn } from "./withdrawal";
@@ -830,12 +831,18 @@ function contentClause(
 
 // Operation grammar captures entire noun slots. Punctuation inside a slot
 // belongs to the name, not to a permissive continuation heuristic.
-function extractSlots(c: Context, messages: readonly string[]): Slots {
+function extractSlots(
+  c: Context,
+  messages: readonly string[],
+  moduleNoun = false,
+): Slots {
   const slots: Slots = {};
   const add = (field: Slot, value: string | undefined) => {
     if (value?.trim()) (slots[field] ??= []).push(value.trim());
   };
-  const raw = (messages[0] ?? "").replace(/\s+/g, " ").trim();
+  const raw = stripRequestLeadingCourtesy(messages[0] ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
   const d = payload(c);
   const op = operation(c);
   if (op === "start_gemba_walk") {
@@ -893,14 +900,14 @@ function extractSlots(c: Context, messages: readonly string[]): Slots {
         raw,
       );
     const completion = matchStrictSlots(
-      /\b(?:complete|finish|submit|finalise|finalize)\s+(?:the\s+)?(.*?)\s+(?:walks?|one)(?=\s+(?:in|at)\s+|[.!?]?$)/i,
+      moduleNoun
+        ? /\b(?:complete|finish|submit|finalise|finalize)\s+(?:the\s+)?(.*?)\s+(?:(?:gemba|genba)\s+)?(?:walks?|one)(?=\s+(?:in|at|for)\s+|[.!?]?$)/i
+        : /\b(?:complete|finish|submit|finalise|finalize)\s+(?:the\s+)?(.*?)\s+(?:walks?|one)(?=\s+(?:in|at|for)\s+|[.!?]?$)/i,
       head,
     );
-    // "Gemba walk in Packing" is unambiguous. With a leading name
-    // ("Packing Gemba walk"), Gemba might be part of the name, so keep
-    // it in the slot rather than silently removing a potentially real suffix.
+    // Preserve the literal name first, with a separate grammar for the compound module noun.
     const completionArea = matchStrictSlots(
-      /\b(?:complete|finish|submit|finalise|finalize)\s+(?:the\s+)?(?:gemba|genba)\s+walk\s+(?:in|at)\s+(.*)$/i,
+      /\b(?:complete|finish|submit|finalise|finalize)\s+(?:the\s+)?(?:gemba|genba)\s+walk\s+(?:in|at|for)\s+(.*)$/i,
       head,
     );
     const match = op === "complete_gemba_walk" ? completion : walk;
@@ -915,7 +922,10 @@ function extractSlots(c: Context, messages: readonly string[]): Slots {
         add("target", match[1]);
       const after = head.slice(match.index + match[0].length);
       if (op === "complete_gemba_walk")
-        add("target", matchStrictSlots(/^\s+(?:in|at)\s+(.*)$/i, after)?.[1]);
+        add(
+          "target",
+          matchStrictSlots(/^\s+(?:in|at|for)\s+(.*)$/i, after)?.[1],
+        );
       if (op === "upsert_gemba_walk_answer")
         add("question", matchStrictSlots(/^\s+(.+?)\s+with\s+/i, after)?.[1]);
       add(
@@ -1059,7 +1069,10 @@ const requestStart =
 const negated =
   /^(?:(?:actually|please)[, ]+)*(?:no\b|what if\b|what happens\b|how\b|should\b|if\b|when\b|unless\b|suppose\b|imagine\b|did\b|is\b|was\b|were\b|has\b|have\b|can (?:we|i)\b|could (?:we|i)\b)|\b(?:don't|doesn't|didn't|do not|does not|did not|shouldn't|should not|wouldn't|would not|cannot|can't|never|no need)\b|\b(?:if|when|unless|provided that|only after|once)\b/i;
 function requestingParts(c: Context, text: string) {
-  let value = text.split(/\r?\n/u).map(normal).join("\n");
+  let value = stripRequestLeadingCourtesy(text)
+    .split(/\r?\n/u)
+    .map(normal)
+    .join("\n");
   for (const content of contents(c).sort((a, b) => b.length - a.length)) {
     const pattern = new RegExp(
       "(\\b(?:to|with summary|with|as|saying|because|since|titled|called|summary)\\s+|:\\s*|[\u0022“])" +
@@ -1464,7 +1477,11 @@ export async function prepareWorkspaceGembaWalk(
     const allDefinitions = await rows(c, "gemba_definitions");
     const slots = extractSlots(c, current);
     const courteous = trimRequestPoliteness(current[0] ?? "");
-    const alternatives = extractSlots(c, [courteous, ...current.slice(1)]);
+    const alternatives = extractSlots(
+      c,
+      [courteous, ...current.slice(1)],
+      true,
+    );
     const identifiers = identifierCatalogue(allDefinitions, allAreas, existing);
     const refsFor = (field: Slot) => {
       const primary = slots[field] ?? alternatives[field] ?? [];

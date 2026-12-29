@@ -37,6 +37,7 @@ import {
   resolveStrictName,
   resolveRequestName,
   trimRequestPoliteness,
+  stripRequestLeadingCourtesy,
   strictNameOptions,
 } from "./strict-name-match";
 import { isWithdrawn } from "./withdrawal";
@@ -174,8 +175,9 @@ function requestNameSlots(
   op: Operation,
   message: string,
   content?: string | null,
+  moduleNoun = false,
 ): Slots {
-  const text = message
+  const text = stripRequestLeadingCourtesy(message)
     .trim()
     .replace(
       /^(?:(?:actually|please|now)[, ]+)*(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?|(?:i|we)(?:['’]d like to| would like to| want to| need to)\s+|let['’]s\s+)?/i,
@@ -227,11 +229,13 @@ function requestNameSlots(
   // The whole preceding phrase belongs to the target, not just a name
   // appearing within it. Completion also permits a bare audit label.
   const complete = m(
-    /^(?:complete|finish|submit|finalise|finalize)\s+(?:(?:the|this)\s+)?(.*?)(?:\s+(?:audit|one)[?!]?[.]?)?$/is,
+    moduleNoun
+      ? /^(?:complete|finish|submit|finalise|finalize)\s+(?:(?:the|this)\s+)?(.*?)(?:\s+(?:(?:5\s*s|five\s+s)\s+)?(?:audit|one)[?!]?[.]?)?$/is
+      : /^(?:complete|finish|submit|finalise|finalize)\s+(?:(?:the|this)\s+)?(.*?)(?:\s+(?:audit|one)[?!]?[.]?)?$/is,
   );
   if (op === "complete_five_s_audit" && complete) {
     const area = m(
-      /^(?:complete|finish|submit|finalise|finalize)\s+(?:the\s+)?(?:5\s*s\s+)?audit\s+(?:in|at)\s+(.*)$/is,
+      /^(?:complete|finish|submit|finalise|finalize)\s+(?:the\s+)?(?:(?:5\s*s|five\s+s)\s+)?audit\s+(?:in|at|for)\s+(.*)$/is,
     );
     put("target", area?.[1] ?? complete[1]);
     return slots;
@@ -345,6 +349,7 @@ function resolveSlot<T>(
   all: T[],
   label: (r: T) => string,
   aliases?: (r: T) => readonly string[],
+  reservedNames: readonly string[] = [],
 ): T[] {
   if (!proposed) return [];
   const entries = catalogue(all, label, aliases);
@@ -355,8 +360,8 @@ function resolveSlot<T>(
   // any full literal raw name, including ambiguous or inapplicable matches.
   const polite = trimRequestPoliteness(message);
   let alternatives =
-    polite !== message.trim()
-      ? (requestNameSlots(op, polite, content)[field] ?? [])
+    polite !== message.trim() || op === "complete_five_s_audit"
+      ? (requestNameSlots(op, polite, content, true)[field] ?? [])
       : [];
   let slots = request.length ? request : alternatives;
   let fromRequest = slots.length > 0;
@@ -395,6 +400,16 @@ function resolveSlot<T>(
       if (/^question\s+/i.test(candidate))
         alternative = candidate.replace(/^question\s+/i, "");
     }
+    // A compound audit noun is an alternative grammar, not permission to
+    // shorten the name of a real site area with no readable audit.
+    if (
+      alternative &&
+      !resolveRequestName(slot, null, entries) &&
+      reservedNames.some(
+        (name) => !!resolveRequestName(slot, null, [{ id: "reserved", name }]),
+      )
+    )
+      return null;
     return resolveRequestName(slot, proposed, entries, alternative);
   });
   if (
@@ -918,7 +933,9 @@ const requestStart =
 const negated =
   /^(?:(?:actually|please)[, ]+)*(?:no\b|what if\b|what happens\b|how\b|should\b|if\b|when\b|unless\b|suppose\b|imagine\b|did\b|is\b|was\b|were\b|has\b|have\b|can (?:we|i)\b|could (?:we|i)\b)|\b(?:don't|doesn't|didn't|do not|does not|did not|shouldn't|should not|wouldn't|would not|cannot|can't|never|no need)\b|\b(?:if|when|unless|provided that|only after|once)\b/i;
 function requestingParts(c: Context, text: string) {
-  let value = normal(text.split(/leanai-e2e-5s-audit-/i)[0]!);
+  let value = normal(
+    stripRequestLeadingCourtesy(text.split(/leanai-e2e-5s-audit-/i)[0]!),
+  );
   for (const content of contents(c).sort((a, b) => b.length - a.length)) {
     const pattern = new RegExp(
       "(\\b(?:to|with|as|saying|because|since)\\s+|:\\s*|[\u0022“])" +
@@ -1318,13 +1335,30 @@ export async function prepareWorkspaceFiveSAudit(
     const content =
       "observation" in d ? d.observation : "title" in d ? d.title : null;
     const requestedNames = requestNameSlots(op, current[0] ?? "", content);
+    const reservedTargetNames =
+      op === "complete_five_s_audit"
+        ? (await rows(c, "organisation_units", { id: unitIds })).flatMap(
+            (unit) => [unit.name, ...(unit.code ? [unit.code] : [])],
+          )
+        : [];
     const select = <T>(
       field: NameSlot,
       value: string | null,
       all: T[],
       label: (r: T) => string,
       aliases?: (r: T) => readonly string[],
-    ) => resolveSlot(current, op, content, field, value, all, label, aliases);
+    ) =>
+      resolveSlot(
+        current,
+        op,
+        content,
+        field,
+        value,
+        all,
+        label,
+        aliases,
+        field === "target" ? reservedTargetNames : [],
+      );
     const supplied = (v: string | null | undefined) =>
       !!v && texts.some((t) => contains(t, v));
     const optional = (

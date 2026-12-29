@@ -57,6 +57,43 @@ export function normalizeLiteralName(value: string): string {
   return normalizeName(value, false);
 }
 
+// The single request-edge courtesy vocabulary shared by all planners,
+// correction detection and withdrawal detection. Longest phrases first so
+// "please proceed" cannot be mistaken for just "please".
+export const REQUEST_COURTESY_PHRASES = [
+  "thanks for the update",
+  "please proceed",
+  "please check",
+  "thank you",
+  "go ahead",
+  "kindly",
+  "please",
+  "thanks",
+  "pls",
+] as const;
+
+const courtesyPattern = REQUEST_COURTESY_PHRASES.map((phrase) =>
+  phrase.replace(/ /g, "\\s+"),
+).join("|");
+const trailingCourtesy = new RegExp(
+  "(?:\\s+|(?<=[,.!?;])\\s*)(?:" + courtesyPattern + ")[.!?,;]*\\s*$",
+  "i",
+);
+const leadingCourtesy = new RegExp(
+  "^(?:" + courtesyPattern + ")(?=\\s|[,.!?;]|$)[\\s,.!?;]*",
+  "i",
+);
+
+// Only use this on a requesting clause (not a free-text value or name).
+export function stripRequestLeadingCourtesy(value: string): string {
+  let text = value.trim();
+  for (;;) {
+    const next = text.replace(leadingCourtesy, "").trimStart();
+    if (text === next) return text;
+    text = next;
+  }
+}
+
 // Remove only a courtesy at the *outside* edge of a requesting clause.
 // The caller must prefer the full literal slot first and must never use this
 // for free-text content. A quote at the edge shields the text inside it.
@@ -66,23 +103,20 @@ export function requestPolitenessCandidates(value: string): string[] {
   const candidates: string[] = [];
   let text = original;
   for (;;) {
-    // First remove the courtesy word, preserving the punctuation immediately
-    // before it as a possible literal part of a real catalogue name.
-    const withoutCourtesy = text
-      .replace(
-        /(?:\s+|(?<=[,.;])\s*)(?:please|thanks|thank you)[.!?]?\s*$/i,
-        "",
-      )
-      .trimEnd();
+    // Preserve punctuation before the courtesy as a possible literal part
+    // of a real catalogue name, then consider the shorter slot.
+    const withoutCourtesy = text.replace(trailingCourtesy, "").trimEnd();
     if (withoutCourtesy !== text) {
       candidates.push(withoutCourtesy);
-      const withoutSeparator = withoutCourtesy.replace(/[,.;]$/, "").trimEnd();
+      const withoutSeparator = withoutCourtesy
+        .replace(/[,.;!?]$/, "")
+        .trimEnd();
       if (withoutSeparator !== withoutCourtesy)
         candidates.push(withoutSeparator);
       text = withoutSeparator;
       continue;
     }
-    const next = text.replace(/\?\s*$/, "").trimEnd();
+    const next = text.replace(/[?!]\s*$/, "").trimEnd();
     if (next === text) return candidates;
     candidates.push(next);
     text = next;

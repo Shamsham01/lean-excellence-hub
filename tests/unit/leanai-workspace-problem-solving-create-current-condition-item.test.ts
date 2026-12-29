@@ -1,3 +1,4 @@
+import { REQUEST_COURTESY_PHRASES } from "@/app/(platform)/platform/leanai/assistant/strict-name-match";
 import {
   nameVariants,
   nameModes,
@@ -922,10 +923,37 @@ describe("review natural requests and later corrections", () => {
       request + " please",
       request + ", thank you",
       request.replace("PS-0007", namedCase + " (PS-0007)"),
+      ...["case number ", "case #", "problem solving case "].map((prefix) =>
+        request.replace("PS-0007", prefix + "PS-0007"),
+      ),
+      request + ". Please proceed",
+      request + ", Go ahead",
+      request + " pls",
+      request + "!",
+      ...(request.includes("PS-0007: ")
+        ? [request.replace("PS-0007: ", "PS-0007 - ")]
+        : []),
+      "Please, " + request,
+      "Kindly " + request,
+      ...REQUEST_COURTESY_PHRASES.flatMap((courtesy) =>
+        [" ", ", ", ". ", "! ", "\n"].flatMap((separator) => [
+          request + separator + courtesy,
+          courtesy + separator + request,
+        ]),
+      ),
     ]) {
       f.c.userTexts = [message];
       const result = await prepareWorkspaceCurrentConditionItem(f.c);
       expect(result.ok, JSON.stringify({ message, result })).toBe(true);
+      expect(f.mutate).not.toHaveBeenCalled();
+    }
+    for (const earlier of ["target: PS-0007", "The case is PS-0007"]) {
+      f.c.userTexts = [
+        earlier,
+        request.replace("PS-0007", "the selected case"),
+      ];
+      const result = await prepareWorkspaceCurrentConditionItem(f.c);
+      expect(result.ok, JSON.stringify({ earlier, result })).toBe(true);
       expect(f.mutate).not.toHaveBeenCalled();
     }
     f.c.userTexts = [request.replace("PS-0007", namedCase + " (PS-0008)")];
@@ -943,6 +971,25 @@ describe("review natural requests and later corrections", () => {
       title: "Different filler",
     });
     for (const correction of [
+      ...[
+        "No, use",
+        "Actually",
+        "Make it",
+        "Sorry",
+        "Instead",
+        "Rather",
+        "Switch to",
+        "Change to",
+        "Use",
+        "I mean",
+        "I meant",
+        "Select",
+      ].flatMap((word) =>
+        ["PS-0008", "PS-0009", "Different filler"].map(
+          (value) => word + " " + value,
+        ),
+      ),
+      "My answers: 1) Confirm? → PS-0008",
       "Actually use PS-0008",
       "Actually, use PS-0008 instead",
       "Use PS-0008 instead",
@@ -960,6 +1007,16 @@ describe("review natural requests and later corrections", () => {
     }
     f.c.userTexts = [request, 'Reason: "Actually use PS-0008 instead"'];
     expect((await prepareWorkspaceCurrentConditionItem(f.c)).ok).toBe(true);
+    for (const followup of [
+      "Use gloves when handling the seal",
+      "Change gloves when handling the seal",
+      "Select gloves when handling the seal",
+    ]) {
+      f.c.userTexts = [request, followup];
+      const result = await prepareWorkspaceCurrentConditionItem(f.c);
+      expect(result.ok, JSON.stringify({ followup, result })).toBe(true);
+      expect(f.mutate).not.toHaveBeenCalled();
+    }
     const correctedCase = fixture({ target: "PS-0008" });
     const original = correctedCase.c.userTexts[0]!;
     correctedCase.row.case_number = "PS-0008";
@@ -988,15 +1045,22 @@ describe("review natural requests and later corrections", () => {
     const f = fixture();
     const request = f.c.userTexts[0]!;
     for (const phrase of cancelPhrases)
-      for (const mode of cancelModes) {
-        f.c.userTexts = cancelMessages(request, phrase + " please.", mode);
-        const result = await prepareWorkspaceCurrentConditionItem(f.c);
-        expect(result, JSON.stringify({ phrase, mode })).toEqual({
-          ok: false,
-          message: "OK, I won't make that change.",
-        });
-        expect(f.mutate).not.toHaveBeenCalled();
-      }
+      for (const cancellation of [
+        ...REQUEST_COURTESY_PHRASES.flatMap((word) => [
+          phrase + ", " + word,
+          word + ", " + phrase,
+        ]),
+        phrase + " please",
+      ])
+        for (const mode of cancelModes) {
+          f.c.userTexts = cancelMessages(request, cancellation + ".", mode);
+          const result = await prepareWorkspaceCurrentConditionItem(f.c);
+          expect(result, JSON.stringify({ phrase, mode })).toEqual({
+            ok: false,
+            message: "OK, I won't make that change.",
+          });
+          expect(f.mutate).not.toHaveBeenCalled();
+        }
   }, 60000);
 });
 

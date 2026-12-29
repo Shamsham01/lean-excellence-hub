@@ -28,6 +28,7 @@ import {
   resolveStrictName,
   resolveRequestName,
   trimRequestPoliteness,
+  stripRequestLeadingCourtesy,
   requestPolitenessCandidates,
 } from "./strict-name-match";
 import { isWithdrawn } from "./withdrawal";
@@ -789,7 +790,10 @@ function requestPart(text: string, names: string[] = []) {
       .replace(/[:=][\s\S]*$/, " ")
       .replace(/\b(?:titled|saying|called|reading|because)\b.*$/i, "");
   }
-  return normal(part).replace(/and don'?t change anything else/g, "");
+  return stripRequestLeadingCourtesy(normal(part)).replace(
+    /and don'?t change anything else/g,
+    "",
+  );
 }
 export function maturityIntent(text: string, names = canonicalItemNames) {
   if (isWithdrawn(text, { allowBareNo: true })) return "refuse";
@@ -1046,7 +1050,7 @@ function maturityNameResolver(names: string[]) {
         cache.set(cacheKey, []);
         continue;
       }
-      const grammatical = trimRequestPoliteness(t);
+      const grammatical = stripRequestLeadingCourtesy(trimRequestPoliteness(t));
       requireValid(
         cardTexts.has(raw)
           ? /^\uFFFC(?:, \uFFFC)+$/u.test(t)
@@ -1097,7 +1101,7 @@ function candidates(
   // when the request explicitly names an unknown framework or unit.
   for (const [i, raw] of rest.entries()) {
     if (parsed[i]?.size) continue;
-    const t = trimRequestPoliteness(raw);
+    const t = stripRequestLeadingCourtesy(trimRequestPoliteness(raw));
     if (
       refs.size &&
       new RegExp(

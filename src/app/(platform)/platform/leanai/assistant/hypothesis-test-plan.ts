@@ -573,14 +573,14 @@ export async function prepareWorkspaceHypothesisTest(
       (text) => {
         const explicitCase = nameSlot(
           text,
-          /\b(?:on|in|for)\s+(?:the\s+)?case\s+/i,
+          /\b(?:on|in|for)\s+(?=(?:the\s+)?case\s+)/i,
           /\s+for\s+|;\s*(?:test|hypothesis|result|reason)\s*:/i,
         );
         if (explicitCase) return [explicitCase];
         return [
           nameSlot(
             text,
-            /\b(?:create|plan|add|complete|cancel|record|finish)\s+(?:an?\s+|the\s+)?(?:hypothesis\s+)?test\s+(?:on|in|for)\s+(?:the\s+)?(?:case\s+)?/i,
+            /\b(?:create|plan|add|complete|cancel|record|finish)\s+(?:an?\s+|the\s+)?(?:hypothesis\s+)?test\s+(?:on|in|for)\s+/i,
             /\s+for\s+|;\s*test\s*:|\s+hypothesis\s*:/i,
           ),
           nameSlot(text, /\bcase\s*:\s*/i, /;\s*(?:hypothesis|test)\s*:/i),

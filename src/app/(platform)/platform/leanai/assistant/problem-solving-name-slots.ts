@@ -3,6 +3,7 @@ import {
   normalizeStrictName,
   resolveRequestName,
   trimRequestPoliteness,
+  stripRequestLeadingCourtesy,
   type StrictNameEntry,
 } from "./strict-name-match";
 import { isWithdrawn } from "./withdrawal";
@@ -71,6 +72,7 @@ export function groundCatalogueReference<T extends StrictNameEntry>(
   slots: NameSlots,
   question?: RegExp,
   resolve = resolveRequestName,
+  casesOnly = false,
 ): T | null {
   if (!proposed) return null;
   for (const message of [...texts].reverse()) {
@@ -83,6 +85,15 @@ export function groundCatalogueReference<T extends StrictNameEntry>(
           ? [part.slice(arrow + 3).trim()]
           : [];
       });
+      if (casesOnly && !explicit.length) {
+        const caseAnswers = answers.filter((answer) =>
+          /^(?:PS|PPS)-\d+$/i.test(normalizeStrictName(answer)),
+        );
+        if (caseAnswers.length)
+          return caseAnswers.length === 1
+            ? resolve(caseAnswers[0], proposed, catalogue)
+            : null;
+      }
       if (explicit.length)
         return explicit.length === 1
           ? resolve(explicit[0], proposed, catalogue)
@@ -97,7 +108,13 @@ export function groundCatalogueReference<T extends StrictNameEntry>(
       continue;
     }
     const extracted = slots(message).filter(
-      (value): value is string => !!value,
+      (value): value is string =>
+        !!value &&
+        !(
+          casesOnly &&
+          isAnaphoricCase(value) &&
+          !hasLiteralName(value, catalogue)
+        ),
     );
     if (extracted.length) {
       const matches = extracted.map((value) =>
@@ -195,7 +212,7 @@ function resolveCaseGrammar<T extends StrictNameEntry>(
   // "the draft case" / "the ... case" describe a case rather than its
   // name. Remove only complete exterior grammatical words, never quotes.
   const prefix =
-    /^(?:the\s+)?(?:(?:draft|active|closed)\s+)?case\s+|^the\s+/i.exec(
+    /^(?:the\s+)?(?:(?:draft|active|closed)\s+)?(?:problem solving\s+)?case(?:\s+number)?\s+#?\s*|^the\s+/i.exec(
       maskQuoted(value),
     );
   if (prefix) {
@@ -246,76 +263,102 @@ export function resolveCaseProposal<T extends CaseReference>(
  * the named case is unresolved. Do not interpret words inside supplied or
  * quoted content as correction commands. */
 const correctionPrefix =
-  /^\s*(?:(?:actually|sorry|instead|please)[,:\s]+)*(?:use|switch\s+to|change\s+to|i\s+meant|i\s+mean)\s+/i;
-const explicitCaseChoice =
-  /^\s*(?:(?:actually|sorry|instead|please)[,:\s]+)*(?:choose|select)\s+(?=(?:the\s+)?(?:(?:draft|active|closed)\s+)?case\s+|(?:PS|PPS)-\d)/i;
+  /^(?:(?:no|actually|sorry|instead|rather)[,:\s]+)*(?:use|switch(?:\s+to)?|change(?:\s+to)?|make it|i\s+meant|i\s+mean|choose|select)\s+|^(?:actually|sorry|instead|rather|no)[,:\s]+/i;
+const qualifiedCorrection =
+  /^(?:no|actually|sorry|instead|rather)[,:\s]+|(?:,?\s+)instead$/i;
+const caseNumber = /\b(?:PS|PPS)-\d+(?:-[\p{L}\p{N}]+)*\b/giu;
+function isAnaphoricCase(value: string): boolean {
+  return /^(?:the selected|this|that|the|selected)\s+case$/i.test(
+    trimRequestPoliteness(value),
+  );
+}
 export function isCaseCorrection(text: string): boolean {
-  const plain = maskQuoted(text);
-  return correctionPrefix.test(plain) || explicitCaseChoice.test(plain);
+  const plain = stripRequestLeadingCourtesy(maskQuoted(text));
+  const result = nameSlot(plain, correctionPrefix);
+  return (
+    !!result &&
+    !/^(?:activate|move|close|mark|update|edit|save|record|add|create|verify|reject|link)\b/i.test(
+      result,
+    ) &&
+    (qualifiedCorrection.test(plain) ||
+      /\b(?:PS|PPS)-\d|^\s*(?:the\s+)?(?:draft\s+|active\s+)?(?:problem solving\s+)?case\b/i.test(
+        result,
+      ) ||
+      /^(?:use|switch|i mean|make it)\b/i.test(plain))
+  );
 }
 export function caseCorrectionTurn(
   text: string,
   rows: readonly CaseReference[] = [],
   suppliedContent: readonly (string | null | undefined)[] = [],
 ): boolean {
-  if (isCaseCorrection(text)) {
-    const catalogue = caseNameCatalogue(rows);
-    const value = caseCorrection(text, catalogue);
-    return (
-      !!value &&
-      !suppliedNonCaseCorrection(text, value, catalogue, suppliedContent)
-    );
+  const catalogue = caseNameCatalogue(rows);
+  if (/^my answers:\s*/i.test(text)) {
+    return text.split(/;\s*\d+\)\s*/).some((part) => {
+      const arrow = part.indexOf(" → ");
+      if (arrow < 0) return false;
+      const answer = part.slice(arrow + 3).trim();
+      return (
+        /^(?:PS|PPS)-\d+$/i.test(normalizeStrictName(answer)) ||
+        (/\bcase\b/i.test(part.slice(0, arrow)) &&
+          !!caseCorrection(answer, catalogue, suppliedContent))
+      );
+    });
   }
-  if (!/^my answers:\s*/i.test(text)) return false;
-  return text.split(/;\s*\d+\)\s*/).some((part) => {
-    const split = part.indexOf(" → ");
-    return (
-      split >= 0 &&
-      /(?:which|what|choose|select)\s+(?:exact\s+|active\s+|a\s+|the\s+)?(?:problem solving\s+)?case\b/i.test(
-        part.slice(0, split),
-      ) &&
-      isCaseCorrection(part.slice(split + 3))
-    );
-  });
+  return (
+    !!caseCorrection(text, catalogue, suppliedContent) ||
+    (!/^(?:reason|rationale|description|statement|notes?)\s*:/i.test(text) &&
+      [...maskQuoted(text).matchAll(caseNumber)].length > 0)
+  );
 }
 function caseCorrection(
   text: string,
   catalogue: readonly StrictNameEntry[],
+  _suppliedContent: readonly (string | null | undefined)[] = [],
 ): string | null {
-  const correction =
-    nameSlot(text, correctionPrefix) ?? nameSlot(text, explicitCaseChoice);
+  const plain = stripRequestLeadingCourtesy(text);
+  const correction = nameSlot(plain, correctionPrefix);
   if (!correction) return null;
   if (
     resolveCaseGrammar(correction, catalogue) ||
     hasLiteralName(correction, catalogue)
   )
     return correction;
-  const plain = trimRequestPoliteness(correction);
-  const instead = /(?:,?\s+)instead$/i.exec(maskQuoted(plain));
-  return instead ? plain.slice(0, instead.index).trim() : correction;
-}
-
-function suppliedNonCaseCorrection(
-  text: string,
-  correction: string,
-  catalogue: readonly StrictNameEntry[],
-  suppliedContent: readonly (string | null | undefined)[],
-): boolean {
-  const plainUse = /^\s*use\s+/i.test(maskQuoted(text));
-  const isCase =
-    resolveCaseRequest(correction, null, catalogue) ||
-    /\b(?:PS|PPS)-\d|^\s*(?:the\s+)?(?:draft\s+|active\s+)?case\b/i.test(
-      correction,
+  const stripped = trimRequestPoliteness(correction);
+  const instead = /(?:,?\s+)instead$/i.exec(maskQuoted(stripped));
+  const value = instead ? stripped.slice(0, instead.index).trim() : correction;
+  const known =
+    resolveCaseGrammar(value, catalogue) || hasLiteralName(value, catalogue);
+  const explicit =
+    /\b(?:PS|PPS)-\d|^\s*(?:the\s+)?(?:draft\s+|active\s+)?(?:problem solving\s+)?case\b/i.test(
+      maskQuoted(value),
     );
-  return (
-    plainUse &&
-    !isCase &&
-    suppliedContent.some(
-      (v) => v && normalizeStrictName(v) === normalizeStrictName(text),
-    )
+  const qualified = qualifiedCorrection.test(
+    trimRequestPoliteness(maskQuoted(plain)),
   );
-}
+  const normalized = value.toLowerCase().replace(/\s+/g, " ").trim();
+  // A longer attempted case name is still an unresolved correction. This
+  // detection may invalidate an earlier selection but never resolves it.
+  const mentionsKnownCase = catalogue.some((entry) =>
+    [entry.name, ...(entry.aliases ?? [])].some((name) => {
+      const literal = normalizeStrictName(name);
+      if (!literal) return false;
+      // Use boundaries for invalidation only, including Unicode
+      // punctuation/symbols and malformed quoted surroundings.
+      const escaped = literal
+        .toLowerCase()
+        .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return new RegExp(
+        "(?<![\\p{L}\\p{N}])" + escaped + "(?![\\p{L}\\p{N}])",
+        "u",
+      ).test(normalized);
+    }),
+  );
+  // Ordinary Use/Change/Select text is not a case selection.
+  if (!known && !explicit && !qualified && !mentionsKnownCase) return null;
 
+  return value;
+}
 /**
  * Activation and stage movement are paired noun slots. Delimiters can be
  * part of a genuine case title, so enumerate quote-aware grammar splits
@@ -337,11 +380,23 @@ export function pairedCaseRequest(
   const tail = text.slice(start.index + start[0].length);
   const boundary =
     operation === "activation"
-      ? /\s+(?:with|using)(?:\s+|$)/gi
+      ? /\s+(?:with|using|as)(?:\s+|$)/gi
       : /\s+to(?:\s+|$)/gi;
   const pairs = [...maskQuoted(tail).matchAll(boundary)].map((match) => ({
     target: tail.slice(0, match.index).trim(),
-    value: tail.slice(match.index + match[0].length).trim() || null,
+    value: (() => {
+      const raw = tail.slice(match.index + match[0].length).trim();
+      if (
+        operation !== "activation" ||
+        resolveRequestName(raw, null, secondary) ||
+        hasLiteralName(raw, secondary)
+      )
+        return raw || null;
+      const short = trimRequestPoliteness(raw)
+        .replace(/\s+method$/i, "")
+        .replace(/^the\s+/i, "");
+      return resolveRequestName(short, null, secondary) ? short : raw || null;
+    })(),
   }));
   const catalogue = caseNameCatalogue(rows);
   const matches = pairs.flatMap((pair) => {
@@ -387,21 +442,31 @@ export function groundCaseReference<T extends CaseReference>(
     proposed,
     catalogue,
     (text) => {
-      const correction = caseCorrection(text, catalogue);
-      if (correction) {
-        // An ordinary description or rationale can begin with "Use".
-        // An explicitly qualified correction or a genuine case reference
-        // still wins, even if the model calls it supplied content.
-        if (
-          suppliedNonCaseCorrection(
-            text,
-            correction,
-            catalogue,
-            suppliedContent,
-          )
+      const operation = operationSlots(text);
+      const correction = operation.some(Boolean)
+        ? null
+        : caseCorrection(text, catalogue, suppliedContent);
+      if (correction) return [correction];
+      const explicit = nameSlot(text, /^(?:the\s+)?case\s+is\s+/i);
+      if (explicit) return [explicit];
+      const index = texts.lastIndexOf(text);
+      if (
+        index > 0 &&
+        !operation.some(Boolean) &&
+        !/^\s*(?:target|reason|rationale|description|statement|notes?)\s*:/i.test(
+          text,
         )
-          return [];
-        return [correction];
+      ) {
+        const numbers = [...maskQuoted(text).matchAll(caseNumber)].map(
+          (match) => match[0],
+        );
+        const unique = [
+          ...new Set(numbers.map((number) => number.toLowerCase())),
+        ];
+        // A reference embedded in arbitrary later wording invalidates
+        // the earlier slot, but only a full exact slot may authorize a
+        // replacement. Do not shorten PS-0007 Phase Two to PS-0007.
+        if (unique.length) return [text];
       }
       return [
         nameSlot(
@@ -409,15 +474,16 @@ export function groundCaseReference<T extends CaseReference>(
           /\btarget:\s*/i,
           /\s+(?:description|statement|category|title|method|stage|role|hypothesis|test|item|countermeasure|rationale|outcome|reason|owner|standardised|monitoring|review date):\s*/i,
         ),
-        ...operationSlots(text),
+        ...operation,
       ];
     },
     /(?:which|what|choose|select)\s+(?:exact\s+|active\s+|a\s+|the\s+)?(?:problem solving\s+)?case\b/i,
     resolveCaseRequest,
+    true,
   );
 }
 
-const createBoundary = /:\s*/i;
+const createBoundary = /:\s*|\s+-\s+/i;
 
 /** Grammar for the seven original Problem Solving proposal operations. */
 export function earlyCaseSlots(
@@ -447,7 +513,7 @@ export function earlyCaseSlots(
         return [
           nameSlot(
             text,
-            /\b(?:add|create|raise)\s+(?:an?\s+)?(?:containment\s+|countermeasure\s+|sustainment\s+|linked\s+)?action\s+(?:to|for|on|in)\s+(?:case\s+)?/i,
+            /\b(?:add|create|raise)\s+(?:an?\s+)?(?:containment\s+|countermeasure\s+|sustainment\s+|linked\s+)?action\s+(?:to|for|on|in)\s+/i,
             /\s+item(?:\s+|:\s*|$)|\s+role:\s*/i,
           ),
           ...(/^\s*(?:PS|PPS)-\d.*?\s+(?:containment|countermeasure|sustainment)\s+item:/i.test(
@@ -466,8 +532,8 @@ export function earlyCaseSlots(
         return [
           nameSlot(
             text,
-            /\b(?:add|create|record)\s+(?:an?\s+)?current condition(?: item)?\s+(?:to|for|on|in)\s+(?:case\s+)?/i,
-            /\s+(?:observation|measured fact|process condition|standard|gap|category)\s*:\s*|:\s*/i,
+            /\b(?:add|create|record)\s+(?:an?\s+)?current condition(?: item)?\s+(?:to|for|on|in)\s+/i,
+            /\s+(?:observation|measured fact|process condition|standard|gap|category)\s*:\s*|:\s*|\s+-\s+/i,
             following,
           ),
           ...caseFirst,
@@ -478,8 +544,10 @@ export function earlyCaseSlots(
             text,
             new RegExp(
               "\\b(?:add|create|record|propose)\\s+(?:an?\\s+)?" +
-                operation +
-                "\\s+(?:to|for|on|in)\\s+(?:case\\s+)?",
+                (operation === "containment"
+                  ? "containment(?: action)?"
+                  : operation) +
+                "\\s+(?:to|for|on|in)\\s+",
               "i",
             ),
             createBoundary,
@@ -499,7 +567,7 @@ export function problemSolvingRequestWithdrawn(
 ): boolean {
   for (const text of [...texts].reverse()) {
     if (isWithdrawn(text)) return true;
-    const plain = maskQuoted(text).trim();
+    const plain = stripRequestLeadingCourtesy(maskQuoted(text));
     if (/^my answers:\s*/i.test(plain)) continue;
     const noun =
       operation === "current-condition"

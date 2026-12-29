@@ -1,3 +1,4 @@
+import { REQUEST_COURTESY_PHRASES } from "@/app/(platform)/platform/leanai/assistant/strict-name-match";
 import {
   nameVariants,
   nameModes,
@@ -1427,8 +1428,13 @@ describe("Step 31 generated name and withdrawal matrix", () => {
     "report name $op $mode $value (expected $ok)",
     async ({ op, name, value, ok, mode, prompt }) => {
       const f = fixture(op);
+      // One former suffix probe is textually identical to the valid compound
+      // operation noun. Keep that unknown-name probe in the explicit area slot.
       const messages = nameMessages(
-        intents[op].replace(/"/g, ""),
+        (op === completeOp && mode === "request" && value === name + " 5S"
+          ? "Complete the 5S audit in " + name
+          : intents[op]
+        ).replace(/"/g, ""),
         name,
         value,
         // A period inside an answer's question slot must not break the
@@ -2072,5 +2078,88 @@ it("5S preserves polite words in an actual authored action title", async () => {
   const result = await prepareWorkspaceFiveSAudit(f.c);
   expect(result.ok, JSON.stringify(result)).toBe(true);
   expect(JSON.stringify(result)).toContain(title);
+  expect(f.mutate).not.toHaveBeenCalled();
+});
+
+describe("5S shared courtesy round 2", () => {
+  const separators = [" ", ", ", ". ", "! ", "\n"];
+  const requests = REQUEST_COURTESY_PHRASES.flatMap((courtesy) =>
+    separators.flatMap((separator) => [
+      (request: string) => courtesy + separator + request,
+      (request: string) => request + separator + courtesy,
+    ]),
+  );
+  it.each(ops)(
+    "preserves all courtesy forms for %s",
+    async (op) => {
+      const failures: string[] = [];
+      for (const transform of requests) {
+        const f = fixture(op);
+        const request = transform(intents[op]);
+        f.c.userTexts = [request];
+        const result = await prepareWorkspaceFiveSAudit(f.c);
+        if (!result.ok) failures.push(request + ": " + JSON.stringify(result));
+        expect(f.mutate).not.toHaveBeenCalled();
+      }
+      expect(failures).toEqual([]);
+    },
+    60000,
+  );
+  it.each(ops)(
+    "all courtesy cancellations for %s",
+    async (op) => {
+      const failures: string[] = [];
+      for (const phrase of cancelPhrases) {
+        for (const courtesy of REQUEST_COURTESY_PHRASES) {
+          for (const ending of [
+            phrase + ", " + courtesy,
+            courtesy + ", " + phrase,
+          ]) {
+            for (const mode of cancelModes) {
+              const f = fixture(op);
+              f.c.userTexts = cancelMessages(intents[op], ending, mode);
+              const result = await prepareWorkspaceFiveSAudit(f.c);
+              if (
+                result.ok ||
+                ("questionCard" in result && result.questionCard)
+              )
+                failures.push(
+                  JSON.stringify(f.c.userTexts) + ": " + JSON.stringify(result),
+                );
+              expect(f.mutate).not.toHaveBeenCalled();
+            }
+          }
+        }
+      }
+      expect(failures).toEqual([]);
+    },
+    60000,
+  );
+});
+
+it.each(["Complete the Packing 5S audit", "Complete the Packing five S audit"])(
+  "accepts %s",
+  async (request) => {
+    const f = fixture(completeOp);
+    f.c.userTexts = [request];
+    const result = await prepareWorkspaceFiveSAudit(f.c);
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    expect(f.mutate).not.toHaveBeenCalled();
+  },
+);
+
+it("does not interpret a real longer area with no audit as the compound audit noun", async () => {
+  const f = fixture(completeOp);
+  const literalId = randomUUID();
+  f.tables.organisation_units!.push({
+    ...f.area,
+    id: literalId,
+    name: "Packing 5S",
+    code: "LITERAL",
+  });
+  scope.mockResolvedValue({ unitIds: [f.siteId, f.unitId, literalId] });
+  f.c.userTexts = ["Complete the Packing 5S audit"];
+  const result = await prepareWorkspaceFiveSAudit(f.c);
+  expect(result.ok).toBe(false);
   expect(f.mutate).not.toHaveBeenCalled();
 });

@@ -25,6 +25,7 @@ import {
   normalizeStrictName,
   cardAnswerValues,
   resolveStrictName,
+  resolveRequestName,
   type StrictNameEntry,
 } from "./strict-name-match";
 import {
@@ -623,7 +624,16 @@ function explicitIntent(
   identifyingText: (string | null)[],
 ) {
   const natural = texts.filter(
-    (t) => !t.startsWith("My answers: ") && !isCaseCorrection(t),
+    (t, index) =>
+      !t.startsWith("My answers: ") &&
+      !(
+        index > 0 &&
+        (isCaseCorrection(t) ||
+          (/^(?:use|change|select)\s+/i.test(t) &&
+            !/\b(?:countermeasure|cause|hypothesis|current condition)\b/i.test(
+              t,
+            )))
+      ),
   );
 
   // Record titles may themselves contain imperative verbs ("Replace seal").
@@ -730,7 +740,7 @@ function causeListSlots<T extends StrictNameEntry>(
   requested: readonly string[],
 ): string | null {
   if (!slot) return null;
-  if (resolveStrictName(slot, null, catalogue)) return slot;
+  if (resolveRequestName(slot, null, catalogue)) return slot;
   if (requested.length < 2) return slot;
   const mask = slot.replace(/"[^"]*"|“[^”]*”|‘[^’]*’/gu, (part) =>
     "§".repeat(part.length),
@@ -744,7 +754,7 @@ function causeListSlots<T extends StrictNameEntry>(
   const completeSlot = slot;
   function visit(start: number, prefix: T[]) {
     if (prefix.length >= requested.length) return;
-    const tail = resolveStrictName(completeSlot.slice(start), null, catalogue);
+    const tail = resolveRequestName(completeSlot.slice(start), null, catalogue);
     if (tail) results.push([...prefix, tail]);
     for (const boundary of boundaries) {
       if (boundary.index <= start) continue;
@@ -835,8 +845,8 @@ export async function prepareWorkspaceCauseCountermeasureDecision(
       (text) => [
         nameSlot(
           text,
-          /\b(?:verify|reject|select|link|add)\b[^;]*?\b(?:on|in|for)\s+(?:the\s+)?(?:case\s+)?/i,
-          /:(?=[^:;]*(?:;\s*(?:reason|cause)\s*:|$))|;\s*(?:reason|cause)\s*:/i,
+          /\b(?:verify|reject|select|link|add)\b[^;]*?\b(?:on|in|for)\s+/i,
+          /:(?=[^:;]*(?:;\s*(?:reason|cause)\s*:|$))|\s+-\s+|;\s*(?:reason|cause)\s*:/i,
         ),
       ],
       [d.rationale],
@@ -878,9 +888,23 @@ export async function prepareWorkspaceCauseCountermeasureDecision(
         label: shortLabel(label(row)),
       })),
       (text) => {
+        if (
+          c.userTexts.indexOf(text) > 0 &&
+          /^(?:use|change|select)\s+/i.test(text) &&
+          !/\b(?:countermeasure|cause|hypothesis|current condition|case)\b/i.test(
+            text,
+          ) &&
+          !records.some(
+            (row) =>
+              normalizeStrictName(
+                text.replace(/^(?:use|change|select)\s+/i, ""),
+              ) === normalizeStrictName(label(row)),
+          )
+        )
+          return [];
         const field = nameSlot(
           text,
-          /\b(?:verify|reject|select|link|add)\b[^;]*?\b(?:on|in|for)\s+[^;]*?:\s*/i,
+          /\b(?:verify|reject|select|link|add)\b[^;]*?\b(?:on|in|for)\s+[^;]*?(?::\s*|\s+-\s+)/i,
           /;\s*(?:reason|cause)\s*:/i,
         );
         return field

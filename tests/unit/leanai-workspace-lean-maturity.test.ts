@@ -1,3 +1,4 @@
+import { REQUEST_COURTESY_PHRASES } from "@/app/(platform)/platform/leanai/assistant/strict-name-match";
 import {
   nameVariants,
   nameModes,
@@ -2145,6 +2146,138 @@ describe("Step 33 review natural request grammar", () => {
         },
       });
       expect(f.writes).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe("Step 33 second review shared courtesy grammar", () => {
+  const separators = [" ", ", ", ". ", "! ", "\n"] as const;
+  it("prefers literal framework names ending in any shared courtesy", async () => {
+    for (const courtesy of REQUEST_COURTESY_PHRASES) {
+      const name = framework + " " + courtesy;
+      for (const literal of [name, '"' + name + '"']) {
+        const f = fixture(start, { framework: name });
+        f.tables.maturity_models![0]!.display_name = name;
+        f.tables.maturity_model_versions![0]!.display_name = name;
+        expect(
+          await f.prepare(intents[start].replace(framework, literal)),
+        ).toMatchObject({ ok: true });
+        expect(f.writes).not.toHaveBeenCalled();
+        const wrong = fixture(start);
+        wrong.tables.maturity_models![0]!.display_name = name;
+        wrong.tables.maturity_model_versions![0]!.display_name = name;
+        expect(
+          await wrong.prepare(intents[start].replace(framework, literal)),
+        ).toMatchObject({ ok: false });
+        expect(wrong.writes).not.toHaveBeenCalled();
+      }
+    }
+  });
+  it("recognises the main object independent of an exterior courtesy", () => {
+    for (const courtesy of REQUEST_COURTESY_PHRASES)
+      for (const separator of separators) {
+        expect(
+          otherMaturityModule(
+            courtesy +
+              separator +
+              "Start a Gemba walk before the maturity assessment",
+          ),
+        ).toBe(true);
+        expect(
+          otherMaturityModule(
+            courtesy +
+              separator +
+              "Start a 5S audit for the maturity assessment area",
+          ),
+        ).toBe(true);
+        expect(
+          otherMaturityModule(
+            courtesy +
+              separator +
+              "Start a skills assessment for the maturity assessment",
+          ),
+        ).toBe(true);
+      }
+  });
+
+  it.each(ops)(
+    "accepts shared courtesy at either request edge for %s",
+    async (op) => {
+      const failures: string[] = [];
+      for (const courtesy of REQUEST_COURTESY_PHRASES)
+        for (const separator of separators)
+          for (const edge of ["leading", "trailing"] as const) {
+            const request =
+              edge === "leading"
+                ? courtesy + separator + intents[op]
+                : intents[op] + separator + courtesy;
+            const f = fixture(op);
+            const result = await f.prepare(request);
+            if (!result.ok) {
+              failures.push(request + ": " + JSON.stringify(result));
+            } else if ((op === note || op === action) && edge === "trailing") {
+              expect(result).toMatchObject({
+                leanMaturityPlan: {
+                  values: {
+                    [op === note ? "target_comment_text" : "target_title"]:
+                      request.split(": ")[1],
+                  },
+                },
+              });
+            }
+            expect(f.writes).not.toHaveBeenCalled();
+          }
+      expect(failures).toEqual([]);
+    },
+    60000,
+  );
+  it.each(ops)(
+    "cancels courtesy-qualified withdrawals for %s",
+    async (op) => {
+      const failures: string[] = [];
+      for (const phrase of cancelPhrases)
+        for (const courtesy of REQUEST_COURTESY_PHRASES)
+          for (const mode of cancelModes)
+            for (const cancel of [
+              courtesy + ", " + phrase,
+              phrase + ", " + courtesy,
+            ]) {
+              const f = fixture(op);
+              const result = await f.prepare(
+                ...cancelMessages(intents[op], cancel, mode),
+              );
+              if (
+                result.ok ||
+                "questionCard" in result ||
+                result.message !== "Maturity request cancelled."
+              )
+                failures.push(
+                  cancel + " / " + mode + ": " + JSON.stringify(result),
+                );
+              expect(f.writes).not.toHaveBeenCalled();
+            }
+      expect(failures).toEqual([]);
+    },
+    60000,
+  );
+  it.each([note, action])(
+    "preserves quoted courtesy/cancellation text in %s",
+    async (op) => {
+      for (const courtesy of REQUEST_COURTESY_PHRASES) {
+        const content = "Cancel that, " + courtesy;
+        const f = fixture(op, { [op === note ? "note" : "title"]: content });
+        expect(
+          await f.prepare(intents[op].split(": ")[0] + ': "' + content + '"'),
+        ).toMatchObject({
+          ok: true,
+          leanMaturityPlan: {
+            values: {
+              [op === note ? "target_comment_text" : "target_title"]: content,
+            },
+          },
+        });
+        expect(f.writes).not.toHaveBeenCalled();
+      }
     },
   );
 });

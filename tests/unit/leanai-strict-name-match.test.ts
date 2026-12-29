@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   normalizeStrictName,
+  REQUEST_COURTESY_PHRASES,
+  stripRequestLeadingCourtesy,
   matchStrictSlots,
   resolveStrictName,
   resolveRequestName,
@@ -405,6 +407,8 @@ describe("withdrawal detector", () => {
       expect(isWithdrawn(reply, { allowBareNo: true })).toBe(false);
     }
     expect(isWithdrawn("No, cancel", { allowBareNo: true })).toBe(true);
+    for (const courtesy of REQUEST_COURTESY_PHRASES)
+      expect(isWithdrawn("Actually " + courtesy + " cancel that")).toBe(true);
     expect(
       isWithdrawn("My answers: 1) Confirm? → Actually, leave it", {
         allowBareNo: true,
@@ -418,4 +422,70 @@ describe("withdrawal detector", () => {
     expect(isWithdrawn("Complete the ‘Cancel that’ phase")).toBe(false);
     expect(isWithdrawn("Show project Leave it until Friday")).toBe(false);
   });
+});
+
+describe("shared courtesy grammar Cartesian matrix", () => {
+  const separators = [" ", ", ", ". ", "! ", "\n"];
+  it.each(REQUEST_COURTESY_PHRASES)(
+    "handles %s around catalogue slots without shortening literal names",
+    (courtesy) => {
+      for (const separator of separators)
+        for (const entry of catalogue) {
+          const request = entry.name + separator + courtesy;
+          expect(
+            resolveRequestName(request, entry.name, catalogue),
+            request,
+          ).toEqual(entry);
+          expect(
+            resolveRequestName(
+              entry.name + " Extended" + separator + courtesy,
+              entry.name,
+              catalogue,
+            ),
+          ).toBeNull();
+          expect(
+            resolveRequestName(
+              '"' + entry.name + separator + courtesy + '"',
+              entry.name,
+              catalogue,
+            ),
+          ).toBeNull();
+          const long = { id: "literal", name: request };
+          expect(resolveRequestName(request, null, [entry, long])).toEqual(
+            long,
+          );
+          expect(
+            resolveRequestName(request, entry.name, [entry, long]),
+          ).toBeNull();
+          expect(
+            stripRequestLeadingCourtesy(
+              courtesy + separator + "Start an audit",
+            ),
+          ).toBe("Start an audit");
+        }
+    },
+  );
+  it.each(REQUEST_COURTESY_PHRASES)(
+    "honours all explicit withdrawals with %s in each mode",
+    (courtesy) => {
+      for (const separator of separators)
+        for (const phrase of endings.filter((ending) => ending !== "no"))
+          for (const reply of [
+            phrase + separator + courtesy,
+            courtesy + separator + phrase,
+          ]) {
+            for (const request of requests) {
+              expect(isWithdrawn(request + ". " + reply), reply).toBe(true);
+              expect(
+                isWithdrawn("My answers: 1) Confirm? → " + reply),
+                reply,
+              ).toBe(true);
+              expect(isWithdrawn(reply), reply).toBe(true);
+              expect(isWithdrawn(request + ': "' + reply + '"'), reply).toBe(
+                false,
+              );
+            }
+          }
+    },
+  );
 });

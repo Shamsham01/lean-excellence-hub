@@ -4383,7 +4383,7 @@ test("LeanAI Gemba walk writes require separate approvals and required answers",
 
   await test.step("Refuse completion while required prompts are unanswered", async () => {
     const before = await read();
-    await ask("Complete the Gemba walk in " + area);
+    await ask("Complete the " + area + " Gemba walk");
     await expect(
       workspace
         .getByText(
@@ -4524,7 +4524,7 @@ test("LeanAI Gemba walk writes require separate approvals and required answers",
 
   await test.step("Refuse a negated completion request", async () => {
     const before = await read();
-    await ask("Don’t complete the Gemba walk in " + area);
+    await ask("Don’t complete the " + area + " Gemba walk");
     await expect(
       workspace
         .getByText(
@@ -4539,7 +4539,7 @@ test("LeanAI Gemba walk writes require separate approvals and required answers",
   const summary = "Follow-up action agreed";
   await test.step("Warn about optional unanswered prompts and show the saved summary", async () => {
     const { before, after, card } = await decide(
-      "Complete the Gemba walk in " + area + " with summary " + summary,
+      "Complete the " + area + " Gemba walk with summary " + summary,
       "Approve & Complete Gemba Walk",
       "Gemba walk completed",
       [
