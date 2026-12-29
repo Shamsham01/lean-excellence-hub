@@ -1894,7 +1894,7 @@ describe("Step 32 valid exact slots", () => {
         });
       }
       // Ask with an unresolved selector, then pick the actual offered label.
-      f.c.userTexts = [request.replace("{name}", "")];
+      f.c.userTexts = [request.replace("{name}", "Unresolved selection")];
       const missing = await prepareWorkspaceGembaWalk(f.c);
       expect(missing.ok).toBe(false);
       if (!("questionCard" in missing) || !missing.questionCard)
