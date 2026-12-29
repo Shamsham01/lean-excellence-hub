@@ -899,6 +899,14 @@ export function LeanAiWorkspace({
             "Open Gemba walk",
           ],
           gemba_walk_action: ["Gemba action created", "Open Gemba walk"],
+          project_team_member_assigned: [
+            "Project team member added",
+            "Open CI Project",
+          ],
+          project_phase_completed: [
+            "Project phase completed",
+            "Open CI Project",
+          ],
           maturity_assessment_started: [
             "Maturity assessment started",
             "Open Maturity assessment",

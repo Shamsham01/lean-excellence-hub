@@ -708,7 +708,10 @@ function withoutItemNames(text: string, names: string[]) {
     );
     result = result.replace(pattern, " ");
   }
-  return result.replace(/"[^"]*"|“[^”]*”/g, " ");
+  return result.replace(/"([^"]*)"|“([^”]*)”/g, (_quoted, straight, curly) => {
+    const content = String(straight ?? curly).trim();
+    return /^(?:self|formal)$/i.test(content) ? content : " ";
+  });
 }
 export function maturityModuleText(text: string) {
   const outside = withoutItemNames(text, canonicalItemNames);
@@ -728,11 +731,29 @@ const moduleOptions = [
   "Gemba walk",
   "Skills assessment",
 ];
-export function otherMaturityModule(text: string, names = canonicalItemNames) {
+// Classify the action's object before considering a trailing reference to another module.
+export function maturityModuleRoute(text: string, names = canonicalItemNames) {
   const outside = requestPart(text, names);
-  return (
-    !/\bmaturity\b/i.test(outside) && /\b(?:skills?|gemba|5s)\b/i.test(outside)
-  );
+  // A main object such as "a Gemba walk" belongs to that module, even if
+  // the purpose/location of the walk mentions a maturity assessment.
+  const main = outside.split(
+    /\b(?:before|after|for|at|in|because|based on|to support|to inform)\b/,
+    1,
+  )[0]!;
+  const otherObject =
+    /\b(?:5s audit(?:s| results)?|gemba walk(?:s)?|skills? assessment(?:s)?|skills? matrix)\b/;
+  const maturityObject =
+    /\b(?:maturity|(?:formal|self)[ -]assessments?|criterion|pillar)\b/;
+  if (otherObject.test(main) && !maturityObject.test(main)) return "other";
+  const hasOther = /\b(?:skills?|gemba|5s)\b/.test(outside);
+  if (!hasOther) return maturityModuleText(text) ? "maturity" : "unspecified";
+  if (/\bmaturity\b/.test(outside)) return "maturity";
+  if (maturityModuleText(text)) return "ambiguous";
+  return "other";
+}
+export function otherMaturityModule(text: string, names = canonicalItemNames) {
+  const route = maturityModuleRoute(text, names);
+  return route === "other" || route === "ambiguous";
 }
 function requestPart(text: string, names: string[] = []) {
   let part = withoutItemNames(text, names);
@@ -902,7 +923,16 @@ export function maturityNames(texts: string[], names: string[]) {
     .sort((a, b) => b.length - a.length);
   // A consumed name is a separate field, not punctuation to skip.
   const matchedName = " \uFFFC ";
+  let answerRequest = false;
   function hasUnknownSuffix(suffix: string) {
+    if (answerRequest) {
+      const value =
+        /^\s*[?.!]?\s*[:=]\s*(?:#|[+-]?\d+(?:\.\d+)?)(?:\s+([^\n]+))?\s*$/.exec(
+          suffix,
+        );
+      if (value && (!value[1] || known.includes(normal(value[1]))))
+        return false;
+    }
     // Dashes can extend a name, even after other punctuation.
     const after = suffix.replace(/^(?:(?!\p{Pd})[\s\p{P}\p{S}])+/u, "");
     // A comma may separate two independently recognised catalogue names.
@@ -928,6 +958,18 @@ export function maturityNames(texts: string[], names: string[]) {
     // separate reference. A previously consumed catalogue name still does.
     const before = prefix.replace(/[\s\p{P}\p{S}]+$/u, "");
     if (prefix.trimEnd().endsWith("\uFFFC")) return false;
+    // Only complete catalogue names may precede another field separated by a comma.
+    if (
+      /[,]\s*$/.test(prefix) &&
+      known.some((n) => {
+        if (!before.endsWith(n)) return false;
+        const preceding = before.slice(0, -n.length);
+        return (
+          !/[\p{L}\p{N}]$/u.test(preceding) && !hasUnknownPrefix(preceding)
+        );
+      })
+    )
+      return false;
     return (
       /[\p{L}\p{N}]$/u.test(before) &&
       !/(?:^|\s)(?:the|a|an|at|of|in|on|for|to|using|with|under|and|as|from|by|my|our|this|that|formal|self|self-assessment|maturity|assessment|framework|site|area|department|question|criterion|pillar|level|start|begin|finish|complete|submit|show|score|rate|answer|set|update|change|save|mark|please|latest|last|published|completed|progress|\d+)$/.test(
@@ -936,6 +978,9 @@ export function maturityNames(texts: string[], names: string[]) {
     );
   }
   for (const raw of texts) {
+    answerRequest =
+      /\b(?:answer|score|rate|set|record)\b/i.test(raw) &&
+      /\b(?:question|answer|score|assessment|criterion)\b/i.test(raw);
     if (known.includes(normal(raw))) {
       found.add(normal(raw));
       continue;
@@ -1428,7 +1473,10 @@ export async function prepareWorkspaceLeanMaturity(
     const texts = maturityRequest(c.userTexts, itemNames);
     const request = texts[0] || "";
     const intent = maturityIntent(request, itemNames);
-    if (otherMaturityModule(request, itemNames)) {
+    const moduleRoute = maturityModuleRoute(request, itemNames);
+    if (moduleRoute === "other")
+      return fail("Continue with the requested module instead.");
+    if (moduleRoute === "ambiguous") {
       const moduleChoice = texts
         .slice(1)
         .find((t) => moduleOptions.some((v) => exact(t, v)));
@@ -1478,7 +1526,7 @@ export async function prepareWorkspaceLeanMaturity(
             (k !== "answer" ||
               !/^\d+$/.test(data[k]!) ||
               index === 0 ||
-              /(?:to|as|answer|score|level|with|:)\s*$/i.test(
+              /(?:to|as|answer|score|level|with|[:=])\s*$/i.test(
                 t.slice(0, index),
               ))
           )

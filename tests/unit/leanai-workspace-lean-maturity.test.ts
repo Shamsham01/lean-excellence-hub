@@ -1,3 +1,12 @@
+import {
+  nameVariants,
+  nameModes,
+  cancelPhrases,
+  cancelModes,
+  nameMessages,
+  cancelMessages,
+  expectUniqueReportCard,
+} from "../fixtures/leanai-name-review-matrix";
 import { LEH_OPERATIONAL_EXCELLENCE_STANDARD } from "@/modules/maturity/templates/leh-operational-excellence-standard";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -1235,6 +1244,31 @@ describe("canonical framework name and module resolution", () => {
     },
     30000,
   );
+  it("handles all canonical labels when quoted and rejects all canonical names with extended suffixes", async () => {
+    const f = canonical(answer);
+    for (const { q, label, short } of f.questions) {
+      for (const choice of new Set([label, short])) {
+        f.c.proposal = proposal(answer, { question: choice });
+        expect(
+          await f.prepare(
+            'Score the self maturity assessment question "' + choice + '" to 3',
+          ),
+          choice,
+        ).toMatchObject({
+          ok: true,
+          leanMaturityPlan: { values: { target_question_id: q.id } },
+        });
+      }
+      f.c.proposal = proposal(answer, { question: q.prompt });
+      expect(
+        await f.prepare(
+          'Score the self maturity assessment question "' +
+            q.prompt +
+            '" Extended to 3',
+        ),
+      ).toMatchObject({ ok: false });
+    }
+  }, 30000);
   it("resolves all six first card options and criterion question picks", async () => {
     const f = canonical(answer, { question: null });
     const request = "Score a question in the self maturity assessment to 3";
@@ -1441,3 +1475,275 @@ describe("canonical framework name and module resolution", () => {
     expect(otherMaturityModule(request)).toBe(true);
   });
 });
+
+describe("Step 34 Maturity routing and punctuation regressions", () => {
+  it.each([
+    "Start a Gemba walk before the maturity assessment",
+    "Start a 5S audit for the maturity assessment area",
+    "Start a skills assessment for the maturity assessment",
+    "Show 5S audit results for the maturity assessment site",
+    "Show me the skills matrix",
+  ])("keeps the main object in its own module: %s", (request) => {
+    expect(otherMaturityModule(request)).toBe(true);
+  });
+  it.each(["3", "3 Defined"])(
+    "accepts an equals-delimited answer %s",
+    async (value) => {
+      const f = fixture(answer, { answer: value });
+      expect(
+        await f.prepare(
+          "Set the self maturity assessment question Are checks visible? = " +
+            value,
+        ),
+      ).toMatchObject({
+        ok: true,
+        leanMaturityPlan: { values: { target_number_value: 3 } },
+      });
+    },
+  );
+  it("accepts a model score number despite the user's level name", async () => {
+    const result = await fixture(answer).prepare(
+      "Set the self maturity assessment question Are checks visible? = 3 Defined",
+    );
+    expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+  });
+  it.each(['"formal"', "“formal”"] as const)(
+    "accepts quoted type %s",
+    async (type) => {
+      expect(
+        await fixture(submit).prepare(
+          "Submit the " + type + " maturity assessment",
+        ),
+      ).toMatchObject({ ok: true });
+    },
+  );
+  it.each(['"self"', "“self”"] as const)(
+    "accepts quoted self type %s",
+    async (type) => {
+      expect(
+        await fixture(complete).prepare(
+          "Complete the " + type + " maturity assessment",
+        ),
+      ).toMatchObject({ ok: true });
+      expect(
+        await fixture(answer).prepare(
+          "Set the " +
+            type +
+            " maturity assessment question Are checks visible? to 3",
+        ),
+      ).toMatchObject({ ok: true });
+    },
+  );
+  it("accepts comma-separated known unit followed by framework", async () => {
+    const f = fixture(start);
+    expect(
+      await f.prepare(
+        "Start a self maturity assessment: Packing, Lean Standard",
+      ),
+    ).toMatchObject({ ok: true });
+    expect(
+      await f.prepare(
+        "Start a self maturity assessment",
+        "My answers: 1) Choose a unit and framework → Packing, Lean Standard",
+      ),
+    ).toMatchObject({ ok: true });
+  });
+  it.each([
+    "North, Packing",
+    "North/Packing",
+    "North—Packing",
+    "North. Packing",
+    'North "Packing"',
+    "Packing + North",
+  ])("still refuses an unknown unit extension %s", async (name) => {
+    expect(
+      await fixture(start).prepare(
+        "Start a self maturity assessment at " + name + " using Lean Standard",
+      ),
+    ).toMatchObject({ ok: false });
+  });
+  it.each([
+    'Start a self maturity assessment at Packing using "Lean Standard". Thanks',
+    'Start a self maturity assessment using "Lean Standard" now at Packing',
+    "Start a self maturity assessment: Lean Standard, Packing",
+  ])("retains restored start phrasing: %s", async (request) => {
+    expect(await fixture(start).prepare(request)).toMatchObject({ ok: true });
+  });
+  it("retains quoted immediate formal submit", async () => {
+    const result = await fixture(submit).prepare(
+      'Submit the formal maturity assessment "Lean Standard" immediately',
+    );
+    expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+  });
+  it("rejects unknown area in a card reply", async () => {
+    expect(
+      await fixture(start).prepare(
+        "Start a self maturity assessment using Lean Standard",
+        "My answers: 1) Which area? → North, Packing",
+      ),
+    ).toMatchObject({ ok: false });
+  });
+  it("rejects a night-shift prefix to the question", async () => {
+    expect(
+      await fixture(answer).prepare(
+        "Set the self maturity assessment question Night shift: Are checks visible? to 3",
+      ),
+    ).toMatchObject({ ok: false });
+  });
+  it.each(["+", "→", "|", "~"])(
+    "still refuses a symbol extension on a question %s",
+    async (symbol) => {
+      expect(
+        await fixture(answer).prepare(
+          "Score the self maturity assessment question Are checks visible? " +
+            symbol +
+            " North to 3",
+        ),
+      ).toMatchObject({ ok: false });
+    },
+  );
+  it.each(["5S Audits", "Gemba Walks", "Skill Development"])(
+    "retains a custom Maturity criterion named %s",
+    async (name) => {
+      const f = fixture(note, { item: name });
+      f.tables.maturity_criteria![0]!.name = name;
+      const request =
+        "Add a criterion note for " +
+        name +
+        " in the self maturity assessment: Check tomorrow";
+      expect(await f.prepare(request)).toMatchObject({ ok: true });
+    },
+  );
+  it("asks about ambiguous evidence and honors the exact module selection", async () => {
+    const f = fixture(answer);
+    const r =
+      "Score the self assessment question Are checks visible? to 3 based on the 5S audit";
+    expect(await f.prepare(r)).toMatchObject({
+      ok: false,
+      questionCard: {
+        questions: [
+          {
+            options: expect.arrayContaining([
+              { label: "Maturity assessment", value: "Maturity assessment" },
+            ]),
+          },
+        ],
+      },
+    });
+    expect(
+      await f.prepare(r, "My answers: 1) Which module? → Maturity assessment"),
+    ).toMatchObject({ ok: true });
+  });
+});
+
+describe("Step 34 restored criterion and framework phrasing", () => {
+  it.each([
+    "Raise an action for Standard Work, high priority in the self maturity assessment: Train staff",
+    'Raise an action for "Standard Work", high priority in the self maturity assessment: Train staff',
+    'Raise an action for "Standard Work" in the self maturity assessment titled Train staff',
+  ])("preserves legitimate action phrasing: %s", async (request) => {
+    const f = fixture(action, {
+      priority: request.includes("high priority") ? "high" : null,
+    });
+    expect(await f.prepare(request)).toMatchObject({ ok: true });
+  });
+  it("preserves a quoted criterion note followed by saying", async () => {
+    expect(
+      await fixture(note).prepare(
+        'Add a criterion note in the self maturity assessment for "Standard Work" saying Check tomorrow',
+      ),
+    ).toMatchObject({ ok: true });
+  });
+  it("rejects unknown extended framework and criterion names", async () => {
+    expect(
+      await fixture(start).prepare(
+        "Start a self maturity assessment at Packing using Lean Standard + Advanced",
+      ),
+    ).toMatchObject({ ok: false });
+    expect(
+      await fixture(note).prepare(
+        "Add a criterion note for Standard Work Extended in the self maturity assessment: Check tomorrow",
+      ),
+    ).toMatchObject({ ok: false });
+  });
+});
+
+// Report only: these generated probes document the shipped name/withdrawal
+// behaviour; Step 34 deliberately does not change this planner.
+describe.skipIf(process.env.LEANAI_REPORT_NAME_MATRIX !== "1")(
+  "Step 33 report-only generated name and withdrawal matrix",
+  () => {
+    const targets = [
+      [start, framework, "Which framework?"],
+      [start, unit, "Which active unit should I use?"],
+      [answer, prompt, "Which Maturity question?"],
+      [note, criterion, "Which criterion?"],
+      [action, criterion, "Which criterion?"],
+    ] as const;
+    const nameCases = targets.flatMap(([op, name, prompt]) =>
+      nameVariants(name).flatMap(({ value, ok }) =>
+        nameModes.map((mode) => ({
+          op,
+          name,
+          value,
+          ok,
+          mode,
+          prompt,
+        })),
+      ),
+    );
+    it.each(nameCases)(
+      "report name $op $mode $value (expected $ok)",
+      async ({ op, name, value, ok, mode, prompt }) => {
+        const f = fixture(op);
+        const messages = nameMessages(
+          intents[op].replace(/"/g, ""),
+          name,
+          value,
+          mode,
+          prompt,
+        );
+
+        const result = await f.prepare(...messages);
+        expect(f.writes).not.toHaveBeenCalled();
+        expectUniqueReportCard(result);
+        expect(result.ok).toBe(ok);
+      },
+    );
+    const withdrawalCases = ops.flatMap((op) =>
+      cancelPhrases.flatMap((phrase) =>
+        cancelModes.map((mode) => ({ op, phrase, mode })),
+      ),
+    );
+    it.each(withdrawalCases)(
+      "report withdrawal $op $mode $phrase",
+      async ({ op, phrase, mode }) => {
+        const f = fixture(op);
+        const messages = cancelMessages(intents[op], phrase, mode);
+
+        const result = await f.prepare(...messages);
+        expect(f.writes).not.toHaveBeenCalled();
+        expectUniqueReportCard(result);
+        expect(result.ok).toBe(false);
+        expect("questionCard" in result && result.questionCard).toBeFalsy();
+      },
+    );
+
+    it.each(cancelPhrases)(
+      "report quoted supplied content %s",
+      async (phrase) => {
+        const f = fixture(note, { note: phrase });
+        const messages = [
+          "Add a criterion note for Standard Work in the self maturity assessment: " +
+            '"' +
+            phrase +
+            '"',
+        ];
+
+        const result = await f.prepare(...messages);
+        expect(f.writes).not.toHaveBeenCalled();
+        expect(result.ok).toBe(true);
+      },
+    );
+  },
+);

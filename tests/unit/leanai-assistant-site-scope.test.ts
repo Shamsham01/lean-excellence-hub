@@ -130,6 +130,26 @@ vi.mock(
     applyWorkspaceCurrentConditionItem: vi.fn(),
   }),
 );
+vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/ci-project-benefit-plan",
+  async (original) => ({
+    ...(await original<
+      typeof import("@/app/(platform)/platform/leanai/assistant/ci-project-benefit-plan")
+    >()),
+    prepareWorkspaceCiProjectBenefit: vi.fn(),
+    applyWorkspaceCiProjectBenefit: vi.fn(),
+    validateCiProjectBenefitReceipt: vi.fn(),
+  }),
+);
+vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/ci-project-benefit-read",
+  async (original) => ({
+    ...(await original<
+      typeof import("@/app/(platform)/platform/leanai/assistant/ci-project-benefit-read")
+    >()),
+    readWorkspaceCiProjectBenefit: vi.fn(),
+  }),
+);
 vi.mock("@/app/(platform)/platform/leanai/assistant/gemba-walk-plan", () => ({
   prepareWorkspaceGembaWalk: vi.fn(),
   applyWorkspaceGembaWalk: vi.fn(),
@@ -550,6 +570,221 @@ describe("dedicated workspace action", () => {
       );
     },
   );
+  it.each([
+    ["Start a Gemba walk before the maturity assessment", "gemba"],
+    ["Start a 5S audit for the maturity assessment area", "five_s"],
+    ["Start a skills assessment for the maturity assessment", "skills"],
+    ["Show 5S audit results for the maturity assessment site", "read"],
+  ] as const)(
+    "preserves the non-Maturity main object via assistant service: %s",
+    async (message, module) => {
+      const { sendLeanAiAssistantMessageAction, runCoachAiTurn } =
+        await setup(false);
+      const gemba = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/gemba-walk-plan")
+        ).prepareWorkspaceGembaWalk,
+      );
+      const fiveS = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/five-s-audit-plan")
+        ).prepareWorkspaceFiveSAudit,
+      );
+      gemba
+        .mockReset()
+        .mockResolvedValue({ ok: false, message: "Gemba planner reached" });
+      fiveS
+        .mockReset()
+        .mockResolvedValue({ ok: false, message: "5S planner reached" });
+      const prior = await vi.mocked(runCoachAiTurn).getMockImplementation()!(
+        {} as never,
+      );
+      vi.mocked(runCoachAiTurn).mockResolvedValueOnce({
+        ...prior,
+        envelope: {
+          ...prior.envelope,
+          ...(module === "gemba"
+            ? { record_proposal: gembaWalkProposals[0] }
+            : module === "five_s"
+              ? { record_proposal: fiveSAuditProposals[0] }
+              : {}),
+        },
+      });
+      const result = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message,
+      });
+      expect(result).toMatchObject({ ok: true });
+      expect(runCoachAiTurn).toHaveBeenCalled();
+      if (module === "gemba") expect(gemba).toHaveBeenCalled();
+      if (module === "five_s") expect(fiveS).toHaveBeenCalled();
+      if (result.ok) {
+        expect(
+          result.envelope.question_card?.questions.some(
+            (q) => q.field_key === "maturity_assessment_type",
+          ),
+        ).not.toBe(true);
+        expect(
+          result.envelope.record_proposal?.type.startsWith("maturity."),
+        ).not.toBe(true);
+      }
+    },
+  );
+  it.each([
+    "Start a Gemba walk and a maturity assessment",
+    "Start a Gemba walk, then start the maturity assessment",
+  ])(
+    "does not let Maturity take over coordinated actions: %s",
+    async (message) => {
+      const { sendLeanAiAssistantMessageAction } = await setup(false);
+      const result = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message,
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        envelope: {
+          question_card: {
+            questions: [
+              {
+                options: [
+                  "Maturity assessment",
+                  "5S audit",
+                  "Gemba walk",
+                  "Skills assessment",
+                ].map((value) => ({ label: value, value })),
+              },
+            ],
+          },
+        },
+      });
+      expect(result).not.toHaveProperty("recordApproval");
+    },
+  );
+
+  it("returns a genuine ambiguity module card through the assistant service", async () => {
+    const { sendLeanAiAssistantMessageAction } = await setup(false);
+    const result = await sendLeanAiAssistantMessageAction({
+      pathname: "/platform/leanai",
+      message:
+        "Score the self assessment question Are checks visible? to 3 based on the 5S audit",
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      envelope: {
+        question_card: {
+          questions: [
+            {
+              options: [
+                "Maturity assessment",
+                "5S audit",
+                "Gemba walk",
+                "Skills assessment",
+              ].map((value) => ({ label: value, value })),
+            },
+          ],
+        },
+      },
+    });
+  });
+  it.each([
+    "5S / Workplace Organisation",
+    "Gemba Management",
+    "5S Audits",
+    "Gemba Walks",
+    "Skill Development",
+  ])("retains Maturity routing for criterion name %s", async (criterion) => {
+    const { sendLeanAiAssistantMessageAction } = await setup(false);
+    const planner =
+      await import("@/app/(platform)/platform/leanai/assistant/lean-maturity-plan");
+    const access = vi
+      .spyOn(planner, "checkMaturityAccess")
+      .mockResolvedValue(null);
+    const prepare = vi
+      .spyOn(planner, "prepareWorkspaceLeanMaturity")
+      .mockResolvedValue({
+        ok: false,
+        message: "Maturity planner reached",
+        href: "/platform/maturity/assessments",
+      });
+    try {
+      const result = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message:
+          "Add a criterion note for " +
+          criterion +
+          " in the formal maturity assessment: Check tomorrow",
+      });
+      expect(result).toMatchObject({ ok: true });
+      expect(prepare).toHaveBeenCalledWith(
+        expect.objectContaining({
+          proposal: expect.objectContaining({
+            type: "maturity.upsert_maturity_assessment_note",
+          }),
+        }),
+      );
+    } finally {
+      access.mockRestore();
+      prepare.mockRestore();
+    }
+  });
+  it("continues the original Maturity answer via a picked ambiguity module", async () => {
+    const { sendLeanAiAssistantMessageAction } = await setup(false);
+    const planner =
+      await import("@/app/(platform)/platform/leanai/assistant/lean-maturity-plan");
+    const detail = coachSessionDetail("site-current");
+    detail.messages[0]!.content =
+      "Score the self assessment question Are checks visible? to 3 based on the 5S audit";
+    const previous = rpc.getMockImplementation()!;
+    rpc.mockImplementation(async (name, ...args) =>
+      name === "get_ai_session_detail"
+        ? { data: detail, error: null }
+        : previous(name, ...args),
+    );
+    planner.rememberMaturityCard(
+      "session-1",
+      "message-1",
+      planner.modulePrompt,
+    );
+    const access = vi
+      .spyOn(planner, "checkMaturityAccess")
+      .mockResolvedValue(null);
+    const prepare = vi
+      .spyOn(planner, "prepareWorkspaceLeanMaturity")
+      .mockResolvedValue({
+        ok: false,
+        message: "Maturity planner reached",
+        href: "/platform/maturity/assessments",
+      });
+    try {
+      const response = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message:
+          "My answers: 1) " + planner.modulePrompt + " → Maturity assessment",
+      });
+      expect(response).toMatchObject({
+        ok: true,
+        envelope: {
+          message: expect.stringContaining("Maturity planner reached"),
+        },
+      });
+      expect(prepare).toHaveBeenCalledWith(
+        expect.objectContaining({
+          proposal: expect.objectContaining({
+            type: "maturity.upsert_maturity_assessment_answer",
+          }),
+        }),
+      );
+    } finally {
+      access.mockRestore();
+      prepare.mockRestore();
+      planner.rememberMaturityCard(
+        "session-1",
+        "different-turn",
+        "test finished",
+      );
+    }
+  });
   it.each([false, true])(
     "maps cap refusals safely (attachments: %s)",
     async (withFile) => {
@@ -1066,6 +1301,20 @@ describe("dedicated workspace action", () => {
       maturity_formal_submit: { target: null },
     } as WorkspaceRecordProposal,
   ];
+  const ciProjectBenefitProposals: WorkspaceRecordProposal[] = [
+    {
+      ...hypothesisTestProposals[0],
+      hypothesis_test_create: null,
+      type: "project.assign_team_member",
+      project_team_member_assign: { target: null, person: null, role: null },
+    } as WorkspaceRecordProposal,
+    {
+      ...hypothesisTestProposals[0],
+      hypothesis_test_create: null,
+      type: "project.complete_phase",
+      project_phase_complete: { target: null, phase: null },
+    } as WorkspaceRecordProposal,
+  ];
   const blockedProposals: WorkspaceRecordProposal[] = [
     {
       type: "recognition.award",
@@ -1538,6 +1787,7 @@ describe("dedicated workspace action", () => {
     ...fiveSAuditProposals,
     ...gembaWalkProposals,
     ...maturityProposals,
+    ...ciProjectBenefitProposals,
   ];
   async function attachmentDraftTurn(
     proposal: WorkspaceRecordProposal,
@@ -1749,6 +1999,190 @@ describe("dedicated workspace action", () => {
       expect(prepareWorkspaceFiveSAudit).not.toHaveBeenCalled();
     },
   );
+  it.each(ciProjectBenefitProposals)(
+    "prepares $type using verified user text",
+    async (proposal) => {
+      const { send } = await attachmentDraftTurn(proposal, false);
+      const { prepareWorkspaceCiProjectBenefit } =
+        await import("@/app/(platform)/platform/leanai/assistant/ci-project-benefit-plan");
+      vi.mocked(prepareWorkspaceCiProjectBenefit).mockResolvedValueOnce({
+        ok: false,
+        message: "Choose a project first.",
+      });
+      expect(await send()).toMatchObject({
+        ok: true,
+        envelope: {
+          message: expect.stringContaining("Choose a project first."),
+        },
+      });
+      expect(prepareWorkspaceCiProjectBenefit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organisationId: "org-a",
+          membershipId: "mem-a",
+          proposal,
+          userTexts: expect.arrayContaining(["Review the attachment"]),
+        }),
+      );
+    },
+  );
+  it.each([
+    [
+      "Show status of CI Project Yield improvement",
+      "/platform/projects/test",
+      "Open CI Project",
+    ],
+    [
+      "Show status of benefit Scrap saving",
+      "/platform/benefits/test",
+      "Open Benefit",
+    ],
+  ])(
+    "returns read-only status for %s without model proposal or write",
+    async (message, href, label) => {
+      const { runCoachAiTurn } = await setup(false);
+      vi.mocked(runCoachAiTurn).mockClear();
+      const { readWorkspaceCiProjectBenefit } =
+        await import("@/app/(platform)/platform/leanai/assistant/ci-project-benefit-read");
+      vi.mocked(readWorkspaceCiProjectBenefit).mockResolvedValueOnce({
+        message: "Verified status",
+        href,
+      });
+      const { sendLeanAiAssistantMessage } =
+        await import("@/app/(platform)/platform/leanai/assistant/assistant-service");
+      const result = await sendLeanAiAssistantMessage(
+        { pathname: "/platform/leanai", message },
+        [],
+      );
+      expect(result).toMatchObject({
+        ok: true,
+        envelope: {
+          message: "Verified status",
+          suggested_next_step: { route: href, label },
+        },
+      });
+      expect(runCoachAiTurn).not.toHaveBeenCalled();
+      expect(readWorkspaceCiProjectBenefit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organisationId: "org-a",
+          membershipId: "mem-a",
+          site: expect.objectContaining({ activeSiteId: "site-current" }),
+        }),
+        message,
+      );
+      expect("recordApproval" in result).toBe(false);
+    },
+  );
+  it.each([
+    "Add Ada Smith to the team of Guard retrofit as member. Actually, leave it",
+    "Complete Define phase of PROJ-2026-0007. Scratch that",
+  ])("cancels Step 34 before calling the model: %s", async (message) => {
+    const { sendLeanAiAssistantMessageAction, runCoachAiTurn } =
+      await setup(false);
+    vi.mocked(runCoachAiTurn).mockClear();
+    const result = await sendLeanAiAssistantMessageAction({
+      pathname: "/platform/leanai",
+      message,
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      envelope: { message: "OK, I won't make that change." },
+    });
+    expect(result).not.toHaveProperty("recordApproval");
+    expect(runCoachAiTurn).not.toHaveBeenCalled();
+    if (result.ok) expect(result.envelope.question_card).toBeUndefined();
+  });
+  it("continues a deterministic Benefit read using the exact card reply", async () => {
+    const { sendLeanAiAssistantMessageAction, runCoachAiTurn } =
+      await setup(false);
+    vi.mocked(runCoachAiTurn).mockClear();
+    const { readWorkspaceCiProjectBenefit } =
+      await import("@/app/(platform)/platform/leanai/assistant/ci-project-benefit-read");
+    const prompt = "Which Benefit status should I show?";
+    const first = "Show benefit Packing Line 1 stoppages reduction";
+    const labels = [
+      "Packing Line 1 stoppages reduction · Draft · Packing Line 1",
+      "Packing Line 1 stoppages reduction · Withdrawn · Packing Line 1",
+    ];
+    vi.mocked(readWorkspaceCiProjectBenefit).mockResolvedValueOnce({
+      message: "Several records match.",
+      href: "/platform/benefits",
+      questionCard: {
+        questions: [
+          {
+            id: "benefit_status_target",
+            field_key: "benefit_status_target",
+            prompt,
+            options: labels.map((label) => ({ label, value: label })),
+            allow_custom: true,
+          },
+        ],
+      },
+    });
+    const r = await sendLeanAiAssistantMessageAction({
+      pathname: "/platform/leanai",
+      message: first,
+    });
+    expect(r).toMatchObject({
+      ok: true,
+      envelope: {
+        question_card: {
+          questions: [
+            { options: labels.map((label) => ({ label, value: label })) },
+          ],
+        },
+      },
+    });
+    vi.mocked(readWorkspaceCiProjectBenefit).mockResolvedValueOnce({
+      message: "Withdrawn benefit",
+      href: "/platform/benefits/selected",
+    });
+    const reply = "My answers: 1) " + prompt + " → " + labels[1];
+    const next = await sendLeanAiAssistantMessageAction({
+      pathname: "/platform/leanai",
+      message: reply,
+    });
+    expect(next).toMatchObject({
+      ok: true,
+      envelope: {
+        message: "Withdrawn benefit",
+        suggested_next_step: { route: "/platform/benefits/selected" },
+      },
+    });
+    expect(readWorkspaceCiProjectBenefit).toHaveBeenLastCalledWith(
+      expect.anything(),
+      reply,
+      [first],
+    );
+    expect(runCoachAiTurn).not.toHaveBeenCalled();
+  });
+  it.each(ciProjectBenefitProposals)(
+    "blocks read-only preparation for $type",
+    async (proposal) => {
+      const { send } = await attachmentDraftTurn(proposal, false);
+      const { loadCurrentOrganisationTrial } =
+        await import("@/modules/trial/load");
+      const { prepareWorkspaceCiProjectBenefit } =
+        await import("@/app/(platform)/platform/leanai/assistant/ci-project-benefit-plan");
+      vi.mocked(prepareWorkspaceCiProjectBenefit).mockClear();
+      vi.mocked(loadCurrentOrganisationTrial).mockResolvedValueOnce({
+        active: true,
+        daysLeft: 0,
+        expiresAt: "2026-12-18T00:00:00Z",
+        leanAiCreditCap: 0,
+        nextStep: null,
+        planCode: "trial",
+        readOnly: true,
+        setup: [],
+        siteLimit: 1,
+        status: "expired",
+      });
+      expect(await send()).toMatchObject({
+        ok: true,
+        envelope: { message: expect.stringContaining("read-only") },
+      });
+      expect(prepareWorkspaceCiProjectBenefit).not.toHaveBeenCalled();
+    },
+  );
   it.each(gembaWalkProposals)(
     "blocks read-only preparation for $type",
     async (proposal) => {
@@ -1784,6 +2218,7 @@ describe("dedicated workspace action", () => {
     ...fiveSAuditProposals,
     ...gembaWalkProposals,
     ...maturityProposals,
+    ...ciProjectBenefitProposals,
   ])("blocks unavailable LeanAI before preparing $type", async (proposal) => {
     const { send } = await attachmentDraftTurn(proposal, false);
     const { assessCoachAiEligibility } =
@@ -2400,6 +2835,7 @@ describe("dedicated workspace action", () => {
     ...fiveSAuditProposals,
     ...gembaWalkProposals,
     ...maturityProposals,
+    ...ciProjectBenefitProposals,
   ])("blocks read-only approval for $type", async (proposal) => {
     const mocks = await setup(false);
     const { loadCurrentOrganisationTrial } =

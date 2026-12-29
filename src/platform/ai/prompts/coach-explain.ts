@@ -14,6 +14,8 @@ import {
   WORKSPACE_CASE_SUSTAIN_CLOSURE_TYPES,
   WORKSPACE_FIVE_S_AUDIT_TYPES,
   WORKSPACE_LEAN_MATURITY_TYPES,
+  WORKSPACE_CI_PROJECT_BENEFIT_TYPES,
+  WORKSPACE_PROJECT_TEAM_ROLES,
   WORKSPACE_GEMBA_WALK_TYPES,
   WORKSPACE_ACTION_UPDATE_STATUSES,
   WORKSPACE_QUESTION_FIELDS,
@@ -104,6 +106,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             ...WORKSPACE_CASE_SUSTAIN_CLOSURE_TYPES,
             ...WORKSPACE_FIVE_S_AUDIT_TYPES,
             ...WORKSPACE_LEAN_MATURITY_TYPES,
+            ...WORKSPACE_CI_PROJECT_BENEFIT_TYPES,
             ...WORKSPACE_GEMBA_WALK_TYPES,
             "problem_solving.create_countermeasure",
             "problem_solving.activate_case",
@@ -326,6 +329,19 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
           strictObject({
             target: NULLABLE_TEXT,
           }),
+        ),
+        project_team_member_assign: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            person: NULLABLE_TEXT,
+            role: nullable({
+              type: "string",
+              enum: [...WORKSPACE_PROJECT_TEAM_ROLES],
+            }),
+          }),
+        ),
+        project_phase_complete: nullable(
+          strictObject({ target: NULLABLE_TEXT, phase: NULLABLE_TEXT }),
         ),
         maturity_assessment_start: nullable(
           strictObject({

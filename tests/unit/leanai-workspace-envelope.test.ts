@@ -7,6 +7,9 @@ import {
 } from "@/platform/ai/prompts/coach-explain";
 import {
   WORKSPACE_FIVE_S_AUDIT_TYPES,
+  WORKSPACE_CI_PROJECT_BENEFIT_TYPES,
+  WORKSPACE_CI_PROJECT_BENEFIT_QUESTION_FIELDS,
+  emptyCiProjectBenefitProposal,
   WORKSPACE_GEMBA_WALK_TYPES,
   WORKSPACE_GEMBA_WALK_QUESTION_FIELDS,
   WORKSPACE_FIVE_S_AUDIT_QUESTION_FIELDS,
@@ -939,5 +942,83 @@ describe("Step 8 draft envelopes", () => {
         groundWorkspaceQuestionCard({ questions: [question] }, {}).card,
       ).toBeUndefined();
     }
+  });
+});
+
+describe("CI Project team and phase envelope", () => {
+  it("exposes strict fields and keeps old proposal shapes", () => {
+    const schema =
+      COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA.properties.record_proposal.anyOf[1];
+    const keys = [
+      "project_team_member_assign",
+      "project_phase_complete",
+    ] as const;
+    for (const type of WORKSPACE_CI_PROJECT_BENEFIT_TYPES) {
+      expect(schema.properties.type.enum).toContain(type);
+      expect(emptyCiProjectBenefitProposal(type)?.type).toBe(type);
+    }
+    for (const key of keys) {
+      expect(schema.required).toContain(key);
+      expect(schema.properties[key].anyOf[0]).toEqual({ type: "null" });
+      expect(schema.properties[key].anyOf[1].additionalProperties).toBe(false);
+      expect(
+        parseWorkspaceRecordProposal({ ...proposal, [key]: null }),
+      ).toEqual(parseWorkspaceRecordProposal(proposal));
+      expect(
+        parseWorkspaceRecordProposal({ ...proposal, [key]: {} }),
+      ).toBeUndefined();
+    }
+    for (const field of WORKSPACE_CI_PROJECT_BENEFIT_QUESTION_FIELDS) {
+      const long = "x".repeat(160);
+      expect(
+        parseWorkspaceQuestionCard({
+          questions: [
+            {
+              ...question,
+              field_key: field,
+              options: [{ label: long, value: long }],
+            },
+          ],
+        })?.questions[0]?.options,
+      ).toEqual([{ label: long, value: long }]);
+    }
+  });
+  it("rejects arbitrary roles, unknown fields, mixed writes and UUID identities", () => {
+    const team = emptyCiProjectBenefitProposal("project.assign_team_member");
+    const phase = emptyCiProjectBenefitProposal("project.complete_phase");
+    const assign = (d: Record<string, unknown>) =>
+      parseWorkspaceRecordProposal({
+        ...team,
+        project_team_member_assign: {
+          target: "CI-42",
+          person: "Jane Smith",
+          role: "member",
+          ...d,
+        },
+      });
+    expect(assign({})).toMatchObject({
+      type: "project.assign_team_member",
+      project_team_member_assign: {
+        target: "CI-42",
+        person: "Jane Smith",
+        role: "member",
+      },
+    });
+    expect(assign({ role: "administrator" })).toBeUndefined();
+    expect(assign({ extra: "owner" })).toBeUndefined();
+    expect(assign({ person: id })).toBeUndefined();
+    expect(assign({ target: "" })).toBeUndefined();
+    expect(
+      parseWorkspaceRecordProposal({
+        ...team,
+        project_phase_complete: { target: "CI-42", phase: "Define" },
+      }),
+    ).toBeUndefined();
+    expect(
+      parseWorkspaceRecordProposal({
+        ...phase,
+        project_phase_complete: { target: "CI-42", phase: "Define" },
+      }),
+    ).toMatchObject({ type: "project.complete_phase" });
   });
 });

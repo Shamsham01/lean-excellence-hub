@@ -736,6 +736,10 @@ function fakeWorkspaceInteractiveResponse(
       },
   };
   const maturity = maturityFixtures[request];
+  const projectTeam =
+    /^Add (.+) to (.+) as (owner|sponsor|facilitator|member)$/.exec(request);
+  const projectPhase = /^Complete the (.+) phase of (.+)$/.exec(request);
+
   const asksAssessment = /^leanai-e2e-step10 assessment (self|formal)$/.test(
     request,
   );
@@ -908,6 +912,8 @@ function fakeWorkspaceInteractiveResponse(
     !suggestionImplement &&
     !recognitionAward &&
     !maturity &&
+    !projectTeam &&
+    !projectPhase &&
     !asksAssessment &&
     !assessmentAnswer &&
     !draftKind &&
@@ -1035,7 +1041,32 @@ function fakeWorkspaceInteractiveResponse(
   let questionCard = null;
   let recordProposal = null;
   let message = "The fixture did not make the required site options available.";
-  if (maturity) {
+  if (projectTeam || projectPhase) {
+    message = "Review this CI Project change.";
+    recordProposal = {
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      why: message,
+      ...(projectTeam
+        ? {
+            type: "project.assign_team_member",
+            project_team_member_assign: {
+              target: projectTeam[2],
+              person: projectTeam[1],
+              role: projectTeam[3],
+            },
+          }
+        : {
+            type: "project.complete_phase",
+            project_phase_complete: {
+              target: projectPhase![2],
+              phase: projectPhase![1],
+            },
+          }),
+    };
+  } else if (maturity) {
     message = "Review this Maturity request.";
     recordProposal = {
       suggestion: null,
@@ -2564,6 +2595,8 @@ function fakeWorkspaceInteractiveResponse(
             maturity_action_create: null,
             maturity_self_complete: null,
             maturity_formal_submit: null,
+            project_team_member_assign: null,
+            project_phase_complete: null,
             gemba_walk_start: null,
             gemba_answer_upsert: null,
             gemba_observation_create: null,

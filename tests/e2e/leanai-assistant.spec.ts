@@ -4755,3 +4755,136 @@ test("LeanAI reads Maturity and requires approval for each change", async ({
   await send(messages[9]!);
   await approve(5);
 });
+
+test("LeanAI assigns a CI Project team member and completes a phase only after approval", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
+  test.setTimeout(360000);
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const rpc = async (name: string, args: Record<string, unknown>) => {
+    const result = await owner.rpc(name, args);
+    if (result.error) throw result.error;
+    return result.data;
+  };
+  await rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  const site = await owner
+    .from("organisation_units")
+    .select("id")
+    .eq("organisation_id", fixture.organisationId)
+    .eq("name", fixture.siteName)
+    .eq("unit_type", "site")
+    .single();
+  if (site.error) throw site.error;
+  const title = "Step 34 packing improvement";
+  const projectId = await rpc("create_improvement_project", {
+    target_title: title,
+    target_unit_id: site.data.id,
+    target_problem_statement: "Packing rework is too high.",
+    target_objective: "Reduce unnecessary packing rework.",
+  });
+  const methodologyId = await rpc("create_ci_project_methodology_draft", {
+    target_name: "Step 34 methodology",
+    target_code: "step34",
+  });
+  const version = await owner
+    .from("ci_project_methodology_versions")
+    .select("id")
+    .eq("methodology_id", methodologyId)
+    .single();
+  if (version.error) throw version.error;
+  for (const [index, phase] of ["Define", "Improve"].entries())
+    await rpc("add_ci_project_methodology_phase", {
+      target_methodology_version_id: version.data.id,
+      target_phase_key: phase.toLowerCase(),
+      target_title: phase,
+      target_display_order: index + 1,
+    });
+  await rpc("publish_ci_project_methodology_version", {
+    target_methodology_version_id: version.data.id,
+  });
+  await rpc("update_ci_project_draft", {
+    target_project_id: projectId,
+    target_methodology_version_id: version.data.id,
+    target_title: title,
+    target_problem_statement: "Packing rework is too high.",
+    target_objective: "Reduce unnecessary packing rework.",
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  const workspace = page.getByTestId("leanai-workspace");
+  const scope = workspace.getByTestId("leanai-workspace-scope");
+  if ((await scope.textContent())?.trim() !== fixture.siteName)
+    await selectPlatformActiveSite(page, fixture.siteName);
+  await expect(scope).toHaveText(fixture.siteName);
+  const ask = async (message: string) => {
+    await workspace.getByRole("textbox", { name: "Ask LeanAI" }).fill(message);
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+  };
+  const sponsorCount = async () => {
+    const result = await owner
+      .from("ci_project_team_assignments")
+      .select("id", { count: "exact", head: true })
+      .eq("project_id", projectId)
+      .eq("team_role", "sponsor")
+      .is("valid_to", null);
+    expect(result.error).toBeNull();
+    return result.count;
+  };
+  await ask("Add me to " + title + " as sponsor");
+  const assign = workspace.getByRole("button", {
+    name: "Approve & Add Team Member",
+    exact: true,
+  });
+  await expect(assign).toBeEnabled({ timeout: 45000 });
+  expect(await sponsorCount()).toBe(0);
+  await assign.click();
+  await expect(
+    workspace.getByText("Project team member added", { exact: true }),
+  ).toBeVisible({ timeout: 45000 });
+  expect(await sponsorCount()).toBe(1);
+  // Prepare the active project through the existing product lifecycle, never through LeanAI.
+  await rpc("submit_project", { target_project_id: projectId });
+  await rpc("approve_project", { target_project_id: projectId });
+  await rpc("start_project", { target_project_id: projectId });
+  const phaseStates = async () => {
+    const result = await owner
+      .from("ci_project_phases")
+      .select("title_snapshot,status")
+      .eq("project_id", projectId)
+      .order("display_order");
+    if (result.error) throw result.error;
+    return result.data;
+  };
+  await workspace.getByRole("button", { name: "New conversation" }).click();
+  await ask("Complete the Define phase of " + title);
+  const complete = workspace.getByRole("button", {
+    name: "Approve & Complete Phase",
+    exact: true,
+  });
+  await expect(complete).toBeEnabled({ timeout: 45000 });
+  expect(await phaseStates()).toEqual([
+    { title_snapshot: "Define", status: "in_progress" },
+    { title_snapshot: "Improve", status: "not_started" },
+  ]);
+  await complete.click();
+  await expect(
+    workspace.getByText("Project phase completed", { exact: true }),
+  ).toBeVisible({ timeout: 45000 });
+  expect(await phaseStates()).toEqual([
+    { title_snapshot: "Define", status: "completed" },
+    { title_snapshot: "Improve", status: "in_progress" },
+  ]);
+});
