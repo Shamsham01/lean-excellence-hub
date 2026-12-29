@@ -11,6 +11,7 @@ import {
   parseWorkspaceRecordProposal,
   emptyProjectLifecycleProposal,
   type WorkspaceProjectLifecycleProposal,
+  type WorkspaceQuestionCard,
 } from "@/platform/ai/workspace-interactive";
 import {
   prepareWorkspaceCiProjectLifecycle,
@@ -295,68 +296,76 @@ function fixture(op: Op, patch: Row = {}) {
     billing_state: "active",
     grace_expires_at: null,
   };
-  const rpc = vi.fn(async (name: string, args: Row = {}) => {
-    if (name === "get_current_organisation_billing")
-      return { data: [billing], error: null };
-    if (name === "get_people_directory") {
-      const items = people.filter((r) => r.status === "active");
-      return {
-        data: {
-          items,
-          people: items,
-          rows: items,
-          total: items.length,
-          total_count: items.length,
-          page: 1,
-          page_size: 100,
-        },
-        error: personError ? { message: "directory failed" } : null,
-      };
-    }
-    if (name === "get_ci_project_detail")
-      return {
-        data: {
-          ...row,
-          team_members: tables.ci_project_team_assignments,
-          phases: tables.ci_project_phases,
-        },
-        error: null,
-      };
-    write(name, args);
-    const now = new Date(Date.now() + 1).toISOString();
-    let data: unknown;
-    if (name === rpcFor[op]) {
-      if (!mode.noChange) {
-        const old = row.status;
-        row.status = resultFor[op];
-        row.updated_at = now;
-        if (op === "submit_charter") {
-          row.charter_submitted_at = now;
-          row.charter_submitted_by_membership_id = membershipId;
-        }
-        if (op === "start") {
-          row.actual_start_at = now;
-          tables.ci_project_phases = [
-            { ...phase, started_at: now, created_at: now },
-            { ...next, created_at: now },
-          ];
-        }
-        tables.ci_project_status_history!.push({
-          id: randomUUID(),
-          organisation_id: organisationId,
-          project_id: projectId,
-          from_status: old,
-          to_status: row.status,
-          changed_by_membership_id: membershipId,
-          changed_at: now,
-          reason: null,
-        });
+  const rpc = vi.fn(
+    async (
+      name: string,
+      args: Row = {},
+    ): Promise<{
+      data: unknown;
+      error: { message: string; code?: string } | null;
+    }> => {
+      if (name === "get_current_organisation_billing")
+        return { data: [billing], error: null };
+      if (name === "get_people_directory") {
+        const items = people.filter((r) => r.status === "active");
+        return {
+          data: {
+            items,
+            people: items,
+            rows: items,
+            total: items.length,
+            total_count: items.length,
+            page: 1,
+            page_size: 100,
+          },
+          error: personError ? { message: "directory failed" } : null,
+        };
       }
-      data = true;
-    } else throw Error(name);
-    if (mode.lost) throw Error("lost response");
-    return { data: mode.invalid ? false : data, error: null };
-  });
+      if (name === "get_ci_project_detail")
+        return {
+          data: {
+            ...row,
+            team_members: tables.ci_project_team_assignments,
+            phases: tables.ci_project_phases,
+          },
+          error: null,
+        };
+      write(name, args);
+      const now = new Date(Date.now() + 1).toISOString();
+      let data: unknown;
+      if (name === rpcFor[op]) {
+        if (!mode.noChange) {
+          const old = row.status;
+          row.status = resultFor[op];
+          row.updated_at = now;
+          if (op === "submit_charter") {
+            row.charter_submitted_at = now;
+            row.charter_submitted_by_membership_id = membershipId;
+          }
+          if (op === "start") {
+            row.actual_start_at = now;
+            tables.ci_project_phases = [
+              { ...phase, started_at: now, created_at: now },
+              { ...next, created_at: now },
+            ];
+          }
+          tables.ci_project_status_history!.push({
+            id: randomUUID(),
+            organisation_id: organisationId,
+            project_id: projectId,
+            from_status: old,
+            to_status: row.status,
+            changed_by_membership_id: membershipId,
+            changed_at: now,
+            reason: null,
+          });
+        }
+        data = true;
+      } else throw Error(name);
+      if (mode.lost) throw Error("lost response");
+      return { data: mode.invalid ? false : data, error: null };
+    },
+  );
   const c = {
     supabase: { from, rpc } as unknown as SupabaseClient<Database>,
     site,
@@ -591,7 +600,7 @@ describe.each([
           const r = await prepareWorkspaceCiProjectLifecycle(f.c);
           expect(r.ok, msg).toBe(false);
           if ("questionCard" in r && r.questionCard) {
-            for (const q of r.questionCard.questions)
+            for (const q of (r.questionCard as WorkspaceQuestionCard).questions)
               expect(new Set(q.options.map((o) => o.label)).size).toBe(
                 q.options.length,
               );
@@ -814,7 +823,8 @@ describe.each([
       questionCard: { questions: [{ field_key: "project_reference" }] },
     });
     if ("questionCard" in ambiguous && ambiguous.questionCard) {
-      const options = ambiguous.questionCard.questions[0]!.options;
+      const options = (ambiguous.questionCard as WorkspaceQuestionCard)
+        .questions[0]!.options;
       expect(options.length).toBe(2);
       expect(new Set(options.map((o) => o.label)).size).toBe(2);
       const selected = options.find((o) => o.label.includes("PROJ-2026-0007"))!;

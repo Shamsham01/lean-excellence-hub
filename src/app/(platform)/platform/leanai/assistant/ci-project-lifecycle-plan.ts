@@ -188,18 +188,24 @@ function resolveProject<T extends StrictNameEntry>(
   const grammar = slot
     .replace(/^(?:the\s+)?(?:ci\s+)?project\s+/i, "")
     .replace(/^(?:the\s+)/i, "");
-  return resolveRequestName(slot, proposed, catalogue, grammar, (value) => {
-    const candidates = lifecycleRequestCandidates(value);
-    return submitForApproval
-      ? [
-          ...candidates,
-          ...[value, ...candidates].flatMap((candidate) => {
-            const stripped = candidate.replace(/\s+for approval[.!?]*$/i, "");
-            return stripped === candidate ? [] : [stripped];
-          }),
-        ]
-      : candidates;
-  });
+  return resolveRequestName(
+    slot,
+    proposed,
+    catalogue,
+    allowRequestGrammar ? grammar : undefined,
+    (value) => {
+      const candidates = lifecycleRequestCandidates(value);
+      return submitForApproval
+        ? [
+            ...candidates,
+            ...[value, ...candidates].flatMap((candidate) => {
+              const stripped = candidate.replace(/\s+for approval[.!?]*$/i, "");
+              return stripped === candidate ? [] : [stripped];
+            }),
+          ]
+        : candidates;
+    },
+  );
 }
 function otherModule(text: string) {
   const r = stripLifecycleRequestOpening(quoteMask(text));
