@@ -21,6 +21,18 @@ import type {
   WorkspaceQuestion,
 } from "@/platform/ai/workspace-interactive";
 import { key, requireValid, ScheduleRefusal } from "./schedule-create-plan";
+import {
+  normalizeStrictName,
+  cardAnswerValues,
+  resolveStrictName,
+  type StrictNameEntry,
+} from "./strict-name-match";
+import {
+  groundCaseReference,
+  groundCatalogueReference,
+  nameSlot,
+} from "./problem-solving-name-slots";
+import { isWithdrawn } from "./withdrawal";
 
 type Context = {
   supabase: SupabaseClient<Database>;
@@ -191,7 +203,8 @@ async function readCase(c: Context, id: string, units: string[]) {
 function match<T>(all: T[], value: string, label: (r: T) => string) {
   return all.filter(
     (r) =>
-      key(label(r)) === key(value) || key(shortLabel(label(r))) === key(value),
+      normalizeStrictName(label(r)) === normalizeStrictName(value) ||
+      normalizeStrictName(shortLabel(label(r))) === normalizeStrictName(value),
   );
 }
 function choices<T>(rows: T[], all: T[], label: (r: T) => string) {
@@ -216,15 +229,17 @@ function caseChoices(rows: Case[], all: Case[]) {
 }
 function caseMatches(all: Case[], s: string) {
   const numbers = all.filter(
-    (r) => r.case_number && key(r.case_number) === key(s),
+    (r) =>
+      r.case_number &&
+      normalizeStrictName(r.case_number) === normalizeStrictName(s),
   );
   return numbers.length
     ? numbers
     : all.filter(
         (r) =>
-          key(r.title) === key(s) ||
-          key(caseLabel(r)) === key(s) ||
-          key(shortLabel(r.title)) === key(s),
+          normalizeStrictName(r.title) === normalizeStrictName(s) ||
+          normalizeStrictName(caseLabel(r)) === normalizeStrictName(s) ||
+          normalizeStrictName(shortLabel(r.title)) === normalizeStrictName(s),
       );
 }
 function choose<T>(
@@ -606,12 +621,7 @@ function explicitIntent(
   identifyingText: (string | null)[],
 ) {
   const natural = texts.filter((t) => !t.startsWith("My answers: "));
-  if (
-    /^\s*(?:no|stop|cancel|dismiss|never mind|don't do (?:it|that)|don’t do (?:it|that)|do not do (?:it|that))\s*[.!]?\s*$/i.test(
-      natural.at(-1) ?? "",
-    )
-  )
-    return false;
+
   // Record titles may themselves contain imperative verbs ("Replace seal").
   // Strip selected labels before classifying the user request.
   const requests = natural.map((t) =>
@@ -709,9 +719,68 @@ function payload(c: Context) {
       };
   }
 }
+function causeListSlots<T extends StrictNameEntry>(
+  slot: string | null,
+  name: string,
+  catalogue: readonly T[],
+  requested: readonly string[],
+): string | null {
+  if (!slot) return null;
+  if (resolveStrictName(slot, null, catalogue)) return slot;
+  if (requested.length < 2) return slot;
+  const mask = slot.replace(/"[^"]*"|“[^”]*”|‘[^’]*’/gu, (part) =>
+    "§".repeat(part.length),
+  );
+  const boundaries = [...mask.matchAll(/,\s*|\s+and\s+/gi)];
+  if (boundaries.length > 20) return slot;
+  // Explore all list delimiters; exact names may themselves contain "and"
+  // or commas. Accept only one complete, uniquely resolved list matching
+  // the complete requested set. An unknown suffix never yields a member.
+  const results: T[][] = [];
+  function visit(start: number, prefix: T[]) {
+    if (prefix.length >= requested.length) return;
+    const tail = resolveStrictName(slot.slice(start), null, catalogue);
+    if (tail) results.push([...prefix, tail]);
+    for (const boundary of boundaries) {
+      if (boundary.index <= start) continue;
+      const member = resolveStrictName(
+        slot.slice(start, boundary.index),
+        null,
+        catalogue,
+      );
+      if (member)
+        visit(boundary.index + boundary[0].length, [...prefix, member]);
+    }
+  }
+  visit(0, []);
+  const wanted = requested.map((value) =>
+    resolveStrictName(value, value, catalogue),
+  );
+  const matches = results.filter(
+    (members) =>
+      members.length === requested.length &&
+      wanted.every((entry) => entry && members.some((m) => m.id === entry.id)),
+  );
+  if (matches.length !== 1) return slot;
+  const member = matches[0]!.find(
+    (entry) => resolveStrictName(entry.name, name, catalogue)?.id === entry.id,
+  );
+  return member?.name ?? slot;
+}
+
 export async function prepareWorkspaceCauseCountermeasureDecision(
   c: Context & { userTexts: readonly string[] },
 ) {
+  for (const message of [...c.userTexts].reverse()) {
+    if (isWithdrawn(message, { allowBareNo: /^my answers:/i.test(message) }))
+      return fail("OK, I won't make that change.");
+    if (
+      /^(?:(?:please|actually)[, ]+)*(?:(?:can|could|would)\s+you\s+)?(?:verify|reject|select|link|add)\s+(?:the\s+)?(?:cause|hypothesis|current condition item|countermeasure|verified causes?)\b/i.test(
+        message,
+      )
+    )
+      break;
+  }
   try {
     const { site, unitIds } = await scope(c);
     const op = operation(c);
@@ -727,8 +796,6 @@ export async function prepareWorkspaceCauseCountermeasureDecision(
         : "Ask explicitly which cause, item or countermeasure decision you want.",
     );
     const texts = userAnswerTexts(c.userTexts);
-    const supplied = (v: string | null | undefined): v is string =>
-      !!v && texts.some((t) => key(t).includes(key(v)));
     const latest = userAnswerTexts(c.userTexts.slice(-1)).join(" ");
     requireValid(
       new Set(latest.match(/\b(?:PS|PPS)-\d+(?:-\d+)*\b/giu)?.map(key) ?? [])
@@ -755,12 +822,19 @@ export async function prepareWorkspaceCauseCountermeasureDecision(
         : fail("The case reference is ambiguous. Open the case page.");
     }
     const row = matched[0]!;
-    if (
-      !supplied(d.target) &&
-      !supplied(row.case_number) &&
-      !supplied(row.title)
-    )
-      return askCase();
+    const groundedCase = groundCaseReference(
+      c.userTexts,
+      d.target,
+      all,
+      (text) => [
+        nameSlot(
+          text,
+          /\b(?:verify|reject|select|link|add)\b[^;]*?\b(?:on|in|for)\s+(?:the\s+)?(?:case\s+)?/i,
+          /:(?=[^:;]*(?:;\s*(?:reason|cause)\s*:|$))|;\s*(?:reason|cause)\s*:/i,
+        ),
+      ],
+    );
+    if (groundedCase?.id !== row.id) return askCase();
     requireValid(
       canCase(op, row),
       isCause(op) || isItem(op)
@@ -788,10 +862,42 @@ export async function prepareWorkspaceCauseCountermeasureDecision(
         records,
         label,
       );
-    if (!d.selector || !supplied(d.selector)) return askRecord();
-    const found = match(records, d.selector, label);
-    if (found.length !== 1) return askRecord();
-    const record = found[0]!;
+    const groundedRecord = groundCatalogueReference(
+      c.userTexts,
+      d.selector,
+      records.map((row) => ({
+        ...row,
+        name: label(row),
+        label: shortLabel(label(row)),
+      })),
+      (text) => {
+        const field = nameSlot(
+          text,
+          /\b(?:verify|reject|select|link|add)\b[^;]*?\b(?:on|in|for)\s+[^;]*?:\s*/i,
+          /;\s*(?:reason|cause)\s*:/i,
+        );
+        return field
+          ? [field]
+          : [
+              nameSlot(
+                text,
+                isCause(op)
+                  ? /\b(?:verify|reject)\s+(?:the\s+)?(?:cause hypothesis|hypothesis|cause)\s+(?!on\s|in\s|for\s)/i
+                  : isItem(op)
+                    ? /\bverify\s+(?:the\s+)?current condition item\s+(?!on\s|in\s|for\s)/i
+                    : /\b(?:select|reject|countermeasure)\s+(?:the\s+)?(?:countermeasure\s+)?(?!on\s|in\s|for\s)/i,
+                /\s+(?:on|in|for)\s+(?:the\s+)?(?:case\s+)?|;\s*(?:reason|cause)\s*:/i,
+              ),
+            ];
+      },
+      isCause(op)
+        ? /(?:which|what).*hypothesis/i
+        : isItem(op)
+          ? /(?:which|what).*item/i
+          : /(?:which|what).*countermeasure/i,
+    );
+    const record = records.find((r) => r.id === groundedRecord?.id);
+    if (!record) return askRecord();
     const initial = await snapshot(c, row, op, record);
     let chosen: Hypothesis[] = [];
     if (isLink(op)) {
@@ -805,14 +911,51 @@ export async function prepareWorkspaceCauseCountermeasureDecision(
           (h) => h.statement,
         );
       if (!d.causes?.length) return askCauses();
+      const causeCatalogue = hs.map((row) => ({
+        ...row,
+        name: row.statement,
+        label: shortLabel(row.statement),
+      }));
       for (const name of d.causes) {
-        const m = match(hs, name, (h) => h.statement);
-        if (m.length !== 1 || !supplied(name)) return askCauses();
+        const matched = groundCatalogueReference(
+          c.userTexts.filter((text) => {
+            const values = cardAnswerValues(text);
+            // Several independently selected causes can be appended. Only
+            // skip answers that exactly name a different requested cause.
+            return (
+              !values.length ||
+              !values.every((v) =>
+                d.causes!.some(
+                  (other) =>
+                    normalizeStrictName(other) !== normalizeStrictName(name) &&
+                    normalizeStrictName(other) === normalizeStrictName(v),
+                ),
+              )
+            );
+          }),
+          name,
+          causeCatalogue,
+          (text) =>
+            [
+              nameSlot(text, /(?:^|;\s*)cause\s*:\s*/i, /\n/),
+              nameSlot(
+                text,
+                /\blink\s+(?:the\s+)?(?:verified\s+)?causes?\s+(?!to\s)/i,
+                /\s+to\s+(?:the\s+)?countermeasure\b/i,
+              ),
+            ].map((slot) =>
+              causeListSlots(slot, name, causeCatalogue, d.causes!),
+            ),
+          /(?:which|what).*causes/i,
+        );
+        const hypothesis = hs.find((h) => h.id === matched?.id);
+        if (!hypothesis) return askCauses();
         requireValid(
-          m[0]!.status === "verified",
+          hypothesis.status === "verified",
           "Only verified causes on the same case can be linked.",
         );
-        if (!chosen.some((h) => h.id === m[0]!.id)) chosen.push(m[0]!);
+        if (!chosen.some((h) => h.id === hypothesis.id))
+          chosen.push(hypothesis);
       }
     }
     const linked = chosen.filter((h) =>

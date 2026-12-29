@@ -839,9 +839,11 @@ export async function sendLeanAiAssistantMessage(
         .slice(history.map(maturityText).lastIndexOf(true) + 1)
         .some((t) => otherMaturityModule(t) && !/^My answers:/i.test(t));
 
-    const withdrawal = pendingMaturity
-      ? maturityWithdrawal(resolved.sessionId, lastTurn, message)
-      : null;
+    const withdrawal =
+      pendingMaturity ||
+      (dedicatedWorkspace && !hasAttachments && moduleRoute === "maturity")
+        ? maturityWithdrawal(resolved.sessionId, lastTurn, message)
+        : null;
     const maturityTurn =
       dedicatedWorkspace &&
       !hasAttachments &&
@@ -1890,10 +1892,21 @@ export async function sendLeanAiAssistantMessage(
                                                                       })();
           if (!valid.ok) {
             if (
-              isWorkspaceCiProjectBenefitProposal(record_proposal) &&
-              valid.message === "OK, I won't make that change."
+              valid.message === "OK, I won't make that change." &&
+              (isWorkspaceCiProjectBenefitProposal(record_proposal) ||
+                isWorkspaceFiveSAuditProposal(record_proposal) ||
+                isWorkspaceGembaWalkProposal(record_proposal) ||
+                record_proposal.type.startsWith("problem_solving."))
             ) {
+              // A verified withdrawal ends this request, even if the model
+              // returned its own question or proposal on the same turn.
               return direct(valid.message);
+            }
+            if (
+              isWorkspaceLeanMaturityProposal(record_proposal) &&
+              valid.message === cancelMessage
+            ) {
+              return direct(cancelMessage);
             }
             notes.push(valid.message);
             if ("questionCard" in valid && valid.questionCard) {

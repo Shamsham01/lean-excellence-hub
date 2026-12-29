@@ -803,6 +803,9 @@ function fakeWorkspaceInteractiveResponse(
       request,
     );
   const gembaComplete =
+    /^(?:(?:Don't|Don’t|Do not) )?Complete the Gemba walk in (.+?)(?: with summary (.+))?$/i.exec(
+      request,
+    ) ??
     /^(?:(?:Don't|Don’t|Do not) )?Complete the (.+?) Gemba walk(?: with summary (.+))?$/i.exec(
       request,
     );
@@ -825,7 +828,7 @@ function fakeWorkspaceInteractiveResponse(
       request,
     );
   const hypothesisTest =
-    /^leanai-e2e-ps-hypothesis-test-(create|complete|cancel)(?: (.*))?$/.exec(
+    /leanai-e2e-ps-hypothesis-test-(create|complete|cancel)(?: (.*))?$/.exec(
       request,
     );
   const psAction =

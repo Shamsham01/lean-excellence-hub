@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   normalizeStrictName,
+  matchStrictSlots,
   resolveStrictName,
   strictNameOptions,
   cardAnswerValues,
@@ -96,6 +97,31 @@ describe("strict complete-slot name matching", () => {
   )("$entry.name accepts exact control $value", ({ entry, value }) => {
     expect(resolveStrictName(value, entry.name, catalogue)).toEqual(entry);
   });
+  it("extracts full quoted slots without using their inner grammar delimiters", () => {
+    const match = matchStrictSlots(
+      /^Assign (?<person>.+?) to the team of (?<project>.+?) as member$/i,
+      'Assign "Ada to the team of Smith" to the team of “Guard as member retrofit” as member',
+    );
+    expect(match?.groups).toEqual({
+      person: '"Ada to the team of Smith"',
+      project: "“Guard as member retrofit”",
+    });
+  });
+  it("handles a paged catalogue without ambiguous shortened aliases", () => {
+    const entries = Array.from({ length: 1001 }, (_, i) => ({
+      id: "record-" + i,
+      name: "Project " + i,
+      aliases: ["PROJ-" + i],
+    }));
+    const options = strictNameOptions(entries);
+    expect(options).toHaveLength(1001);
+    expect(resolveStrictName("PROJ-1000", "Project 1000", entries)?.id).toBe(
+      "record-1000",
+    );
+    expect(
+      resolveStrictName("Project 1000 Extra", "Project 1000", entries),
+    ).toBeNull();
+  });
   it("does not accept a conflicting model value", () => {
     expect(
       resolveStrictName("Guard retrofit", "Reduce defects", catalogue),
@@ -103,6 +129,31 @@ describe("strict complete-slot name matching", () => {
   });
   it("handles curly punctuation inside a name", () => {
     expect(normalizeStrictName("“O’Brien Project”.")).toBe("o'brien project");
+  });
+  it.each([
+    '"North "Guard retrofit"',
+    '"Guard retrofit',
+    'Guard retrofit"',
+    "‘Guard retrofit",
+    "Guard retrofit’",
+    '"North "Ada Smith"',
+  ])("does not repair a malformed name slot %s", (slot) => {
+    expect(normalizeStrictName(slot)).toBe("");
+    expect(resolveStrictName(slot, null, catalogue)).toBeNull();
+  });
+  it("keeps legitimate apostrophes and punctuation in catalogue names", () => {
+    const entries = [
+      { id: "1", name: "O’Brien's project" },
+      { id: "2", name: 'Line "A" checks' },
+      { id: "3", name: "Operators' workspace" },
+      { id: "4", name: "Safety + quality" },
+    ];
+    for (const entry of entries) {
+      expect(resolveStrictName(entry.name, null, entries)?.id).toBe(entry.id);
+      expect(
+        resolveStrictName('"' + entry.name + '".', null, entries)?.id,
+      ).toBe(entry.id);
+    }
   });
   it("duplicate names require unique labels rather than a guess", () => {
     const duplicates = [
@@ -197,6 +248,18 @@ describe("withdrawal detector", () => {
     expect(isWithdrawn("My answers: 1) Continue? → " + ending)).toBe(true);
     expect(isWithdrawn(ending)).toBe(true);
     expect(isWithdrawn(request + ': "' + ending + '"')).toBe(false);
+  });
+  it("distinguishes a bare No answer from an explicit cancellation", () => {
+    for (const reply of ["No", "No.", "My answers: 1) Is this safe? → No"]) {
+      expect(isWithdrawn(reply)).toBe(true);
+      expect(isWithdrawn(reply, { allowBareNo: true })).toBe(false);
+    }
+    expect(isWithdrawn("No, cancel", { allowBareNo: true })).toBe(true);
+    expect(
+      isWithdrawn("My answers: 1) Confirm? → Actually, leave it", {
+        allowBareNo: true,
+      }),
+    ).toBe(true);
   });
   it("does not treat question text or embedded literal content as withdrawal", () => {
     expect(isWithdrawn("My answers: 1) Cancel that → Guard retrofit")).toBe(

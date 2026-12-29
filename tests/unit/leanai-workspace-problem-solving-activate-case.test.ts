@@ -1,3 +1,12 @@
+import {
+  nameVariants,
+  nameModes,
+  nameMessages,
+  cancelPhrases,
+  cancelModes,
+  cancelMessages,
+  expectUniqueReportCard,
+} from "../fixtures/leanai-name-review-matrix";
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -601,4 +610,126 @@ describe("problem_solving.activate_case", () => {
       vi.unstubAllEnvs();
     }
   });
+});
+
+describe("required strict case activation name and withdrawal matrix", () => {
+  it.each(["PS-0007", "Leaking filler"])(
+    "resolves full case slots only: %s",
+    async (target) => {
+      const variants = [
+        ...nameVariants(target),
+        ...["0", "-B"].map((suffix) => ({ value: target + suffix, ok: false })),
+        { value: "North " + target, ok: false },
+      ];
+      for (const variant of variants)
+        for (const mode of nameModes) {
+          const f = fixture({ target });
+          const request = f.c.userTexts[0]!.replace("PS-0007", target);
+          f.c.userTexts = nameMessages(
+            request,
+            target,
+            variant.value,
+            mode,
+            "Which Problem Solving case?",
+          );
+          const r = await prepareWorkspaceCaseActivation(f.c);
+          expect(r.ok, JSON.stringify({ mode, variant, result: r })).toBe(
+            variant.ok,
+          );
+          expectUniqueReportCard(r);
+          expect(f.mutate).not.toHaveBeenCalled();
+        }
+      const f = fixture({ target });
+      f.c.userTexts = [
+        "Use " + target,
+        ...f.c.userTexts.map((text) => text.replace("PS-0007", target)),
+      ];
+      expect((await prepareWorkspaceCaseActivation(f.c)).ok).toBe(true);
+      expect(f.mutate).not.toHaveBeenCalled();
+    },
+    60000,
+  );
+  it("accepts the displayed case label, including a shortened card label", async () => {
+    for (const title of [
+      "Leaking filler",
+      "Leaking filler " + "diagnostic detail ".repeat(14),
+    ]) {
+      const displayed = ("PS-0007 · " + title).slice(0, 160).trim();
+      const f = fixture({ target: displayed });
+      f.row.title = title;
+      const request = f.c.userTexts[0]!.replace("PS-0007", "");
+      f.c.userTexts = [
+        request,
+        "My answers: 1) Which Problem Solving case? → " + displayed,
+      ];
+      expect((await prepareWorkspaceCaseActivation(f.c)).ok, title).toBe(true);
+      expect(f.mutate).not.toHaveBeenCalled();
+    }
+  });
+  it("does not fall back to an earlier known case after an invalid explicit reply", async () => {
+    for (const target of ["PS-0007", "Leaking filler"]) {
+      for (const reply of [
+        "My answers: 1) Which Problem Solving case should I use? → " +
+          target +
+          " Phase Two",
+        "Use " + target + " Phase Two",
+      ]) {
+        const f = fixture({ target });
+        f.c.userTexts = [f.c.userTexts[0]!.replace("PS-0007", target), reply];
+        const r = await prepareWorkspaceCaseActivation(f.c);
+        expect(r.ok, reply).toBe(false);
+        expectUniqueReportCard(r);
+        expect(f.mutate).not.toHaveBeenCalled();
+      }
+    }
+  });
+  it("keeps a withdrawal until the user requests the operation again", async () => {
+    const f = fixture();
+    const request = f.c.userTexts[0]!;
+    f.c.userTexts = [
+      request,
+      "Scratch that",
+      "My answers: 1) Which Problem Solving case? → PS-0007",
+    ];
+    expect(await prepareWorkspaceCaseActivation(f.c)).toEqual({
+      ok: false,
+      message: "OK, I won't make that change.",
+    });
+    f.c.userTexts.push(request);
+    expect((await prepareWorkspaceCaseActivation(f.c)).ok).toBe(true);
+    expect(f.mutate).not.toHaveBeenCalled();
+  });
+  it("cancels every withdrawal in all three modes", async () => {
+    for (const phrase of cancelPhrases)
+      for (const mode of cancelModes) {
+        const f = fixture();
+        f.c.userTexts = cancelMessages(f.c.userTexts[0]!, phrase, mode);
+        const r = await prepareWorkspaceCaseActivation(f.c);
+        expect(r, JSON.stringify({ phrase, mode })).toMatchObject({
+          ok: false,
+          message: "OK, I won't make that change.",
+        });
+        expect(r).not.toHaveProperty("questionCard");
+        expect(f.mutate).not.toHaveBeenCalled();
+      }
+  }, 60000);
+  it("checks every complete method name slot", async () => {
+    for (const variant of nameVariants("A3"))
+      for (const mode of nameModes) {
+        const f = fixture();
+        f.c.userTexts = nameMessages(
+          f.c.userTexts[0]!,
+          "A3",
+          variant.value,
+          mode,
+          "Which Problem Solving method?",
+        );
+        const r = await prepareWorkspaceCaseActivation(f.c);
+        expect(r.ok, JSON.stringify({ mode, variant, result: r })).toBe(
+          variant.ok,
+        );
+        expectUniqueReportCard(r);
+        expect(f.mutate).not.toHaveBeenCalled();
+      }
+  }, 60000);
 });

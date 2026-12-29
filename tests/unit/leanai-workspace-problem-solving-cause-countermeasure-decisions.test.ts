@@ -1,3 +1,12 @@
+import {
+  nameVariants,
+  nameModes,
+  nameMessages,
+  cancelPhrases,
+  cancelModes,
+  cancelMessages,
+  expectUniqueReportCard,
+} from "../fixtures/leanai-name-review-matrix";
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -1115,4 +1124,165 @@ describe("Step 29 cause and countermeasure decisions", () => {
       false,
     );
   });
+});
+
+describe("Required generated Step 29 strict name and withdrawal matrix", () => {
+  it.each(ops)(
+    "resolves only exact catalogue slots for %s",
+    async (op) => {
+      const failures: string[] = [];
+      const target =
+        op === "verify_current_condition_item"
+          ? [item, "Which current condition item?"]
+          : op.includes("countermeasure")
+            ? [countermeasure, "Which countermeasure?"]
+            : [statement, "Which hypothesis?"];
+      const targets = [
+        ["PS-0007", "Which case?"],
+        ["Filler", "Which case?"],
+        target,
+        ...(op === "link_countermeasure_causes"
+          ? [[cause, "Which causes?"]]
+          : []),
+      ];
+      for (const [name, prompt] of targets) {
+        const f =
+          name === "Filler" ? fixture(op, { target: "Filler" }) : fixture(op);
+        const request =
+          name === "Filler"
+            ? f.c.userTexts[0]!.replace("PS-0007", "Filler")
+            : f.c.userTexts[0]!;
+        const variants = [
+          ...nameVariants(name!),
+          { value: name!.replaceAll(" ", "  "), ok: true },
+          ...(name === "PS-0007"
+            ? [{ value: "PS-0007 · Filler", ok: true }]
+            : []),
+          ...(name === "PS-0007"
+            ? ["PS-00070", "PS-0007-B", "North PS-0007"].map((value) => ({
+                value,
+                ok: false,
+              }))
+            : []),
+        ];
+        for (const variant of variants)
+          for (const mode of nameModes) {
+            f.c.userTexts = nameMessages(
+              request,
+              name!,
+              variant.value,
+              mode,
+              prompt!,
+            );
+            if (mode === "card" && prompt === "Which case?")
+              f.c.userTexts[0] = request.replace(name!, "the case");
+            const result = await prepareWorkspaceCauseCountermeasureDecision(
+              f.c,
+            );
+            expectUniqueReportCard(result);
+            if (result.ok !== variant.ok)
+              failures.push(
+                `${name} / ${variant.value} / ${mode}: ${result.ok ? "prepared" : result.message}`,
+              );
+            expect(f.mutate).not.toHaveBeenCalled();
+          }
+      }
+      expect(failures).toEqual([]);
+    },
+    60000,
+  );
+  it.each(ops)("cancels every withdrawn %s request", async (op) => {
+    const f = fixture(op);
+    const request = f.c.userTexts[0]!;
+    for (const phrase of cancelPhrases)
+      for (const mode of cancelModes) {
+        f.c.userTexts = cancelMessages(request, phrase, mode);
+        expect(await prepareWorkspaceCauseCountermeasureDecision(f.c)).toEqual({
+          ok: false,
+          message: "OK, I won't make that change.",
+        });
+        expect(f.mutate).not.toHaveBeenCalled();
+      }
+  });
+});
+
+it("rejects a later nonexact case selection instead of falling back", async () => {
+  const f = fixture("verify_cause_hypothesis");
+  const original = f.c.userTexts[0]!;
+  for (const value of [
+    "PS-00070",
+    "PS-0007 Phase Two",
+    "North PS-0007",
+    "PS-0007-B",
+  ]) {
+    f.c.userTexts = [
+      original,
+      "My answers: 1) Which Problem Solving case? → " + value,
+    ];
+    expect((await prepareWorkspaceCauseCountermeasureDecision(f.c)).ok).toBe(
+      false,
+    );
+    expect(f.mutate).not.toHaveBeenCalled();
+  }
+});
+
+it.each(ops)(
+  "keeps quoted withdrawal words as %s supplied content",
+  async (op) => {
+    for (const phrase of cancelPhrases) {
+      const f = fixture(
+        op,
+        op === "link_countermeasure_causes"
+          ? { causes: [phrase] }
+          : { rationale: phrase },
+      );
+      if (op === "link_countermeasure_causes") f.verified.statement = phrase;
+      f.c.userTexts = [
+        f.c.userTexts[0]!.replace(
+          op === "link_countermeasure_causes" ? cause : reason,
+          '"' + phrase + '"',
+        ),
+      ];
+      expect((await prepareWorkspaceCauseCountermeasureDecision(f.c)).ok).toBe(
+        true,
+      );
+      expect(f.mutate).not.toHaveBeenCalled();
+    }
+  },
+);
+
+it.each(ops)(
+  "accepts natural request before fake E2E fixture marker: %s",
+  async (op) => {
+    const f = fixture(op, { target: "Filler" });
+    f.c.userTexts = [
+      f.c.userTexts[0]!.replace("PS-0007", "Filler") +
+        "\nfixture " +
+        ["Filler", statement, item].join("|"),
+    ];
+    expect((await prepareWorkspaceCauseCountermeasureDecision(f.c)).ok).toBe(
+      true,
+    );
+  },
+);
+
+it("resolves an explicit list only when every cause is exact", async () => {
+  const second = "Pressure difference causes leakage";
+  const f = fixture("link_countermeasure_causes", { causes: [cause, second] });
+  f.hypotheses.push({ ...f.verified, id: randomUUID(), statement: second });
+  const request = f.c.userTexts[0]!;
+  for (const value of [
+    cause + " and " + second,
+    '"' + cause + '", "' + second + '"',
+  ]) {
+    f.c.userTexts = [request.replace(cause, value)];
+    expect((await prepareWorkspaceCauseCountermeasureDecision(f.c)).ok).toBe(
+      true,
+    );
+  }
+  f.c.userTexts = [request.replace(cause, cause + " and more and " + second)];
+  expect((await prepareWorkspaceCauseCountermeasureDecision(f.c)).ok).toBe(
+    false,
+  );
+  expect(f.mutate).not.toHaveBeenCalled();
 });

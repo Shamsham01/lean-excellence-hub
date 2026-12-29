@@ -11,6 +11,13 @@ import type {
   WorkspaceQuestion,
 } from "@/platform/ai/workspace-interactive";
 import { key, requireValid, ScheduleRefusal } from "./schedule-create-plan";
+import { normalizeStrictName } from "./strict-name-match";
+import {
+  caseNameCatalogue,
+  earlyCaseSlots,
+  groundCaseReference,
+  problemSolvingRequestWithdrawn,
+} from "./problem-solving-name-slots";
 
 type Context = {
   supabase: SupabaseClient<Database>;
@@ -247,6 +254,8 @@ function userAnswerTexts(texts: readonly string[]) {
 export async function prepareWorkspaceCountermeasure(
   c: Context & { userTexts: readonly string[] },
 ) {
+  if (problemSolvingRequestWithdrawn(c.userTexts, "countermeasure"))
+    return fail("OK, I won't make that change.");
   try {
     const { site, unitIds } = await scope(c);
     const d = c.proposal.countermeasure;
@@ -268,13 +277,17 @@ export async function prepareWorkspaceCountermeasure(
       );
     if (!d.target) return askCase();
     const numbers = all.filter(
-      (r) => r.case_number && key(r.case_number) === key(d.target!),
+      (r) =>
+        r.case_number &&
+        normalizeStrictName(r.case_number) === normalizeStrictName(d.target!),
     );
     const matches = numbers.length
       ? numbers
-      : all.filter(
-          (r) =>
-            key(r.title) === key(d.target!) || key(label(r)) === key(d.target!),
+      : caseNameCatalogue(all).filter((r) =>
+          [r.name, ...r.aliases].some(
+            (value) =>
+              normalizeStrictName(value) === normalizeStrictName(d.target!),
+          ),
         );
     if (!matches.length) return fail(notFound);
     if (matches.length > 1) {
@@ -302,11 +315,13 @@ export async function prepareWorkspaceCountermeasure(
     await permitted(c, row, unitIds);
     const supplied = (v: string | null): v is string =>
       !!v && userTexts.some((text) => key(text).includes(key(v)));
-    // Never accept a case the model invented from its own output.
     if (
-      !supplied(d.target) &&
-      !supplied(row.case_number) &&
-      !supplied(row.title)
+      !groundCaseReference(
+        c.userTexts,
+        d.target,
+        all,
+        earlyCaseSlots("countermeasure", d.title),
+      )
     )
       return askCase();
     if (!supplied(d.title))

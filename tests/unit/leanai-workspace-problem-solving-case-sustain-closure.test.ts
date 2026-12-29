@@ -1,3 +1,12 @@
+import {
+  nameVariants,
+  nameModes,
+  nameMessages,
+  cancelPhrases,
+  cancelModes,
+  cancelMessages,
+  expectUniqueReportCard,
+} from "../fixtures/leanai-name-review-matrix";
 import { randomUUID } from "node:crypto";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -1279,3 +1288,129 @@ describe("Step 30 case sustain and closure", () => {
     },
   );
 });
+
+describe("Required generated Step 30 strict name and withdrawal matrix", () => {
+  it.each(ops)(
+    "resolves only exact catalogue slots for %s",
+    async (op) => {
+      const failures: string[] = [];
+      const targets = [
+        ["PS-0007", "Which case?"],
+        ["Filler", "Which case?"],
+        ...(op === sustainOp
+          ? [[ownerName, "Who should own the sustain plan?"]]
+          : []),
+      ];
+      for (const [name, prompt] of targets) {
+        const f =
+          name === "Filler" ? fixture(op, { target: "Filler" }) : fixture(op);
+        const request =
+          name === "Filler"
+            ? f.c.userTexts[0]!.replace("PS-0007", "Filler")
+            : f.c.userTexts[0]!;
+        const variants = [
+          ...nameVariants(name!),
+          { value: name!.replaceAll(" ", "  "), ok: true },
+          ...(name === "PS-0007"
+            ? [{ value: "PS-0007 · Filler", ok: true }]
+            : []),
+          ...(name === "PS-0007"
+            ? ["PS-00070", "PS-0007-B", "North PS-0007"].map((value) => ({
+                value,
+                ok: false,
+              }))
+            : []),
+        ];
+        for (const variant of variants)
+          for (const mode of nameModes) {
+            f.c.userTexts = nameMessages(
+              request,
+              name!,
+              variant.value,
+              mode,
+              prompt!,
+            );
+            if (mode === "card" && prompt === "Which case?")
+              f.c.userTexts[0] = request.replace(name!, "the case");
+            const result = await prepareWorkspaceCaseSustainClosure(f.c);
+            expectUniqueReportCard(result);
+            if (result.ok !== variant.ok)
+              failures.push(
+                `${name} / ${variant.value} / ${mode}: ${result.ok ? "prepared" : result.message}`,
+              );
+            expect(f.mutate).not.toHaveBeenCalled();
+          }
+      }
+      expect(failures).toEqual([]);
+    },
+    60000,
+  );
+  it.each(ops)("cancels every withdrawn %s request", async (op) => {
+    const f = fixture(op);
+    const request = f.c.userTexts[0]!;
+    for (const phrase of cancelPhrases)
+      for (const mode of cancelModes) {
+        f.c.userTexts = cancelMessages(request, phrase, mode);
+        expect(await prepareWorkspaceCaseSustainClosure(f.c)).toEqual({
+          ok: false,
+          message: "OK, I won't make that change.",
+        });
+        expect(f.mutate).not.toHaveBeenCalled();
+      }
+  });
+});
+
+it("rejects a later nonexact case selection instead of falling back", async () => {
+  const f = fixture(problemOp);
+  const original = f.c.userTexts[0]!;
+  for (const value of [
+    "PS-00070",
+    "PS-0007 Phase Two",
+    "North PS-0007",
+    "PS-0007-B",
+  ]) {
+    f.c.userTexts = [
+      original,
+      "My answers: 1) Which Problem Solving case? → " + value,
+    ];
+    expect((await prepareWorkspaceCaseSustainClosure(f.c)).ok).toBe(false);
+    expect(f.mutate).not.toHaveBeenCalled();
+  }
+});
+
+it.each(ops)(
+  "keeps quoted withdrawal words as %s supplied content",
+  async (op) => {
+    for (const phrase of cancelPhrases) {
+      const [field, original] =
+        op === problemOp
+          ? ["problem_statement", newProblem]
+          : op === targetOp
+            ? ["target_condition", newTarget]
+            : op === sustainOp
+              ? ["standardised", standardised]
+              : op === lessonsOp
+                ? ["what_happened", happened]
+                : ["rationale", reason];
+      const f = fixture(op, { [field!]: phrase });
+      f.c.userTexts = [
+        f.c.userTexts[0]!.replace(original!, '"' + phrase + '"'),
+      ];
+      expect((await prepareWorkspaceCaseSustainClosure(f.c)).ok).toBe(true);
+      expect(f.mutate).not.toHaveBeenCalled();
+    }
+  },
+);
+
+it.each(ops)(
+  "accepts natural request before fake E2E fixture marker: %s",
+  async (op) => {
+    const f = fixture(op, { target: "Filler" });
+    f.c.userTexts = [
+      f.c.userTexts[0]!.replace("PS-0007", "Filler") +
+        "\nfixture " +
+        ["Filler", newProblem].join("|"),
+    ];
+    expect((await prepareWorkspaceCaseSustainClosure(f.c)).ok).toBe(true);
+  },
+);
