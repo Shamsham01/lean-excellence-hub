@@ -362,7 +362,7 @@ function userRequest(
       }
       for (const answer of cardAnswerValues(text))
         pending = {
-          ...pending,
+          ...current,
           target: correctionSlot(answer, catalogue),
           literal: true,
         };
