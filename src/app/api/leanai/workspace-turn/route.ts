@@ -7,7 +7,10 @@ import {
 } from "@/app/(platform)/platform/leanai/assistant/assistant-service";
 import { WORKSPACE_ATTACHMENT_MAX_REQUEST_BYTES } from "@/modules/leanai-context/workspace/attachments";
 import { validateWorkspaceAttachments } from "@/modules/leanai-context/workspace/attachments-server";
-import { LEANAI_ASSISTANT_MAX_MESSAGE_CHARS } from "@/modules/leanai-context/assistant/constants";
+import {
+  PROJECT_COMPLETION_TURN_LIMIT,
+  workspaceTextLimit,
+} from "@/modules/leanai-context/assistant/project-completion-text";
 import { requestHasTrustedOrigin } from "@/platform/application-origin";
 import { getServerEnvironment } from "@/platform/env";
 
@@ -24,7 +27,11 @@ const payloadSchema = z
   .object({
     pathname: z.literal("/platform/leanai"),
     search: z.string().max(2000).optional(),
-    message: z.string().trim().max(LEANAI_ASSISTANT_MAX_MESSAGE_CHARS),
+    message: z
+      .string()
+      .trim()
+      .max(PROJECT_COMPLETION_TURN_LIMIT)
+      .refine((v) => v.length <= workspaceTextLimit(v)),
     sessionId: z.string().max(100).nullable().optional(),
     idempotencyKey: z.string().max(100).optional(),
     conversationStartedAt: z.string().max(100).optional(),

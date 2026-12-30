@@ -1,3 +1,4 @@
+import { workspaceTextLimit } from "@/modules/leanai-context/assistant/project-completion-text";
 import {
   LIFECYCLE_REQUEST_OPENINGS,
   LIFECYCLE_REQUEST_ENDINGS,
@@ -59,24 +60,44 @@ vi.mock("@/lib/organisation/portfolio-site-scope", async (original) => ({
   resolveActiveSiteScope: scope,
 }));
 type Row = Record<string, unknown>;
-type Op = "submit_charter" | "approve" | "start" | "return_to_draft";
+type Op =
+  | "submit_charter"
+  | "approve"
+  | "start"
+  | "return_to_draft"
+  | "hold"
+  | "resume"
+  | "complete"
+  | "cancel";
 const statusFor = {
   submit_charter: "draft",
   approve: "submitted",
   start: "approved",
   return_to_draft: "approved",
+  hold: "active",
+  resume: "on_hold",
+  complete: "active",
+  cancel: "draft",
 };
 const resultFor = {
   submit_charter: "submitted",
   approve: "approved",
   start: "active",
   return_to_draft: "draft",
+  hold: "on_hold",
+  resume: "active",
+  complete: "completed",
+  cancel: "cancelled",
 };
 const rpcFor = {
   submit_charter: "submit_project",
   approve: "approve_project",
   start: "start_project",
   return_to_draft: "return_project_to_draft",
+  hold: "hold_project",
+  resume: "resume_project",
+  complete: "complete_project",
+  cancel: "cancel_project",
 };
 const requestFor = (op: Op, name: string) =>
   op === "submit_charter"
@@ -85,7 +106,11 @@ const requestFor = (op: Op, name: string) =>
       ? "Return " + name + " to draft"
       : op === "approve"
         ? "Approve " + name
-        : "Start " + name;
+        : op === "start"
+          ? "Start " + name
+          : op === "complete"
+            ? "Complete " + name + ": Scrap reduced by 20%."
+            : op[0]!.toUpperCase() + op.slice(1) + " " + name;
 function raw(op: Op, patch: Row = {}) {
   return {
     ...emptyProjectLifecycleProposal("project." + op),
@@ -146,6 +171,7 @@ function fixture(op: Op, patch: Row = {}) {
       ? null
       : personId) as string | null,
     actual_start_at: null as string | null,
+    actual_end_at: null as string | null,
     updated_at: "2026-12-19T12:00:00Z",
     methodology_version_id: randomUUID(),
   };
@@ -207,6 +233,7 @@ function fixture(op: Op, patch: Row = {}) {
     ci_projects: [row],
     ci_project_phases: [],
     ci_project_status_history: [],
+    ci_project_completion_snapshots: [],
     ci_project_methodology_versions: [
       {
         id: row.methodology_version_id,
@@ -351,6 +378,18 @@ function fixture(op: Op, patch: Row = {}) {
               { ...next, created_at: now },
             ];
           }
+          if (op === "complete" || op === "cancel") row.actual_end_at = now;
+          if (op === "complete")
+            tables.ci_project_completion_snapshots!.push({
+              id: randomUUID(),
+              organisation_id: organisationId,
+              project_id: projectId,
+              captured_by_membership_id: membershipId,
+              captured_at: now,
+              outcome_summary: args.target_outcome_summary,
+              lessons_learned: args.target_lessons_learned,
+              sustainment_summary: args.target_sustainment_summary,
+            });
           tables.ci_project_status_history!.push({
             id: randomUUID(),
             organisation_id: organisationId,
@@ -700,6 +739,10 @@ describe.each([
   "approve",
   "start",
   "return_to_draft",
+  "hold",
+  "resume",
+  "complete",
+  "cancel",
 ] as const)("lifecycle token %s", (op) => {
   it("rejects wrong binding, expired token, oversized plan; signed replay checks access", async () => {
     const f = fixture(op),
@@ -1145,10 +1188,13 @@ describe.each([
     ]) {
       f.c.userTexts = [base, msg];
       const result = await prepareWorkspaceCiProjectLifecycle(f.c);
-      expect(result).toEqual({
-        ok: false,
-        message: "Use the CI Project page for this lifecycle change.",
+      expect(result.ok).toBe(false);
+      f.c.proposal = proposal("cancel");
+      expect(await prepareWorkspaceCiProjectLifecycle(f.c)).toMatchObject({
+        ok: true,
+        ciProjectLifecyclePlan: { operation: "cancel", projectId: f.projectId },
       });
+      f.c.proposal = proposal(op);
     }
     f.row.title = "Guard retrofit, cancel that";
     f.c.userTexts = [requestFor(op, '"Guard retrofit, cancel that"')];
@@ -1391,7 +1437,10 @@ it("asks a status-specific action or a single action before preparing a proposal
       questions: [
         {
           field_key: "project_lifecycle_action",
-          options: [{ label: "Submit charter", value: "Submit charter" }],
+          options: [
+            { label: "Submit charter", value: "Submit charter" },
+            { label: "Cancel project", value: "Cancel project" },
+          ],
         },
       ],
     },
@@ -1760,4 +1809,631 @@ it("asks for and accepts a project after an unnamed return request", async () =>
   }
   console.info("Step 35 review unnamed return", count, "passed");
   expect(f.write).not.toHaveBeenCalled();
+});
+
+const newOps = ["hold", "resume", "complete", "cancel"] as const;
+const summary = "Scrap reduced by 20%.";
+const newRequest = (op: (typeof newOps)[number], target: string) =>
+  op === "complete" ? "Complete " + target + ": " + summary : op + " " + target;
+describe.each(newOps)("Step 36 %s", (op) => {
+  it("generated names, exact references and everyday wording", async () => {
+    const f = fixture(op, { target: null });
+    const forms = {
+      hold: ["Hold X", "Put X on hold", "Place X on hold", "Hold: X"],
+      resume: ["Resume X", "Take X off hold"],
+      complete: ["Complete X", "Finish X", "Close X"],
+      cancel: ["Cancel X", "Cancel the project X"],
+    }[op];
+    const separators = [
+      " ",
+      ", ",
+      ". ",
+      " . ",
+      "... ",
+      "… ",
+      " - ",
+      "? ",
+      "! ",
+      "\n",
+    ];
+    let rows = 0;
+    for (const form of forms)
+      for (const name of [f.row.project_number, f.row.title]) {
+        const req = form.replace("X", name);
+        const endings = [
+          ...LIFECYCLE_REQUEST_OPENINGS.map(
+            (v, i) => v + separators[i % separators.length] + req,
+          ),
+          ...LIFECYCLE_REQUEST_ENDINGS.map(
+            (v, i) => req + separators[i % separators.length] + v,
+          ),
+          ...[".", " .", "...", "…", "!", "?"].map((v) => req + v),
+        ];
+        for (const text of endings) {
+          f.c.userTexts = [text + (op === "complete" ? ": " + summary : "")];
+          // Completion uses a separate summary separator; punctuation in the name
+          // slot is evaluated only after the full literal slot.
+          expect(
+            await prepareWorkspaceCiProjectLifecycle(f.c),
+            f.c.userTexts[0],
+          ).toMatchObject({
+            ok: true,
+            ciProjectLifecyclePlan: { operation: op, projectId: f.projectId },
+          });
+          expect(
+            await ciProjectLifecycleRoutingIntent(f.c, f.c.userTexts[0]!),
+          ).toBe(op);
+          rows++;
+        }
+      }
+    for (const name of [f.row.project_number, f.row.title]) {
+      for (const suffix of [
+        " Phase Two",
+        " Team B",
+        " Project X",
+        " Member Drive",
+        " Extended",
+        " (night)",
+        " + North",
+        " and more",
+        ". North",
+        " | North",
+        "/North",
+      ]) {
+        for (const texts of [
+          [newRequest(op, name + suffix)],
+          [newRequest(op, '"' + name + suffix + '"')],
+          [
+            newRequest(op, name),
+            "My answers: 1) Which CI Project? → " + name + suffix,
+          ],
+        ]) {
+          f.c.proposal = proposal(op, { target: name });
+          f.c.userTexts = texts;
+          expect(
+            (await prepareWorkspaceCiProjectLifecycle(f.c)).ok,
+            texts.join(" / "),
+          ).toBe(false);
+          rows++;
+        }
+      }
+    }
+    console.info("Step 36 name and wording", op, rows, "passed");
+    expect(f.write).not.toHaveBeenCalled();
+  }, 60000);
+  it("withdrawal and retargeting matrices", async () => {
+    const f = fixture(op, { target: null });
+    const second = {
+      ...f.row,
+      id: randomUUID(),
+      project_number: "PROJ-2026-0008",
+      title: "Other project",
+    };
+    const duplicate = {
+      ...second,
+      id: randomUUID(),
+      project_number: "PROJ-2026-0009",
+      title: "Ambiguous",
+    };
+    const wrong = {
+      ...second,
+      id: randomUUID(),
+      project_number: "PROJ-2026-0010",
+      title: "Completed project",
+      status: "completed",
+    };
+    f.tables.ci_projects!.push(
+      second,
+      duplicate,
+      { ...duplicate, id: randomUUID(), project_number: "PROJ-2026-0011" },
+      wrong,
+    );
+    let withdrawals = 0,
+      corrections = 0;
+    const base = newRequest(op, f.row.project_number);
+    for (const phrase of [
+      "Cancel that",
+      "Actually cancel that",
+      "Actually, leave it",
+      "Cancel the request",
+      "Cancel this request",
+      "Hold off",
+      "Not now",
+      "Never mind",
+      "Scratch that",
+      "No, cancel",
+      "Forget it",
+      "Don't bother",
+      "Stop",
+      "Leave it",
+      "No",
+      "Cancel the request for PROJ-2026-0007",
+    ]) {
+      for (const ending of ["", ", thanks", " please."]) {
+        for (const mode of ["same", "next", "card"]) {
+          // An inline completion summary is user content, not a cancellation.
+          const request =
+            op === "complete" && mode === "same"
+              ? "Complete " + f.row.project_number
+              : base;
+          const cancel = phrase + ending;
+          f.c.userTexts =
+            mode === "same"
+              ? [request + ". " + cancel]
+              : [
+                  base,
+                  mode === "card"
+                    ? "My answers: 1) Confirm? → " + cancel
+                    : cancel,
+                ];
+          expect(
+            await prepareWorkspaceCiProjectLifecycle(f.c),
+            f.c.userTexts.join(" / "),
+          ).toEqual({ ok: false, message: "OK, I won't make that change." });
+          withdrawals++;
+        }
+      }
+    }
+    for (const prefix of [
+      "Actually use",
+      "No, use",
+      "Actually",
+      "Make it",
+      "Change it to",
+      "Change to",
+      "No, change it to",
+      "Actually change it to",
+      "Switch to",
+      "I meant",
+    ]) {
+      for (const [target, valid] of [
+        [second.project_number, true],
+        [second.title, true],
+        ["PROJ-2026-9999", false],
+        ["Ambiguous", false],
+        [wrong.project_number, false],
+      ] as const) {
+        for (const model of [null, target, f.row.project_number])
+          for (const ending of ["", ", thanks"])
+            for (const card of [false, true]) {
+              const correction = prefix + " " + target + ending;
+              f.c.userTexts = [
+                base,
+                card
+                  ? "My answers: 1) Which CI Project? → " + correction
+                  : correction,
+              ];
+              f.c.proposal = proposal(op, { target: model });
+              const r = await prepareWorkspaceCiProjectLifecycle(f.c);
+              expect(r.ok, correction + " / " + model).toBe(
+                valid && model !== f.row.project_number,
+              );
+              if (r.ok)
+                expect(r.ciProjectLifecyclePlan.projectId).toBe(second.id);
+              corrections++;
+            }
+      }
+    }
+    console.info("Step 36 withdrawals", op, withdrawals, "passed");
+    console.info("Step 36 corrections", op, corrections, "passed");
+    expect(f.write).not.toHaveBeenCalled();
+  }, 60000);
+  it("status, approval, read-only recovery, receipt and stale gates", async () => {
+    const allowed = {
+      hold: ["active"],
+      resume: ["on_hold"],
+      complete: ["active", "on_hold"],
+      cancel: ["draft", "submitted", "approved", "active", "on_hold"],
+    }[op];
+    for (const status of [
+      "draft",
+      "submitted",
+      "approved",
+      "active",
+      "on_hold",
+      "completed",
+      "cancelled",
+    ]) {
+      const f = fixture(op);
+      f.row.status = status;
+      expect((await prepareWorkspaceCiProjectLifecycle(f.c)).ok, status).toBe(
+        allowed.includes(status),
+      );
+      expect(f.write).not.toHaveBeenCalled();
+    }
+    for (const lost of [false, true]) {
+      const f = fixture(op),
+        plan = await prepare(f),
+        token = randomUUID();
+      f.mode.lost = lost;
+      const args = {
+        target_project_id: f.projectId,
+        ...(op === "complete"
+          ? {
+              target_outcome_summary: summary,
+              target_lessons_learned: null,
+              target_sustainment_summary: null,
+            }
+          : {}),
+      };
+      expect(
+        await applyWorkspaceCiProjectLifecycle(f.c, plan, token),
+      ).toMatchObject({ ok: true, id: f.projectId });
+      expect(f.write).toHaveBeenCalledExactlyOnceWith(rpcFor[op], args);
+      expect(
+        await applyWorkspaceCiProjectLifecycle(f.c, plan, token),
+      ).toMatchObject({ ok: true, alreadyCreated: true });
+      expect(
+        await validateCiProjectLifecycleReceipt(f.c, plan, f.projectId),
+      ).toMatchObject({ ok: true });
+      scoped.mockResolvedValue(false);
+      orgScoped.mockResolvedValue(false);
+      expect(
+        (await validateCiProjectLifecycleReceipt(f.c, plan, f.projectId)).ok,
+      ).toBe(false);
+      scoped.mockResolvedValue(true);
+      orgScoped.mockResolvedValue(true);
+      expect(f.write).toHaveBeenCalledTimes(1);
+    }
+    const f = fixture(op),
+      plan = await prepare(f);
+    f.row.updated_at = new Date().toISOString();
+    expect(
+      (await applyWorkspaceCiProjectLifecycle(f.c, plan, randomUUID())).ok,
+    ).toBe(false);
+    expect(f.write).not.toHaveBeenCalled();
+  });
+});
+it("preserves completion wording, asks missing summary and refuses reasons", async () => {
+  const f = fixture("complete");
+  let rows = 0;
+  for (const separator of [": ", " with outcome ", ", outcome: "])
+    for (const text of [
+      "Scrap down please",
+      "Scrap down, thanks",
+      "Scrap down.",
+      "Scrap down. Cancel that",
+      "Check PROJ-2026-0099.",
+      '"Cancel that"',
+    ]) {
+      f.c.userTexts = ["Complete " + f.row.project_number + separator + text];
+      const result = await prepareWorkspaceCiProjectLifecycle(f.c);
+      expect(result, f.c.userTexts[0]).toMatchObject({
+        ok: true,
+        ciProjectLifecyclePlan: {
+          completion: {
+            outcome_summary: text,
+            lessons_learned: null,
+            sustainment_summary: null,
+          },
+        },
+      });
+      rows++;
+    }
+  f.c.userTexts = ["Complete " + f.row.project_number];
+  expect(await prepareWorkspaceCiProjectLifecycle(f.c)).toMatchObject({
+    ok: false,
+    questionCard: { questions: [{ field_key: "project_outcome_summary" }] },
+  });
+  for (const text of [
+    "Scrap down please.",
+    "My answers: 1) What outcome summary should I record? → Scrap down please.",
+  ]) {
+    f.c.userTexts = ["Complete " + f.row.project_number, text];
+    expect(await prepareWorkspaceCiProjectLifecycle(f.c)).toMatchObject({
+      ok: true,
+      ciProjectLifecyclePlan: {
+        completion: { outcome_summary: "Scrap down please." },
+      },
+    });
+    rows++;
+  }
+  f.c.userTexts = [
+    "Complete " +
+      f.row.project_number +
+      ": Scrap reduced, lessons learned: Use checks please, sustainment: Monthly review.",
+    "Change the outcome to Improved quality, thanks.",
+  ];
+  expect(await prepareWorkspaceCiProjectLifecycle(f.c)).toMatchObject({
+    ok: true,
+    ciProjectLifecyclePlan: {
+      completion: {
+        outcome_summary: "Improved quality, thanks.",
+        lessons_learned: "Use checks please",
+        sustainment_summary: "Monthly review.",
+      },
+    },
+  });
+  for (const text of ["", "x".repeat(8001)]) {
+    f.c.userTexts = ["Complete " + f.row.project_number + ": " + text];
+    expect((await prepareWorkspaceCiProjectLifecycle(f.c)).ok).toBe(false);
+    rows++;
+  }
+  for (const op of ["hold", "cancel"] as const) {
+    const g = fixture(op);
+    g.c.userTexts = [
+      newRequest(op, g.row.project_number) + " because the line is down",
+    ];
+    expect(await prepareWorkspaceCiProjectLifecycle(g.c)).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("Reasons"),
+    });
+    expect(g.write).not.toHaveBeenCalled();
+    rows++;
+  }
+  console.info("Step 36 completion text and reasons", rows, "passed");
+  expect(f.write).not.toHaveBeenCalled();
+});
+
+it.each(newOps)(
+  "Step 36 %s repeats entitlement and scoped permission checks",
+  async (op) => {
+    let rows = 0;
+    for (const failure of [
+      "permission",
+      "creator",
+      "other unit",
+      "all sites",
+      "site switch",
+      "other organisation",
+      "expired",
+      "read-only",
+      "unsubscribed",
+      "missing entitlement",
+    ]) {
+      const f = fixture(op);
+      const plan = await prepare(f);
+      const token = randomUUID();
+      f.mode.lost = true;
+      expect(
+        await applyWorkspaceCiProjectLifecycle(f.c, plan, token),
+      ).toMatchObject({ ok: true });
+      // Replays on completed / cancelled rows still recheck access before state.
+      if (failure === "permission") permission.mockResolvedValue(false);
+      if (failure === "creator") {
+        f.row.created_by_membership_id = f.c.membershipId;
+        scoped.mockResolvedValue(false);
+        orgScoped.mockResolvedValue(false);
+      }
+      if (failure === "other unit") {
+        scoped.mockResolvedValue(false);
+        orgScoped.mockResolvedValue(false);
+      }
+      if (failure === "all sites")
+        f.c.site = {
+          ...f.c.site,
+          mode: "all",
+          activeSiteId: null,
+        } as ActiveSiteContext;
+      if (failure === "site switch") f.c.site.activeSiteId = randomUUID();
+      if (failure === "other organisation")
+        f.row.organisation_id = randomUUID();
+      if (failure === "expired")
+        trial.mockResolvedValue({
+          active: true,
+          readOnly: false,
+          status: "provisioned",
+          expiresAt: "2020-01-01",
+        });
+      if (failure === "read-only")
+        trial.mockResolvedValue({
+          active: true,
+          readOnly: true,
+          status: "provisioned",
+          expiresAt: "2099-01-01",
+        });
+      if (failure === "unsubscribed") {
+        trial.mockResolvedValue({ active: false });
+        f.billing.billing_state = "inactive";
+      }
+      if (failure === "missing entitlement")
+        entitlement.mockResolvedValue({ ok: false, error: "Module missing" });
+      expect(
+        (await validateCiProjectLifecycleReceipt(f.c, plan, f.projectId)).ok,
+        failure,
+      ).toBe(false);
+      expect(
+        (await applyWorkspaceCiProjectLifecycle(f.c, plan, token)).ok,
+        failure,
+      ).toBe(false);
+      expect(
+        (await applyWorkspaceCiProjectLifecycle(f.c, plan, randomUUID())).ok,
+        failure,
+      ).toBe(false);
+      f.row.status = statusFor[op];
+      expect((await prepareWorkspaceCiProjectLifecycle(f.c)).ok, failure).toBe(
+        false,
+      );
+      expect(f.write).toHaveBeenCalledTimes(1);
+      permission.mockResolvedValue(true);
+      scoped.mockResolvedValue(true);
+      orgScoped.mockResolvedValue(true);
+      entitlement.mockResolvedValue({ ok: true });
+      trial.mockResolvedValue({
+        active: true,
+        readOnly: false,
+        status: "provisioned",
+        expiresAt: "2099-01-01",
+      });
+      rows++;
+    }
+    console.info("Step 36 access gates", op, rows, "passed");
+  },
+);
+it("Step 36 keeps other module verbs and informational reads out of lifecycle routing", async () => {
+  const f = fixture("complete");
+  const messages = [
+    "Complete the Define phase of PROJ-2026-0007",
+    "Complete the project phase Define",
+    "Complete the action",
+    "Cancel the hypothesis test",
+    "Complete the problem solving case",
+    "Close the case",
+    "Complete the 5S audit",
+    "Complete the Gemba walk",
+    "Complete the formal maturity assessment",
+    "Approve the Benefit forecast",
+    "Approve the suggestion",
+    "Create the CI Project",
+    "Is PROJ-2026-0007 completed?",
+    "What happens when a project is cancelled?",
+  ];
+  for (const message of messages) {
+    expect(ciProjectLifecycleIntent(message), message).toBeNull();
+    expect(
+      await ciProjectLifecycleRoutingIntent(f.c, message),
+      message,
+    ).toBeNull();
+  }
+  console.info("Step 36 routing", messages.length, "passed");
+});
+
+it.each(newOps)(
+  "Step 36 %s preserves exact literal titles, case and whitespace",
+  async (op) => {
+    let count = 0;
+    const f = fixture(op, { target: null });
+    for (const title of [
+      "Operator’s guard retrofit",
+      "Can we retrofit guards",
+      "Guard retrofit please",
+      "Guard retrofit.",
+      "Guard retrofit…",
+      "Guard retrofit, cancel that",
+    ]) {
+      const other = {
+        ...f.row,
+        id: randomUUID(),
+        project_number: "PROJ-2026-0012",
+        title,
+      };
+      f.tables.ci_projects!.push(other);
+      for (const name of [
+        title,
+        title.toUpperCase(),
+        '"' + title + '"',
+        title.replace(/ /g, "   ").replace("’", "'"),
+      ]) {
+        // A cancellation in a name must be quoted to distinguish it from a later withdrawal.
+        if (title.includes("cancel that") && !name.startsWith('"')) continue;
+        f.c.userTexts = [newRequest(op, name)];
+        f.c.proposal = proposal(op, { target: other.project_number });
+        expect(
+          await prepareWorkspaceCiProjectLifecycle(f.c),
+          name,
+        ).toMatchObject({
+          ok: true,
+          ciProjectLifecyclePlan: { projectId: other.id },
+        });
+        count++;
+      }
+      f.tables.ci_projects!.pop();
+    }
+    console.info("Step 36 exact literal controls", op, count, "passed");
+    expect(f.write).not.toHaveBeenCalled();
+  },
+);
+it("Step 36 completion card and long summary preserve text and fail closed on ambiguous recovery", async () => {
+  const f = fixture("complete");
+  const value = "a".repeat(7999) + ".";
+  const initial = "Complete " + f.row.project_number;
+  const card =
+    "My answers: 1) What outcome summary should I record for " +
+    f.row.project_number +
+    "? → ";
+  for (const text of [
+    value,
+    "Scrap reduced. Cancel that",
+    "Scrap reduced; 2) Lessons kept",
+    "Reference PROJ-2026-0099. Thanks.",
+  ]) {
+    f.c.userTexts = [initial, card + text];
+    expect(await prepareWorkspaceCiProjectLifecycle(f.c)).toMatchObject({
+      ok: true,
+      ciProjectLifecyclePlan: { completion: { outcome_summary: text } },
+    });
+  }
+  f.c.userTexts = [initial, card + "Cancel that, thanks"];
+  expect(await prepareWorkspaceCiProjectLifecycle(f.c)).toEqual({
+    ok: false,
+    message: "OK, I won't make that change.",
+  });
+  f.c.userTexts = [initial, card + value + "x"];
+  expect((await prepareWorkspaceCiProjectLifecycle(f.c)).ok).toBe(false);
+  f.c.userTexts = [initial + ": " + value];
+  const plan = await prepare(f);
+  expect(plan.completion?.outcome_summary).toBe(value);
+  f.mode.lost = true;
+  const token = randomUUID();
+  expect(
+    await applyWorkspaceCiProjectLifecycle(f.c, plan, token),
+  ).toMatchObject({ ok: true });
+  const saved = f.tables.ci_project_completion_snapshots![0]!;
+  saved.outcome_summary = "different";
+  expect((await applyWorkspaceCiProjectLifecycle(f.c, plan, token)).ok).toBe(
+    false,
+  );
+  expect(
+    (await validateCiProjectLifecycleReceipt(f.c, plan, f.projectId)).ok,
+  ).toBe(false);
+  saved.outcome_summary = value;
+  f.tables.ci_project_completion_snapshots!.push({
+    ...saved,
+    id: randomUUID(),
+  });
+  expect((await applyWorkspaceCiProjectLifecycle(f.c, plan, token)).ok).toBe(
+    false,
+  );
+  expect(f.write).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the old message limit outside the completion text flow", () => {
+  expect(workspaceTextLimit("Ordinary question")).toBe(2000);
+  expect(
+    workspaceTextLimit("Complete PROJ-2026-0007: " + "x".repeat(8000)),
+  ).toBeGreaterThan(8000);
+  expect(
+    workspaceTextLimit(
+      "My answers: 1) What outcome summary should I record for PROJ-2026-0007? → " +
+        "x".repeat(8000),
+    ),
+  ).toBeGreaterThan(8000);
+});
+
+it("Step 36 strict wire payloads leave old shapes intact and require grounded summaries", async () => {
+  for (const op of newOps) {
+    expect(parseWorkspaceRecordProposal(raw(op))).toMatchObject({
+      type: "project." + op,
+    });
+    expect(
+      parseWorkspaceRecordProposal(raw(op, { action: "approve" })),
+    ).toBeUndefined();
+    expect(
+      parseWorkspaceRecordProposal(raw(op, { unexpected: "x" })),
+    ).toBeUndefined();
+    if (op !== "complete")
+      expect(
+        parseWorkspaceRecordProposal(raw(op, { outcome_summary: "invented" })),
+      ).toBeUndefined();
+  }
+  expect(
+    parseWorkspaceRecordProposal(
+      raw("complete", { outcome_summary: "x".repeat(8001) }),
+    ),
+  ).toBeUndefined();
+  const f = fixture("complete", { outcome_summary: "invented" });
+  f.c.userTexts = ["Complete PROJ-2026-0007"];
+  expect(await prepareWorkspaceCiProjectLifecycle(f.c)).toMatchObject({
+    ok: false,
+    questionCard: { questions: [{ field_key: "project_outcome_summary" }] },
+  });
+  const h = fixture("hold");
+  h.c.userTexts = ["Hold Guard retrofit because the line is down"];
+  expect(await ciProjectLifecycleRoutingIntent(h.c, h.c.userTexts[0]!)).toBe(
+    "hold",
+  );
+  expect(await prepareWorkspaceCiProjectLifecycle(h.c)).toMatchObject({
+    ok: false,
+    message: expect.stringContaining("Reasons"),
+  });
 });

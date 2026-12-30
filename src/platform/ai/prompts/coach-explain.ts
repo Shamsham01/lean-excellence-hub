@@ -353,6 +353,9 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
               enum: [...WORKSPACE_PROJECT_LIFECYCLE_ACTIONS],
             }),
             target: NULLABLE_TEXT,
+            outcome_summary: NULLABLE_TEXT,
+            lessons_learned: NULLABLE_TEXT,
+            sustainment_summary: NULLABLE_TEXT,
           }),
         ),
         maturity_assessment_start: nullable(

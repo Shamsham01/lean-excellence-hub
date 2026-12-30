@@ -1,6 +1,11 @@
 "use client";
 
 import {
+  workspaceTextLimit,
+  PROJECT_COMPLETION_TEXT_LIMIT,
+} from "@/modules/leanai-context/assistant/project-completion-text";
+
+import {
   ArrowUpRight,
   Building2,
   Compass,
@@ -433,7 +438,7 @@ export function LeanAiWorkspace({
     const turnFiles = retry?.files ?? attachments;
     if (
       (!trimmed && !turnFiles?.length) ||
-      trimmed.length > LEANAI_COMPOSER_MAX_LENGTH
+      trimmed.length > workspaceTextLimit(trimmed)
     ) {
       throw new Error("Enter a message within the character limit.");
     }
@@ -622,14 +627,17 @@ export function LeanAiWorkspace({
           chosen.optionIndex === undefined
             ? null
             : question.options[chosen.optionIndex];
-        const limit = isCaseSustainLongAnswer(question.field_key)
-          ? Math.max(
-              1,
-              Math.floor(
-                (LEANAI_COMPOSER_MAX_LENGTH - 15) / card.questions.length,
-              ) - 170,
-            )
-          : answerLimit;
+        const limit =
+          question.field_key === "project_outcome_summary"
+            ? PROJECT_COMPLETION_TEXT_LIMIT + 1
+            : isCaseSustainLongAnswer(question.field_key)
+              ? Math.max(
+                  1,
+                  Math.floor(
+                    (LEANAI_COMPOSER_MAX_LENGTH - 15) / card.questions.length,
+                  ) - 170,
+                )
+              : answerLimit;
         parts.push(
           `${index + 1}) ${question.prompt} → ${(option?.label ?? chosen.text).trim().slice(0, limit)}`,
         );
@@ -909,6 +917,10 @@ export function LeanAiWorkspace({
             "Project returned to draft",
             "Open CI Project",
           ],
+          project_held: ["Project put on hold", "Open CI Project"],
+          project_resumed: ["Project resumed", "Open CI Project"],
+          project_completed: ["Project completed", "Open CI Project"],
+          project_cancelled: ["Project cancelled", "Open CI Project"],
           project_team_member_assigned: [
             "Project team member added",
             "Open CI Project",
@@ -1537,6 +1549,7 @@ export function LeanAiWorkspace({
           )}
           <LeanAiComposer
             value={draft}
+            allowProjectCompletionText={!tweak && !files.length}
             onChange={setDraft}
             disabled={
               !conversationAvailable || Boolean(error) || preparingFiles
