@@ -4897,3 +4897,185 @@ test("LeanAI assigns a CI Project team member and completes a phase only after a
     { title_snapshot: "Improve", status: "in_progress" },
   ]);
 });
+
+test("LeanAI submits, approves, returns and starts a CI Project only after explicit approval", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
+  test.setTimeout(360000);
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const rpc = async (name: string, args: Record<string, unknown>) => {
+    const result = await owner.rpc(name, args);
+    if (result.error) throw result.error;
+    return result.data;
+  };
+  await rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  const site = await owner
+    .from("organisation_units")
+    .select("id")
+    .eq("organisation_id", fixture.organisationId)
+    .eq("name", fixture.siteName)
+    .eq("unit_type", "site")
+    .single();
+  if (site.error) throw site.error;
+  const title = "Step 35 packing improvement";
+  const projectId = await rpc("create_improvement_project", {
+    target_title: title,
+    target_unit_id: site.data.id,
+    target_problem_statement: "Packing rework is too high.",
+    target_objective: "Reduce unnecessary packing rework.",
+  });
+  const methodologyId = await rpc("create_ci_project_methodology_draft", {
+    target_name: "Step 35 methodology",
+    target_code: "step35",
+  });
+  const version = await owner
+    .from("ci_project_methodology_versions")
+    .select("id")
+    .eq("methodology_id", methodologyId)
+    .single();
+  if (version.error) throw version.error;
+  for (const [index, phase] of ["Define", "Improve"].entries())
+    await rpc("add_ci_project_methodology_phase", {
+      target_methodology_version_id: version.data.id,
+      target_phase_key: phase.toLowerCase(),
+      target_title: phase,
+      target_display_order: index + 1,
+    });
+  await rpc("publish_ci_project_methodology_version", {
+    target_methodology_version_id: version.data.id,
+  });
+  await rpc("update_ci_project_draft", {
+    target_project_id: projectId,
+    target_methodology_version_id: version.data.id,
+    target_title: title,
+    target_problem_statement: "Packing rework is too high.",
+    target_objective: "Reduce unnecessary packing rework.",
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  const workspace = page.getByTestId("leanai-workspace");
+  const scope = workspace.getByTestId("leanai-workspace-scope");
+  if ((await scope.textContent())?.trim() !== fixture.siteName)
+    await selectPlatformActiveSite(page, fixture.siteName);
+  await expect(scope).toHaveText(fixture.siteName);
+  const ask = async (message: string) => {
+    await workspace.getByRole("textbox", { name: "Ask LeanAI" }).fill(message);
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+  };
+  const status = async () => {
+    const row = await owner
+      .from("ci_projects")
+      .select("status")
+      .eq("id", projectId)
+      .single();
+    if (row.error) throw row.error;
+    return row.data.status;
+  };
+  await ask("Hi, could you submit the charter for " + title + " please?");
+  const submitButton = workspace.getByRole("button", {
+    name: "Approve & Submit Charter",
+    exact: true,
+  });
+  await expect(submitButton).toBeEnabled({ timeout: 45000 });
+  expect(await status()).toBe("draft");
+  await workspace.getByRole("button", { name: "New conversation" }).click();
+  await ask("Submit the charter for " + title + ". Cancel that, thanks");
+  await expect(workspace.getByText(/OK, I won't make that change/)).toBeVisible(
+    { timeout: 45000 },
+  );
+  await expect(submitButton).toHaveCount(0);
+  expect(await status()).toBe("draft");
+  await workspace.getByRole("button", { name: "New conversation" }).click();
+  await ask("Submit the charter for Step 35 missing project");
+  await expect(workspace.getByText(/Which CI Project/).first()).toBeVisible({
+    timeout: 45000,
+  });
+  await ask("Actually use " + title);
+  await expect(submitButton).toBeEnabled({ timeout: 45000 });
+  expect(await status()).toBe("draft");
+  for (const [request, button, card, before, after] of [
+    [
+      "Submit the charter for " + title,
+      "Approve & Submit Charter",
+      "Project charter submitted",
+      "draft",
+      "submitted",
+    ],
+    [
+      "Return " + title + " to draft",
+      "Approve & Return to Draft",
+      "Project returned to draft",
+      "submitted",
+      "draft",
+    ],
+    [
+      "Submit the charter for " + title,
+      "Approve & Submit Charter",
+      "Project charter submitted",
+      "draft",
+      "submitted",
+    ],
+    [
+      "Approve " + title,
+      "Approve & Approve Project",
+      "Project approved",
+      "submitted",
+      "approved",
+    ],
+    [
+      "Return " + title + " to draft",
+      "Approve & Return to Draft",
+      "Project returned to draft",
+      "approved",
+      "draft",
+    ],
+    [
+      "Submit the charter for " + title,
+      "Approve & Submit Charter",
+      "Project charter submitted",
+      "draft",
+      "submitted",
+    ],
+    [
+      "Approve " + title,
+      "Approve & Approve Project",
+      "Project approved",
+      "submitted",
+      "approved",
+    ],
+    [
+      "Start " + title,
+      "Approve & Start Project",
+      "Project started",
+      "approved",
+      "active",
+    ],
+  ] as const) {
+    await workspace.getByRole("button", { name: "New conversation" }).click();
+    await ask(request);
+    const approval = workspace.getByRole("button", {
+      name: button,
+      exact: true,
+    });
+    await expect(approval).toBeEnabled({ timeout: 45000 });
+    expect(await status()).toBe(before);
+    await approval.click();
+    await expect(workspace.getByText(card, { exact: true })).toBeVisible({
+      timeout: 45000,
+    });
+    expect(await status()).toBe(after);
+  }
+});

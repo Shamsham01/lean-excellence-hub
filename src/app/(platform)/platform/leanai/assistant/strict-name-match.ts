@@ -127,6 +127,104 @@ export function trimRequestPoliteness(value: string): string {
   return requestPolitenessCandidates(value).at(-1) ?? value.trim();
 }
 
+// Lifecycle requests have no authored free-text fields. These additional
+// conversational edges are opt-in; the Step 1–34 vocabulary above remains
+// unchanged.
+export const LIFECYCLE_REQUEST_OPENINGS = [
+  "please go ahead and",
+  "let's go ahead and",
+  "go ahead and",
+  "i'd like you to",
+  "i want you to",
+  "i need you to",
+  "i'd like to",
+  "i want to",
+  "i need to",
+  "could we",
+  "shall we",
+  "can we",
+  "could you",
+  "would you",
+  "can you",
+  "let's",
+  "hello",
+  "kindly",
+  "please",
+  "okay",
+  "hey",
+  "hi",
+  "ok",
+  "so",
+] as const;
+export const LIFECYCLE_REQUEST_ENDINGS = [
+  "please and thank you",
+  "thanks in advance",
+  "thanks for the update",
+  "please proceed",
+  "when you can",
+  "if possible",
+  "now please",
+  "yes please",
+  "please check",
+  "thank you",
+  "please do",
+  "go ahead",
+  "for me",
+  "cheers",
+  "please",
+  "thanks",
+  "kindly",
+  "today",
+  "okay",
+  "asap",
+  "now",
+  "pls",
+  "ok",
+] as const;
+
+const lifecycleOpening = new RegExp(
+  "^(?:" +
+    LIFECYCLE_REQUEST_OPENINGS.map((p) => p.replace(/ /g, "\\s+")).join("|") +
+    ")(?=\\s|[,.!?;…—–-]|$)[\\s,.!?;…—–-]*",
+  "i",
+);
+const lifecycleEnding = new RegExp(
+  "(?:\\s+|(?<=[,.!?;…—–-])\\s*)(?:" +
+    LIFECYCLE_REQUEST_ENDINGS.map((p) => p.replace(/ /g, "\\s+")).join("|") +
+    ")[.!?,;]*\\s*$",
+  "i",
+);
+export function stripLifecycleRequestOpening(value: string): string {
+  let text = value.trim().replace(/[‘’]/g, "'");
+  for (;;) {
+    const next = text.replace(lifecycleOpening, "").trimStart();
+    if (text === next) return text;
+    text = next;
+  }
+}
+export function lifecycleRequestCandidates(value: string): string[] {
+  if (!normalizeStrictName(value)) return [];
+  const candidates: string[] = [];
+  let text = value.trim();
+  for (;;) {
+    const withoutCourtesy = text.replace(lifecycleEnding, "").trimEnd();
+    if (withoutCourtesy !== text) {
+      candidates.push(withoutCourtesy);
+      const withoutSeparator = withoutCourtesy
+        .replace(/(?:\.{3}|…|[,.;!?—–-])$/, "")
+        .trimEnd();
+      if (withoutSeparator !== withoutCourtesy)
+        candidates.push(withoutSeparator);
+      text = withoutSeparator;
+      continue;
+    }
+    const next = text.replace(/(?:\.{3}|…|[.!?])$/, "").trimEnd();
+    if (text === next) return candidates;
+    candidates.push(next);
+    text = next;
+  }
+}
+
 function safeLabel(value: string, limit = 160): string {
   const text = value
     .replace(/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi, "[redacted]")
@@ -228,6 +326,7 @@ export function resolveRequestName<T extends StrictNameEntry>(
   proposed: string | null | undefined,
   catalogue: readonly T[],
   alternateSlot?: string | null,
+  courtesyCandidates = requestPolitenessCandidates,
 ): T | null {
   // Alternate grammar is only considered when the raw slot did not identify
   // any entry. It cannot disambiguate or override a real (possibly longer)
@@ -255,7 +354,7 @@ export function resolveRequestName<T extends StrictNameEntry>(
     if (literal.length) return literal;
     const normalized = exact(value, true);
     if (normalized.length) return normalized;
-    for (const courtesy of requestPolitenessCandidates(value)) {
+    for (const courtesy of courtesyCandidates(value)) {
       const courteousLiteral = exact(courtesy, false);
       if (courteousLiteral.length) return courteousLiteral;
       const courteousNormalized = exact(courtesy, true);

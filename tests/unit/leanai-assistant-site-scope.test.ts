@@ -6,7 +6,7 @@
  * or continued from another site.
  */
 import { LEANAI_COST_CAP_MESSAGE } from "@/modules/billing/leanai-cost-cap-denial";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetPermissionResolutionStoreForTests } from "@/modules/platform-shell/permission-resolution-store";
 
@@ -139,6 +139,15 @@ vi.mock(
     prepareWorkspaceCiProjectBenefit: vi.fn(),
     applyWorkspaceCiProjectBenefit: vi.fn(),
     validateCiProjectBenefitReceipt: vi.fn(),
+  }),
+);
+vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/ci-project-lifecycle-plan",
+  async (original) => ({
+    ...(await original<
+      typeof import("@/app/(platform)/platform/leanai/assistant/ci-project-lifecycle-plan")
+    >()),
+    prepareWorkspaceCiProjectLifecycle: vi.fn(),
   }),
 );
 vi.mock(
@@ -306,6 +315,11 @@ const snapshot: LeanAiContextualSnapshot = {
 };
 
 describe("LeanAI assistant site-scoped conversation loading", () => {
+  // Warm the large server-action module in fixture setup, so the site-scope
+  // assertions measure the request, not cold Vite transformation under load.
+  beforeAll(async () => {
+    await import("@/app/(platform)/platform/leanai/assistant/actions");
+  }, 30000);
   beforeEach(() => {
     rpc.mockReset();
     loadActiveSiteContext.mockReset();
@@ -2140,6 +2154,208 @@ describe("dedicated workspace action", () => {
     },
   );
 
+  it.each([
+    [
+      "Hi, could you submit the charter for PROJ-2026-0001 please?",
+      "submit_charter",
+    ],
+    ["Could you approve PROJ-2026-0001?", "approve"],
+    ["Start PROJ-2026-0001 today, thanks", "start"],
+    ["Return PROJ-2026-0001 to draft, cheers", "return_to_draft"],
+    ["Return PROJ-2026-0001 to draft.", "return_to_draft"],
+    ["Send PROJ-2026-0001 back to draft.", "return_to_draft"],
+    ["Move PROJ-2026-0001 back to draft.", "return_to_draft"],
+    ["Put PROJ-2026-0001 back to draft.", "return_to_draft"],
+    ["Return to draft", "return_to_draft"],
+    ["Please return to draft", "return_to_draft"],
+    ["Submit the project charter for PROJ-2026-0001", "submit_charter"],
+    ["Submit charter PROJ-2026-0001", "submit_charter"],
+    ["Submit PROJ-2026-0001 charter", "submit_charter"],
+    ["Approve PROJ-2026-0001 charter", "approve"],
+    ["Approve: PROJ-2026-0001", "approve"],
+    ...[
+      "Can we",
+      "Could we",
+      "Shall we",
+      "Let's go ahead and",
+      "Go ahead and",
+      "Please go ahead and",
+      "I'd like to",
+      "I want to",
+      "I need to",
+    ].flatMap((opening) => [
+      [opening + " submit the charter for PROJ-2026-0001?", "submit_charter"],
+      [opening + " approve PROJ-2026-0001?", "approve"],
+      [opening + " start PROJ-2026-0001?", "start"],
+      [opening + " return PROJ-2026-0001 to draft?", "return_to_draft"],
+    ]),
+    ...[".", " .", "...", "…", "!", "?"].flatMap((punctuation) => [
+      ["Submit the charter for PROJ-2026-0001" + punctuation, "submit_charter"],
+      ["Approve PROJ-2026-0001" + punctuation, "approve"],
+      ["Start PROJ-2026-0001" + punctuation, "start"],
+      ["Return PROJ-2026-0001 to draft" + punctuation, "return_to_draft"],
+    ]),
+  ])(
+    "routes the lifecycle request through the trusted server planner: %s",
+    async (message, op) => {
+      const { sendLeanAiAssistantMessageAction } = await setup(false);
+      const planner = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/ci-project-lifecycle-plan")
+        ).prepareWorkspaceCiProjectLifecycle,
+      );
+      planner
+        .mockReset()
+        .mockResolvedValue({ ok: false, message: "Lifecycle planner reached" });
+      const result = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message,
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        envelope: {
+          message: expect.stringContaining("Lifecycle planner reached"),
+        },
+      });
+      expect(planner).toHaveBeenCalledWith(
+        expect.objectContaining({
+          proposal: expect.objectContaining({ type: "project." + op }),
+          userTexts: expect.arrayContaining([message]),
+        }),
+      );
+      expect(rpc.mock.calls.map(([name]) => name)).not.toEqual(
+        expect.arrayContaining(["submit_project"]),
+      );
+      expect(
+        rpc.mock.calls
+          .map(([name]) => name)
+          .some((name) =>
+            [
+              "submit_project",
+              "approve_project",
+              "start_project",
+              "return_project_to_draft",
+            ].includes(name),
+          ),
+      ).toBe(false);
+    },
+  );
+  it.each([
+    [
+      "Submit the charter for PROJ-2026-0001",
+      "submit_charter",
+      "Change it to PROJ-2026-0002",
+    ],
+    ["Approve PROJ-2026-0001", "approve", "Change to PROJ-2026-0002"],
+    ["Start PROJ-2026-0001", "start", "No, change it to PROJ-2026-0002"],
+    [
+      "Return PROJ-2026-0001 to draft.",
+      "return_to_draft",
+      "Actually change it to PROJ-2026-0002",
+    ],
+  ])(
+    "continues pending lifecycle corrections through assistant-service: %s",
+    async (request, op, correction) => {
+      const { sendLeanAiAssistantMessageAction } = await setup(false);
+      const planner = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/ci-project-lifecycle-plan")
+        ).prepareWorkspaceCiProjectLifecycle,
+      );
+      const pendingQuestion = {
+        ok: false as const,
+        message: "Which CI Project?",
+        questionCard: {
+          questions: [
+            {
+              id: "project_q",
+              field_key: "project_reference",
+              prompt: "Which CI Project?",
+              options: [{ label: "PROJ-2026-0001", value: "PROJ-2026-0001" }],
+              allow_custom: true,
+            },
+          ],
+        },
+      };
+      planner.mockReset().mockResolvedValueOnce(pendingQuestion);
+      const first = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: request,
+      });
+      expect(first).toMatchObject({
+        ok: true,
+        envelope: {
+          question_card: { questions: [{ field_key: "project_reference" }] },
+        },
+      });
+      const detail = coachSessionDetail("site-current");
+      detail.messages[0]!.content = request;
+      detail.messages.push({
+        id: "assistant-1",
+        role: "assistant",
+        content: "Which CI Project?",
+        created_at: "2026-10-02T12:00:01.000Z",
+      });
+      const previous = rpc.getMockImplementation()!;
+      rpc.mockImplementation(async (name, ...args) =>
+        name === "get_ai_session_detail"
+          ? { data: detail, error: null }
+          : previous(name, ...args),
+      );
+      planner.mockClear().mockResolvedValue({
+        ok: false,
+        message: "Lifecycle correction reached",
+      });
+      const result = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: correction,
+        sessionId: "session-1",
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        envelope: {
+          message: expect.stringContaining("Lifecycle correction reached"),
+        },
+      });
+      expect(planner).toHaveBeenCalledWith(
+        expect.objectContaining({
+          proposal: expect.objectContaining({ type: "project." + op }),
+          userTexts: expect.arrayContaining([request, correction]),
+        }),
+      );
+      expect(
+        rpc.mock.calls
+          .map(([name]) => name)
+          .some((name) =>
+            [
+              "submit_project",
+              "approve_project",
+              "start_project",
+              "return_project_to_draft",
+            ].includes(name),
+          ),
+      ).toBe(false);
+    },
+  );
+  it.each([
+    "Submit the charter for PROJ-2026-0001. Cancel that, thanks",
+    "Approve PROJ-2026-0001. Actually, cancel that",
+    "Start PROJ-2026-0001. Scratch that",
+    "Return PROJ-2026-0001 to draft. Never mind",
+  ])("withdraws lifecycle requests before the model: %s", async (message) => {
+    const { sendLeanAiAssistantMessageAction, runCoachAiTurn } =
+      await setup(false);
+    const result = await sendLeanAiAssistantMessageAction({
+      pathname: "/platform/leanai",
+      message,
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      envelope: { message: "OK, I won't make that change." },
+    });
+    expect(result).not.toHaveProperty("recordApproval");
+    expect(runCoachAiTurn).not.toHaveBeenCalled();
+  });
   it.each(ciProjectBenefitProposals)(
     "prepares $type using verified user text",
     async (proposal) => {

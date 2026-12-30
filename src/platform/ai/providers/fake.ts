@@ -736,6 +736,10 @@ function fakeWorkspaceInteractiveResponse(
       },
   };
   const maturity = maturityFixtures[request];
+  const projectLifecycle =
+    /^(?:(?:Hi,?\s+)?(?:could you\s+)?)?(Submit the charter for|Approve|Start|Return|Actually use) (Step 35 .+?)(?: to draft)?(?: please)?[.!?]?$/i.exec(
+      request,
+    );
   const projectTeam =
     /^Add (.+) to (.+) as (owner|sponsor|facilitator|member)$/.exec(request);
   const projectPhase = /^Complete the (.+) phase of (.+)$/.exec(request);
@@ -915,6 +919,7 @@ function fakeWorkspaceInteractiveResponse(
     !suggestionImplement &&
     !recognitionAward &&
     !maturity &&
+    !projectLifecycle &&
     !projectTeam &&
     !projectPhase &&
     !asksAssessment &&
@@ -1044,7 +1049,25 @@ function fakeWorkspaceInteractiveResponse(
   let questionCard = null;
   let recordProposal = null;
   let message = "The fixture did not make the required site options available.";
-  if (projectTeam || projectPhase) {
+  if (projectLifecycle) {
+    const action = /^(?:submit|actually use)/i.test(projectLifecycle[1]!)
+      ? "submit_charter"
+      : /^approve/i.test(projectLifecycle[1]!)
+        ? "approve"
+        : /^start/i.test(projectLifecycle[1]!)
+          ? "start"
+          : "return_to_draft";
+    message = "Review this project lifecycle request.";
+    recordProposal = {
+      type: "project." + action,
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      why: message,
+      project_lifecycle: { action, target: projectLifecycle[2] },
+    };
+  } else if (projectTeam || projectPhase) {
     message = "Review this CI Project change.";
     recordProposal = {
       suggestion: null,
@@ -2600,6 +2623,7 @@ function fakeWorkspaceInteractiveResponse(
             maturity_formal_submit: null,
             project_team_member_assign: null,
             project_phase_complete: null,
+            project_lifecycle: null,
             gemba_walk_start: null,
             gemba_answer_upsert: null,
             gemba_observation_create: null,
