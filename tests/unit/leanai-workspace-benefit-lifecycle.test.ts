@@ -1277,8 +1277,10 @@ describe.each(newOps)("Step 38 %s", (op) => {
       "; it's a duplicate",
     ]) {
       const r = await prep(f, [request(op) + ending]);
-      expect(r.ok).toBe(false);
-      expect(r.message).toMatch(/reasons/i);
+      expect(r).toMatchObject({
+        ok: false,
+        message: expect.stringMatching(/reasons/i),
+      });
       count++;
     }
     scoped.mockResolvedValue(false);
