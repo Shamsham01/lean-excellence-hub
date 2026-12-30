@@ -10,6 +10,7 @@ import { validateWorkspaceAttachments } from "@/modules/leanai-context/workspace
 import {
   PROJECT_COMPLETION_TURN_LIMIT,
   workspaceTextLimit,
+  PROJECT_COMPLETION_TEXT_LIMIT,
 } from "@/modules/leanai-context/assistant/project-completion-text";
 import { requestHasTrustedOrigin } from "@/platform/application-origin";
 import { getServerEnvironment } from "@/platform/env";
@@ -27,11 +28,7 @@ const payloadSchema = z
   .object({
     pathname: z.literal("/platform/leanai"),
     search: z.string().max(2000).optional(),
-    message: z
-      .string()
-      .trim()
-      .max(PROJECT_COMPLETION_TURN_LIMIT)
-      .refine((v) => v.length <= workspaceTextLimit(v)),
+    message: z.string().trim().max(PROJECT_COMPLETION_TURN_LIMIT),
     sessionId: z.string().max(100).nullable().optional(),
     idempotencyKey: z.string().max(100).optional(),
     conversationStartedAt: z.string().max(100).optional(),
@@ -40,7 +37,12 @@ const payloadSchema = z
     workspaceAnswers: z.unknown().optional(),
     workspaceRecordLinkTokens: z.unknown().optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (v) =>
+      v.message.length <= workspaceTextLimit(v.message) ||
+      (!!v.sessionId && v.message.length <= PROJECT_COMPLETION_TEXT_LIMIT + 1),
+  );
 
 function failure(
   message: string,

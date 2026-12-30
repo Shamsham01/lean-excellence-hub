@@ -123,6 +123,32 @@ describe("LeanAI workspace multipart route", () => {
       ],
     );
   });
+  it("forwards a potential continuation summary for trusted session validation, not a new long turn", async () => {
+    const summary = "x".repeat(8000);
+    expect(
+      (
+        await POST(
+          multipart({ pathname: "/platform/leanai", message: summary }),
+        )
+      ).status,
+    ).toBe(400);
+    expect(send).not.toHaveBeenCalled();
+    expect(
+      (
+        await POST(
+          multipart({
+            pathname: "/platform/leanai",
+            message: summary,
+            sessionId: "session",
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ message: summary, sessionId: "session" }),
+      [],
+    );
+  });
   it("rejects empty text without files", async () => {
     expect(
       (await POST(multipart({ pathname: "/platform/leanai", message: "" })))

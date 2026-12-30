@@ -62,8 +62,31 @@ const input = (
 });
 
 describe("LeanAI attachment prompt and fake provider", () => {
+  it.each([
+    [
+      "Hi, could you submit the forecast for Step 37 delivery improvement please?",
+      "submit_forecast",
+    ],
+    [
+      "Can we start realisation for Step 37 delivery improvement?",
+      "start_realisation",
+    ],
+    ["Mark Step 37 delivery improvement as realised.", "mark_realised"],
+  ])(
+    "provides natural Benefit lifecycle fixture %s",
+    async (request, action) => {
+      const result = await provider.createResponse(input(request!));
+      expect(result.parsedJson).toMatchObject({
+        record_proposal: {
+          type: "benefit." + action,
+          benefit_lifecycle: { action, target: "Step 37 delivery improvement" },
+        },
+      });
+    },
+  );
+
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v40");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v41");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,

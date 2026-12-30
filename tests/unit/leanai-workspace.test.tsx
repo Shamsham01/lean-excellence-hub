@@ -2128,6 +2128,27 @@ describe("LeanAI Workspace", () => {
       "Approve & Return to Draft",
     ],
     [
+      "submit_forecast",
+      "benefit_lifecycle",
+      "benefit_forecast_submitted",
+      "Benefit forecast submitted",
+      "Approve & Submit Forecast",
+    ],
+    [
+      "start_realisation",
+      "benefit_lifecycle",
+      "benefit_realisation_started",
+      "Benefit realisation started",
+      "Approve & Start Realisation",
+    ],
+    [
+      "mark_realised",
+      "benefit_lifecycle",
+      "benefit_marked_realised",
+      "Benefit marked realised",
+      "Approve & Mark Realised",
+    ],
+    [
       "hold",
       "project_lifecycle",
       "project_held",
@@ -2173,10 +2194,12 @@ describe("LeanAI Workspace", () => {
     "renders CI Project operation %s with explicit approval",
     async (op, key, recordType, title, button) => {
       const proposal = {
-        type: "project." + op,
+        type: (key === "benefit_lifecycle" ? "benefit." : "project.") + op,
         [key]: {
           target: "Yield improvement",
-          ...(key === "project_lifecycle" ? { action: op } : {}),
+          ...(key === "project_lifecycle" || key === "benefit_lifecycle"
+            ? { action: op }
+            : {}),
         },
       };
       send.mockResolvedValueOnce({
@@ -2201,7 +2224,13 @@ describe("LeanAI Workspace", () => {
         ok: true,
         recordType,
         label: "Yield improvement",
-        href: "/platform/projects/test",
+        ...(op === "submit_forecast"
+          ? { warning: "The receipt cannot prove who submitted it." }
+          : {}),
+        href:
+          key === "benefit_lifecycle"
+            ? "/platform/benefits/test"
+            : "/platform/projects/test",
       });
       mount();
       await ask("CI Project request", "Review CI Project");
@@ -2210,10 +2239,23 @@ describe("LeanAI Workspace", () => {
         screen.getByText(`Nothing is saved until you click ${button}.`),
       ).toBeVisible();
       fireEvent.click(await screen.findByRole("button", { name: button }));
-      const card = within(await screen.findByRole("region", { name: title }));
+      const region = await screen.findByRole("region", { name: title });
+      const card = within(region);
+      if (op === "submit_forecast")
+        expect(region).toHaveTextContent(
+          "The receipt cannot prove who submitted it.",
+        );
       expect(
-        card.getByRole("link", { name: "Open CI Project" }),
-      ).toHaveAttribute("href", "/platform/projects/test");
+        card.getByRole("link", {
+          name:
+            key === "benefit_lifecycle" ? "Open Benefit" : "Open CI Project",
+        }),
+      ).toHaveAttribute(
+        "href",
+        key === "benefit_lifecycle"
+          ? "/platform/benefits/test"
+          : "/platform/projects/test",
+      );
     },
   );
   it.each([

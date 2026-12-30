@@ -8,6 +8,8 @@ import {
 import {
   WORKSPACE_FIVE_S_AUDIT_TYPES,
   WORKSPACE_CI_PROJECT_BENEFIT_TYPES,
+  WORKSPACE_BENEFIT_LIFECYCLE_TYPES,
+  emptyBenefitLifecycleProposal,
   WORKSPACE_CI_PROJECT_BENEFIT_QUESTION_FIELDS,
   emptyCiProjectBenefitProposal,
   WORKSPACE_GEMBA_WALK_TYPES,
@@ -953,10 +955,15 @@ describe("CI Project team and phase envelope", () => {
       "project_team_member_assign",
       "project_phase_complete",
       "project_lifecycle",
+      "benefit_lifecycle",
     ] as const;
     for (const type of WORKSPACE_CI_PROJECT_BENEFIT_TYPES) {
       expect(schema.properties.type.enum).toContain(type);
       expect(emptyCiProjectBenefitProposal(type)?.type).toBe(type);
+    }
+    for (const type of WORKSPACE_BENEFIT_LIFECYCLE_TYPES) {
+      expect(schema.properties.type.enum).toContain(type);
+      expect(emptyBenefitLifecycleProposal(type)?.type).toBe(type);
     }
     for (const key of keys) {
       expect(schema.required).toContain(key);

@@ -63,6 +63,7 @@ export function LeanAiComposer({
   onAttach,
   allowEmptySubmit = false,
   allowProjectCompletionText = false,
+  awaitingProjectOutcome = false,
   placeholder = "Ask LeanAI about this page",
 }: {
   value: string;
@@ -76,6 +77,7 @@ export function LeanAiComposer({
   onAttach?: () => void;
   allowEmptySubmit?: boolean;
   allowProjectCompletionText?: boolean;
+  awaitingProjectOutcome?: boolean;
   placeholder?: string;
 }) {
   const inputId = useId();
@@ -158,7 +160,10 @@ export function LeanAiComposer({
               event.target.value.slice(
                 0,
                 allowProjectCompletionText
-                  ? workspaceTextLimit(event.target.value)
+                  ? workspaceTextLimit(
+                      event.target.value,
+                      awaitingProjectOutcome,
+                    )
                   : LEANAI_COMPOSER_MAX_LENGTH,
               ),
             )
@@ -186,7 +191,7 @@ export function LeanAiComposer({
               if (
                 target.value.length - (end - start) >=
                 (allowProjectCompletionText
-                  ? workspaceTextLimit(target.value)
+                  ? workspaceTextLimit(target.value, awaitingProjectOutcome)
                   : LEANAI_COMPOSER_MAX_LENGTH)
               ) {
                 return;

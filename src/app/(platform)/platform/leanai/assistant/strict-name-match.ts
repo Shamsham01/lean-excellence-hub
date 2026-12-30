@@ -218,7 +218,7 @@ export function lifecycleRequestCandidates(value: string): string[] {
       text = withoutSeparator;
       continue;
     }
-    const next = text.replace(/(?:\.{3}|…|[.!?])$/, "").trimEnd();
+    const next = text.replace(/(?:\.{3}|…|[.!?;])$/, "").trimEnd();
     if (text === next) return candidates;
     candidates.push(next);
     text = next;
