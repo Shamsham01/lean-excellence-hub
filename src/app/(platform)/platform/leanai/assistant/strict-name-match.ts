@@ -131,10 +131,18 @@ export function trimRequestPoliteness(value: string): string {
 // conversational edges are opt-in; the Step 1–34 vocabulary above remains
 // unchanged.
 export const LIFECYCLE_REQUEST_OPENINGS = [
+  "please go ahead and",
+  "let's go ahead and",
+  "go ahead and",
   "i'd like you to",
   "i want you to",
   "i need you to",
   "i'd like to",
+  "i want to",
+  "i need to",
+  "could we",
+  "shall we",
+  "can we",
   "could you",
   "would you",
   "can you",
@@ -161,6 +169,7 @@ export const LIFECYCLE_REQUEST_ENDINGS = [
   "thank you",
   "please do",
   "go ahead",
+  "for me",
   "cheers",
   "please",
   "thanks",
@@ -209,7 +218,7 @@ export function lifecycleRequestCandidates(value: string): string[] {
       text = withoutSeparator;
       continue;
     }
-    const next = text.replace(/[?!]$/, "").trimEnd();
+    const next = text.replace(/(?:\.{3}|…|[.!?])$/, "").trimEnd();
     if (text === next) return candidates;
     candidates.push(next);
     text = next;

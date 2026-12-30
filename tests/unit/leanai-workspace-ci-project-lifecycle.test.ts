@@ -18,6 +18,8 @@ import {
   applyWorkspaceCiProjectLifecycle,
   validateCiProjectLifecycleReceipt,
   ciProjectLifecycleIntent,
+  ciProjectLifecycleRoutingIntent,
+  ciProjectLifecycleCorrection,
   ciProjectLifecycleOutOfScope,
   ciProjectLifecycleCancelledSince,
 } from "@/app/(platform)/platform/leanai/assistant/ci-project-lifecycle-plan";
@@ -1457,3 +1459,305 @@ it.each(["submit_charter", "approve", "start", "return_to_draft"] as const)(
     }
   },
 );
+
+describe.each([
+  "submit_charter",
+  "approve",
+  "start",
+  "return_to_draft",
+] as const)("lifecycle review %s", (op) => {
+  it("resolves terminal punctuation without shortening catalogue names", async () => {
+    const f = fixture(op);
+    const forms = {
+      submit_charter: [
+        "Submit the charter for X",
+        "Submit X for approval",
+        "Submit the project charter for X",
+        "Submit charter X",
+        "Submit X charter",
+        "Submit the X charter",
+      ],
+      approve: [
+        "Approve X",
+        "Approve the charter of X",
+        "Approve the X charter",
+        "Approve X charter",
+        "Approve: X",
+      ],
+      start: ["Start X", "Start the project X"],
+      return_to_draft: [
+        "Return X to draft",
+        "Send X back to draft",
+        "Move X back to draft",
+        "Put X back to draft",
+        "Return the project X to draft",
+        "Return X back to draft",
+        "Please Return X to draft",
+        "Could you return X to draft",
+        "return X to draft",
+      ],
+    }[op];
+    let count = 0;
+    for (const form of forms)
+      for (const name of ["PROJ-2026-0007", "Guard retrofit"])
+        for (const suffix of [".", " .", "...", "…", "!", "?", " for me"]) {
+          const text = form.replace("X", name) + suffix;
+          f.c.userTexts = [text];
+          expect(
+            await prepareWorkspaceCiProjectLifecycle(f.c),
+            text,
+          ).toMatchObject({
+            ok: true,
+            ciProjectLifecyclePlan: { projectId: f.projectId, operation: op },
+          });
+          expect(await ciProjectLifecycleRoutingIntent(f.c, text), text).toBe(
+            op,
+          );
+          if (name.startsWith("PROJ-"))
+            expect(ciProjectLifecycleIntent(text), text).toBe(op);
+          count++;
+        }
+    for (const form of forms)
+      for (const suffix of [".", "...", "…", " for me"]) {
+        f.c.userTexts = [
+          form.replace("X", "Guard retrofit Phase Two") + suffix,
+        ];
+        expect(
+          (await prepareWorkspaceCiProjectLifecycle(f.c)).ok,
+          f.c.userTexts[0],
+        ).toBe(false);
+        count++;
+      }
+    if (op === "submit_charter" || op === "approve") {
+      f.c.userTexts = [
+        (op === "submit_charter" ? "Submit" : "Approve") +
+          " charter Guard retrofit charter",
+      ];
+      expect((await prepareWorkspaceCiProjectLifecycle(f.c)).ok).toBe(false);
+      count++;
+    }
+    // Literal names with terminal punctuation, or a courtesy-looking suffix,
+    // take precedence over a shorter title.
+    for (const title of [
+      "Guard retrofit.",
+      "Guard retrofit...",
+      "Guard retrofit…",
+      "Guard retrofit for me",
+      "Can we improve guards",
+    ]) {
+      const other = {
+        ...f.row,
+        id: randomUUID(),
+        project_number: "PROJ-2026-0012",
+        title,
+      };
+      f.tables.ci_projects!.push(other);
+      f.tables.ci_project_team_assignments!.push({
+        ...f.owner,
+        id: randomUUID(),
+        project_id: other.id,
+      });
+      f.c.userTexts = [requestFor(op, title)];
+      f.c.proposal = proposal(op, { target: other.project_number });
+      expect(
+        await prepareWorkspaceCiProjectLifecycle(f.c),
+        title,
+      ).toMatchObject({
+        ok: true,
+        ciProjectLifecyclePlan: { projectId: other.id },
+      });
+      count++;
+      f.tables.ci_projects!.pop();
+      f.tables.ci_project_team_assignments!.pop();
+    }
+    console.info("Step 35 review punctuation/grammar", op, count, "passed");
+    expect(f.write).not.toHaveBeenCalled();
+  });
+  it("recognises the new collaborative and everyday openings", async () => {
+    const f = fixture(op);
+    let count = 0;
+    for (const opening of [
+      "Can we",
+      "Could we",
+      "Shall we",
+      "Let's go ahead and",
+      "Go ahead and",
+      "Please go ahead and",
+      "I'd like to",
+      "I want to",
+      "I need to",
+    ])
+      for (const courtesy of ["", " please?"]) {
+        const text = opening + " " + requestFor(op, "PROJ-2026-0007");
+        f.c.userTexts = [text + courtesy];
+        expect(
+          await prepareWorkspaceCiProjectLifecycle(f.c),
+          f.c.userTexts[0],
+        ).toMatchObject({
+          ok: true,
+          ciProjectLifecyclePlan: { operation: op, projectId: f.projectId },
+        });
+        expect(ciProjectLifecycleIntent(f.c.userTexts[0]!)).toBe(op);
+        expect(
+          await ciProjectLifecycleRoutingIntent(f.c, f.c.userTexts[0]!),
+        ).toBe(op);
+        count++;
+      }
+    console.info("Step 35 review openings", op, count, "passed");
+    expect(f.write).not.toHaveBeenCalled();
+  });
+  it("retargets a pending lifecycle request, never falls back after a correction", async () => {
+    const f = fixture(op);
+    const corrected = {
+      ...f.row,
+      id: randomUUID(),
+      project_number: "PROJ-2026-0008",
+      title: "Other project",
+    };
+    const ambiguous = {
+      ...corrected,
+      id: randomUUID(),
+      project_number: "PROJ-2026-0009",
+      title: "Ambiguous project",
+    };
+    const wrong = {
+      ...corrected,
+      id: randomUUID(),
+      project_number: "PROJ-2026-0010",
+      title: "Cancelled project",
+      status: "cancelled",
+    };
+    for (const row of [
+      corrected,
+      ambiguous,
+      { ...ambiguous, id: randomUUID(), project_number: "PROJ-2026-0011" },
+      wrong,
+    ]) {
+      f.tables.ci_projects!.push(row);
+      f.tables.ci_project_team_assignments!.push({
+        ...f.owner,
+        id: randomUUID(),
+        project_id: row.id,
+      });
+    }
+    let count = 0;
+    for (const prefix of [
+      "Change it to",
+      "Change to",
+      "No, change it to",
+      "Actually change it to",
+    ])
+      for (const [target, number, valid] of [
+        [corrected.project_number, corrected.project_number, true],
+        [corrected.title, corrected.project_number, true],
+        ["PROJ-2026-9999", "PROJ-2026-9999", false],
+        [ambiguous.title, ambiguous.title, false],
+        [wrong.project_number, wrong.project_number, false],
+      ] as const)
+        for (const model of [null, number, f.row.project_number])
+          for (const courtesy of ["", ", thanks"]) {
+            const correction = prefix + " " + target + courtesy;
+            f.c.userTexts = [requestFor(op, f.row.project_number), correction];
+            f.c.proposal = proposal(op, { target: model });
+            expect(ciProjectLifecycleCorrection(correction), correction).toBe(
+              true,
+            );
+            const result = await prepareWorkspaceCiProjectLifecycle(f.c);
+            const expected = valid && model !== f.row.project_number;
+            expect(result.ok, correction + " / " + model).toBe(expected);
+            if (result.ok)
+              expect(result.ciProjectLifecyclePlan.projectId).toBe(
+                corrected.id,
+              );
+            count++;
+          }
+    for (const text of [
+      "Change it to PROJ-2026-0008",
+      "Edit the charter of PROJ-2026-0007",
+      "Update PROJ-2026-0007",
+    ]) {
+      f.c.userTexts = [text];
+      expect((await prepareWorkspaceCiProjectLifecycle(f.c)).ok).toBe(false);
+      count++;
+    }
+    console.info("Step 35 review corrections", op, count, "passed");
+    expect(f.write).not.toHaveBeenCalled();
+  });
+  it("honours additional lifecycle-specific withdrawals", async () => {
+    const f = fixture(op);
+    let count = 0;
+    for (const phrase of [
+      "Cancel the request",
+      "Cancel this request",
+      "Hold off",
+      "Not now",
+    ])
+      for (const suffix of ["", ", thanks", " please."])
+        for (const mode of ["next", "card", "same"]) {
+          const base = requestFor(op, f.row.project_number);
+          const msg = phrase + suffix;
+          f.c.userTexts =
+            mode === "same"
+              ? [base + ". " + msg]
+              : [
+                  base,
+                  mode === "card" ? "My answers: 1) Confirm? → " + msg : msg,
+                ];
+          expect(
+            await prepareWorkspaceCiProjectLifecycle(f.c),
+            f.c.userTexts.join(" / "),
+          ).toEqual({ ok: false, message: "OK, I won't make that change." });
+          count++;
+        }
+    console.info("Step 35 review withdrawals", op, count, "passed");
+    expect(f.write).not.toHaveBeenCalled();
+  });
+});
+it("asks for and accepts a project after an unnamed return request", async () => {
+  const f = fixture("return_to_draft", { target: null });
+  let count = 0;
+  for (const text of [
+    "Return to draft",
+    "Please return to draft",
+    "Return to draft.",
+    "Can we return to draft?",
+  ]) {
+    f.c.userTexts = [text];
+    expect(ciProjectLifecycleIntent(text)).toBe("return_to_draft");
+    expect(await ciProjectLifecycleRoutingIntent(f.c, text)).toBe(
+      "return_to_draft",
+    );
+    const result = await prepareWorkspaceCiProjectLifecycle(f.c);
+    expect(result).toMatchObject({
+      ok: false,
+      questionCard: {
+        questions: [
+          {
+            field_key: "project_reference",
+            options: expect.arrayContaining([
+              expect.objectContaining({
+                label: expect.stringContaining("Guard retrofit"),
+              }),
+            ]),
+          },
+        ],
+      },
+    });
+    for (const answer of [
+      "PROJ-2026-0007",
+      "My answers: 1) Which CI Project? → PROJ-2026-0007",
+    ]) {
+      f.c.userTexts = [text, answer];
+      expect(await prepareWorkspaceCiProjectLifecycle(f.c)).toMatchObject({
+        ok: true,
+        ciProjectLifecyclePlan: {
+          projectId: f.projectId,
+          operation: "return_to_draft",
+        },
+      });
+      count++;
+    }
+  }
+  console.info("Step 35 review unnamed return", count, "passed");
+  expect(f.write).not.toHaveBeenCalled();
+});

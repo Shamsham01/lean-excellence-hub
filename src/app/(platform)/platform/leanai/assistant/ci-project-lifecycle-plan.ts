@@ -12,6 +12,7 @@ import {
   lifecycleRequestCandidates,
   matchStrictSlots,
   normalizeStrictName,
+  requestPolitenessCandidates,
   resolveRequestName,
   stripLifecycleRequestOpening,
   strictNameOptions,
@@ -79,12 +80,17 @@ export function ciProjectLifecycleWithdrawn(text: string): boolean {
   if (/^my answers:/i.test(text))
     return cardAnswerValues(text).some(ciProjectLifecycleWithdrawn);
   const check = (value: string) =>
-    isWithdrawn(value) ||
-    isWithdrawn(
-      stripLifecycleRequestOpening(
-        lifecycleRequestCandidates(value).at(-1) ?? value,
-      ),
-    );
+    [
+      value,
+      ...lifecycleRequestCandidates(value),
+      ...requestPolitenessCandidates(value),
+    ].some((candidate) => {
+      const clause = stripLifecycleRequestOpening(candidate);
+      return (
+        isWithdrawn(clause) ||
+        /^(?:cancel (?:the|this) request|hold off|not now)[.!?]*$/i.test(clause)
+      );
+    });
   if (check(text)) return true;
   // A later standalone cancellation sentence withdraws even if followed by
   // another explanatory sentence. Quoted project names remain protected.
@@ -94,11 +100,23 @@ export function ciProjectLifecycleWithdrawn(text: string): boolean {
     .some((clause) => check(clause));
 }
 const correctionPrefix =
-  /^(?:(?:no|actually|sorry|rather|instead)[,:\s]+)*(?:use|make it|switch(?: to)?|change(?: to)?|i meant|i mean|choose|select)\s+|^(?:actually|no|sorry|rather|instead)[,:\s]+/i;
+  /^(?:(?:no|actually|sorry|rather|instead)[,:\s]+)*(?:use|make it|switch(?: to)?|change(?: (?:it )?to)?|i meant|i mean|choose|select)\s+|^(?:actually|no|sorry|rather|instead)[,:\s]+/i;
+
+// An explicit retargeting instruction is only a correction when a lifecycle
+// request is pending. Do not confuse it with editing the project's charter.
+function changeTarget(text: string) {
+  return matchStrictSlots(
+    /^(?:(?:no|actually|sorry|rather|instead)[,:\s]+)*change\s+(?:it\s+)?to\s+(.+)$/is,
+    stripLifecycleRequestOpening(text),
+  )?.[1];
+}
 
 // Captures the complete target, without deleting potential name suffixes.
 function parseRequest(text: string): Request | null {
-  const r = stripLifecycleRequestOpening(text);
+  const r = stripLifecycleRequestOpening(text).replace(
+    /^(submit|approve|start|return|send|move|put)\s*:\s*/i,
+    "$1 ",
+  );
   const masked = quoteMask(r);
   if (
     /^(?:cancel|complete|finish|close|edit|change|update)\s+(?:the\s+)?(?:action|suggestion|benefit|finding|gemba walk|5s audit|maturity assessment)\b/i.test(
@@ -143,7 +161,7 @@ function parseRequest(text: string): Request | null {
     return { operation: null, outOfScope: true };
   const submit =
     matchStrictSlots(
-      /^submit\s+(?:the\s+)?charter\s+(?:for|of|on)\s+(.+)$/is,
+      /^submit\s+(?:the\s+)?(?:project\s+)?charter\s+(?:for|of|on)\s+(.+)$/is,
       r,
     ) ?? matchStrictSlots(/^submit\s+(.+)$/is, r);
   if (submit) return { operation: "submit_charter", target: submit[1] };
@@ -167,21 +185,21 @@ function parseRequest(text: string): Request | null {
         candidate,
       );
     if (back) return { operation: "return_to_draft", target: back[1] };
+    if (/^return(?:\s+back)?\s+to\s+draft$/i.test(candidate))
+      return { operation: "return_to_draft" };
   }
   if (/^submit(?:\s+(?:the\s+)?charter)?$/i.test(r))
     return { operation: "submit_charter" };
   if (/^approve$/i.test(r)) return { operation: "approve" };
   if (/^start(?:\s+(?:the\s+)?project)?$/i.test(r))
     return { operation: "start" };
-  if (/^return(?:\s+back)?\s+to\s+draft$/i.test(r))
-    return { operation: "return_to_draft" };
   return null;
 }
 function resolveProject<T extends StrictNameEntry>(
   slot: string | undefined,
   proposed: string | null,
   catalogue: T[],
-  submitForApproval = false,
+  operation: Operation | null = null,
   allowRequestGrammar = true,
 ) {
   if (!slot) return null;
@@ -195,15 +213,38 @@ function resolveProject<T extends StrictNameEntry>(
     allowRequestGrammar ? grammar : undefined,
     (value) => {
       const candidates = lifecycleRequestCandidates(value);
-      return submitForApproval
-        ? [
-            ...candidates,
-            ...[value, ...candidates].flatMap((candidate) => {
-              const stripped = candidate.replace(/\s+for approval[.!?]*$/i, "");
-              return stripped === candidate ? [] : [stripped];
-            }),
-          ]
-        : candidates;
+      if (!allowRequestGrammar) return candidates;
+      // Only consider exterior charter syntax after trying the literal slot.
+      // Captures inside quotes are never shortened.
+      return [
+        ...candidates,
+        ...[value, ...candidates].flatMap((candidate) => {
+          const alternatives: string[] = [];
+          if (operation === "submit_charter" || operation === "approve") {
+            const suffix = matchStrictSlots(
+              /^(.+)\s+charter$/is,
+              candidate,
+            )?.[1];
+            const prefix = matchStrictSlots(
+              /^(?:the\s+)?(?:project\s+)?charter\s+(.+)$/is,
+              candidate,
+            )?.[1];
+            // Each construction removes just its own grammar boundary, never
+            // both ends of a potentially longer name.
+            if (suffix) {
+              alternatives.push(suffix);
+              const withoutArticle = suffix.replace(/^the\s+/i, "");
+              if (withoutArticle !== suffix) alternatives.push(withoutArticle);
+            }
+            if (prefix) alternatives.push(prefix);
+          }
+          if (operation === "submit_charter") {
+            const stripped = candidate.replace(/\s+for approval[.!?]*$/i, "");
+            if (stripped !== candidate) alternatives.push(stripped);
+          }
+          return alternatives;
+        }),
+      ];
     },
   );
 }
@@ -218,12 +259,17 @@ function explicitModule(text: string) {
   const r = stripLifecycleRequestOpening(quoteMask(text));
   return /\b(?:PROJ-\d[\d-]*|ci project|project|charter)\b/i.test(r);
 }
+function unnamedReturn(request: Request | null) {
+  return request?.operation === "return_to_draft" && !request.target;
+}
 // Narrow deterministic routing before the model: title-only requests are
 // handled by the planner's actual catalogue, not by a guessed module.
 export function ciProjectLifecycleIntent(text: string): Operation | null {
-  if (ciProjectLifecycleWithdrawn(text) || !explicitModule(text)) return null;
+  if (ciProjectLifecycleWithdrawn(text)) return null;
   const r = parseRequest(text);
-  return r?.operation ?? null;
+  return explicitModule(text) || unnamedReturn(r)
+    ? (r?.operation ?? null)
+    : null;
 }
 export async function ciProjectLifecycleRoutingIntent(
   c: CiProjectAccessContext,
@@ -231,7 +277,11 @@ export async function ciProjectLifecycleRoutingIntent(
 ): Promise<Operation | null> {
   if (ciProjectLifecycleWithdrawn(text) || otherModule(text)) return null;
   const direct = parseRequest(text);
-  if (direct && explicitModule(text) && !direct.outOfScope)
+  if (
+    direct &&
+    (explicitModule(text) || unnamedReturn(direct)) &&
+    !direct.outOfScope
+  )
     return direct.operation ?? "submit_charter";
   if (
     !direct &&
@@ -247,12 +297,7 @@ export async function ciProjectLifecycleRoutingIntent(
     return parsed &&
       !parsed.outOfScope &&
       parsed.target &&
-      resolveProject(
-        parsed.target,
-        null,
-        catalogue,
-        parsed.operation === "submit_charter",
-      )
+      resolveProject(parsed.target, null, catalogue, parsed.operation)
       ? (parsed.operation ?? "submit_charter")
       : null;
   } catch {
@@ -263,9 +308,10 @@ export function ciProjectLifecycleCorrection(text: string) {
   const request = stripLifecycleRequestOpening(text);
   return (
     !otherModule(text) &&
-    !parseRequest(text) &&
-    (correctionPrefix.test(request) ||
-      /\bPROJ-\d[\d-]*\b/i.test(quoteMask(request)))
+    (Boolean(changeTarget(text)) ||
+      (!parseRequest(text) &&
+        (correctionPrefix.test(request) ||
+          /\bPROJ-\d[\d-]*\b/i.test(quoteMask(request)))))
   );
 }
 export function ciProjectLifecycleSelectedAction(
@@ -431,17 +477,19 @@ function userRequest(
       request = { operation: null, outOfScope: true };
       continue;
     }
+    const retarget = request && !request.outOfScope && changeTarget(text);
+    if (retarget && request) {
+      request.target = correctionSlot(text, catalogue);
+      request.literalTarget = true;
+      continue;
+    }
     const parsed = parseWithPreamble(text, catalogue);
     if (
       parsed &&
       (explicitModule(text) ||
+        unnamedReturn(parsed) ||
         (parsed.target &&
-          (resolveProject(
-            parsed.target,
-            null,
-            catalogue,
-            parsed.operation === "submit_charter",
-          ) ||
+          (resolveProject(parsed.target, null, catalogue, parsed.operation) ||
             catalogue.some((entry) =>
               [entry.name, ...entry.aliases].some(
                 (name) =>
@@ -641,7 +689,7 @@ export async function prepareWorkspaceCiProjectLifecycle(
       request.target,
       c.proposal.project_lifecycle.target,
       catalogue,
-      request.operation === "submit_charter" && !request.literalTarget,
+      request.operation,
       !request.literalTarget,
     );
     if (
