@@ -1,5 +1,7 @@
 "use client";
 
+import { PROJECT_COMPLETION_TEXT_LIMIT } from "@/modules/leanai-context/assistant/project-completion-text";
+
 import { useId, useRef, useState, type ReactNode } from "react";
 
 import {
@@ -217,14 +219,19 @@ export function LeanAiQuestionCard({
   const answer = answers[index];
   // New case fields can use the remaining text-turn capacity. Older cards
   // retain their existing input limits.
-  const longAnswer = isCaseSustainLongAnswer(current.field_key);
-  const answerMax = longAnswer
-    ? Math.max(
-        1,
-        Math.floor((LEANAI_COMPOSER_MAX_LENGTH - 15) / card.questions.length) -
-          170,
-      )
-    : 500;
+  const completionAnswer = current.field_key === "project_outcome_summary";
+  const longAnswer =
+    completionAnswer || isCaseSustainLongAnswer(current.field_key);
+  const answerMax = completionAnswer
+    ? PROJECT_COMPLETION_TEXT_LIMIT + 1
+    : longAnswer
+      ? Math.max(
+          1,
+          Math.floor(
+            (LEANAI_COMPOSER_MAX_LENGTH - 15) / card.questions.length,
+          ) - 170,
+        )
+      : 500;
 
   function select(next: LeanAiQuestionsAction["answers"][number]) {
     const selected = answers.slice();

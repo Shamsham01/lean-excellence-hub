@@ -737,7 +737,7 @@ function fakeWorkspaceInteractiveResponse(
   };
   const maturity = maturityFixtures[request];
   const projectLifecycle =
-    /^(?:(?:Hi,?\s+)?(?:could you\s+)?)?(Submit the charter for|Approve|Start|Return|Actually use) (Step 35 .+?)(?: to draft)?(?: please)?[.!?]?$/i.exec(
+    /^(?:(?:Hi,?\s+)?(?:(?:could you|can we)\s+)?)?(Submit the charter for|Approve|Start|Return|Actually use|Hold|Resume|Complete|Cancel|Put) (Step (?:35|36) .+?)(?: to draft| on hold)?(?: please)?(?:\s*:\s*(.*))?[.!?]?$/i.exec(
       request,
     );
   const projectTeam =
@@ -1056,7 +1056,15 @@ function fakeWorkspaceInteractiveResponse(
         ? "approve"
         : /^start/i.test(projectLifecycle[1]!)
           ? "start"
-          : "return_to_draft";
+          : /^(?:hold|put)/i.test(projectLifecycle[1]!)
+            ? "hold"
+            : /^resume/i.test(projectLifecycle[1]!)
+              ? "resume"
+              : /^complete/i.test(projectLifecycle[1]!)
+                ? "complete"
+                : /^cancel/i.test(projectLifecycle[1]!)
+                  ? "cancel"
+                  : "return_to_draft";
     message = "Review this project lifecycle request.";
     recordProposal = {
       type: "project." + action,
@@ -1065,7 +1073,17 @@ function fakeWorkspaceInteractiveResponse(
       unit: null,
       setup: null,
       why: message,
-      project_lifecycle: { action, target: projectLifecycle[2] },
+      project_lifecycle: {
+        action,
+        target: projectLifecycle[2],
+        ...(action === "complete"
+          ? {
+              outcome_summary: projectLifecycle[3] ?? null,
+              lessons_learned: null,
+              sustainment_summary: null,
+            }
+          : {}),
+      },
     };
   } else if (projectTeam || projectPhase) {
     message = "Review this CI Project change.";

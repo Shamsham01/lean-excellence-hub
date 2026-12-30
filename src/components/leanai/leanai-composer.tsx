@@ -7,6 +7,10 @@ import { Paperclip } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import {
+  workspaceTextLimit,
+  PROJECT_COMPLETION_TURN_LIMIT,
+} from "@/modules/leanai-context/assistant/project-completion-text";
 
 export const LEANAI_COMPOSER_MAX_LENGTH = 2000;
 
@@ -58,6 +62,7 @@ export function LeanAiComposer({
   showAttachment = true,
   onAttach,
   allowEmptySubmit = false,
+  allowProjectCompletionText = false,
   placeholder = "Ask LeanAI about this page",
 }: {
   value: string;
@@ -70,6 +75,7 @@ export function LeanAiComposer({
   showAttachment?: boolean;
   onAttach?: () => void;
   allowEmptySubmit?: boolean;
+  allowProjectCompletionText?: boolean;
   placeholder?: string;
 }) {
   const inputId = useId();
@@ -137,14 +143,25 @@ export function LeanAiComposer({
           id={inputId}
           rows={1}
           value={value}
-          maxLength={LEANAI_COMPOSER_MAX_LENGTH}
+          maxLength={
+            allowProjectCompletionText
+              ? PROJECT_COMPLETION_TURN_LIMIT
+              : LEANAI_COMPOSER_MAX_LENGTH
+          }
           disabled={disabled || sending}
           placeholder={disabled ? "AI conversation unavailable" : placeholder}
           aria-describedby={hintId}
           data-testid="leanai-assistant-input"
           className="[field-sizing:content] max-h-32 min-h-10 min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-1 py-2 shadow-none"
           onChange={(event) =>
-            onChange(event.target.value.slice(0, LEANAI_COMPOSER_MAX_LENGTH))
+            onChange(
+              event.target.value.slice(
+                0,
+                allowProjectCompletionText
+                  ? workspaceTextLimit(event.target.value)
+                  : LEANAI_COMPOSER_MAX_LENGTH,
+              ),
+            )
           }
           onKeyDown={(event) => {
             const action = composerEnterAction(
@@ -168,7 +185,9 @@ export function LeanAiComposer({
               const { selectionStart: start, selectionEnd: end } = target;
               if (
                 target.value.length - (end - start) >=
-                LEANAI_COMPOSER_MAX_LENGTH
+                (allowProjectCompletionText
+                  ? workspaceTextLimit(target.value)
+                  : LEANAI_COMPOSER_MAX_LENGTH)
               ) {
                 return;
               }

@@ -40,18 +40,35 @@ type Project = Database["public"]["Tables"]["ci_projects"]["Row"];
 type Operation = NonNullable<
   WorkspaceProjectLifecycleProposal["project_lifecycle"]["action"]
 >;
-const ops = ["submit_charter", "approve", "start", "return_to_draft"] as const;
+const ops = [
+  "submit_charter",
+  "approve",
+  "start",
+  "return_to_draft",
+  "hold",
+  "resume",
+  "complete",
+  "cancel",
+] as const;
 const outcomes = {
   submit_charter: "submitted",
   approve: "approved",
   start: "active",
   return_to_draft: "draft",
+  hold: "on_hold",
+  resume: "active",
+  complete: "completed",
+  cancel: "cancelled",
 } as const;
 const actionNames = {
   submit_charter: "Submit charter",
   approve: "Approve project",
   start: "Start project",
   return_to_draft: "Return to draft",
+  hold: "Put on hold",
+  resume: "Resume project",
+  complete: "Complete project",
+  cancel: "Cancel project",
 } as const;
 const root = "/platform/projects";
 const stale =
@@ -67,37 +84,118 @@ const exception = (error: unknown) =>
       : "The CI Project could not be verified safely. Open the CI Project to check.",
   );
 const opFor = (c: Context) => c.proposal.type.slice(8) as Operation;
+type CompletionText = {
+  outcome_summary: string;
+  lessons_learned: string | null;
+  sustainment_summary: string | null;
+};
 type Request = {
   operation: Operation | null;
   target?: string | undefined;
   literalTarget?: boolean;
   multiple?: boolean;
   outOfScope?: boolean;
+  reasonProvided?: boolean;
+  reasonTarget?: string;
+  completion?: CompletionText;
 };
 const quoteMask = (text: string) =>
   text.replace(/"[^"]*"|“[^”]*”|‘[^’]*’|(?<!\w)'[^']*'(?!\w)/gu, " ");
+function completionParts(text: string) {
+  const r = stripLifecycleRequestOpening(text);
+  const m = matchStrictSlots(
+    /^(complete|finish|close)\s+(.+?)(?:\s+with outcome\s+|,\s*outcome\s*:\s*|\s*:\s*)(.*)$/is,
+    r,
+  );
+  if (!m) return null;
+  return { command: m[1] + " " + m[2], value: m[3]! };
+}
+function completionText(value: string): CompletionText {
+  // Labelled optional fields only; keep the user's wording, including courtesy.
+  const fields: CompletionText = {
+    outcome_summary: value,
+    lessons_learned: null,
+    sustainment_summary: null,
+  };
+  const re =
+    /(?:[,;]\s*|\n\s*|\s+)(lessons learned|sustainment(?: summary)?)\s*:\s*/gi;
+  let last = 0;
+  let field: keyof CompletionText = "outcome_summary";
+  const masked = value.replace(
+    /"[^"]*"|“[^”]*”|‘[^’]*’|(?<!\w)'[^']*'(?!\w)/gu,
+    (q) => "�".repeat(q.length),
+  );
+  // Use indices from the original string; quoted labels are content.
+  for (const m of masked.matchAll(re)) {
+    fields[field] = value.slice(last, m.index).trim();
+    field = m[1]!.toLowerCase().startsWith("lessons")
+      ? "lessons_learned"
+      : "sustainment_summary";
+    last = m.index + m[0].length;
+  }
+  fields[field] = value.slice(last).trim();
+  return fields;
+}
+const lifecycleWithdrawalClause = (value: string) =>
+  [
+    value,
+    ...lifecycleRequestCandidates(value),
+    ...requestPolitenessCandidates(value),
+  ].some((candidate) => {
+    const clause = stripLifecycleRequestOpening(candidate);
+    return (
+      isWithdrawn(clause) ||
+      /^(?:cancel (?:the|this) request(?: for .+)?|hold off|not now)[.!?]*$/i.test(
+        clause,
+      )
+    );
+  });
+function outcomeCardValue(text: string) {
+  return /^my answers:\s*1\)\s*what outcome summary should i record for .+? → ([\s\S]*)$/i.exec(
+    text,
+  )?.[1];
+}
+export function ciProjectLifecycleStandaloneWithdrawal(text: string) {
+  const value = outcomeCardValue(text) ?? text;
+  // Free-text outcome answers may contain cancel words; only a cancellation
+  // clause at the start of the answer can withdraw it.
+  const first =
+    stripLifecycleRequestOpening(value)
+      .replace(/^(?:actually|no)[, ]+/i, "")
+      .split(/[.!?;\n]+|,\s*/)[0] ?? "";
+  return lifecycleWithdrawalClause(value) && lifecycleWithdrawalClause(first);
+}
+export function ciProjectLifecycleHasOutcome(text: string): boolean {
+  const parts = completionParts(text);
+  return (
+    (!!parts && parseRequest(parts.command)?.operation === "complete") ||
+    /^change the outcome to\s+/i.test(stripLifecycleRequestOpening(text)) ||
+    outcomeCardValue(text) !== undefined
+  );
+}
 export function ciProjectLifecycleWithdrawn(text: string): boolean {
+  if (outcomeCardValue(text) !== undefined)
+    return ciProjectLifecycleStandaloneWithdrawal(text);
+  if (
+    ciProjectLifecycleHasOutcome(text) ||
+    /^change the outcome to\s+/i.test(stripLifecycleRequestOpening(text))
+  )
+    return false;
+  if (
+    /^\s*(?:(?:actually|no)[, ]+)?cancel (?:the|this) request for\s+.+$/i.test(
+      stripLifecycleRequestOpening(text),
+    )
+  )
+    return true;
   if (/^my answers:/i.test(text))
     return cardAnswerValues(text).some(ciProjectLifecycleWithdrawn);
-  const check = (value: string) =>
-    [
-      value,
-      ...lifecycleRequestCandidates(value),
-      ...requestPolitenessCandidates(value),
-    ].some((candidate) => {
-      const clause = stripLifecycleRequestOpening(candidate);
-      return (
-        isWithdrawn(clause) ||
-        /^(?:cancel (?:the|this) request|hold off|not now)[.!?]*$/i.test(clause)
-      );
-    });
-  if (check(text)) return true;
+  if (lifecycleWithdrawalClause(text)) return true;
   // A later standalone cancellation sentence withdraws even if followed by
   // another explanatory sentence. Quoted project names remain protected.
   return quoteMask(text)
     .split(/[.!?;\n]+/)
     .slice(1)
-    .some((clause) => check(clause));
+    .some((clause) => lifecycleWithdrawalClause(clause));
 }
 const correctionPrefix =
   /^(?:(?:no|actually|sorry|rather|instead)[,:\s]+)*(?:use|make it|switch(?: to)?|change(?: (?:it )?to)?|i meant|i mean|choose|select)\s+|^(?:actually|no|sorry|rather|instead)[,:\s]+/i;
@@ -113,13 +211,14 @@ function changeTarget(text: string) {
 
 // Captures the complete target, without deleting potential name suffixes.
 function parseRequest(text: string): Request | null {
-  const r = stripLifecycleRequestOpening(text).replace(
-    /^(submit|approve|start|return|send|move|put)\s*:\s*/i,
+  const parts = completionParts(text);
+  const r = stripLifecycleRequestOpening(parts?.command ?? text).replace(
+    /^(submit|approve|start|return|send|move|put|place|hold|resume|take|complete|finish|close|cancel)\s*:\s*/i,
     "$1 ",
   );
   const masked = quoteMask(r);
   if (
-    /^(?:cancel|complete|finish|close|edit|change|update)\s+(?:the\s+)?(?:action|suggestion|benefit|finding|gemba walk|5s audit|maturity assessment)\b/i.test(
+    /^(?:cancel|complete|finish|close|edit|change|update)\s+(?:the\s+)?(?:action|suggestion|benefit|finding|gemba walk|5s audit|maturity assessment|hypothesis test|case|phase|project phase)\b/i.test(
       masked,
     )
   )
@@ -131,7 +230,7 @@ function parseRequest(text: string): Request | null {
   )
     return null;
   if (
-    /\b(?:submit|approve|start|return|send)\b[\s\S]*\b(?:and|then)\s+(?:submit|approve|start|return|send)\b/i.test(
+    /\b(?:submit|approve|start|return|send|hold|resume|complete|finish|close|cancel)\b[\s\S]*\b(?:and|then)\s+(?:submit|approve|start|return|send|hold|resume|complete|finish|close|cancel)\b/i.test(
       masked,
     )
   )
@@ -149,9 +248,7 @@ function parseRequest(text: string): Request | null {
   );
   if (other) return { operation: null, target: other[1] };
   if (
-    /^(?:hold|put .+ on hold|resume|cancel|complete|finish|close|skip|remove|edit|change|update)\b/i.test(
-      masked,
-    ) &&
+    /^(?:skip|remove|edit|change|update)\b/i.test(masked) &&
     /\b(?:PROJ-\d[\d-]*|project|charter)\b/i.test(masked) &&
     (!/\b(?:phase|team member|(?:linked |project )?action|benefit)\b/i.test(
       masked,
@@ -159,6 +256,71 @@ function parseRequest(text: string): Request | null {
       /^(?:skip|remove|edit|hold|resume|cancel)\b/i.test(masked))
   )
     return { operation: null, outOfScope: true };
+  if (
+    !otherModule(r) &&
+    !/^(?:complete|finish|close)\s+(?:(?:the )?phase\b|.+?\s+phase\s+(?:of|on|in|for)\b)/i.test(
+      masked,
+    )
+  ) {
+    for (const candidate of [r, ...lifecycleRequestCandidates(r)]) {
+      const held = matchStrictSlots(
+        /^(?:put|place)\s+(.+?)\s+on hold$/is,
+        candidate,
+      );
+      const resumed = matchStrictSlots(
+        /^take\s+(.+?)\s+off hold$/is,
+        candidate,
+      );
+      if (held) return { operation: "hold", target: held[1] };
+      if (resumed) return { operation: "resume", target: resumed[1] };
+      if (/^(?:put|place) on hold$/i.test(candidate))
+        return { operation: "hold" };
+    }
+    const direct = matchStrictSlots(
+      /^(hold|resume|complete|finish|close|cancel)(?:\s+(.+))?$/is,
+      r,
+    );
+    if (direct) {
+      const verb = direct[1]!.toLowerCase();
+      const operation = /^(finish|close)$/.test(verb)
+        ? "complete"
+        : (verb as Operation);
+      const target = direct[2];
+      const reasonTarget =
+        target && (operation === "hold" || operation === "cancel")
+          ? matchStrictSlots(
+              /^(.+?)(?:\s+(?:because|due to|with reason|reason)\b|\s*:)\s*.+$/is,
+              target,
+            )?.[1]
+          : undefined;
+      const reason = !!reasonTarget;
+      return {
+        operation,
+        target: /^(?:the )?(?:ci )?project$/i.test(target ?? "")
+          ? undefined
+          : target,
+        reasonProvided: reason,
+        ...(reasonTarget ? { reasonTarget } : {}),
+        ...(operation === "complete" && parts
+          ? { completion: completionText(parts.value) }
+          : {}),
+      };
+    }
+    const reason = matchStrictSlots(
+      /^(?:put|place)\s+(.+?)\s+on hold(?:\s+(?:because|due to|with reason)\b|\s*:).*$/is,
+      r,
+    );
+    if (reason)
+      return {
+        operation: "hold",
+        target:
+          reason[1]! +
+          " " +
+          r.slice(r.toLowerCase().lastIndexOf("on hold") + 7),
+        reasonProvided: true,
+        reasonTarget: reason[1]!,
+      };
+  }
   const submit =
     matchStrictSlots(
       /^submit\s+(?:the\s+)?(?:project\s+)?charter\s+(?:for|of|on)\s+(.+)$/is,
@@ -238,6 +400,17 @@ function resolveProject<T extends StrictNameEntry>(
             }
             if (prefix) alternatives.push(prefix);
           }
+          if (
+            operation &&
+            ["hold", "resume", "complete", "cancel"].includes(operation)
+          ) {
+            const suffix = matchStrictSlots(
+              /^(.+)\s+project$/is,
+              candidate,
+            )?.[1];
+            if (suffix)
+              alternatives.push(suffix, suffix.replace(/^the\s+/i, ""));
+          }
           if (operation === "submit_charter") {
             const stripped = candidate.replace(/\s+for approval[.!?]*$/i, "");
             if (stripped !== candidate) alternatives.push(stripped);
@@ -250,24 +423,57 @@ function resolveProject<T extends StrictNameEntry>(
 }
 function otherModule(text: string) {
   const r = stripLifecycleRequestOpening(quoteMask(text));
-  return /^(?:approve|submit|start)\s+(?:the\s+|an?\s+)?(?:benefit|forecast|suggestion|action|new (?:ci )?project|5\s*s audit|five s audit|gemba walk|genba walk|(?:self |formal )?maturity assessment|skills? assessment)\b/i.test(
-    r,
+  return (
+    /^(?:approve|submit|start)\s+(?:the\s+|an?\s+)?(?:benefit|forecast|suggestion|action|new (?:ci )?project|5\s*s audit|five s audit|gemba walk|genba walk|(?:self |formal )?maturity assessment|skills? assessment)\b/i.test(
+      r,
+    ) ||
+    /^(?:hold|resume|complete|finish|close|cancel)\s+(?:the\s+|an?\s+)?(?:benefit|forecast|suggestion|action|project action|5\s*s audit|five s audit|gemba walk|genba walk|(?:self |formal )?maturity assessment|skills? assessment|hypothesis test|problem solving case|case|phase|project phase)\b/i.test(
+      r,
+    )
+  );
+}
+export function ciProjectLifecycleOtherModule(text: string) {
+  return (
+    otherModule(text) ||
+    /^(?:complete|finish|close|cancel)\s+.+?\b(?:5\s*s audit|five s audit|gemba walk|genba walk|maturity assessment|hypothesis test|problem solving case|action)\b/i.test(
+      stripLifecycleRequestOpening(quoteMask(text)),
+    )
   );
 }
 function explicitModule(text: string) {
   if (otherModule(text)) return false;
-  const r = stripLifecycleRequestOpening(quoteMask(text));
+  const r = stripLifecycleRequestOpening(
+    quoteMask(completionParts(text)?.command ?? text),
+  );
   return /\b(?:PROJ-\d[\d-]*|ci project|project|charter)\b/i.test(r);
 }
 function unnamedReturn(request: Request | null) {
-  return request?.operation === "return_to_draft" && !request.target;
+  return (
+    !!request?.operation &&
+    ["return_to_draft", "hold"].includes(request.operation) &&
+    !request.target
+  );
+}
+function explicitRequestModule(text: string, request: Request | null) {
+  if (
+    !request ||
+    !request.operation ||
+    !["hold", "resume", "complete", "cancel"].includes(request.operation)
+  )
+    return explicitModule(text);
+  const target = request.target;
+  if (!target) return explicitModule(completionParts(text)?.command ?? text);
+  const slot = quoteMask(target).trim();
+  return /^(?:(?:the|a)\s+)?(?:(?:ci\s+)?project\b|PROJ-\d)|\bproject[.!?]*$/i.test(
+    slot,
+  );
 }
 // Narrow deterministic routing before the model: title-only requests are
 // handled by the planner's actual catalogue, not by a guessed module.
 export function ciProjectLifecycleIntent(text: string): Operation | null {
   if (ciProjectLifecycleWithdrawn(text)) return null;
   const r = parseRequest(text);
-  return explicitModule(text) || unnamedReturn(r)
+  return explicitRequestModule(text, r) || unnamedReturn(r)
     ? (r?.operation ?? null)
     : null;
 }
@@ -279,7 +485,7 @@ export async function ciProjectLifecycleRoutingIntent(
   const direct = parseRequest(text);
   if (
     direct &&
-    (explicitModule(text) || unnamedReturn(direct)) &&
+    (explicitRequestModule(text, direct) || unnamedReturn(direct)) &&
     !direct.outOfScope
   )
     return direct.operation ?? "submit_charter";
@@ -297,7 +503,14 @@ export async function ciProjectLifecycleRoutingIntent(
     return parsed &&
       !parsed.outOfScope &&
       parsed.target &&
-      resolveProject(parsed.target, null, catalogue, parsed.operation)
+      (resolveProject(parsed.target, null, catalogue, parsed.operation) ||
+        (parsed.reasonTarget &&
+          resolveProject(
+            parsed.reasonTarget,
+            null,
+            catalogue,
+            parsed.operation,
+          )))
       ? (parsed.operation ?? "submit_charter")
       : null;
   } catch {
@@ -308,7 +521,8 @@ export function ciProjectLifecycleCorrection(text: string) {
   const request = stripLifecycleRequestOpening(text);
   return (
     !otherModule(text) &&
-    (Boolean(changeTarget(text)) ||
+    (/^change the outcome to\s+/i.test(request) ||
+      Boolean(changeTarget(text)) ||
       (!parseRequest(text) &&
         (correctionPrefix.test(request) ||
           /\bPROJ-\d[\d-]*\b/i.test(quoteMask(request)))))
@@ -434,18 +648,37 @@ function userRequest(
       request = null;
       continue;
     }
-    if (ciProjectLifecycleWithdrawn(text)) {
+    if (
+      ciProjectLifecycleWithdrawn(text) &&
+      !(
+        request?.operation === "complete" &&
+        !request.completion &&
+        !ciProjectLifecycleStandaloneWithdrawal(text) &&
+        !parseRequest(text) &&
+        !/^my answers:/i.test(text)
+      )
+    ) {
       request = null;
       continue;
     }
     if (/^my answers:/i.test(text)) {
       if (!request) continue;
+      const outcome = outcomeCardValue(text);
+      if (request.operation === "complete" && outcome !== undefined) {
+        request.completion = completionText(outcome);
+        continue;
+      }
       const parts = text.split(/;\s*\d+\)\s*/);
       for (const part of parts) {
         const arrow = part.indexOf(" → ");
         if (arrow < 0) continue;
         const value = part.slice(arrow + 3).trim();
         if (
+          request.operation === "complete" &&
+          /what outcome summary/i.test(part.slice(0, arrow))
+        ) {
+          request.completion = completionText(value);
+        } else if (
           /what should i do|which (?:single )?action/i.test(
             part.slice(0, arrow),
           )
@@ -470,11 +703,22 @@ function userRequest(
       request = null;
       continue;
     }
-    const cancelTarget = /^cancel\s+(.+)$/is.exec(
+    const outcomeCorrection = /^change the outcome to\s+(.*)$/is.exec(
       stripLifecycleRequestOpening(text),
-    )?.[1];
-    if (cancelTarget && resolveProject(cancelTarget, null, catalogue)) {
-      request = { operation: null, outOfScope: true };
+    );
+    if (request?.operation === "complete" && outcomeCorrection) {
+      const corrected = completionText(outcomeCorrection[1]!);
+      request.completion = {
+        outcome_summary: corrected.outcome_summary,
+        lessons_learned:
+          corrected.lessons_learned ??
+          request.completion?.lessons_learned ??
+          null,
+        sustainment_summary:
+          corrected.sustainment_summary ??
+          request.completion?.sustainment_summary ??
+          null,
+      };
       continue;
     }
     const retarget = request && !request.outOfScope && changeTarget(text);
@@ -486,7 +730,7 @@ function userRequest(
     const parsed = parseWithPreamble(text, catalogue);
     if (
       parsed &&
-      (explicitModule(text) ||
+      (explicitRequestModule(text, parsed) ||
         unnamedReturn(parsed) ||
         (parsed.target &&
           (resolveProject(parsed.target, null, catalogue, parsed.operation) ||
@@ -533,6 +777,17 @@ function userRequest(
     const corrected = correctionSlot(text, catalogue);
     const known = resolveProject(corrected, null, catalogue);
     if (
+      request.operation === "complete" &&
+      !request.completion &&
+      request.target &&
+      !hasCorrection &&
+      !known &&
+      !/^\s*PROJ-\d[\d-]*[.!?]?\s*$/i.test(text)
+    ) {
+      request.completion = completionText(text);
+      continue;
+    }
+    if (
       (hasCorrection &&
         (known ||
           /^PROJ-\d[\d-]*|^(?:the\s+)?(?:ci\s+)?project\b/i.test(corrected) ||
@@ -544,6 +799,13 @@ function userRequest(
     ) {
       request.target = corrected;
       request.literalTarget = true;
+    } else if (
+      request.operation === "complete" &&
+      !request.completion &&
+      request.target &&
+      !hasCorrection
+    ) {
+      request.completion = completionText(text);
     }
   }
   return request;
@@ -573,7 +835,14 @@ async function data(c: Context, project: Project) {
     opFor(c) === "start"
       ? await rows(c, "ci_project_metrics", { project_id: project.id })
       : [];
+  const completionSnapshots =
+    opFor(c) === "complete"
+      ? await rows(c, "ci_project_completion_snapshots", {
+          project_id: project.id,
+        })
+      : [];
   return {
+    completionSnapshots,
     project,
     version,
     team,
@@ -597,31 +866,54 @@ function readiness(x: State) {
 }
 function available(status: string): Operation[] {
   return status === "draft"
-    ? ["submit_charter"]
+    ? ["submit_charter", "cancel"]
     : status === "submitted"
-      ? ["approve", "return_to_draft"]
+      ? ["approve", "return_to_draft", "cancel"]
       : status === "approved"
-        ? ["start", "return_to_draft"]
-        : [];
+        ? ["start", "return_to_draft", "cancel"]
+        : status === "active"
+          ? ["hold", "complete", "cancel"]
+          : status === "on_hold"
+            ? ["resume", "complete", "cancel"]
+            : [];
 }
 function gate(x: State, operation: Operation) {
   const status = x.project.status;
   const name = projectStatusLabel(status);
   requireValid(
     available(status).includes(operation),
-    operation === "submit_charter"
-      ? "This project is " + name + ". Only a Draft project can be submitted."
-      : operation === "approve" && status === "draft"
-        ? "The charter must be submitted first."
-        : operation === "start" && ["draft", "submitted"].includes(status)
-          ? "The project must be approved first."
-          : operation === "start" && status === "active"
-            ? "This project has already started."
-            : operation === "return_to_draft" && status === "draft"
-              ? "This project is already Draft."
-              : operation === "return_to_draft"
-                ? "A started project cannot be returned to draft from chat."
-                : "This project is " + name + ".",
+    operation === "hold"
+      ? status === "on_hold"
+        ? "The project is already on hold."
+        : "Only an Active project can be put on hold."
+      : operation === "resume"
+        ? status === "active"
+          ? "The project is not on hold."
+          : "This project is " + name + "."
+        : operation === "complete"
+          ? ["draft", "submitted", "approved"].includes(status)
+            ? "The project must be started first."
+            : "This project is " + name + "."
+          : operation === "cancel"
+            ? status === "completed"
+              ? "Completed projects cannot be cancelled."
+              : "The project is already cancelled."
+            : operation === "submit_charter"
+              ? "This project is " +
+                name +
+                ". Only a Draft project can be submitted."
+              : operation === "approve" && status === "draft"
+                ? "The charter must be submitted first."
+                : operation === "start" &&
+                    ["draft", "submitted"].includes(status)
+                  ? "The project must be approved first."
+                  : operation === "start" && status === "active"
+                    ? "This project has already started."
+                    : operation === "return_to_draft" && status === "draft"
+                      ? "This project is already Draft."
+                      : operation === "return_to_draft"
+                        ? "A started project cannot be returned to draft from chat."
+                        : "This project is " + name + ".",
   );
   if (operation === "submit_charter") {
     const missing = readiness(x).filter((r) => !r.met);
@@ -632,6 +924,8 @@ function gate(x: State, operation: Operation) {
         ". Open the CI Project page.",
     );
   }
+  if (operation === "complete")
+    requireValid(x.completionSnapshots.length === 0, stale);
   if (operation === "start")
     requireValid(
       x.methodPhases.length > 0,
@@ -645,6 +939,12 @@ function snapshot(x: State, operation: Operation) {
     ownerHash: hash(x.ownerIds),
     historyHash: hash(x.history.map((h) => h.id)),
     historyCount: x.history.length,
+    ...(operation === "complete"
+      ? {
+          phaseHash: hash(x.phases),
+          completionHash: hash(x.completionSnapshots),
+        }
+      : {}),
     ...(operation === "start"
       ? {
           methodologyPhaseHash: hash(x.methodPhases),
@@ -664,21 +964,38 @@ export type CiProjectLifecyclePlan = {
   preparedAt: number;
   snapshotHash: string;
   original: ReturnType<typeof snapshot>;
+  completion?: CompletionText;
 };
 export async function prepareWorkspaceCiProjectLifecycle(
   c: Context & { userTexts: readonly string[] },
 ) {
   try {
-    if (ciProjectLifecycleWithdrawn(c.userTexts.at(-1) ?? ""))
+    const last = c.userTexts.at(-1) ?? "";
+    if (
+      ciProjectLifecycleWithdrawn(last) &&
+      (opFor(c) !== "complete" ||
+        ciProjectLifecycleStandaloneWithdrawal(last) ||
+        parseRequest(last) ||
+        /^my answers:/i.test(last))
+    )
       return fail("OK, I won't make that change.");
     const { site, unitIds } = await scope(c);
     const catalogue = await loadCiProjectCatalogue(c, unitIds);
     const request = userRequest(catalogue, c.userTexts);
+    if (!request && ciProjectLifecycleWithdrawn(last))
+      return fail("OK, I won't make that change.");
     requireValid(request, "Make one explicit CI Project lifecycle request.");
     requireValid(
       !request.outOfScope,
       "Use the CI Project page for this lifecycle change.",
     );
+    if (
+      request.reasonProvided &&
+      !resolveProject(request.target, null, catalogue, request.operation)
+    )
+      return fail(
+        "Reasons for holding or cancelling a project are not recorded from chat yet.",
+      );
     if (request.multiple)
       return question(
         "project_lifecycle_action",
@@ -734,6 +1051,23 @@ export async function prepareWorkspaceCiProjectLifecycle(
       "Choose the requested CI Project lifecycle action.",
     );
     gate(x, operation);
+    if (operation === "complete" && !request.completion)
+      return question(
+        "project_outcome_summary",
+        "What outcome summary should I record for " + label(x.project) + "?",
+      );
+    if (operation === "complete") {
+      requireValid(
+        request.completion?.outcome_summary.trim(),
+        "Enter a non-blank outcome summary.",
+      );
+      requireValid(
+        Object.values(request.completion!).every(
+          (v) => v === null || (v.trim() && v.length <= 8000),
+        ),
+        "Completion text must be at most 8000 characters per field.",
+      );
+    }
     const changes: {
       label: string;
       value: string;
@@ -815,6 +1149,46 @@ export async function prepareWorkspaceCiProjectLifecycle(
     }
     if (operation === "return_to_draft")
       note = "The charter can be edited again after it is returned to draft.";
+    if (operation === "hold") note = "The project can be resumed later.";
+    if (operation === "cancel")
+      note =
+        "Cancelling a project is final. It cannot be undone from chat or on the project page.";
+    if (operation === "complete") {
+      const completion = request.completion!;
+      changes.push(
+        {
+          label: "Outcome summary",
+          value: completion.outcome_summary.replace(
+            /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi,
+            "[redacted]",
+          ),
+        },
+        {
+          label: "Lessons learned",
+          value:
+            completion.lessons_learned === null
+              ? "Not set"
+              : visible(completion.lessons_learned),
+        },
+        {
+          label: "Sustainment summary",
+          value:
+            completion.sustainment_summary === null
+              ? "Not set"
+              : visible(completion.sustainment_summary),
+        },
+      );
+      const unfinished = x.phases.filter(
+        (p) => !["completed", "skipped"].includes(p.status),
+      );
+      if (unfinished.length)
+        changes.push({
+          label: "Unfinished phases",
+          value: unfinished.map((p) => visible(p.title_snapshot)).join("\n"),
+        });
+      note =
+        "Completing a project is final. It cannot be undone from chat or on the project page.";
+    }
     const original = snapshot(x, operation);
     const plan: CiProjectLifecyclePlan = {
       operation,
@@ -824,6 +1198,7 @@ export async function prepareWorkspaceCiProjectLifecycle(
       preparedAt: Date.now(),
       snapshotHash: hash(original),
       original,
+      ...(operation === "complete" ? { completion: request.completion! } : {}),
     };
     requireValid(
       Buffer.byteLength(JSON.stringify(plan)) <= 36000,
@@ -940,6 +1315,34 @@ function recovered(c: Context, p: CiProjectLifecyclePlan, x: State) {
       );
     }
   }
+  if (p.operation === "complete" || p.operation === "cancel") {
+    requireValid(
+      x.project.actual_end_at &&
+        (p.operation === "cancel" && prior.actual_end_at
+          ? x.project.actual_end_at === prior.actual_end_at
+          : Date.parse(x.project.actual_end_at) >= p.preparedAt),
+      uncertain,
+    );
+    projected.actual_end_at = x.project.actual_end_at;
+  }
+  if (p.operation === "complete") {
+    requireValid(
+      p.completion &&
+        hash(x.phases) === p.original.phaseHash &&
+        p.original.completionHash === hash([]) &&
+        x.completionSnapshots.length === 1,
+      uncertain,
+    );
+    const saved = x.completionSnapshots[0]!;
+    requireValid(
+      saved.captured_by_membership_id === c.membershipId &&
+        Date.parse(saved.captured_at) >= p.preparedAt &&
+        saved.outcome_summary === p.completion.outcome_summary &&
+        saved.lessons_learned === p.completion.lessons_learned &&
+        saved.sustainment_summary === p.completion.sustainment_summary,
+      uncertain,
+    );
+  }
   requireValid(hash(x.project) === hash(projected), uncertain);
 }
 function result(p: CiProjectLifecyclePlan, x: State) {
@@ -971,6 +1374,8 @@ function errorMessage(error: unknown) {
     return "The CI Project could not be found. Open the project list.";
   if (code === "22023") {
     const detail = String((error as { message?: string })?.message ?? "");
+    if (/outcome summary/i.test(detail))
+      return "A non-blank outcome summary is required.";
     if (/exactly one active owner/i.test(detail))
       return "The project requires exactly one active owner. Open the CI Project page.";
     if (/methodology.*not published/i.test(detail))
@@ -1017,8 +1422,22 @@ export async function applyWorkspaceCiProjectLifecycle(
             ? "approve_project"
             : p.operation === "start"
               ? "start_project"
-              : "return_project_to_draft";
-      const r = await c.supabase.rpc(rpc, args);
+              : p.operation === "return_to_draft"
+                ? "return_project_to_draft"
+                : p.operation === "hold"
+                  ? "hold_project"
+                  : p.operation === "resume"
+                    ? "resume_project"
+                    : "cancel_project";
+      const r =
+        p.operation === "complete"
+          ? await c.supabase.rpc("complete_project", {
+              ...args,
+              target_outcome_summary: p.completion!.outcome_summary,
+              target_lessons_learned: p.completion!.lessons_learned,
+              target_sustainment_summary: p.completion!.sustainment_summary,
+            } as unknown as Database["public"]["Functions"]["complete_project"]["Args"])
+          : await c.supabase.rpc(rpc, args);
       error = r.error;
       // A definitive Postgres refusal is not a lost response. Do not recover
       // a later unrelated transition as success for this approval.

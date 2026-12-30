@@ -1,3 +1,4 @@
+import { workspaceTextLimit } from "@/modules/leanai-context/assistant/project-completion-text";
 import {
   prepareWorkspaceCiProjectLifecycle,
   ciProjectLifecycleIntent,
@@ -7,6 +8,9 @@ import {
   ciProjectLifecycleWithdrawalForContext,
   ciProjectLifecycleSelectedAction,
   ciProjectLifecycleWithdrawn,
+  ciProjectLifecycleHasOutcome,
+  ciProjectLifecycleStandaloneWithdrawal,
+  ciProjectLifecycleOtherModule,
 } from "./ci-project-lifecycle-plan";
 import { isWithdrawn } from "./withdrawal";
 import {
@@ -594,7 +598,12 @@ const pendingProjectWrites = new Map<
       | "submit_charter"
       | "approve"
       | "start"
-      | "return_to_draft";
+      | "return_to_draft"
+      | "hold"
+      | "resume"
+      | "complete"
+      | "cancel";
+    awaitingOutcome?: boolean;
     until: number;
   }
 >();
@@ -625,7 +634,12 @@ export async function sendLeanAiAssistantMessage(
       message: "Ask LeanAI a question first.",
     };
   }
-  if (message.length > LEANAI_ASSISTANT_MAX_MESSAGE_CHARS) {
+  if (
+    message.length >
+    (input.pathname === "/platform/leanai" && !hasAttachments
+      ? workspaceTextLimit(message)
+      : LEANAI_ASSISTANT_MAX_MESSAGE_CHARS)
+  ) {
     return {
       ok: false,
       reason: "provider_error",
@@ -829,9 +843,16 @@ export async function sendLeanAiAssistantMessage(
         : ciProjectBenefitReadIntent(message));
     const pendingLifecycle =
       pendingWrite &&
-      ["submit_charter", "approve", "start", "return_to_draft"].includes(
-        pendingWrite.operation,
-      )
+      [
+        "submit_charter",
+        "approve",
+        "start",
+        "return_to_draft",
+        "hold",
+        "resume",
+        "complete",
+        "cancel",
+      ].includes(pendingWrite.operation)
         ? pendingWrite.operation
         : null;
     const requestedProjectWrite =
@@ -840,12 +861,27 @@ export async function sendLeanAiAssistantMessage(
           ? pendingLifecycle
             ? (ciProjectLifecycleSelectedAction(message) ?? pendingLifecycle)
             : (pendingWrite?.operation ?? null)
-          : (ciProjectWriteIntent(message) ??
+          : ((ciProjectLifecycleHasOutcome(message)
+              ? await ciProjectLifecycleRoutingIntent(maturityContext, message)
+              : null) ??
+            ciProjectWriteIntent(message) ??
             (await ciProjectLifecycleRoutingIntent(maturityContext, message)) ??
-            (pendingLifecycle && ciProjectLifecycleCorrection(message)
+            (pendingLifecycle &&
+            (ciProjectLifecycleCorrection(message) ||
+              (pendingWrite?.awaitingOutcome &&
+                !ciProjectLifecycleOtherModule(message)))
               ? pendingLifecycle
               : null))
         : null;
+    if (
+      message.length > LEANAI_ASSISTANT_MAX_MESSAGE_CHARS &&
+      requestedProjectWrite !== "complete"
+    )
+      return {
+        ok: false,
+        reason: "provider_error",
+        message: "Please ask a shorter question.",
+      };
     // Coordinated start requests are multiple actions, not a Maturity
     // qualifier. Keep the shipped catalogue-name routing unchanged.
     const coordinatedStarts =
@@ -917,7 +953,12 @@ export async function sendLeanAiAssistantMessage(
     const lastProjectRequest = [...history]
       .reverse()
       .find((text) => !/^My answers:/i.test(text));
+    const isOutcomeAnswer =
+      pendingLifecycle === "complete" &&
+      !!pendingWrite?.awaitingOutcome &&
+      !ciProjectLifecycleStandaloneWithdrawal(message);
     const lifecycleWithdrawal =
+      !isOutcomeAnswer &&
       dedicatedWorkspace &&
       !hasAttachments &&
       ((await ciProjectLifecycleWithdrawalForContext(
@@ -933,9 +974,13 @@ export async function sendLeanAiAssistantMessage(
     if (
       dedicatedWorkspace &&
       !hasAttachments &&
-      (isWithdrawn(message) ||
+      ((!isOutcomeAnswer &&
+        !ciProjectLifecycleHasOutcome(message) &&
+        isWithdrawn(message)) ||
         lifecycleWithdrawal ||
-        (pendingLifecycle && ciProjectLifecycleWithdrawn(message))) &&
+        (pendingLifecycle &&
+          !isOutcomeAnswer &&
+          ciProjectLifecycleWithdrawn(message))) &&
       (readContinuation ||
         pendingWrite ||
         requestedProjectWrite ||
@@ -2404,6 +2449,9 @@ export async function sendLeanAiAssistantMessage(
     ) {
       pendingProjectWrites.set(projectTurnKey(result.assistantMessageId), {
         operation: (requestedProjectWrite || pendingLifecycleAction)!,
+        awaitingOutcome: !!envelope.question_card?.questions.some(
+          (q) => q.field_key === "project_outcome_summary",
+        ),
         until: Date.now() + 30 * 60 * 1000,
       });
     }

@@ -5063,6 +5063,27 @@ test("LeanAI submits, approves, returns and starts a CI Project only after expli
       "approved",
       "active",
     ],
+    [
+      "Can we put " + title + " on hold?",
+      "Approve & Put On Hold",
+      "Project put on hold",
+      "active",
+      "on_hold",
+    ],
+    [
+      "Resume " + title + ".",
+      "Approve & Resume Project",
+      "Project resumed",
+      "on_hold",
+      "active",
+    ],
+    [
+      "Complete " + title + ": Scrap reduced by 20%.",
+      "Approve & Complete Project",
+      "Project completed",
+      "active",
+      "completed",
+    ],
   ] as const) {
     await workspace.getByRole("button", { name: "New conversation" }).click();
     await ask(request);
@@ -5078,4 +5099,37 @@ test("LeanAI submits, approves, returns and starts a CI Project only after expli
     });
     expect(await status()).toBe(after);
   }
+  const cancelTitle = "Step 36 cancellation fixture";
+  const cancelId = await rpc("create_improvement_project", {
+    target_title: cancelTitle,
+    target_unit_id: site.data.id,
+    target_problem_statement: "Cancellation fixture proposal",
+    target_objective: "Confirm cancellation",
+  });
+  await workspace.getByRole("button", { name: "New conversation" }).click();
+  await ask("Cancel " + cancelTitle + ". Cancel that, thanks");
+  await expect(workspace.getByText(/OK, I won't make that change/)).toBeVisible(
+    { timeout: 45000 },
+  );
+  await workspace.getByRole("button", { name: "New conversation" }).click();
+  await ask("Cancel Step 36 missing project");
+  await expect(workspace.getByText(/Which CI Project/).first()).toBeVisible({
+    timeout: 45000,
+  });
+  await ask("Actually use " + cancelTitle);
+  const cancelApproval = workspace.getByRole("button", {
+    name: "Approve & Cancel Project",
+    exact: true,
+  });
+  await expect(cancelApproval).toBeEnabled({ timeout: 45000 });
+  await cancelApproval.click();
+  await expect(
+    workspace.getByText("Project cancelled", { exact: true }),
+  ).toBeVisible({ timeout: 45000 });
+  const cancelled = await owner
+    .from("ci_projects")
+    .select("status")
+    .eq("id", cancelId)
+    .single();
+  expect(cancelled.data?.status).toBe("cancelled");
 });

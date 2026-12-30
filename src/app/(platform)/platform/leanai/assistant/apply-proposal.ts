@@ -216,6 +216,10 @@ export type Created = {
     | "project_approved"
     | "project_started"
     | "project_returned_to_draft"
+    | "project_held"
+    | "project_resumed"
+    | "project_completed"
+    | "project_cancelled"
     | "benefit"
     | "ci_project_methodology"
     | "suggestion"
@@ -1327,6 +1331,10 @@ export async function applyValidatedWorkspaceProposal({
             approve: "project_approved",
             start: "project_started",
             return_to_draft: "project_returned_to_draft",
+            hold: "project_held",
+            resume: "project_resumed",
+            complete: "project_completed",
+            cancel: "project_cancelled",
           } as const
         )[plan.operation],
       };

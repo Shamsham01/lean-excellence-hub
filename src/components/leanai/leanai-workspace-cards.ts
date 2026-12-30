@@ -18,6 +18,14 @@ export function decisionApprovalLabel(type: string): string | undefined {
       return "Approve & Start Project";
     case "project.return_to_draft":
       return "Approve & Return to Draft";
+    case "project.hold":
+      return "Approve & Put On Hold";
+    case "project.resume":
+      return "Approve & Resume Project";
+    case "project.complete":
+      return "Approve & Complete Project";
+    case "project.cancel":
+      return "Approve & Cancel Project";
     case "project.assign_team_member":
       return "Approve & Add Team Member";
     case "project.complete_phase":

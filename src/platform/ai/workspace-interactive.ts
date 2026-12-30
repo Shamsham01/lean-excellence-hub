@@ -918,6 +918,7 @@ export const WORKSPACE_CI_PROJECT_BENEFIT_QUESTION_FIELDS = [
   "benefit_status_target",
   "project_benefit_confirmation",
   "project_lifecycle_action",
+  "project_outcome_summary",
 ] as const;
 export const WORKSPACE_PROJECT_TEAM_ROLES = [
   "owner",
@@ -960,12 +961,20 @@ export const WORKSPACE_PROJECT_LIFECYCLE_ACTIONS = [
   "approve",
   "start",
   "return_to_draft",
+  "hold",
+  "resume",
+  "complete",
+  "cancel",
 ] as const;
 export const WORKSPACE_PROJECT_LIFECYCLE_TYPES = [
   "project.submit_charter",
   "project.approve",
   "project.start",
   "project.return_to_draft",
+  "project.hold",
+  "project.resume",
+  "project.complete",
+  "project.cancel",
 ] as const;
 export type WorkspaceProjectLifecycleProposal = GembaWalkBase & {
   [
@@ -979,6 +988,9 @@ export type WorkspaceProjectLifecycleProposal = GembaWalkBase & {
   project_lifecycle: {
     action: (typeof WORKSPACE_PROJECT_LIFECYCLE_ACTIONS)[number] | null;
     target: string | null;
+    outcome_summary?: string | null;
+    lessons_learned?: string | null;
+    sustainment_summary?: string | null;
   };
 };
 export function isWorkspaceProjectLifecycleProposal(
@@ -1882,8 +1894,41 @@ export function parseWorkspaceRecordProposal(
       lifecycleIndex >= 0
         ? ["action", "target"]
         : CI_PROJECT_BENEFIT_FIELDS[ciProjectBenefitIndex]!;
-    if (!d || !exactKeys(d, fields)) return undefined;
+    const completionFields = [
+      "outcome_summary",
+      "lessons_learned",
+      "sustainment_summary",
+    ] as const;
+    if (
+      !d ||
+      !exactKeys(
+        d,
+        lifecycleIndex >= 0
+          ? [...fields, ...completionFields.filter((k) => Object.hasOwn(d, k))]
+          : fields,
+      )
+    )
+      return undefined;
+    if (
+      lifecycleIndex >= 0 &&
+      proposal.type !== "project.complete" &&
+      completionFields.some((k) => Object.hasOwn(d, k) && d[k] !== null)
+    )
+      return undefined;
     const parsed: Record<string, string | null> = {};
+    if (proposal.type === "project.complete") {
+      for (const key of completionFields) {
+        const value = d[key];
+        if (value == null) parsed[key] = null;
+        else if (
+          typeof value !== "string" ||
+          value.length > 8000 ||
+          !value.trim()
+        )
+          return undefined;
+        else parsed[key] = value;
+      }
+    }
     for (const field of fields) {
       const v = d[field];
       if (v === null) {
