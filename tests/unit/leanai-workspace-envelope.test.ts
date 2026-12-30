@@ -991,6 +991,39 @@ describe("CI Project team and phase envelope", () => {
       ).toEqual([{ label: long, value: long }]);
     }
   });
+  it.each(["return_to_draft", "withdraw", "cancel"] as const)(
+    "parses only the matching Benefit lifecycle action and safe target: %s",
+    (action) => {
+      const type = "benefit." + action;
+      const proposal = emptyBenefitLifecycleProposal(type);
+      const schema =
+        COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA.properties.record_proposal
+          .anyOf[1];
+      expect(
+        schema.properties.benefit_lifecycle.anyOf[1].properties.action.anyOf[1]
+          .enum,
+      ).toContain(action);
+      const parse = (payload: Record<string, unknown>, extra = {}) =>
+        parseWorkspaceRecordProposal({
+          ...proposal,
+          benefit_lifecycle: { action, target: "BEN-2026-0007", ...payload },
+          ...extra,
+        });
+      expect(parse({})).toMatchObject({
+        type,
+        benefit_lifecycle: { action, target: "BEN-2026-0007" },
+      });
+      expect(parse({ action: "submit_forecast" })).toBeUndefined();
+      expect(parse({ target: id })).toBeUndefined();
+      expect(parse({ reason: "duplicate" })).toBeUndefined();
+      expect(
+        parse(
+          {},
+          { project_lifecycle: { action: "cancel", target: "PROJ-2026-0007" } },
+        ),
+      ).toBeUndefined();
+    },
+  );
   it("rejects arbitrary roles, unknown fields, mixed writes and UUID identities", () => {
     const team = emptyCiProjectBenefitProposal("project.assign_team_member");
     const phase = emptyCiProjectBenefitProposal("project.complete_phase");

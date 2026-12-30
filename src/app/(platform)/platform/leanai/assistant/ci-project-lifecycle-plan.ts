@@ -105,7 +105,7 @@ const quoteMask = (text: string) =>
 // A spaced hyphen can be a name boundary as well as an outcome delimiter.
 // Require a recognisable outcome clause for the implicit delimiter; otherwise
 // leave the entire reference intact and ask, or use an explicit outcome marker.
-function dashOutcome(value: string) {
+function dashOutcome(value: string, numbered: boolean) {
   const firstClause = value
     .split(
       /(?:[,;]\s*|\n\s*|\s+)(?:lessons learned|sustainment(?: summary)?)\s*:/i,
@@ -130,6 +130,9 @@ function dashOutcome(value: string) {
     )
   )
     return false;
+  // A complete project number identifies the target without interpreting a
+  // title prefix. The caller has already preferred longer catalogue matches.
+  if (numbered) return true;
   // A noun phrase (such as "Phase Two", "Line 2", or "Phase Two: ...")
   // is not sufficient evidence of an authored outcome.
   return (
@@ -207,7 +210,15 @@ function completionParts(text: string, catalogue?: readonly StrictNameEntry[]) {
     m[1]!.length + 1 + m[2]!.length,
     r.length - m[3]!.length,
   );
-  if ((selected?.dash ?? /^\s+-\s+$/.test(boundary)) && !dashOutcome(m[3]!))
+  const numbered = /^proj-\d+-\d+$/i.test(
+    normalizeStrictName(
+      m[2]!.replace(/^(?:the\s+)?(?:ci\s+)?project\s+|^the\s+/i, ""),
+    ),
+  );
+  if (
+    (selected?.dash ?? /^\s+-\s+$/.test(boundary)) &&
+    !dashOutcome(m[3]!, numbered)
+  )
     return null;
   // The opening matcher normalises apostrophes for grammar only, not authored text.
   let value = original.slice(original.length - m[3]!.length);
@@ -523,6 +534,11 @@ function resolveProject<T extends StrictNameEntry>(
         ...candidates,
         ...[value, ...candidates].flatMap((candidate) => {
           const alternatives: string[] = [];
+          // A separated terminal dash supplies no outcome. Try the literal
+          // target first (including titles ending in a hyphen).
+          if (operation === "complete" && /\s+-$/.test(candidate)) {
+            alternatives.push(candidate.replace(/\s+-$/, ""));
+          }
           if (operation === "submit_charter" || operation === "approve") {
             const suffix = matchStrictSlots(
               /^(.+)\s+charter$/is,

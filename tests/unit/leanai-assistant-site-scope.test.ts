@@ -2173,6 +2173,16 @@ describe("dedicated workspace action", () => {
     ["Mark the benefit as realised", "mark_realised"],
     ...["", "Can we ", "Please "].flatMap((opening) =>
       [
+        ["Return BEN-2026-0001 to draft.", "return_to_draft"],
+        ["Send BEN-2026-0001 back to draft", "return_to_draft"],
+        ["Withdraw BEN-2026-0001?", "withdraw"],
+        ["Withdraw the benefit", "withdraw"],
+        ["Cancel BEN-2026-0001, thanks", "cancel"],
+        ["Cancel the benefit;", "cancel"],
+      ].map(([request, op]): [string, string] => [opening + request!, op!]),
+    ),
+    ...["", "Can we ", "Please "].flatMap((opening) =>
+      [
         ["Submit the benefit forecast for BEN-2026-0001.", "submit_forecast"],
         ["Submit benefit forecast BEN-2026-0001?", "submit_forecast"],
         [
@@ -2251,6 +2261,9 @@ describe("dedicated workspace action", () => {
       ["Submit the forecast for BEN-2026-0001", "submit_forecast"],
       ["Start realisation for BEN-2026-0001", "start_realisation"],
       ["Mark BEN-2026-0001 as realised", "mark_realised"],
+      ["Return BEN-2026-0001 to draft", "return_to_draft"],
+      ["Withdraw BEN-2026-0001", "withdraw"],
+      ["Cancel BEN-2026-0001", "cancel"],
     ].flatMap(([request, op]) =>
       [
         "Can you change it to Energy reduction Phase Two?",
@@ -2354,6 +2367,186 @@ describe("dedicated workspace action", () => {
     },
   );
   it.each([
+    ...[
+      "Submit the forecast for BEN-2026-0001",
+      "Return BEN-2026-0001 to draft",
+      "Withdraw BEN-2026-0001",
+      "Cancel BEN-2026-0001",
+      "Hold PROJ-2026-0001",
+      "Start PROJ-2026-0001",
+    ].flatMap((request) =>
+      [
+        "Cancel that, thanks",
+        "Withdraw the request",
+        "Withdraw that",
+        "Cancel the request for BEN-2026-0001",
+        "My answers: 1) Confirm? → Never mind",
+        "My answers: 1) Confirm? → No",
+      ].map((followup) => [request, followup] as const),
+    ),
+  ])(
+    "withdraws a pending lifecycle request: %s / %s",
+    async (request, followup) => {
+      const { sendLeanAiAssistantMessageAction } = await setup(false);
+      const benefitPlanner = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/benefit-lifecycle-plan")
+        ).prepareWorkspaceBenefitLifecycle,
+      );
+      const projectPlanner = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/ci-project-lifecycle-plan")
+        ).prepareWorkspaceCiProjectLifecycle,
+      );
+      const q = {
+        ok: false as const,
+        message: "Choose the record.",
+        questionCard: {
+          questions: [
+            {
+              id: "reference",
+              field_key: request.includes("PROJ-")
+                ? "project_reference"
+                : "benefit_reference",
+              prompt: "Choose the record.",
+              options: [],
+              allow_custom: true,
+            },
+          ],
+        },
+      };
+      benefitPlanner.mockReset().mockResolvedValueOnce(q);
+      projectPlanner.mockReset().mockResolvedValueOnce(q);
+      expect(
+        await sendLeanAiAssistantMessageAction({
+          pathname: "/platform/leanai",
+          message: request,
+        }),
+      ).toMatchObject({
+        ok: true,
+        envelope: { question_card: expect.anything() },
+      });
+      const detail = coachSessionDetail("site-current");
+      detail.messages[0]!.content = request;
+      detail.messages.push({
+        id: "assistant-1",
+        role: "assistant",
+        content: "Choose the record.",
+        created_at: "2026-10-02T12:00:01.000Z",
+      });
+      const previous = rpc.getMockImplementation()!;
+      rpc.mockImplementation(async (name, ...args) =>
+        name === "get_ai_session_detail"
+          ? { data: detail, error: null }
+          : previous(name, ...args),
+      );
+      benefitPlanner.mockClear();
+      projectPlanner.mockClear();
+      const result = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: followup,
+        sessionId: "session-1",
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        envelope: { message: "OK, I won't make that change." },
+      });
+      expect(result).not.toHaveProperty("recordApproval");
+      expect(result).not.toHaveProperty("envelope.question_card");
+      expect(benefitPlanner).not.toHaveBeenCalled();
+      expect(projectPlanner).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    ["Submit the forecast for BEN-2026-0001", "Cancel BEN-2026-0002", "cancel"],
+    ["Return BEN-2026-0001 to draft", "Withdraw BEN-2026-0002", "withdraw"],
+    ["Hold PROJ-2026-0001", "Cancel BEN-2026-0002", "cancel"],
+    ["Start PROJ-2026-0001", "Withdraw BEN-2026-0002", "withdraw"],
+  ])(
+    "states that the new Benefit request replaces the old proposal: %s",
+    async (request, followup, op) => {
+      const { sendLeanAiAssistantMessageAction } = await setup(false);
+      const benefitPlanner = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/benefit-lifecycle-plan")
+        ).prepareWorkspaceBenefitLifecycle,
+      );
+      const projectPlanner = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/ci-project-lifecycle-plan")
+        ).prepareWorkspaceCiProjectLifecycle,
+      );
+      const q = {
+        ok: false as const,
+        message: "Choose the record.",
+        questionCard: {
+          questions: [
+            {
+              id: "reference",
+              field_key: request.includes("PROJ-")
+                ? "project_reference"
+                : "benefit_reference",
+              prompt: "Choose the record.",
+              options: [],
+              allow_custom: true,
+            },
+          ],
+        },
+      };
+      benefitPlanner.mockReset().mockResolvedValueOnce(q);
+      projectPlanner.mockReset().mockResolvedValueOnce(q);
+      expect(
+        await sendLeanAiAssistantMessageAction({
+          pathname: "/platform/leanai",
+          message: request,
+        }),
+      ).toMatchObject({
+        ok: true,
+        envelope: { question_card: expect.anything() },
+      });
+      const detail = coachSessionDetail("site-current");
+      detail.messages[0]!.content = request;
+      detail.messages.push({
+        id: "assistant-1",
+        role: "assistant",
+        content: "Choose the record.",
+        created_at: "2026-10-02T12:00:01.000Z",
+      });
+      const previous = rpc.getMockImplementation()!;
+      rpc.mockImplementation(async (name, ...args) =>
+        name === "get_ai_session_detail"
+          ? { data: detail, error: null }
+          : previous(name, ...args),
+      );
+      benefitPlanner.mockReset().mockResolvedValue({
+        ok: false,
+        message: "Benefit replacement reached",
+      });
+      projectPlanner.mockClear();
+      const result = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: followup,
+        sessionId: "session-1",
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        envelope: {
+          message: expect.stringContaining("replaces your previous proposal"),
+        },
+      });
+      expect(benefitPlanner).toHaveBeenCalledWith(
+        expect.objectContaining({
+          proposal: expect.objectContaining({ type: "benefit." + op }),
+          userTexts: expect.arrayContaining([request, followup]),
+        }),
+      );
+      expect(projectPlanner).not.toHaveBeenCalled();
+      expect(result).not.toHaveProperty("recordApproval");
+    },
+  );
+  it.each([
+    "Withdraw PROJ-2026-0001",
+    "Can we withdraw PROJ-2026-0001?",
     "Start realisation for PROJ-2026-0001",
     "Can we start realisation for PROJ-2026-0001?",
     "Begin realising PROJ-2026-0001, please",

@@ -5304,3 +5304,196 @@ test("LeanAI submits a Benefit forecast, starts realisation and marks realised o
   ).toBeVisible({ timeout: 45000 });
   expect(await benefitState()).toBe("realised");
 });
+
+test("LeanAI returns, withdraws and cancels Benefits only after approval", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
+  test.setTimeout(300000);
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const setupRpc = async (name: string, args: Record<string, unknown>) => {
+    const result = await owner.rpc(name, args);
+    if (result.error) throw result.error;
+    return result.data;
+  };
+  await setupRpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  const site = await owner
+    .from("organisation_units")
+    .select("id")
+    .eq("organisation_id", fixture.organisationId)
+    .eq("unit_type", "site")
+    .eq("name", fixture.siteName)
+    .single();
+  if (site.error) throw site.error;
+  const auth = await owner.auth.getUser();
+  if (auth.error || !auth.data.user)
+    throw auth.error ?? new Error("No fixture owner");
+  const member = await owner
+    .from("organisation_memberships")
+    .select("id")
+    .eq("organisation_id", fixture.organisationId)
+    .eq("user_id", auth.data.user.id)
+    .single();
+  if (member.error) throw member.error;
+  const title = "Step 38 delivery improvement";
+  const cancelTitle = "Step 38 duplicate improvement";
+  // Fixture setup only in the disposable local organisation. These ordinary
+  // Benefit-page preparation RPCs are not exposed by LeanAI's Step 38 path.
+  const createDraft = (targetTitle: string) =>
+    setupRpc("create_benefit_draft", {
+      target_organisational_unit_id: site.data.id,
+      target_title: targetTitle,
+      target_description: "Improve on-time delivery",
+      target_benefit_class: "non_financial",
+      target_non_financial_type: "delivery",
+      target_is_standalone_initiative: true,
+      target_owner_membership_id: member.data.id,
+    });
+  const benefitId = await createDraft(title);
+  const cancelId = await createDraft(cancelTitle);
+  await setupRpc("update_benefit_draft", {
+    target_benefit_id: benefitId,
+    target_title: title,
+    target_description: "Improve on-time delivery",
+    target_benefit_class: "non_financial",
+    target_non_financial_type: "delivery",
+    target_is_standalone_initiative: true,
+    target_baseline_description: "Baseline on-time rate",
+    target_baseline_measure_value: 82,
+    target_baseline_measure_unit: "percent",
+  });
+  const forecast = await setupRpc("create_benefit_forecast_draft", {
+    target_benefit_id: benefitId,
+    target_realisation_pattern: "one_off",
+    target_forecast_start_date: "2026-01-01",
+    target_forecast_end_date: "2026-12-31",
+    target_target_measure_value: 95,
+    target_target_measure_unit: "percent",
+    target_target_date: "2026-12-31",
+  });
+  await setupRpc("submit_benefit_forecast", {
+    target_forecast_version_id: forecast,
+  });
+  await setupRpc("submit_benefit", {
+    target_benefit_id: benefitId,
+    target_ci_validator_membership_id: member.data.id,
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  const workspace = page.getByTestId("leanai-workspace");
+  const scope = workspace.getByTestId("leanai-workspace-scope");
+  if ((await scope.textContent())?.trim() !== fixture.siteName)
+    await selectPlatformActiveSite(page, fixture.siteName);
+  await expect(scope).toHaveText(fixture.siteName);
+  const ask = async (message: string) => {
+    await workspace.getByRole("textbox", { name: "Ask LeanAI" }).fill(message);
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+  };
+  const fresh = async () =>
+    workspace.getByRole("button", { name: "New conversation" }).click();
+  const state = async (id: string) => {
+    const result = await owner
+      .from("improvement_benefits")
+      .select("status")
+      .eq("id", id)
+      .single();
+    if (result.error) throw result.error;
+    return result.data.status;
+  };
+  const forecastState = async () => {
+    const result = await owner
+      .from("benefit_forecast_versions")
+      .select("lifecycle, submitted_at")
+      .eq("id", forecast)
+      .single();
+    if (result.error) throw result.error;
+    return result.data;
+  };
+  const activeAssignments = async () => {
+    const result = await owner
+      .from("benefit_validation_assignments")
+      .select("id")
+      .eq("benefit_id", benefitId)
+      .eq("status", "active");
+    if (result.error) throw result.error;
+    return result.data.length;
+  };
+
+  await ask("Hi, could you return Step 38 missing benefit to draft please?");
+  await expect(workspace.getByText(/Which Benefit/).first()).toBeVisible({
+    timeout: 45000,
+  });
+  await ask("Actually use " + title);
+  const ret = workspace.getByRole("button", {
+    name: "Approve & Return Benefit to Draft",
+    exact: true,
+  });
+  await expect(ret).toBeEnabled({ timeout: 45000 });
+  expect(await state(benefitId)).toBe("submitted");
+  expect((await forecastState()).lifecycle).toBe("submitted");
+  expect(await activeAssignments()).toBeGreaterThan(0);
+  await ret.click();
+  await expect(
+    workspace.getByText("Benefit returned to draft", { exact: true }),
+  ).toBeVisible({ timeout: 45000 });
+  expect(await state(benefitId)).toBe("draft");
+  expect(await forecastState()).toEqual({
+    lifecycle: "draft",
+    submitted_at: null,
+  });
+  expect(await activeAssignments()).toBe(0);
+
+  await fresh();
+  await ask("Can we withdraw " + title + "?");
+  const withdraw = workspace.getByRole("button", {
+    name: "Approve & Withdraw Benefit",
+    exact: true,
+  });
+  await expect(withdraw).toBeEnabled({ timeout: 45000 });
+  expect(await state(benefitId)).toBe("draft");
+  await ask("Cancel that, thanks");
+  await expect(workspace.getByText(/OK, I won't make that change/)).toBeVisible(
+    { timeout: 45000 },
+  );
+  expect(await state(benefitId)).toBe("draft");
+
+  await fresh();
+  await ask("Withdraw " + title + ".");
+  await expect(withdraw).toBeEnabled({ timeout: 45000 });
+  expect(await state(benefitId)).toBe("draft");
+  await withdraw.click();
+  await expect(
+    workspace.getByText("Benefit withdrawn", { exact: true }),
+  ).toBeVisible({ timeout: 45000 });
+  expect(await state(benefitId)).toBe("withdrawn");
+
+  await fresh();
+  await ask("Withdraw " + cancelTitle);
+  await expect(withdraw).toBeEnabled({ timeout: 45000 });
+  expect(await state(cancelId)).toBe("draft");
+  // The named cancel action is distinct from cancelling the pending request.
+  await ask("Cancel the " + cancelTitle + " benefit;");
+  const cancel = workspace.getByRole("button", {
+    name: "Approve & Cancel Benefit",
+    exact: true,
+  });
+  await expect(cancel).toBeEnabled({ timeout: 45000 });
+  expect(await state(cancelId)).toBe("draft");
+  await cancel.click();
+  await expect(
+    workspace.getByText("Benefit cancelled", { exact: true }),
+  ).toBeVisible({ timeout: 45000 });
+  expect(await state(cancelId)).toBe("cancelled");
+});

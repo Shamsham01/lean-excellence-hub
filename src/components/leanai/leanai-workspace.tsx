@@ -945,6 +945,12 @@ export function LeanAiWorkspace({
             "Open Benefit",
           ],
           benefit_marked_realised: ["Benefit marked realised", "Open Benefit"],
+          benefit_returned_to_draft: [
+            "Benefit returned to draft",
+            "Open Benefit",
+          ],
+          benefit_withdrawn: ["Benefit withdrawn", "Open Benefit"],
+          benefit_cancelled: ["Benefit cancelled", "Open Benefit"],
           project_team_member_assigned: [
             "Project team member added",
             "Open CI Project",

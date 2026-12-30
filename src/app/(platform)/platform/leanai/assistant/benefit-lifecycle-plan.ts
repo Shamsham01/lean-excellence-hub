@@ -42,12 +42,31 @@ type Version = Database["public"]["Tables"]["benefit_forecast_versions"]["Row"];
 type Period = Database["public"]["Tables"]["benefit_forecast_periods"]["Row"];
 type History = Database["public"]["Tables"]["benefit_status_history"]["Row"];
 export type BenefitLifecycleOperation =
-  "submit_forecast" | "start_realisation" | "mark_realised";
-const ops = ["submit_forecast", "start_realisation", "mark_realised"] as const;
+  | "submit_forecast"
+  | "start_realisation"
+  | "mark_realised"
+  | "return_to_draft"
+  | "withdraw"
+  | "cancel";
+const ops = [
+  "submit_forecast",
+  "start_realisation",
+  "mark_realised",
+  "return_to_draft",
+  "withdraw",
+  "cancel",
+] as const;
+const closing = (op: BenefitLifecycleOperation | null) =>
+  op === "return_to_draft" || op === "withdraw" || op === "cancel";
+const ownerAllowed = (op: BenefitLifecycleOperation | null) =>
+  op === "return_to_draft" || op === "withdraw";
 const actionNames = {
   submit_forecast: "Submit forecast",
   start_realisation: "Start realisation",
   mark_realised: "Mark realised",
+  return_to_draft: "Return Benefit to Draft",
+  withdraw: "Withdraw Benefit",
+  cancel: "Cancel Benefit",
 } as const;
 const root = "/platform/benefits";
 const uncertain =
@@ -76,6 +95,7 @@ type Request = {
   reason?: boolean;
   literal?: boolean;
   conditional?: boolean;
+  reasonTarget?: string;
 };
 const mask = (s: string) =>
   s.replace(/"[^"]*"|“[^”]*”|‘[^’]*’|(?<!\w)'[^']*'(?!\w)/gu, " ");
@@ -99,7 +119,11 @@ function correctionText(value: string): string {
     "";
   return lead + stripLifecycleRequestOpening(opened.slice(lead.length));
 }
-function parse(text: string): Request | null {
+function parse(
+  text: string,
+  catalogue?: Catalogue,
+  skipCondition = false,
+): Request | null {
   const r = stripLifecycleRequestOpening(text);
   const masked = mask(r);
   const conditionText = benefitRequestCandidates(r).at(-1) ?? r;
@@ -109,8 +133,17 @@ function parse(text: string): Request | null {
       (quoted) => "_".repeat(quoted.length),
     ),
   );
-  if (condition) {
-    const request = parse(conditionText.slice(0, condition.index));
+  if (condition && !skipCondition) {
+    if (catalogue) {
+      const full = parse(text, catalogue, true);
+      if (
+        full?.target &&
+        (resolve(full.target, null, catalogue) ||
+          namedBenefit(full.target, catalogue))
+      )
+        return full;
+    }
+    const request = parse(conditionText.slice(0, condition.index), catalogue);
     if (request) return { ...request, conditional: true };
   }
   if (
@@ -123,12 +156,32 @@ function parse(text: string): Request | null {
     /\b(?:and|then)\s+(?:submit|start|begin|mark|set|approve|assign|add|create|complete|finish|close|cancel|hold|resume|update|edit|record|validate)\b/i.test(
       masked,
     ) &&
-    /^(?:submit\b.*\bforecast\b|(?:start|begin)\s+(?:the\s+)?reali[sz](?:ation|ing)\b|(?:mark|set)\b.*\breali[sz]ed\b)/i.test(
+    /^(?:submit\b.*\bforecast\b|(?:start|begin)\s+(?:the\s+)?reali[sz](?:ation|ing)\b|(?:mark|set)\b.*\breali[sz]ed\b|(?:return|send|move|put|withdraw|cancel)\b.*(?:BEN-|benefit))/i.test(
       masked,
     )
   )
     return { operation: null, multiple: true };
   for (const candidate of [r, ...benefitRequestCandidates(r)]) {
+    const back = matchStrictSlots(
+      /^(?:return|send|move|put)\s+(.+?)\s+(?:back\s+)?to draft$/is,
+      candidate,
+    );
+    if (back) return { operation: "return_to_draft", target: back[1]! };
+    if (/^(?:return|send|move|put)\s+(?:back\s+)?to draft$/i.test(candidate))
+      return { operation: "return_to_draft" };
+    const end = matchStrictSlots(/^(withdraw|cancel)\s+(.+)$/is, candidate);
+    if (end) {
+      const target = end[2]!;
+      const operation = end[1]!.toLowerCase() as "withdraw" | "cancel";
+      if (/^(?:the\s+)?benefit[.!?;]*$/i.test(target)) return { operation };
+      const reasonTarget = matchStrictSlots(
+        /^(.+?)(?:\s+(?:because|due to|with reason|reason)\b|\s*[,;:]\s*(?=(?:it(?:['’]s| is)|because|due to)\b))\s*.+$/is,
+        target,
+      )?.[1];
+      return { operation, target, ...(reasonTarget ? { reasonTarget } : {}) };
+    }
+    if (/^withdraw$/i.test(candidate)) return { operation: "withdraw" };
+
     const m =
       matchStrictSlots(
         /^submit\s+(?:the\s+)?(?:benefits?\s+)?forecast(?:\s+for|\s+of)?\s*:?\s+(.+)$/is,
@@ -163,6 +216,16 @@ function parse(text: string): Request | null {
         ),
       };
   }
+  const backReason = matchStrictSlots(
+    /^(?:return|send|move|put)\s+(.+?)\s+(?:back\s+)?to draft(?:\s+(?:because|due to|with reason|reason)\b|\s*[,;:]\s*(?=(?:it(?:['’]s| is)|because|due to)\b))\s*.+$/is,
+    r,
+  );
+  if (backReason)
+    return {
+      operation: "return_to_draft",
+      target: backReason[1]!,
+      reason: true,
+    };
   const reason = matchStrictSlots(
     /^(?:mark\s+(.+?)\s+(?:as\s+)?reali[sz]ed|set\s+(.+?)\s+to\s+reali[sz]ed)(?:\s+because\b|\s+due to\b|\s+(?:with\s+)?reason\b|\s*[,;:]|\s+[-—])\s*.+$/is,
     r,
@@ -194,9 +257,14 @@ function resolve(
     catalogue,
     literal
       ? undefined
-      : slot
+      : (
+          [slot, ...benefitRequestCandidates(slot)].find((v) =>
+            /\s+benefit$/i.test(v),
+          ) ?? slot
+        )
           .replace(/^(?:the\s+)?(?:improvement\s+)?benefit\s+/i, "")
-          .replace(/^the\s+/i, ""),
+          .replace(/^the\s+/i, "")
+          .replace(/\s+benefit$/i, ""),
     benefitRequestCandidates,
   );
 }
@@ -229,7 +297,13 @@ export async function benefitLifecycleTargetSelection(
 }
 function explicit(text: string, request: Request | null) {
   if (!request) return false;
-  if (request.multiple || !request.target) return true;
+  if (request.multiple || !request.target)
+    return request.operation !== "return_to_draft" || /benefit/i.test(text);
+  if (closing(request.operation))
+    return (
+      !/\bPROJ-\d/i.test(mask(request.target)) &&
+      /\bBEN-\d|\bbenefit\b/i.test(mask(request.target))
+    );
   if (request.operation === null)
     return /\bbenefit\b|\bBEN-\d/i.test(mask(text));
   if (/\bPROJ-\d/i.test(mask(request.target))) return false;
@@ -249,14 +323,16 @@ export function benefitLifecycleWithdrawn(text: string): boolean {
     return (
       /^(?:no)[.!?;]*$/i.test(clause) ||
       isWithdrawn(clause) ||
-      /^(?:actually\s*,?\s*)?(?:cancel (?:the|this) request(?: for .+)?|hold off|not now)[.!?;]*$/i.test(
+      /^(?:actually\s*,?\s*)?(?:(?:cancel|withdraw) (?:the|this) request(?: for .+)?|withdraw that|hold off|not now)[.!?;]*$/i.test(
         clause,
       ) ||
       mask(clause)
-        .split(/[.!?;\n]+/)
+        .split(
+          /[.!?;\n]+|,\s*(?=(?:actually|cancel|withdraw|hold off|not now)\b)|\s+(?:and|but)\s+(?=(?:cancel|withdraw|hold off|not now)\b)/i,
+        )
         .slice(1)
         .some((p) =>
-          /^(?:actually\s*,?\s*)?(?:cancel (?:the|this) request(?: for .+)?|hold off|not now)[.!?;]*$/i.test(
+          /^(?:actually\s*,?\s*)?(?:(?:cancel|withdraw) (?:the|this) request(?: for .+)?|withdraw that|hold off|not now)[.!?;]*$/i.test(
             p.trim(),
           ),
         )
@@ -280,6 +356,8 @@ export function benefitLifecycleReferencesProject(text: string): boolean {
   return (
     !!request?.operation &&
     !!request.target &&
+    request.operation !== "cancel" &&
+    request.operation !== "return_to_draft" &&
     /\bPROJ-\d/i.test(normalizeStrictName(request.target) ?? "")
   );
 }
@@ -303,7 +381,10 @@ export async function benefitLifecycleRoutingIntent(
   try {
     const { units } = await scope(c);
     const catalogue = await loadBenefitCatalogue(c, units);
-    return resolve(request.target, null, catalogue)
+    const full = parse(text, catalogue) ?? request;
+    return resolve(full.target, null, catalogue) ||
+      resolve(full.reasonTarget, null, catalogue) ||
+      (full.target && namedBenefit(full.target, catalogue))
       ? (request.operation ?? "submit_forecast")
       : null;
   } catch {
@@ -347,7 +428,7 @@ export async function benefitLifecycleWithdrawalForContext(
   if (!benefitLifecycleWithdrawn(text)) return false;
   for (const clause of text
     .split(
-      /[.!?;\n]+\s*|(?:,\s*|\s+(?:and|but)\s+)(?=(?:actually|no\b|cancel\b|scratch\b|never mind\b|forget\b|don't bother\b|stop\b|leave it\b))/i,
+      /[.!?;\n]+\s*|(?:,\s*|\s+(?:and|but)\s+)(?=(?:actually|no\b|cancel\b|withdraw\b|scratch\b|never mind\b|forget\b|don't bother\b|stop\b|leave it\b))/i,
     )
     .slice(0, -1)) {
     if (await benefitLifecycleRoutingIntent(c, clause)) return true;
@@ -366,6 +447,25 @@ export function benefitLifecycleCancelledSince(detail: unknown, turn: string) {
       .slice(index + 1)
       .some((m) => m.role === "user" && benefitLifecycleWithdrawn(m.content))
   );
+}
+export async function benefitLifecycleReplacementSince(
+  detail: unknown,
+  turn: string,
+  c: CiProjectAccessContext,
+) {
+  const messages = (
+    detail as { messages?: { id: string; role: string; content: string }[] }
+  )?.messages;
+  if (!Array.isArray(messages)) return false;
+  const index = messages.findIndex((m) => m.id === turn);
+  if (index < 0) return false;
+  for (const m of messages.slice(index + 1)) {
+    if (m.role !== "user") continue;
+    if (benefitLifecycleWithdrawn(m.content)) return true;
+    const op = await benefitLifecycleRoutingIntent(c, m.content);
+    if (op === "cancel" || op === "withdraw") return true;
+  }
+  return false;
 }
 function correctionSlot(value: string, catalogue: Catalogue) {
   // Preserve literal titles, including those starting with correction wording.
@@ -408,12 +508,14 @@ function userRequest(
         };
       continue;
     }
-    const request = parse(text);
+    const request = parse(text, catalogue);
     if (
       request &&
       (explicit(text, request) ||
-        pending ||
-        resolve(request.target, null, catalogue))
+        (!closing(request.operation) && pending) ||
+        resolve(request.target, null, catalogue) ||
+        resolve(request.reasonTarget, null, catalogue) ||
+        (request.target && namedBenefit(request.target, catalogue)))
     ) {
       pending = request;
       continue;
@@ -426,6 +528,11 @@ function userRequest(
     if (benefitLifecycleCorrection(text)) {
       const slot = correctionSlot(text, catalogue);
       const correction = correctionText(text);
+      if (
+        /^(?:the\s+)?benefit page[.!?;]*$/i.test(slot) &&
+        !namedBenefit(slot, catalogue)
+      )
+        continue;
       // "Use gloves when handling the seal" is an unrelated instruction,
       // not a reference. Never ignore a correction naming a Benefit or a
       // longer phrase that contains a real Benefit name, though.
@@ -469,9 +576,10 @@ async function scope(c: CiProjectAccessContext) {
   return read;
 }
 async function permitted(
-  c: CiProjectAccessContext,
+  c: Context,
   b: Benefit,
   units: string[],
+  operation: BenefitLifecycleOperation | null = opFor(c),
 ) {
   requireValid(
     b.organisation_id === c.organisationId &&
@@ -480,34 +588,83 @@ async function permitted(
       units.includes(b.organisational_unit_id),
     stale,
   );
-  requireValid(await mayManageBenefitInUnit(b.organisational_unit_id), denied);
+  requireValid(
+    ((operation === null || ownerAllowed(operation)) &&
+      b.owner_membership_id === c.membershipId) ||
+      (await mayManageBenefitInUnit(b.organisational_unit_id)),
+    denied,
+  );
 }
 type State = {
   benefit: Benefit;
   history: History[];
   version: Version | null;
   periods: Period[];
+  activeAssignments?: string[];
 };
 async function data(c: Context, b: Benefit): Promise<State> {
   const history = await rows(c, "benefit_status_history", { benefit_id: b.id });
   let version: Version | null = null,
     periods: Period[] = [];
-  if (opFor(c) === "submit_forecast" && b.current_forecast_version_id) {
+  if (
+    (opFor(c) === "submit_forecast" || opFor(c) === "return_to_draft") &&
+    b.current_forecast_version_id
+  ) {
     const all = await rows(c, "benefit_forecast_versions", {
       benefit_id: b.id,
       id: b.current_forecast_version_id,
     });
     requireValid(all.length === 1, stale);
     version = all[0]!;
-    periods = await rows(c, "benefit_forecast_periods", {
-      forecast_version_id: version.id,
-    });
+    if (opFor(c) === "submit_forecast")
+      periods = await rows(c, "benefit_forecast_periods", {
+        forecast_version_id: version.id,
+      });
   }
-  return { benefit: b, history, version, periods };
+  const activeAssignments = closing(opFor(c))
+    ? (
+        await rows(c, "benefit_validation_assignments", {
+          benefit_id: b.id,
+          status: "active",
+        })
+      )
+        .map((a) => a.id)
+        .sort()
+    : undefined;
+  return {
+    benefit: b,
+    history,
+    version,
+    periods,
+    ...(activeAssignments ? { activeAssignments } : {}),
+  };
 }
 function gate(x: State, op: BenefitLifecycleOperation) {
   const b = x.benefit;
-  if (op === "submit_forecast") {
+  if (op === "return_to_draft") {
+    requireValid(
+      b.status === "submitted",
+      b.status === "draft"
+        ? "The Benefit is already draft."
+        : "Only a Submitted Benefit can be returned to draft.",
+    );
+  } else if (op === "withdraw") {
+    requireValid(
+      ["draft", "submitted"].includes(b.status),
+      b.status === "withdrawn"
+        ? "The Benefit is already withdrawn."
+        : "Only a Draft or Submitted Benefit can be withdrawn. An Approved or Realising Benefit can be cancelled instead if permitted.",
+    );
+  } else if (op === "cancel") {
+    requireValid(
+      ["draft", "submitted", "approved", "rejected", "realising"].includes(
+        b.status,
+      ),
+      b.status === "realised"
+        ? "A Realised Benefit cannot be cancelled."
+        : "The Benefit is already " + benefitStatusLabel(b.status) + ".",
+    );
+  } else if (op === "submit_forecast") {
     requireValid(
       b.status === "draft",
       "A forecast can only be submitted while the Benefit is Draft.",
@@ -553,6 +710,7 @@ function snapshot(x: State) {
     historyCount: x.history.length,
     version: x.version,
     periodsHash: hash(x.periods),
+    ...(x.activeAssignments ? { activeAssignments: x.activeAssignments } : {}),
   };
 }
 export type BenefitLifecyclePlan = {
@@ -587,24 +745,26 @@ export async function prepareWorkspaceBenefitLifecycle(
       );
     if (request.conditional)
       return fail("Make an unconditional Benefit lifecycle request.");
-    if (request.reason)
-      return fail(
-        "Reasons for marking a Benefit realised are not recorded from chat yet.",
-      );
+    if (request.reason) return fail("Reasons are not recorded from chat yet.");
     const found = resolve(
       request.target,
       c.proposal.benefit_lifecycle.target,
       catalogue,
       request.literal,
     );
+    if (
+      !found &&
+      request.reasonTarget &&
+      resolve(request.reasonTarget, null, catalogue)
+    )
+      return fail("Reasons are not recorded from chat yet.");
     if (!found)
       return question(
         "benefit_reference",
         "Which Benefit? The Benefit name wasn't found exactly.",
         choices(catalogue),
       );
-    await permitted(c, found.benefit, units);
-    const x = await data(c, found.benefit);
+    await permitted(c, found.benefit, units, request.operation);
     const op = opFor(c);
     if (!request.operation) {
       // Action selection must reflect the actual record and forecast, even if
@@ -615,16 +775,33 @@ export async function prepareWorkspaceBenefitLifecycle(
             benefit_id: found.benefit.id,
           })
         : [];
-      const available =
+      const available: BenefitLifecycleOperation[] = [];
+      const manage = await mayManageBenefitInUnit(
+        found.benefit.organisational_unit_id,
+      );
+      const owner = found.benefit.owner_membership_id === c.membershipId;
+      if (
+        manage &&
         found.status === "draft" &&
         v.length === 1 &&
         v[0]?.lifecycle === "draft"
-          ? (["submit_forecast"] as const)
-          : found.status === "approved"
-            ? (["start_realisation"] as const)
-            : found.status === "realising"
-              ? (["mark_realised"] as const)
-              : [];
+      )
+        available.push("submit_forecast");
+      if (manage && found.status === "approved")
+        available.push("start_realisation");
+      if (manage && found.status === "realising")
+        available.push("mark_realised");
+      if ((manage || owner) && found.status === "submitted")
+        available.push("return_to_draft");
+      if ((manage || owner) && ["draft", "submitted"].includes(found.status))
+        available.push("withdraw");
+      if (
+        manage &&
+        ["draft", "submitted", "approved", "rejected", "realising"].includes(
+          found.status,
+        )
+      )
+        available.push("cancel");
       if (!available.length)
         return fail(
           "No Benefit lifecycle action is available in chat for this status.",
@@ -644,6 +821,7 @@ export async function prepareWorkspaceBenefitLifecycle(
           c.proposal.benefit_lifecycle.action === op),
       "Choose the requested Benefit lifecycle action.",
     );
+    const x = await data(c, found.benefit);
     gate(x, op);
     const changes: {
       label: string;
@@ -664,7 +842,13 @@ export async function prepareWorkspaceBenefitLifecycle(
             ? "Submitted"
             : op === "start_realisation"
               ? "Realising"
-              : "Realised",
+              : op === "return_to_draft"
+                ? "Draft"
+                : op === "withdraw"
+                  ? "Withdrawn"
+                  : op === "cancel"
+                    ? "Cancelled"
+                    : "Realised",
       },
     ];
     if (x.version && op === "submit_forecast") {
@@ -742,11 +926,23 @@ export async function prepareWorkspaceBenefitLifecycle(
           ? {
               note: "Marking a Benefit realised is final. It cannot be undone from chat or on the Benefit page.",
             }
-          : op === "submit_forecast"
+          : op === "return_to_draft"
             ? {
-                note: "The forecast version records submission time, not the submitter. A receipt cannot prove who submitted it.",
+                note: "Active validation assignments are closed, and a submitted forecast returns to draft.",
               }
-            : {}),
+            : op === "withdraw"
+              ? {
+                  note: "Withdrawing a Benefit is final. It cannot be undone from chat or on the Benefit page.",
+                }
+              : op === "cancel"
+                ? {
+                    note: "Cancelling a Benefit is final. It cannot be undone from chat or on the Benefit page.",
+                  }
+                : op === "submit_forecast"
+                  ? {
+                      note: "The forecast version records submission time, not the submitter. A receipt cannot prove who submitted it.",
+                    }
+                  : {}),
       },
     };
   } catch (e) {
@@ -776,7 +972,13 @@ function recovered(c: Context, p: BenefitLifecyclePlan, x: State) {
       ? "draft"
       : p.operation === "start_realisation"
         ? "realising"
-        : "realised";
+        : p.operation === "return_to_draft"
+          ? "draft"
+          : p.operation === "withdraw"
+            ? "withdrawn"
+            : p.operation === "cancel"
+              ? "cancelled"
+              : "realised";
   requireValid(
     x.benefit.status === status &&
       Date.parse(x.benefit.updated_at) >= p.preparedAt &&
@@ -808,6 +1010,25 @@ function recovered(c: Context, p: BenefitLifecyclePlan, x: State) {
       uncertain,
     );
   } else {
+    if (closing(p.operation)) {
+      requireValid(
+        o.activeAssignments &&
+          x.activeAssignments &&
+          hash(x.activeAssignments) ===
+            hash(o.benefit.status === "submitted" ? [] : o.activeAssignments),
+        uncertain,
+      );
+      if (p.operation === "return_to_draft")
+        requireValid(
+          hash(x.version) ===
+            hash(
+              o.version?.lifecycle === "submitted"
+                ? { ...o.version, lifecycle: "draft", submitted_at: null }
+                : o.version,
+            ),
+          uncertain,
+        );
+    }
     const fresh = x.history.filter(
       (h) =>
         h.from_status === o.benefit.status &&
@@ -905,9 +1126,21 @@ export async function applyWorkspaceBenefitLifecycle(
             ? await c.supabase.rpc("start_benefit_realisation", {
                 target_benefit_id: p.benefitId,
               })
-            : await c.supabase.rpc("mark_benefit_realised", {
-                target_benefit_id: p.benefitId,
-              });
+            : p.operation === "return_to_draft"
+              ? await c.supabase.rpc("return_benefit_to_draft", {
+                  target_benefit_id: p.benefitId,
+                })
+              : p.operation === "withdraw"
+                ? await c.supabase.rpc("withdraw_benefit", {
+                    target_benefit_id: p.benefitId,
+                  })
+                : p.operation === "cancel"
+                  ? await c.supabase.rpc("cancel_benefit", {
+                      target_benefit_id: p.benefitId,
+                    })
+                  : await c.supabase.rpc("mark_benefit_realised", {
+                      target_benefit_id: p.benefitId,
+                    });
       error = response.error;
       if (
         response.error &&

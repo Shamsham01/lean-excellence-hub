@@ -739,6 +739,9 @@ function fakeWorkspaceInteractiveResponse(
   const benefitLifecycle =
     /^(?:(?:Hi,?\s+)?(?:(?:could you|can we)\s+)?)?(Submit the forecast for|Start realisation for|Mark|Actually use) (Step 37 .+?)(?: as realised)?(?: please)?[.!?]?$/i.exec(
       request,
+    ) ??
+    /^(?:(?:Hi,?\s+)?(?:(?:could you|can we)\s+)?)?(Return|Withdraw|Cancel|Actually use) (?:the (?:benefit )?)?(Step 38 .+?)(?: to draft| benefit)?(?: please)?[.!?;]?$/i.exec(
+      request,
     );
   const projectLifecycle =
     /^(?:(?:Hi,?\s+)?(?:(?:could you|can we)\s+)?)?(Submit the charter for|Approve|Start|Return|Actually use|Hold|Resume|Complete|Cancel|Put) (Step (?:35|36) .+?)(?: to draft| on hold)?(?: please)?(?:\s*:\s*(.*))?[.!?]?$/i.exec(
@@ -1059,7 +1062,15 @@ function fakeWorkspaceInteractiveResponse(
       ? "start_realisation"
       : /^mark/i.test(benefitLifecycle[1]!)
         ? "mark_realised"
-        : "submit_forecast";
+        : /^withdraw/i.test(benefitLifecycle[1]!)
+          ? "withdraw"
+          : /^cancel/i.test(benefitLifecycle[1]!)
+            ? "cancel"
+            : /^return/i.test(benefitLifecycle[1]!) ||
+                (/^actually use/i.test(benefitLifecycle[1]!) &&
+                  /^Step 38 /i.test(benefitLifecycle[2]!))
+              ? "return_to_draft"
+              : "submit_forecast";
     message = "Review this Benefit lifecycle request.";
     recordProposal = {
       type: "benefit." + action,

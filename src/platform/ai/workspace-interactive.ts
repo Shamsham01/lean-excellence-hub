@@ -1000,11 +1000,17 @@ export const WORKSPACE_BENEFIT_LIFECYCLE_ACTIONS = [
   "submit_forecast",
   "start_realisation",
   "mark_realised",
+  "return_to_draft",
+  "withdraw",
+  "cancel",
 ] as const;
 export const WORKSPACE_BENEFIT_LIFECYCLE_TYPES = [
   "benefit.submit_forecast",
   "benefit.start_realisation",
   "benefit.mark_realised",
+  "benefit.return_to_draft",
+  "benefit.withdraw",
+  "benefit.cancel",
 ] as const;
 export type WorkspaceBenefitLifecycleProposal = GembaWalkBase & {
   [

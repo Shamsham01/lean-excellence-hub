@@ -2149,6 +2149,27 @@ describe("LeanAI Workspace", () => {
       "Approve & Mark Realised",
     ],
     [
+      "return_to_draft",
+      "benefit_lifecycle",
+      "benefit_returned_to_draft",
+      "Benefit returned to draft",
+      "Approve & Return Benefit to Draft",
+    ],
+    [
+      "withdraw",
+      "benefit_lifecycle",
+      "benefit_withdrawn",
+      "Benefit withdrawn",
+      "Approve & Withdraw Benefit",
+    ],
+    [
+      "cancel",
+      "benefit_lifecycle",
+      "benefit_cancelled",
+      "Benefit cancelled",
+      "Approve & Cancel Benefit",
+    ],
+    [
       "hold",
       "project_lifecycle",
       "project_held",
@@ -2202,6 +2223,14 @@ describe("LeanAI Workspace", () => {
             : {}),
         },
       };
+      const lifecycleNote =
+        key === "benefit_lifecycle" && op === "return_to_draft"
+          ? "Active validation assignments are closed, and a submitted forecast returns to draft."
+          : key === "benefit_lifecycle" && op === "withdraw"
+            ? "Withdrawing a Benefit is final. It cannot be undone from chat or on the Benefit page."
+            : key === "benefit_lifecycle" && op === "cancel"
+              ? "Cancelling a Benefit is final. It cannot be undone from chat or on the Benefit page."
+              : undefined;
       send.mockResolvedValueOnce({
         ...reply,
         envelope: {
@@ -2217,6 +2246,7 @@ describe("LeanAI Workspace", () => {
             title: "Review CI Project",
             target: "CI Projects",
             changes: [{ label: "Project", value: "Yield improvement" }],
+            ...(lifecycleNote ? { note: lifecycleNote } : {}),
           },
         },
       });
@@ -2238,6 +2268,7 @@ describe("LeanAI Workspace", () => {
       expect(
         screen.getByText(`Nothing is saved until you click ${button}.`),
       ).toBeVisible();
+      if (lifecycleNote) expect(screen.getByText(lifecycleNote)).toBeVisible();
       fireEvent.click(await screen.findByRole("button", { name: button }));
       const region = await screen.findByRole("region", { name: title });
       const card = within(region);

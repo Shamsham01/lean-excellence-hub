@@ -63,20 +63,30 @@ vi.mock("@/lib/organisation/portfolio-site-scope", async (original) => ({
 type Row = Record<string, unknown>;
 type Op = BenefitLifecycleOperation;
 const ops = ["submit_forecast", "start_realisation", "mark_realised"] as const;
+const newOps = ["return_to_draft", "withdraw", "cancel"] as const;
 const validStatus = {
   submit_forecast: "draft",
   start_realisation: "approved",
   mark_realised: "realising",
+  return_to_draft: "submitted",
+  withdraw: "draft",
+  cancel: "approved",
 };
 const nextStatus = {
   submit_forecast: "draft",
   start_realisation: "realising",
   mark_realised: "realised",
+  return_to_draft: "draft",
+  withdraw: "withdrawn",
+  cancel: "cancelled",
 };
 const rpcNames = {
   submit_forecast: "submit_benefit_forecast",
   start_realisation: "start_benefit_realisation",
   mark_realised: "mark_benefit_realised",
+  return_to_draft: "return_benefit_to_draft",
+  withdraw: "withdraw_benefit",
+  cancel: "cancel_benefit",
 };
 const number = "BEN-2026-0007",
   otherNumber = "BEN-2026-0008",
@@ -93,6 +103,22 @@ const forms: Record<Op, ((name: string) => string)[]> = {
     (x) => "Start realisation for " + x,
     (x) => "Start realising " + x,
     (x) => "Begin realisation of " + x,
+  ],
+  return_to_draft: [
+    (x) => "Return " + x + " to draft",
+    (x) => "Send " + x + " back to draft",
+    (x) => "Move " + x + " back to draft",
+    (x) => "Put " + x + " back to draft",
+  ],
+  withdraw: [
+    (x) => "Withdraw " + x,
+    (x) => "Withdraw the benefit " + x,
+    (x) => "Withdraw the " + x + " benefit",
+  ],
+  cancel: [
+    (x) => "Cancel " + x,
+    (x) => "Cancel the benefit " + x,
+    (x) => "Cancel the " + x + " benefit",
   ],
   mark_realised: [
     (x) => "Mark " + x + " as realised",
@@ -174,6 +200,7 @@ function fixture(op: Op) {
     benefit_forecast_versions: [version, otherVersion],
     benefit_forecast_periods: [period, makePeriod(otherVersion)],
     benefit_status_history: [],
+    benefit_validation_assignments: [],
   };
   scope.mockResolvedValue({ unitIds: [siteId, unitId] });
   const from = vi.fn((table: string) => {
@@ -235,6 +262,22 @@ function fixture(op: Op) {
           changed_at: at,
           changed_by_membership_id: membershipId,
         });
+        if (b.status === "submitted" && newOps.some((x) => x === op)) {
+          for (const a of tables.benefit_validation_assignments!)
+            if (a.benefit_id === b.id && a.status === "active") {
+              a.status = "completed";
+              a.completed_at = at;
+            }
+          if (op === "return_to_draft") {
+            const v = tables.benefit_forecast_versions!.find(
+              (x) => x.id === b.current_forecast_version_id,
+            );
+            if (v?.lifecycle === "submitted") {
+              v.lifecycle = "draft";
+              v.submitted_at = null;
+            }
+          }
+        }
         b.status = nextStatus[op];
       }
       b.updated_at = at;
@@ -983,7 +1026,7 @@ describe.each(ops)("Step 37 review %s", (op) => {
   }, 60000);
   it("accepts expanded grammar and terminal dash; refuses conditions and reasons", async () => {
     const f = fixture(op);
-    const extra: Record<Op, ((x: string) => string)[]> = {
+    const extra: Record<(typeof ops)[number], ((x: string) => string)[]> = {
       submit_forecast: [
         (x) => "Submit the benefit forecast for " + x,
         (x) => "Submit benefit forecast " + x,
@@ -1047,4 +1090,344 @@ describe.each(ops)("Step 37 review %s", (op) => {
     expect(f.write).not.toHaveBeenCalled();
     tally("review grammar " + op, count);
   }, 60000);
+});
+
+describe.each(newOps)("Step 38 %s", (op) => {
+  it("generated phrasing, strict name and correction matrix", async () => {
+    const f = fixture(op);
+    let count = 0;
+    const positive = async (text: string, target = f.row.id) => {
+      const r = await prep(f, [text]);
+      expect(r.ok, text).toBe(true);
+      if (r.ok) expect(r.benefitLifecyclePlan.benefitId).toBe(target);
+      count++;
+    };
+    for (const form of forms[op])
+      for (const name of [number, title]) {
+        for (const [i, opening] of LIFECYCLE_REQUEST_OPENINGS.entries())
+          await positive(opening + (i % 2 ? ", " : " ") + form(name));
+        for (const [i, ending] of LIFECYCLE_REQUEST_ENDINGS.entries())
+          await positive(
+            form(name) +
+              [" ", ", ", ". ", "; ", "... ", "… ", " - ", "? ", "! ", "\n"][
+                i % 10
+              ] +
+              ending +
+              [".", "!", "?"][i % 3],
+          );
+        for (const suffix of [".", "?", "!", ";", "...", "…", " -"])
+          await positive(form(name) + suffix);
+      }
+    for (const name of [
+      number.toLowerCase(),
+      title.toUpperCase(),
+      '"' + title + '"',
+      title.replace(" ", "  "),
+    ])
+      await positive(request(op, name));
+    for (const name of [
+      "Guard retrofit Phase Two",
+      "Guard retrofit (night)",
+      "Guard retrofit + North",
+      "BEN-2026-9999",
+      "PROJ-2026-0007",
+    ]) {
+      expect(
+        (await prep(f, [request(op, "the benefit " + name)], number)).ok,
+      ).toBe(false);
+      count++;
+    }
+    const correctionForms = [
+      (x: string) => "Actually use " + x,
+      (x: string) => "No, use " + x,
+      (x: string) => "Actually " + x,
+      (x: string) => "Make it " + x,
+      (x: string) => "Change it to " + x,
+      (x: string) => "Change to " + x,
+      (x: string) => "Can you change it to " + x + "?",
+      (x: string) => "Could you use " + x + " please",
+      (x: string) => "Please use " + x,
+      (x: string) => "Use " + x,
+      (x: string) => "Use " + x + " instead",
+      (x: string) => "Actually, can you change it to " + x + "?",
+    ];
+    for (const correction of correctionForms)
+      for (const value of [
+        otherNumber,
+        otherTitle,
+        "BEN-2026-9999",
+        otherTitle + " Phase Two",
+        otherTitle + " (night)",
+        otherTitle + " + North",
+      ])
+        for (const courtesy of ["", ", thanks"])
+          for (const target of [null, number])
+            for (const prefix of ["", "My answers: 1) Which Benefit? → "]) {
+              const r = await prep(
+                f,
+                [request(op), prefix + correction(value) + courtesy],
+                target,
+              );
+              if (
+                [otherNumber, otherTitle].includes(value) &&
+                target === null
+              ) {
+                expect(r.ok, correction(value)).toBe(true);
+                if (r.ok)
+                  expect(r.benefitLifecyclePlan.benefitId).toBe(f.other.id);
+              } else expect(r.ok, correction(value)).toBe(false);
+              count++;
+            }
+    f.other.status = "withdrawn";
+    for (const correction of correctionForms) {
+      expect((await prep(f, [request(op), correction(otherNumber)])).ok).toBe(
+        false,
+      );
+      count++;
+    }
+    f.other.status = validStatus[op];
+    f.tables.improvement_benefits!.push({
+      ...f.other,
+      id: randomUUID(),
+      benefit_number: null,
+    });
+    for (const correction of correctionForms) {
+      expect((await prep(f, [request(op), correction(otherTitle)])).ok).toBe(
+        false,
+      );
+      count++;
+    }
+    for (const text of ["Thanks", "Use the Benefit page"]) {
+      const r = await prep(f, [request(op), text]);
+      expect(r.ok).toBe(true);
+      if (r.ok) expect(r.benefitLifecyclePlan.benefitId).toBe(f.row.id);
+      count++;
+    }
+    expect(f.write).not.toHaveBeenCalled();
+    console.info(
+      "Step 38 " + op + " name/phrasing/correction:",
+      count,
+      "passed",
+    );
+  }, 60000);
+  it("generated withdrawal clash, status, scope, permissions and recovery", async () => {
+    const f = fixture(op);
+    let count = 0;
+    for (const phrase of [
+      "Cancel that",
+      "Cancel the request",
+      "Cancel this request",
+      "Hold off",
+      "Not now",
+      "Never mind",
+      "No",
+      "Withdraw the request",
+      "Withdraw that",
+      "Cancel the request for " + number,
+    ])
+      for (const courtesy of ["", ", thanks", " please"])
+        for (const texts of [
+          [request(op) + ". " + phrase + courtesy],
+          [request(op), phrase + courtesy],
+          [request(op), "My answers: 1) Confirm? → " + phrase + courtesy],
+        ]) {
+          const r = await prep(f, texts);
+          expect(r.ok, texts.join("|")).toBe(false);
+          expect(r).not.toHaveProperty("questionCard");
+          count++;
+        }
+    for (const name of ["Never mind", "Cancel that"]) {
+      f.row.title = name;
+      for (const target of ['"' + name + '"', "the " + name + " benefit"]) {
+        expect((await prep(f, [request(op, target)])).ok).toBe(true);
+        count++;
+      }
+    }
+    f.row.title = title;
+    for (const status of [
+      "draft",
+      "submitted",
+      "approved",
+      "realising",
+      "realised",
+      "withdrawn",
+      "cancelled",
+      "rejected",
+    ]) {
+      f.row.status = status;
+      expect((await prep(f)).ok, status).toBe(
+        op === "return_to_draft"
+          ? status === "submitted"
+          : op === "withdraw"
+            ? ["draft", "submitted"].includes(status)
+            : [
+                "draft",
+                "submitted",
+                "approved",
+                "realising",
+                "rejected",
+              ].includes(status),
+      );
+      count++;
+    }
+    f.row.status = validStatus[op];
+    for (const ending of [
+      " because it's a duplicate",
+      ", it's a duplicate",
+      "; it's a duplicate",
+    ]) {
+      const r = await prep(f, [request(op) + ending]);
+      expect(r).toMatchObject({
+        ok: false,
+        message: expect.stringMatching(/reasons/i),
+      });
+      count++;
+    }
+    scoped.mockResolvedValue(false);
+    expect((await prep(f)).ok).toBe(op !== "cancel");
+    count++;
+    f.row.owner_membership_id = randomUUID();
+    expect((await prep(f)).ok).toBe(false);
+    count++;
+    scoped.mockResolvedValue(true);
+    f.row.status = "submitted";
+    f.version.lifecycle = "submitted";
+    f.version.submitted_at = "2026-12-20T00:00:00Z";
+    f.tables.benefit_validation_assignments!.push({
+      id: randomUUID(),
+      organisation_id: f.c.organisationId,
+      benefit_id: f.row.id,
+      status: "active",
+    });
+    const plan = await prepared(f);
+    const token = randomUUID();
+    f.mode.lost = true;
+    expect((await applyWorkspaceBenefitLifecycle(f.c, plan, token)).ok).toBe(
+      true,
+    );
+    expect(
+      (await validateBenefitLifecycleReceipt(f.c, plan, String(f.row.id))).ok,
+    ).toBe(true);
+    expect((await applyWorkspaceBenefitLifecycle(f.c, plan, token)).ok).toBe(
+      true,
+    );
+    expect(f.write).toHaveBeenCalledTimes(1);
+    expect(f.write).toHaveBeenCalledWith(rpcNames[op], {
+      target_benefit_id: f.row.id,
+    });
+    count += 3;
+    expect(f.tables.benefit_validation_assignments![0]!.status).toBe(
+      "completed",
+    );
+    if (op === "return_to_draft") expect(f.version.lifecycle).toBe("draft");
+    console.info(
+      "Step 38 " + op + " withdrawal/status/access/recovery:",
+      count,
+      "passed",
+    );
+  }, 60000);
+});
+it("Step 38 leftovers: condition words in literal names and Benefit page followup", async () => {
+  let count = 0;
+  for (const op of [...ops, ...newOps]) {
+    const f = fixture(op);
+    for (const word of ["if", "when", "unless"]) {
+      f.row.title = "Check " + word + " ready";
+      const r = await prep(f, [request(op, String(f.row.title))]);
+      expect(r.ok, request(op, String(f.row.title))).toBe(true);
+      count++;
+    }
+    expect((await prep(f, [request(op), "Use the Benefit page"])).ok).toBe(
+      true,
+    );
+    count++;
+  }
+  console.info("Step 38 leftovers:", count, "passed");
+});
+
+it("Step 38 missing action card respects owner-only and manager permissions", async () => {
+  const f = fixture("cancel");
+  f.row.status = "submitted";
+  scoped.mockResolvedValue(false);
+  const r = await prep(f, ["Change the status of " + number]);
+  expect(r).toHaveProperty("questionCard.questions.0.options", [
+    { label: "Return Benefit to Draft", value: "Return Benefit to Draft" },
+    { label: "Withdraw Benefit", value: "Withdraw Benefit" },
+  ]);
+  scoped.mockResolvedValue(true);
+  const manager = await prep(f, ["Change the status of " + number]);
+  expect(manager).toHaveProperty("questionCard.questions.0.options", [
+    { label: "Return Benefit to Draft", value: "Return Benefit to Draft" },
+    { label: "Withdraw Benefit", value: "Withdraw Benefit" },
+    { label: "Cancel Benefit", value: "Cancel Benefit" },
+  ]);
+  expect(f.write).not.toHaveBeenCalled();
+});
+it("Step 38 withdrawal clash routing across prior and current actions", async () => {
+  let count = 0;
+  for (const op of [...ops, ...newOps]) {
+    const f = fixture(op);
+    for (const text of [
+      "Cancel " + number,
+      "Withdraw " + number,
+      "Cancel the " + title + " benefit",
+      "Withdraw the benefit " + number,
+    ]) {
+      expect(await benefitLifecycleRoutingIntent(f.c, text)).toBe(
+        /^cancel/i.test(text) ? "cancel" : "withdraw",
+      );
+      count++;
+    }
+    for (const text of [
+      "Cancel PROJ-2026-0001",
+      "Return PROJ-2026-0001 to draft",
+      "Withdraw PROJ-2026-0001",
+      "Show me " + number,
+      "Start a Gemba walk",
+      "Start 5S audit",
+      "Create a Benefit draft",
+      "Submit formal maturity assessment",
+      "Cancel action ACT-2026-001",
+    ]) {
+      expect(await benefitLifecycleRoutingIntent(f.c, text)).toBeNull();
+      count++;
+    }
+    for (const [text, a] of [
+      ["Withdraw", "withdraw"],
+      ["Withdraw the benefit", "withdraw"],
+      ["Cancel the benefit", "cancel"],
+    ] as const) {
+      expect(await benefitLifecycleRoutingIntent(f.c, text)).toBe(a);
+      count++;
+    }
+    for (const title of ["Never mind", "Cancel that"]) {
+      f.row.title = title;
+      for (const target of ['"' + title + '"', "the " + title + " benefit"]) {
+        expect(
+          await benefitLifecycleRoutingIntent(f.c, "Cancel " + target),
+        ).toBe("cancel");
+        expect(
+          await benefitLifecycleRoutingIntent(f.c, "Withdraw " + target),
+        ).toBe("withdraw");
+        count += 2;
+      }
+    }
+    for (const phrase of [
+      "Cancel that",
+      "Cancel that, thanks",
+      "Withdraw that",
+      "Withdraw the request",
+      "Cancel the request for " + number,
+      "Never mind",
+      "No",
+    ]) {
+      expect(await benefitLifecycleRoutingIntent(f.c, phrase)).toBeNull();
+      expect(
+        await benefitLifecycleRoutingIntent(f.c, request(op) + ". " + phrase),
+      ).toBeNull();
+      count += 2;
+    }
+    expect(f.write).not.toHaveBeenCalled();
+  }
+  console.info("Step 38 cross-action routing:", count, "passed");
 });
