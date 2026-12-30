@@ -85,8 +85,61 @@ describe("LeanAI attachment prompt and fake provider", () => {
     },
   );
 
+  it.each([
+    [
+      "Hi, could you return Step 38 delivery improvement to draft please?",
+      "return_to_draft",
+      "Step 38 delivery improvement",
+    ],
+    [
+      "Actually use Step 38 delivery improvement",
+      "return_to_draft",
+      "Step 38 delivery improvement",
+    ],
+    [
+      "Can we withdraw Step 38 delivery improvement?",
+      "withdraw",
+      "Step 38 delivery improvement",
+    ],
+    [
+      "Withdraw Step 38 duplicate improvement",
+      "withdraw",
+      "Step 38 duplicate improvement",
+    ],
+    [
+      "Cancel the Step 38 duplicate improvement benefit;",
+      "cancel",
+      "Step 38 duplicate improvement",
+    ],
+  ])(
+    "provides natural Step 38 Benefit lifecycle fixture %s",
+    async (request, action, target) => {
+      const result = await provider.createResponse(input(request!));
+      expect(result.parsedJson).toMatchObject({
+        record_proposal: {
+          type: "benefit." + action,
+          benefit_lifecycle: { action, target },
+        },
+      });
+    },
+  );
+
+  it("includes Step 38 Benefit lifecycle boundaries", () => {
+    const prompt = buildWorkspaceAssistantSystemPrompt(options);
+    expect(prompt).toContain("benefit.return_to_draft");
+    expect(prompt).toContain("benefit.withdraw");
+    expect(prompt).toContain("benefit.cancel");
+    expect(prompt).toContain("the Benefit owner may also return or withdraw");
+    expect(prompt).toContain(
+      "they cannot be undone from chat or on the Benefit page",
+    );
+    expect(prompt).toContain("Reasons are not recorded from chat");
+    expect(prompt).toContain("Withdraw the request");
+    expect(prompt).toContain("Never approve forecasts");
+  });
+
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v41");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v42");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,

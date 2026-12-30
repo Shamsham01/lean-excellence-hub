@@ -16,6 +16,12 @@ export function decisionApprovalLabel(type: string): string | undefined {
       return "Approve & Start Realisation";
     case "benefit.mark_realised":
       return "Approve & Mark Realised";
+    case "benefit.return_to_draft":
+      return "Approve & Return Benefit to Draft";
+    case "benefit.withdraw":
+      return "Approve & Withdraw Benefit";
+    case "benefit.cancel":
+      return "Approve & Cancel Benefit";
 
     case "project.submit_charter":
       return "Approve & Submit Charter";

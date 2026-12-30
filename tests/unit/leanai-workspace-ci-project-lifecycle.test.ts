@@ -2793,3 +2793,101 @@ it("Step 37 review: Benefit realisation does not route to CI Project; semicolon 
     "passed",
   );
 }, 60000);
+
+it("Step 38 leftovers: numbered short dash outcomes and empty dash questions", async () => {
+  let total = 0;
+  for (const form of [
+    "Complete X",
+    "Finish X",
+    "Close X",
+    "Can we complete X",
+  ]) {
+    const f = fixture("complete");
+    for (const summary of ["Less scrap", "Done", "All good"]) {
+      for (const punctuation of ["", ".", "?"]) {
+        f.c.userTexts = [
+          form.replace("X", f.row.project_number) +
+            " - " +
+            summary +
+            punctuation,
+        ];
+        expect(
+          await prepareWorkspaceCiProjectLifecycle(f.c),
+          f.c.userTexts[0],
+        ).toMatchObject({
+          ok: true,
+          ciProjectLifecyclePlan: {
+            projectId: f.projectId,
+            completion: {
+              outcome_summary:
+                summary +
+                (form.startsWith("Can we") && punctuation === "?"
+                  ? ""
+                  : punctuation),
+            },
+          },
+        });
+        expect(
+          await ciProjectLifecycleRoutingIntent(f.c, f.c.userTexts[0]!),
+        ).toBe("complete");
+        total++;
+      }
+    }
+    for (const target of [f.row.project_number, f.row.title]) {
+      for (const punctuation of ["", ".", "?"]) {
+        f.c.userTexts = [form.replace("X", target) + " -" + punctuation];
+        expect(
+          await prepareWorkspaceCiProjectLifecycle(f.c),
+          f.c.userTexts[0],
+        ).toMatchObject({
+          ok: false,
+          questionCard: {
+            questions: [{ field_key: "project_outcome_summary" }],
+          },
+        });
+        expect(
+          await ciProjectLifecycleRoutingIntent(f.c, f.c.userTexts[0]!),
+        ).toBe("complete");
+        total++;
+      }
+    }
+    for (const summary of ["Less scrap", "Done", "All good", "Phase Two"]) {
+      f.c.userTexts = [form.replace("X", f.row.title) + " - " + summary];
+      expect(
+        await prepareWorkspaceCiProjectLifecycle(f.c),
+        f.c.userTexts[0],
+      ).toMatchObject({
+        ok: false,
+        questionCard: { questions: [{ field_key: "project_reference" }] },
+      });
+      total++;
+    }
+    const literal = {
+      ...f.row,
+      id: randomUUID(),
+      project_number: "PROJ-2026-0019",
+      title: f.row.project_number + " - Done",
+    };
+    f.tables.ci_projects!.push(literal);
+    f.c.userTexts = [form.replace("X", literal.title)];
+    expect(await prepareWorkspaceCiProjectLifecycle(f.c)).toMatchObject({
+      ok: false,
+      questionCard: { questions: [{ field_key: "project_reference" }] },
+    });
+    total++;
+    f.c.proposal = proposal("complete", { target: literal.project_number });
+    expect(await prepareWorkspaceCiProjectLifecycle(f.c)).toMatchObject({
+      ok: false,
+      questionCard: { questions: [{ field_key: "project_outcome_summary" }] },
+    });
+    total++;
+    f.c.userTexts = [form.replace("X", literal.title) + ": Scrap reduced"];
+    expect(await prepareWorkspaceCiProjectLifecycle(f.c)).toMatchObject({
+      ok: true,
+      ciProjectLifecyclePlan: { projectId: literal.id },
+    });
+    total++;
+    expect(f.write).not.toHaveBeenCalled();
+  }
+  console.info("Step 38 project dash leftovers matrix", total, "passed");
+}, 60000);

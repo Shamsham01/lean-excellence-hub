@@ -905,6 +905,12 @@ export async function sendLeanAiAssistantMessage(
       !/^My answers:/i.test(message)
         ? await benefitLifecycleRoutingIntent(maturityContext, message)
         : null;
+    // A catalogue-backed Benefit cancellation/withdrawal takes precedence
+    // over generic chat cancellation, including quoted withdrawal-like titles.
+    const namedBenefitAction =
+      benefitRoute === "cancel" || benefitRoute === "withdraw";
+    const replacesPendingLifecycle =
+      namedBenefitAction && Boolean(pendingBenefit || pendingLifecycle);
     const requestedBenefitWrite =
       dedicatedWorkspace && !hasAttachments && !projectRead
         ? /^My answers:/i.test(message)
@@ -984,8 +990,9 @@ export async function sendLeanAiAssistantMessage(
         .some((t) => otherMaturityModule(t) && !/^My answers:/i.test(t));
 
     const withdrawal =
-      pendingMaturity ||
-      (dedicatedWorkspace && !hasAttachments && moduleRoute === "maturity")
+      !namedBenefitAction &&
+      (pendingMaturity ||
+        (dedicatedWorkspace && !hasAttachments && moduleRoute === "maturity"))
         ? maturityWithdrawal(resolved.sessionId, lastTurn, message)
         : null;
     const maturityTurn =
@@ -1042,6 +1049,7 @@ export async function sendLeanAiAssistantMessage(
       !ciProjectLifecycleStandaloneWithdrawal(message);
     const lifecycleWithdrawal =
       !isOutcomeAnswer &&
+      !namedBenefitAction &&
       !namedLifecycleCancellation &&
       dedicatedWorkspace &&
       !hasAttachments &&
@@ -1056,10 +1064,11 @@ export async function sendLeanAiAssistantMessage(
             lastProjectRequest,
           ))));
     const benefitWithdrawal =
+      !namedBenefitAction &&
       !namedLifecycleCancellation &&
       dedicatedWorkspace &&
       !hasAttachments &&
-      ((pendingBenefit &&
+      (((pendingBenefit || pendingLifecycle) &&
         !lifecycleRoute &&
         benefitLifecycleWithdrawn(message)) ||
         (await benefitLifecycleWithdrawalForContext(maturityContext, message)));
@@ -1088,6 +1097,7 @@ export async function sendLeanAiAssistantMessage(
     if (
       dedicatedWorkspace &&
       !hasAttachments &&
+      !namedBenefitAction &&
       !namedLifecycleCancellation &&
       ((!isOutcomeAnswer &&
         !ciProjectLifecycleHasOutcome(message) &&
@@ -1111,7 +1121,8 @@ export async function sendLeanAiAssistantMessage(
       dedicatedWorkspace &&
       !hasAttachments &&
       ciProjectLifecycleOutOfScope(message) &&
-      !requestedProjectWrite
+      !requestedProjectWrite &&
+      !requestedBenefitWrite
     )
       return direct("Use the CI Project page for this lifecycle change.");
     if (projectRead) {
@@ -1560,7 +1571,9 @@ export async function sendLeanAiAssistantMessage(
       }
       const { question_card, record_proposal, ...rest } = envelope;
       envelope = { ...rest };
-      const notes: string[] = [];
+      const notes: string[] = replacesPendingLifecycle
+        ? ["The new Benefit request replaces your previous proposal."]
+        : [];
       const formOptions = workspaceKnowledge?.formOptions;
       if (
         dedicatedWorkspace &&

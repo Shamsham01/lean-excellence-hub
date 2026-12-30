@@ -2,6 +2,7 @@ import {
   applyWorkspaceBenefitLifecycle,
   validateBenefitLifecycleReceipt,
   benefitLifecycleCancelledSince,
+  benefitLifecycleReplacementSince,
   type BenefitLifecyclePlan,
 } from "./benefit-lifecycle-plan";
 import {
@@ -231,6 +232,9 @@ export type Created = {
     | "benefit_forecast_submitted"
     | "benefit_realisation_started"
     | "benefit_marked_realised"
+    | "benefit_returned_to_draft"
+    | "benefit_withdrawn"
+    | "benefit_cancelled"
     | "ci_project_methodology"
     | "suggestion"
     | "recognition"
@@ -1331,7 +1335,13 @@ export async function applyValidatedWorkspaceProposal({
         input.setupRetryToken ||
         input.draftRetryToken ||
         input.unitRetryToken ||
-        benefitLifecycleCancelledSince(sessionDetail, input.turnId)
+        benefitLifecycleCancelledSince(sessionDetail, input.turnId) ||
+        (await benefitLifecycleReplacementSince(sessionDetail, input.turnId, {
+          supabase,
+          site,
+          organisationId,
+          membershipId,
+        }))
       ) {
         return {
           ok: false,
@@ -1369,6 +1379,9 @@ export async function applyValidatedWorkspaceProposal({
             submit_forecast: "benefit_forecast_submitted",
             start_realisation: "benefit_realisation_started",
             mark_realised: "benefit_marked_realised",
+            return_to_draft: "benefit_returned_to_draft",
+            withdraw: "benefit_withdrawn",
+            cancel: "benefit_cancelled",
           } as const
         )[plan.operation],
       };
@@ -1392,7 +1405,13 @@ export async function applyValidatedWorkspaceProposal({
         input.setupRetryToken ||
         input.draftRetryToken ||
         input.unitRetryToken ||
-        ciProjectLifecycleCancelledSince(sessionDetail, input.turnId)
+        ciProjectLifecycleCancelledSince(sessionDetail, input.turnId) ||
+        (await benefitLifecycleReplacementSince(sessionDetail, input.turnId, {
+          supabase,
+          site,
+          organisationId,
+          membershipId,
+        }))
       ) {
         return {
           ok: false,
