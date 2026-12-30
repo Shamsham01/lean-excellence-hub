@@ -2186,7 +2186,7 @@ describe("dedicated workspace action", () => {
           "start_realisation",
         ],
         ["Mark BEN-2026-0001 as realised -", "mark_realised"],
-      ].map(([request, op]) => [opening + request, op]),
+      ].map(([request, op]): [string, string] => [opening + request!, op!]),
     ),
   ])(
     "routes Benefit lifecycle through server planner: %s",
@@ -2260,7 +2260,11 @@ describe("dedicated workspace action", () => {
         "Use Energy reduction Phase Two instead",
         "Can we change it to Energy reduction (night)?",
         "My answers: 1) Which Benefit? → Could you use Energy reduction Phase Two please",
-      ].map((correction) => [request, op, correction]),
+      ].map((correction): [string, string, string] => [
+        request!,
+        op!,
+        correction,
+      ]),
     ),
   ])(
     "continues a pending Benefit correction %s",
