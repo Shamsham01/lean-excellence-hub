@@ -7,6 +7,7 @@ import {
   emptyBenefitLifecycleProposal,
   parseWorkspaceRecordProposal,
   type WorkspaceBenefitLifecycleProposal,
+  type WorkspaceQuestionCard,
 } from "@/platform/ai/workspace-interactive";
 import {
   applyWorkspaceBenefitLifecycle,
@@ -306,8 +307,8 @@ function assertQuestion(r: Awaited<ReturnType<typeof prep>>) {
   expect(r.ok).toBe(false);
   expect(r).toHaveProperty("questionCard");
   if ("questionCard" in r) {
-    const labels = r.questionCard!.questions.flatMap((q) =>
-      q.options.map((o) => o.label),
+    const labels = (r.questionCard as WorkspaceQuestionCard).questions.flatMap(
+      (q) => q.options.map((o) => o.label),
     );
     expect(new Set(labels).size).toBe(labels.length);
   }

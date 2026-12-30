@@ -2333,7 +2333,7 @@ describe("dedicated workspace action", () => {
       });
       expect(result).toMatchObject({
         ok: true,
-        envelope: { message: expect.stringContaining(expected) },
+        envelope: { message: expect.stringContaining(expected!) },
       });
       expect(result).not.toHaveProperty("recordApproval");
     }
@@ -2550,8 +2550,8 @@ describe("dedicated workspace action", () => {
     const prompt =
       "What outcome summary should I record for PROJ-2026-0001 Guard retrofit?";
     const summary = "x".repeat(8000);
-    planner.mockReset().mockResolvedValueOnce({
-      ok: false,
+    const pendingOutcome = {
+      ok: false as const,
       message: prompt,
       questionCard: {
         questions: [
@@ -2564,7 +2564,8 @@ describe("dedicated workspace action", () => {
           },
         ],
       },
-    });
+    };
+    planner.mockReset().mockResolvedValueOnce(pendingOutcome);
     expect(
       await sendLeanAiAssistantMessageAction({
         pathname: "/platform/leanai",

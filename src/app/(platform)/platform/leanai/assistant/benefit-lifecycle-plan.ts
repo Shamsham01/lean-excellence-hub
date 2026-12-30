@@ -352,10 +352,12 @@ function userRequest(
     }
     if (ciProjectBenefitReadIntent(text)) continue;
     if (/^my answers:/i.test(text)) {
-      if (!pending) continue;
+      // The pending request may have been established in an earlier iteration.
+      const current = pending as Request | null;
+      if (!current) continue;
       const action = benefitLifecycleSelectedAction(text);
       if (action) {
-        pending = { ...pending, operation: action, multiple: false };
+        pending = { ...current, operation: action, multiple: false };
         continue;
       }
       for (const answer of cardAnswerValues(text))

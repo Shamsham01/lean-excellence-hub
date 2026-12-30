@@ -157,8 +157,9 @@ export function LeanAiWorkspace({
 }) {
   const [messages, setMessages] = useState<WorkspaceMessage[]>([]);
   const awaitingProjectOutcome =
-    messages
-      .findLast((message) => message.role === "assistant")
+    [...messages]
+      .reverse()
+      .find((message) => message.role === "assistant")
       ?.cards?.some(
         (card) =>
           card.kind === "questions" &&
