@@ -279,26 +279,29 @@ export function LeanAiWorkspace({
     tail.current?.scrollIntoView?.({ block: "nearest" });
   }, [messages, sending, error]);
 
-  const refreshScope = useCallback((message: string) => {
-    if (refreshing.current) return;
-    refreshing.current = true;
-    generation.current++;
-    recordLinkTokens.current = [];
-    setRestoredHistory(false);
-    setMessages([]);
-    setSending(false);
-    setError(null);
-    setRejectedTurnMessage(null);
-    setDraft("");
-    setFiles([]);
-    setFileError(null);
-    setPreparingFiles(false);
-    preparingRef.current = false;
-    setTweak(null);
-    setWebSearchRequested(false);
-    setScopeRefresh(message);
-    reloadCurrentLocation(true);
-  }, []);
+  const refreshScope = useCallback(
+    (message: string) => {
+      if (refreshing.current) return;
+      refreshing.current = true;
+      generation.current++;
+      recordLinkTokens.current = [];
+      setRestoredHistory(false);
+      setMessages([]);
+      setSending(false);
+      setError(null);
+      setRejectedTurnMessage(null);
+      setDraft("");
+      setFiles([]);
+      setFileError(null);
+      setPreparingFiles(false);
+      preparingRef.current = false;
+      setTweak(null);
+      setWebSearchRequested(false);
+      setScopeRefresh(message);
+      reloadCurrentLocation(true);
+    },
+    [setError, setDraft, setFiles, setFileError, setTweak],
+  );
 
   useEffect(() => {
     let disposed = false;
