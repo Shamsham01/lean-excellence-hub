@@ -736,6 +736,10 @@ function fakeWorkspaceInteractiveResponse(
       },
   };
   const maturity = maturityFixtures[request];
+  const benefitLifecycle =
+    /^(?:(?:Hi,?\s+)?(?:(?:could you|can we)\s+)?)?(Submit the forecast for|Start realisation for|Mark|Actually use) (Step 37 .+?)(?: as realised)?(?: please)?[.!?]?$/i.exec(
+      request,
+    );
   const projectLifecycle =
     /^(?:(?:Hi,?\s+)?(?:(?:could you|can we)\s+)?)?(Submit the charter for|Approve|Start|Return|Actually use|Hold|Resume|Complete|Cancel|Put) (Step (?:35|36) .+?)(?: to draft| on hold)?(?: please)?(?:\s*:\s*(.*))?[.!?]?$/i.exec(
       request,
@@ -920,6 +924,7 @@ function fakeWorkspaceInteractiveResponse(
     !recognitionAward &&
     !maturity &&
     !projectLifecycle &&
+    !benefitLifecycle &&
     !projectTeam &&
     !projectPhase &&
     !asksAssessment &&
@@ -1049,7 +1054,23 @@ function fakeWorkspaceInteractiveResponse(
   let questionCard = null;
   let recordProposal = null;
   let message = "The fixture did not make the required site options available.";
-  if (projectLifecycle) {
+  if (benefitLifecycle) {
+    const action = /^start/i.test(benefitLifecycle[1]!)
+      ? "start_realisation"
+      : /^mark/i.test(benefitLifecycle[1]!)
+        ? "mark_realised"
+        : "submit_forecast";
+    message = "Review this Benefit lifecycle request.";
+    recordProposal = {
+      type: "benefit." + action,
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      why: message,
+      benefit_lifecycle: { action, target: benefitLifecycle[2] },
+    };
+  } else if (projectLifecycle) {
     const action = /^(?:submit|actually use)/i.test(projectLifecycle[1]!)
       ? "submit_charter"
       : /^approve/i.test(projectLifecycle[1]!)
@@ -2642,6 +2663,7 @@ function fakeWorkspaceInteractiveResponse(
             project_team_member_assign: null,
             project_phase_complete: null,
             project_lifecycle: null,
+            benefit_lifecycle: null,
             gemba_walk_start: null,
             gemba_answer_upsert: null,
             gemba_observation_create: null,

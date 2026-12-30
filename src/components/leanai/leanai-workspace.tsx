@@ -156,6 +156,18 @@ export function LeanAiWorkspace({
   usageStatus?: LeanAiAllowanceStatus | undefined;
 }) {
   const [messages, setMessages] = useState<WorkspaceMessage[]>([]);
+  const awaitingProjectOutcome =
+    [...messages]
+      .reverse()
+      .find((message) => message.role === "assistant")
+      ?.cards?.some(
+        (card) =>
+          card.kind === "questions" &&
+          !card.settled &&
+          card.questions.some(
+            (question) => question.field_key === "project_outcome_summary",
+          ),
+      ) ?? false;
   const [restoredHistory, setRestoredHistory] = useState(false);
   const restoreSuppressed = useRef(false);
   const [draft, setDraft] = useState("");
@@ -268,26 +280,29 @@ export function LeanAiWorkspace({
     tail.current?.scrollIntoView?.({ block: "nearest" });
   }, [messages, sending, error]);
 
-  const refreshScope = useCallback((message: string) => {
-    if (refreshing.current) return;
-    refreshing.current = true;
-    generation.current++;
-    recordLinkTokens.current = [];
-    setRestoredHistory(false);
-    setMessages([]);
-    setSending(false);
-    setError(null);
-    setRejectedTurnMessage(null);
-    setDraft("");
-    setFiles([]);
-    setFileError(null);
-    setPreparingFiles(false);
-    preparingRef.current = false;
-    setTweak(null);
-    setWebSearchRequested(false);
-    setScopeRefresh(message);
-    reloadCurrentLocation(true);
-  }, []);
+  const refreshScope = useCallback(
+    (message: string) => {
+      if (refreshing.current) return;
+      refreshing.current = true;
+      generation.current++;
+      recordLinkTokens.current = [];
+      setRestoredHistory(false);
+      setMessages([]);
+      setSending(false);
+      setError(null);
+      setRejectedTurnMessage(null);
+      setDraft("");
+      setFiles([]);
+      setFileError(null);
+      setPreparingFiles(false);
+      preparingRef.current = false;
+      setTweak(null);
+      setWebSearchRequested(false);
+      setScopeRefresh(message);
+      reloadCurrentLocation(true);
+    },
+    [setError, setDraft, setFiles, setFileError, setTweak],
+  );
 
   useEffect(() => {
     let disposed = false;
@@ -438,7 +453,7 @@ export function LeanAiWorkspace({
     const turnFiles = retry?.files ?? attachments;
     if (
       (!trimmed && !turnFiles?.length) ||
-      trimmed.length > workspaceTextLimit(trimmed)
+      trimmed.length > workspaceTextLimit(trimmed, awaitingProjectOutcome)
     ) {
       throw new Error("Enter a message within the character limit.");
     }
@@ -921,6 +936,15 @@ export function LeanAiWorkspace({
           project_resumed: ["Project resumed", "Open CI Project"],
           project_completed: ["Project completed", "Open CI Project"],
           project_cancelled: ["Project cancelled", "Open CI Project"],
+          benefit_forecast_submitted: [
+            "Benefit forecast submitted",
+            "Open Benefit",
+          ],
+          benefit_realisation_started: [
+            "Benefit realisation started",
+            "Open Benefit",
+          ],
+          benefit_marked_realised: ["Benefit marked realised", "Open Benefit"],
           project_team_member_assigned: [
             "Project team member added",
             "Open CI Project",
@@ -1550,6 +1574,7 @@ export function LeanAiWorkspace({
           <LeanAiComposer
             value={draft}
             allowProjectCompletionText={!tweak && !files.length}
+            awaitingProjectOutcome={awaitingProjectOutcome}
             onChange={setDraft}
             disabled={
               !conversationAvailable || Boolean(error) || preparingFiles

@@ -10,6 +10,13 @@ import type { CoachEnvelope } from "@/platform/ai/types";
 
 export function decisionApprovalLabel(type: string): string | undefined {
   switch (type) {
+    case "benefit.submit_forecast":
+      return "Approve & Submit Forecast";
+    case "benefit.start_realisation":
+      return "Approve & Start Realisation";
+    case "benefit.mark_realised":
+      return "Approve & Mark Realised";
+
     case "project.submit_charter":
       return "Approve & Submit Charter";
     case "project.approve":

@@ -75,7 +75,7 @@ const unverifiable =
 function check(condition: unknown, message = unverifiable): asserts condition {
   if (!condition) throw new ReadRefusal(message);
 }
-class ReadRefusal extends Error {}
+export class ReadRefusal extends Error {}
 
 // Keep read requests deterministic; neither an imperative write nor hypothetical
 // lifecycle question is interpreted as a read that masks the normal write route.
@@ -215,7 +215,7 @@ export function ciProjectBenefitReadIntent(
   return readRequest(text, history)?.kind ?? null;
 }
 
-async function scope(c: Context, kind: Kind) {
+export async function readProjectBenefitScope(c: Context, kind: Kind) {
   check(
     c.site.mode === "site" &&
       c.site.sites.some((s) => s.id === c.site.activeSiteId),
@@ -352,6 +352,33 @@ function catalogue(records: RecordRow[], kind: Kind) {
     ),
     disambiguator: safe(r.createdAt),
   }));
+}
+export async function loadBenefitCatalogue(
+  c: Context,
+  units: string[],
+  unitRows?: Row<"organisation_units">[],
+) {
+  unitRows ??= await rows(c, "organisation_units", { id: units });
+  const records = (
+    await rows(c, "improvement_benefits", {
+      site_unit_id: units,
+      organisational_unit_id: units,
+    })
+  ).map((x) => ({
+    id: x.id,
+    title: x.title,
+    number: x.benefit_number,
+    unitId: x.organisational_unit_id,
+    status: x.status ?? "unknown",
+    createdAt: x.created_at ?? "",
+    unitName:
+      unitRows!.find((u) => u.id === x.organisational_unit_id)?.name ??
+      c.site.sites.find((u) => u.id === x.organisational_unit_id)?.name ??
+      "Unit not visible",
+    benefit: x,
+  }));
+  const catalogued = catalogue(records, "benefit");
+  return catalogued.map((r, i) => ({ ...r, benefit: records[i]!.benefit }));
 }
 const limited = <T>(list: T[], format: (row: T) => string) =>
   list.length
@@ -659,7 +686,10 @@ export async function readWorkspaceCiProjectBenefit(
   if (request.withdrawn)
     return { message: "OK, I won't make that change.", href };
   try {
-    const { units, entitlements } = await scope(c, request.kind);
+    const { units, entitlements } = await readProjectBenefitScope(
+      c,
+      request.kind,
+    );
     const unitRows = await rows(c, "organisation_units", { id: units });
     const unitName = (id: string) =>
       unitRows.find((x) => x.id === id)?.name ??
@@ -681,20 +711,7 @@ export async function readWorkspaceCiProjectBenefit(
             createdAt: x.created_at ?? "",
             unitName: unitName(x.unit_id),
           }))
-        : (
-            await rows(c, "improvement_benefits", {
-              site_unit_id: units,
-              organisational_unit_id: units,
-            })
-          ).map((x) => ({
-            id: x.id,
-            title: x.title,
-            number: x.benefit_number,
-            unitId: x.organisational_unit_id,
-            status: x.status ?? "unknown",
-            createdAt: x.created_at ?? "",
-            unitName: unitName(x.organisational_unit_id),
-          }));
+        : await loadBenefitCatalogue(c, units, unitRows);
     if (request.validation) {
       const entries = await rows(c, "benefit_realisation_entries", {
         benefit_id: records.map((r) => r.id),

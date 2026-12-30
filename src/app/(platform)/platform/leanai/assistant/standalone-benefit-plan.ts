@@ -73,6 +73,14 @@ function question(
   };
 }
 
+export async function mayManageBenefitInUnit(unitId: string) {
+  return (
+    (await currentMemberHasScopedPermission("benefits.create")) ||
+    (await currentMemberHasScopedPermission("benefits.create", unitId)) ||
+    (await currentMemberHasScopedPermission("benefits.manage")) ||
+    (await currentMemberHasScopedPermission("benefits.manage", unitId))
+  );
+}
 async function scope(c: Context, applying = false) {
   const site =
     c.site.mode === "site" &&
@@ -106,13 +114,7 @@ async function scope(c: Context, applying = false) {
       ? stale
       : "The selected site is not active, so a Benefit cannot be created on it.",
   );
-  requireValid(
-    (await currentMemberHasScopedPermission("benefits.create")) ||
-      (await currentMemberHasScopedPermission("benefits.create", site.id)) ||
-      (await currentMemberHasScopedPermission("benefits.manage")) ||
-      (await currentMemberHasScopedPermission("benefits.manage", site.id)),
-    denied,
-  );
+  requireValid(await mayManageBenefitInUnit(site.id), denied);
   return { site, unit, unitIds: resolved.unitIds! };
 }
 

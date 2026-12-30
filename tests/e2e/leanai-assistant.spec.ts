@@ -5133,3 +5133,174 @@ test("LeanAI submits, approves, returns and starts a CI Project only after expli
     .single();
   expect(cancelled.data?.status).toBe("cancelled");
 });
+
+test("LeanAI submits a Benefit forecast, starts realisation and marks realised only after approval", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
+  test.setTimeout(300000);
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const setupRpc = async (name: string, args: Record<string, unknown>) => {
+    const result = await owner.rpc(name, args);
+    if (result.error) throw result.error;
+    return result.data;
+  };
+  await setupRpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  const site = await owner
+    .from("organisation_units")
+    .select("id")
+    .eq("organisation_id", fixture.organisationId)
+    .eq("unit_type", "site")
+    .eq("name", fixture.siteName)
+    .single();
+  if (site.error) throw site.error;
+  const auth = await owner.auth.getUser();
+  if (auth.error || !auth.data.user)
+    throw auth.error ?? new Error("No fixture owner");
+  const member = await owner
+    .from("organisation_memberships")
+    .select("id")
+    .eq("organisation_id", fixture.organisationId)
+    .eq("user_id", auth.data.user.id)
+    .single();
+  if (member.error) throw member.error;
+  const title = "Step 37 delivery improvement";
+  // Setup only, confined to the disposable local organisation. None of these
+  // setup/validation operations is exposed by LeanAI.
+  const benefitId = await setupRpc("create_benefit_draft", {
+    target_organisational_unit_id: site.data.id,
+    target_title: title,
+    target_description: "Improve on-time delivery",
+    target_benefit_class: "non_financial",
+    target_non_financial_type: "delivery",
+    target_is_standalone_initiative: true,
+    target_owner_membership_id: member.data.id,
+  });
+  await setupRpc("update_benefit_draft", {
+    target_benefit_id: benefitId,
+    target_title: title,
+    target_description: "Improve on-time delivery",
+    target_benefit_class: "non_financial",
+    target_non_financial_type: "delivery",
+    target_is_standalone_initiative: true,
+    target_baseline_description: "Baseline on-time rate",
+    target_baseline_measure_value: 82,
+    target_baseline_measure_unit: "percent",
+  });
+  const forecast = await setupRpc("create_benefit_forecast_draft", {
+    target_benefit_id: benefitId,
+    target_realisation_pattern: "one_off",
+    target_forecast_start_date: "2026-01-01",
+    target_forecast_end_date: "2026-12-31",
+    target_target_measure_value: 95,
+    target_target_measure_unit: "percent",
+    target_target_date: "2026-12-31",
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  const workspace = page.getByTestId("leanai-workspace");
+  const scope = workspace.getByTestId("leanai-workspace-scope");
+  if ((await scope.textContent())?.trim() !== fixture.siteName)
+    await selectPlatformActiveSite(page, fixture.siteName);
+  await expect(scope).toHaveText(fixture.siteName);
+  const ask = async (message: string) => {
+    await workspace.getByRole("textbox", { name: "Ask LeanAI" }).fill(message);
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+  };
+  const fresh = async () =>
+    workspace.getByRole("button", { name: "New conversation" }).click();
+  const versionState = async () => {
+    const row = await owner
+      .from("benefit_forecast_versions")
+      .select("lifecycle")
+      .eq("id", forecast)
+      .single();
+    if (row.error) throw row.error;
+    return row.data.lifecycle;
+  };
+  const benefitState = async () => {
+    const row = await owner
+      .from("improvement_benefits")
+      .select("status")
+      .eq("id", benefitId)
+      .single();
+    if (row.error) throw row.error;
+    return row.data.status;
+  };
+  await ask("Hi, could you submit the forecast for " + title + " please?");
+  const submit = workspace.getByRole("button", {
+    name: "Approve & Submit Forecast",
+    exact: true,
+  });
+  await expect(submit).toBeEnabled({ timeout: 45000 });
+  expect(await versionState()).toBe("draft");
+  await fresh();
+  await ask("Submit the forecast for " + title + ". Cancel that, thanks");
+  await expect(workspace.getByText(/OK, I won't make that change/)).toBeVisible(
+    { timeout: 45000 },
+  );
+  expect(await versionState()).toBe("draft");
+  await fresh();
+  await ask("Submit the forecast for Step 37 missing benefit");
+  await expect(workspace.getByText(/Which Benefit/).first()).toBeVisible({
+    timeout: 45000,
+  });
+  await ask("Actually use " + title);
+  await expect(submit).toBeEnabled({ timeout: 45000 });
+  expect(await versionState()).toBe("draft");
+  await submit.click();
+  await expect(
+    workspace.getByText("Benefit forecast submitted", { exact: true }),
+  ).toBeVisible({ timeout: 45000 });
+  expect(await versionState()).toBe("submitted");
+  // The ordinary Benefit-page validation workflow is fixture preparation,
+  // explicitly outside the new assistant path. No forecast-approval RPC used.
+  await setupRpc("submit_benefit", {
+    target_benefit_id: benefitId,
+    target_ci_validator_membership_id: member.data.id,
+  });
+  await setupRpc("record_benefit_validation", {
+    target_benefit_id: benefitId,
+    target_validation_role: "ci",
+    target_decision: "approve",
+    target_rationale: "Disposable E2E fixture validation",
+  });
+  await fresh();
+  await ask("Can we start realisation for " + title + "?");
+  const start = workspace.getByRole("button", {
+    name: "Approve & Start Realisation",
+    exact: true,
+  });
+  await expect(start).toBeEnabled({ timeout: 45000 });
+  expect(await benefitState()).toBe("approved");
+  await start.click();
+  await expect(
+    workspace.getByText("Benefit realisation started", { exact: true }),
+  ).toBeVisible({ timeout: 45000 });
+  expect(await benefitState()).toBe("realising");
+  await fresh();
+  await ask("Mark " + title + " as realised.");
+  const mark = workspace.getByRole("button", {
+    name: "Approve & Mark Realised",
+    exact: true,
+  });
+  await expect(mark).toBeEnabled({ timeout: 45000 });
+  expect(await benefitState()).toBe("realising");
+  await mark.click();
+  await expect(
+    workspace.getByText("Benefit marked realised", { exact: true }),
+  ).toBeVisible({ timeout: 45000 });
+  expect(await benefitState()).toBe("realised");
+});

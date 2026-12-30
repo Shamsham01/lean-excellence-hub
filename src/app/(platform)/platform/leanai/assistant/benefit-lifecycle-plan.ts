@@ -1,0 +1,946 @@
+import "server-only";
+import type { Database } from "@/platform/supabase/database.types";
+import type { WorkspaceBenefitLifecycleProposal } from "@/platform/ai/workspace-interactive";
+import { assertPlanModuleWrite } from "@/modules/billing/assert-module-write";
+import { benefitStatusLabel } from "@/lib/benefits/status";
+import {
+  realisationPatternLabel,
+  forecastLifecycleLabel,
+} from "@/lib/benefits/forecast";
+import { requireValid, ScheduleRefusal } from "./schedule-create-plan";
+import {
+  cardAnswerValues,
+  lifecycleRequestCandidates,
+  matchStrictSlots,
+  normalizeStrictName,
+  requestPolitenessCandidates,
+  resolveRequestName,
+  stripLifecycleRequestOpening,
+} from "./strict-name-match";
+import { isWithdrawn } from "./withdrawal";
+import {
+  readProjectBenefitScope,
+  loadBenefitCatalogue,
+  ReadRefusal,
+  ciProjectBenefitReadIntent,
+} from "./ci-project-benefit-read";
+import { mayManageBenefitInUnit } from "./standalone-benefit-plan";
+import {
+  type CiProjectAccessContext,
+  rows,
+  hash,
+  visible,
+  question,
+  choices,
+} from "./ci-project-benefit-plan";
+
+type Context = CiProjectAccessContext & {
+  proposal: WorkspaceBenefitLifecycleProposal;
+};
+type Benefit = Database["public"]["Tables"]["improvement_benefits"]["Row"];
+type Version = Database["public"]["Tables"]["benefit_forecast_versions"]["Row"];
+type Period = Database["public"]["Tables"]["benefit_forecast_periods"]["Row"];
+type History = Database["public"]["Tables"]["benefit_status_history"]["Row"];
+export type BenefitLifecycleOperation =
+  "submit_forecast" | "start_realisation" | "mark_realised";
+const ops = ["submit_forecast", "start_realisation", "mark_realised"] as const;
+const actionNames = {
+  submit_forecast: "Submit forecast",
+  start_realisation: "Start realisation",
+  mark_realised: "Mark realised",
+} as const;
+const root = "/platform/benefits";
+const uncertain =
+  "I couldn't verify the change. Open the Benefit to check before trying again.";
+const stale = "This Benefit changed. Request a new proposal before approving.";
+const denied = "You do not have permission to manage this Benefit.";
+const fail = (message: string) => ({ ok: false as const, message });
+const exception = (e: unknown) =>
+  fail(
+    e instanceof ScheduleRefusal || e instanceof ReadRefusal
+      ? e.message
+      : uncertain,
+  );
+const opFor = (c: Context) =>
+  c.proposal.type.slice(8) as BenefitLifecycleOperation;
+// Approval previews preserve signed numeric amounts without rounding.
+const currencyAmount = (v: number | null, currency: string | null) =>
+  v === null ? "Not set" : (currency ?? "GBP") + " " + String(v);
+const label = (b: Benefit) =>
+  visible([b.benefit_number, b.title].filter(Boolean).join(" · "));
+type Catalogue = Awaited<ReturnType<typeof loadBenefitCatalogue>>;
+type Request = {
+  operation: BenefitLifecycleOperation | null;
+  target?: string;
+  multiple?: boolean;
+  reason?: boolean;
+  literal?: boolean;
+  conditional?: boolean;
+};
+const mask = (s: string) =>
+  s.replace(/"[^"]*"|“[^”]*”|‘[^’]*’|(?<!\w)'[^']*'(?!\w)/gu, " ");
+const correctionPrefix =
+  /^(?:(?:no|actually|sorry|rather|instead)[,:\s]+)*(?:use|make it|switch(?: to)?|change(?: (?:it )?to)?|i meant|i mean|choose|select)\s+|^(?:actually|no|sorry|rather|instead)[,:\s]+/i;
+// A separated terminal dash is an exterior request delimiter, not a reason.
+function benefitRequestCandidates(value: string): string[] {
+  const candidates = lifecycleRequestCandidates(value);
+  const last = candidates.at(-1) ?? value.trim();
+  const withoutDash = last.replace(/\s+[-—–]$/, "").trimEnd();
+  return withoutDash === last
+    ? candidates
+    : [...candidates, withoutDash, ...lifecycleRequestCandidates(withoutDash)];
+}
+
+// Courtesy may occur on either side of a correction discourse marker.
+function correctionText(value: string): string {
+  const opened = stripLifecycleRequestOpening(value);
+  const lead =
+    opened.match(/^(?:(?:no|actually|sorry|rather|instead)[,:\s]+)+/i)?.[0] ??
+    "";
+  return lead + stripLifecycleRequestOpening(opened.slice(lead.length));
+}
+function parse(text: string): Request | null {
+  const r = stripLifecycleRequestOpening(text);
+  const masked = mask(r);
+  const conditionText = benefitRequestCandidates(r).at(-1) ?? r;
+  const condition = /\s+(?:if|when|unless)\s+/i.exec(
+    conditionText.replace(
+      /"[^"]*"|“[^”]*”|‘[^’]*’|(?<!\w)'[^']*'(?!\w)/gu,
+      (quoted) => "_".repeat(quoted.length),
+    ),
+  );
+  if (condition) {
+    const request = parse(conditionText.slice(0, condition.index));
+    if (request) return { ...request, conditional: true };
+  }
+  if (
+    /^(?:how|what|why|when|is|are|has|have|did|should|would it|suppose|imagine)\b/i.test(
+      masked,
+    )
+  )
+    return null;
+  if (
+    /\b(?:and|then)\s+(?:submit|start|begin|mark|set|approve|assign|add|create|complete|finish|close|cancel|hold|resume|update|edit|record|validate)\b/i.test(
+      masked,
+    ) &&
+    /^(?:submit\b.*\bforecast\b|(?:start|begin)\s+(?:the\s+)?reali[sz](?:ation|ing)\b|(?:mark|set)\b.*\breali[sz]ed\b)/i.test(
+      masked,
+    )
+  )
+    return { operation: null, multiple: true };
+  for (const candidate of [r, ...benefitRequestCandidates(r)]) {
+    const m =
+      matchStrictSlots(
+        /^submit\s+(?:the\s+)?(?:benefits?\s+)?forecast(?:\s+for|\s+of)?\s*:?\s+(.+)$/is,
+        candidate,
+      ) ?? matchStrictSlots(/^submit\s+(.+)\s+forecast$/is, candidate);
+    if (m) return { operation: "submit_forecast", target: m[1]! };
+    const start =
+      matchStrictSlots(
+        /^(?:start|begin)\s+(?:the\s+)?reali[sz]ation(?:\s+(?:for|of))?\s*:?\s+(.+)$/is,
+        candidate,
+      ) ??
+      matchStrictSlots(/^(?:start|begin)\s+reali[sz]ing\s+(.+)$/is, candidate);
+    if (start) return { operation: "start_realisation", target: start[1]! };
+    const mark =
+      matchStrictSlots(/^mark\s+(.+?)\s+(?:as\s+)?reali[sz]ed$/is, candidate) ??
+      matchStrictSlots(/^set\s+(.+?)\s+to\s+reali[sz]ed$/is, candidate);
+    if (mark) return { operation: "mark_realised", target: mark[1]! };
+    if (/^submit\s+(?:the\s+)?(?:benefits?\s+)?forecast$/i.test(candidate))
+      return { operation: "submit_forecast" };
+    if (/^(?:start|begin)\s+(?:the\s+)?reali[sz]ation$/i.test(candidate))
+      return { operation: "start_realisation" };
+    if (
+      /^(?:change|update|manage)\s+(?:the\s+)?(?:status|lifecycle)\s+(?:of|for)\s+(?:(?:the\s+)?benefit\s+)?(.+)$/i.test(
+        candidate,
+      )
+    )
+      return {
+        operation: null,
+        target: candidate.replace(
+          /^(?:change|update|manage)\s+(?:the\s+)?(?:status|lifecycle)\s+(?:of|for)\s+(?:(?:the\s+)?benefit\s+)?/i,
+          "",
+        ),
+      };
+  }
+  const reason = matchStrictSlots(
+    /^(?:mark\s+(.+?)\s+(?:as\s+)?reali[sz]ed|set\s+(.+?)\s+to\s+reali[sz]ed)(?:\s+because\b|\s+due to\b|\s+(?:with\s+)?reason\b|\s*[,;:]|\s+[-—])\s*.+$/is,
+    r,
+  );
+  if (reason)
+    return {
+      operation: "mark_realised",
+      target: (reason[1] ?? reason[2])!,
+      reason: true,
+    };
+  return null;
+}
+function resolve(
+  slot: string | undefined,
+  proposed: string | null,
+  catalogue: Catalogue,
+  literal = false,
+) {
+  if (
+    !slot ||
+    /^(?:the\s+)?(?:ci\s+)?project\b|^PROJ-\d/i.test(
+      normalizeStrictName(slot) ?? "",
+    )
+  )
+    return null;
+  return resolveRequestName(
+    slot,
+    proposed,
+    catalogue,
+    literal
+      ? undefined
+      : slot
+          .replace(/^(?:the\s+)?(?:improvement\s+)?benefit\s+/i, "")
+          .replace(/^the\s+/i, ""),
+    benefitRequestCandidates,
+  );
+}
+function namedBenefit(slot: string, catalogue: Catalogue) {
+  const key = normalizeStrictName(slot);
+  return (
+    !!key &&
+    catalogue.some((entry) =>
+      [entry.name, ...entry.aliases].some(
+        (v) => normalizeStrictName(v) === key,
+      ),
+    )
+  );
+}
+export async function benefitLifecycleTargetSelection(
+  c: CiProjectAccessContext,
+  text: string,
+) {
+  if (benefitLifecycleWithdrawn(text) || ciProjectBenefitReadIntent(text))
+    return false;
+  try {
+    const { units } = await scope(c);
+    const catalogue = await loadBenefitCatalogue(c, units);
+    return (
+      !!resolve(text, null, catalogue, true) || namedBenefit(text, catalogue)
+    );
+  } catch {
+    return false;
+  }
+}
+function explicit(text: string, request: Request | null) {
+  if (!request) return false;
+  if (request.multiple || !request.target) return true;
+  if (request.operation === null)
+    return /\bbenefit\b|\bBEN-\d/i.test(mask(text));
+  if (/\bPROJ-\d/i.test(mask(request.target))) return false;
+  // The operation grammar itself identifies forecast and realisation writes.
+  // These operations are unique to Benefits, so unresolved names can ask.
+  return true;
+}
+export function benefitLifecycleWithdrawn(text: string): boolean {
+  if (/^my answers:/i.test(text))
+    return cardAnswerValues(text).some(benefitLifecycleWithdrawn);
+  return [
+    text,
+    ...lifecycleRequestCandidates(text),
+    ...requestPolitenessCandidates(text),
+  ].some((v) => {
+    const clause = stripLifecycleRequestOpening(v);
+    return (
+      /^(?:no)[.!?;]*$/i.test(clause) ||
+      isWithdrawn(clause) ||
+      /^(?:actually\s*,?\s*)?(?:cancel (?:the|this) request(?: for .+)?|hold off|not now)[.!?;]*$/i.test(
+        clause,
+      ) ||
+      mask(clause)
+        .split(/[.!?;\n]+/)
+        .slice(1)
+        .some((p) =>
+          /^(?:actually\s*,?\s*)?(?:cancel (?:the|this) request(?: for .+)?|hold off|not now)[.!?;]*$/i.test(
+            p.trim(),
+          ),
+        )
+    );
+  });
+}
+export function benefitLifecycleOutOfScope(text: string) {
+  const r = stripLifecycleRequestOpening(mask(text));
+  return (
+    /^(?:approve|edit|update|create|add|validate|reject)\s+(?:the\s+)?(?:benefits?\s+)?forecast\b/i.test(
+      r,
+    ) ||
+    (/^(?:withdraw|cancel|return|validate|reject|submit|approve)\s+(?:the\s+)?(?:benefit\b|BEN-\d)/i.test(
+      r,
+    ) &&
+      !parse(text))
+  );
+}
+export function benefitLifecycleReferencesProject(text: string): boolean {
+  const request = parse(text);
+  return (
+    !!request?.operation &&
+    !!request.target &&
+    /\bPROJ-\d/i.test(normalizeStrictName(request.target) ?? "")
+  );
+}
+export function benefitLifecycleIntent(
+  text: string,
+): BenefitLifecycleOperation | null {
+  const request = benefitLifecycleWithdrawn(text) ? null : parse(text);
+  return explicit(text, request)
+    ? (request?.operation ?? "submit_forecast")
+    : null;
+}
+export async function benefitLifecycleRoutingIntent(
+  c: CiProjectAccessContext,
+  text: string,
+): Promise<BenefitLifecycleOperation | null> {
+  if (benefitLifecycleWithdrawn(text)) return null;
+  const request = parse(text);
+  if (!request) return null;
+  if (explicit(text, request)) return request.operation ?? "submit_forecast";
+  if (!request.target || /\bPROJ-\d/i.test(mask(request.target))) return null;
+  try {
+    const { units } = await scope(c);
+    const catalogue = await loadBenefitCatalogue(c, units);
+    return resolve(request.target, null, catalogue)
+      ? (request.operation ?? "submit_forecast")
+      : null;
+  } catch {
+    return null;
+  }
+}
+export function benefitLifecycleCorrection(text: string) {
+  return (
+    !parse(text) &&
+    !benefitLifecycleOutOfScope(text) &&
+    !ciProjectBenefitReadIntent(text) &&
+    (correctionPrefix.test(correctionText(text)) ||
+      /\bBEN-\d/i.test(mask(text)))
+  );
+}
+export function benefitLifecycleSelectedAction(
+  text: string,
+): BenefitLifecycleOperation | null {
+  if (!/^my answers:/i.test(text)) return null;
+  for (const part of text.split(/;\s*\d+\)\s*/)) {
+    const arrow = part.indexOf(" → ");
+    if (
+      arrow >= 0 &&
+      /what should i do|which (?:single )?action/i.test(part.slice(0, arrow))
+    ) {
+      const value = part.slice(arrow + 3);
+      return (
+        ops.find(
+          (op) =>
+            normalizeStrictName(actionNames[op]) === normalizeStrictName(value),
+        ) ?? null
+      );
+    }
+  }
+  return null;
+}
+export async function benefitLifecycleWithdrawalForContext(
+  c: CiProjectAccessContext,
+  text: string,
+) {
+  if (!benefitLifecycleWithdrawn(text)) return false;
+  for (const clause of text
+    .split(
+      /[.!?;\n]+\s*|(?:,\s*|\s+(?:and|but)\s+)(?=(?:actually|no\b|cancel\b|scratch\b|never mind\b|forget\b|don't bother\b|stop\b|leave it\b))/i,
+    )
+    .slice(0, -1)) {
+    if (await benefitLifecycleRoutingIntent(c, clause)) return true;
+  }
+  return false;
+}
+export function benefitLifecycleCancelledSince(detail: unknown, turn: string) {
+  const messages = (
+    detail as { messages?: { id: string; role: string; content: string }[] }
+  )?.messages;
+  if (!Array.isArray(messages)) return false;
+  const index = messages.findIndex((m) => m.id === turn);
+  return (
+    index >= 0 &&
+    messages
+      .slice(index + 1)
+      .some((m) => m.role === "user" && benefitLifecycleWithdrawn(m.content))
+  );
+}
+function correctionSlot(value: string, catalogue: Catalogue) {
+  // Preserve literal titles, including those starting with correction wording.
+  if (resolve(value, null, catalogue, true)) return value;
+  const candidate = correctionText(value).replace(correctionPrefix, "");
+  if (
+    resolve(candidate, null, catalogue, true) ||
+    namedBenefit(candidate, catalogue)
+  )
+    return candidate;
+  const withoutCourtesy =
+    benefitRequestCandidates(candidate).at(-1) ?? candidate;
+  return withoutCourtesy.replace(/[, ]+instead$/i, "");
+}
+function userRequest(
+  catalogue: Catalogue,
+  texts: readonly string[],
+): Request | null {
+  let pending: Request | null = null;
+  for (const text of texts) {
+    if (text.includes("\n\n[Attached:") || benefitLifecycleWithdrawn(text)) {
+      pending = null;
+      continue;
+    }
+    if (ciProjectBenefitReadIntent(text)) continue;
+    if (/^my answers:/i.test(text)) {
+      // The pending request may have been established in an earlier iteration.
+      const current = pending as Request | null;
+      if (!current) continue;
+      const action = benefitLifecycleSelectedAction(text);
+      if (action) {
+        pending = { ...current, operation: action, multiple: false };
+        continue;
+      }
+      for (const answer of cardAnswerValues(text))
+        pending = {
+          ...current,
+          target: correctionSlot(answer, catalogue),
+          literal: true,
+        };
+      continue;
+    }
+    const request = parse(text);
+    if (
+      request &&
+      (explicit(text, request) ||
+        pending ||
+        resolve(request.target, null, catalogue))
+    ) {
+      pending = request;
+      continue;
+    }
+    if (!pending) continue;
+    if (benefitLifecycleOutOfScope(text)) {
+      pending = null;
+      continue;
+    }
+    if (benefitLifecycleCorrection(text)) {
+      const slot = correctionSlot(text, catalogue);
+      const correction = correctionText(text);
+      // "Use gloves when handling the seal" is an unrelated instruction,
+      // not a reference. Never ignore a correction naming a Benefit or a
+      // longer phrase that contains a real Benefit name, though.
+      const named = normalizeStrictName(slot) ?? "";
+      const containsReference =
+        /\bBEN-\d/i.test(mask(slot)) ||
+        catalogue.some((entry) =>
+          [entry.name, ...entry.aliases].some((value) => {
+            const key = normalizeStrictName(value);
+            return !!key && (named === key || named.startsWith(key + " "));
+          }),
+        );
+      if (
+        !/^use\s+/i.test(correction) ||
+        correction !== text.trim() ||
+        /\binstead[.!?]?$/i.test(correction) ||
+        containsReference ||
+        !/\s+(?:when|while)\s+\w+ing\b/i.test(correction)
+      )
+        pending = { ...pending, target: slot, literal: true };
+      continue;
+    }
+    if (resolve(text, null, catalogue, true) || namedBenefit(text, catalogue)) {
+      pending = { ...pending, target: text, literal: true };
+      continue;
+    }
+    if (
+      /^(?:submit|start|begin|mark|set|approve|cancel|withdraw|hold|resume|complete|finish|create|add|assign|record|don't|do not|never|if|when|unless|suppose|imagine)\b/i.test(
+        stripLifecycleRequestOpening(text),
+      )
+    )
+      pending = null;
+  }
+  return pending;
+}
+
+async function scope(c: CiProjectAccessContext) {
+  const read = await readProjectBenefitScope(c, "benefit");
+  const entitlement = await assertPlanModuleWrite("benefits");
+  requireValid(entitlement.ok, entitlement.ok ? "" : entitlement.error);
+  return read;
+}
+async function permitted(
+  c: CiProjectAccessContext,
+  b: Benefit,
+  units: string[],
+) {
+  requireValid(
+    b.organisation_id === c.organisationId &&
+      b.site_unit_id &&
+      units.includes(b.site_unit_id) &&
+      units.includes(b.organisational_unit_id),
+    stale,
+  );
+  requireValid(await mayManageBenefitInUnit(b.organisational_unit_id), denied);
+}
+type State = {
+  benefit: Benefit;
+  history: History[];
+  version: Version | null;
+  periods: Period[];
+};
+async function data(c: Context, b: Benefit): Promise<State> {
+  const history = await rows(c, "benefit_status_history", { benefit_id: b.id });
+  let version: Version | null = null,
+    periods: Period[] = [];
+  if (opFor(c) === "submit_forecast" && b.current_forecast_version_id) {
+    const all = await rows(c, "benefit_forecast_versions", {
+      benefit_id: b.id,
+      id: b.current_forecast_version_id,
+    });
+    requireValid(all.length === 1, stale);
+    version = all[0]!;
+    periods = await rows(c, "benefit_forecast_periods", {
+      forecast_version_id: version.id,
+    });
+  }
+  return { benefit: b, history, version, periods };
+}
+function gate(x: State, op: BenefitLifecycleOperation) {
+  const b = x.benefit;
+  if (op === "submit_forecast") {
+    requireValid(
+      b.status === "draft",
+      "A forecast can only be submitted while the Benefit is Draft.",
+    );
+    requireValid(x.version, "Add a forecast on the Benefit page first.");
+    requireValid(
+      x.version.lifecycle === "draft",
+      "This forecast is " + forecastLifecycleLabel(x.version.lifecycle) + ".",
+    );
+    if (b.benefit_class === "financial") {
+      const total = x.version.forecast_total_amount;
+      const sum = x.periods.reduce((s, p) => s + p.forecast_amount, 0);
+      requireValid(
+        total !== null &&
+          Number.isFinite(total) &&
+          Math.abs(sum - total) <= 0.0100000001,
+        "Fix the financial forecast total and period totals on the Benefit page first.",
+      );
+    }
+  } else if (op === "start_realisation") {
+    requireValid(
+      b.status === "approved",
+      b.status === "realising"
+        ? "Realisation has already started."
+        : b.status === "realised"
+          ? "The Benefit is already realised."
+          : "The Benefit must be approved first.",
+    );
+  } else
+    requireValid(
+      b.status === "realising",
+      b.status === "approved"
+        ? "Start Benefit realisation first."
+        : b.status === "realised"
+          ? "The Benefit is already realised."
+          : "This Benefit is " + benefitStatusLabel(b.status) + ".",
+    );
+}
+function snapshot(x: State) {
+  return {
+    benefit: x.benefit,
+    historyHash: hash(x.history),
+    historyCount: x.history.length,
+    version: x.version,
+    periodsHash: hash(x.periods),
+  };
+}
+export type BenefitLifecyclePlan = {
+  operation: BenefitLifecycleOperation;
+  siteId: string;
+  benefitId: string;
+  unitId: string;
+  preparedAt: number;
+  snapshotHash: string;
+  original: ReturnType<typeof snapshot>;
+};
+export async function prepareWorkspaceBenefitLifecycle(
+  c: Context & { userTexts: readonly string[] },
+) {
+  try {
+    const last = c.userTexts.at(-1) ?? "";
+    if (benefitLifecycleWithdrawn(last))
+      return fail("OK, I won't make that change.");
+    if (benefitLifecycleOutOfScope(last))
+      return fail(
+        "Use the Benefit page for this change. Forecast approval is not available from chat.",
+      );
+    const { siteId, units } = await scope(c);
+    const catalogue = await loadBenefitCatalogue(c, units);
+    const request = userRequest(catalogue, c.userTexts);
+    requireValid(request, "Make one explicit Benefit lifecycle request.");
+    if (request.multiple)
+      return question(
+        "benefit_lifecycle_action",
+        "Which single action should I prepare first?",
+        ops.map((op) => ({ label: actionNames[op], value: actionNames[op] })),
+      );
+    if (request.conditional)
+      return fail("Make an unconditional Benefit lifecycle request.");
+    if (request.reason)
+      return fail(
+        "Reasons for marking a Benefit realised are not recorded from chat yet.",
+      );
+    const found = resolve(
+      request.target,
+      c.proposal.benefit_lifecycle.target,
+      catalogue,
+      request.literal,
+    );
+    if (!found)
+      return question(
+        "benefit_reference",
+        "Which Benefit? The Benefit name wasn't found exactly.",
+        choices(catalogue),
+      );
+    await permitted(c, found.benefit, units);
+    const x = await data(c, found.benefit);
+    const op = opFor(c);
+    if (!request.operation) {
+      // Action selection must reflect the actual record and forecast, even if
+      // the model selected a different operation for its incomplete proposal.
+      const v = found.benefit.current_forecast_version_id
+        ? await rows(c, "benefit_forecast_versions", {
+            id: found.benefit.current_forecast_version_id,
+            benefit_id: found.benefit.id,
+          })
+        : [];
+      const available =
+        found.status === "draft" &&
+        v.length === 1 &&
+        v[0]?.lifecycle === "draft"
+          ? (["submit_forecast"] as const)
+          : found.status === "approved"
+            ? (["start_realisation"] as const)
+            : found.status === "realising"
+              ? (["mark_realised"] as const)
+              : [];
+      if (!available.length)
+        return fail(
+          "No Benefit lifecycle action is available in chat for this status.",
+        );
+      return question(
+        "benefit_lifecycle_action",
+        "What should I do with " + label(found.benefit) + "?",
+        available.map((a) => ({
+          label: actionNames[a],
+          value: actionNames[a],
+        })),
+      );
+    }
+    requireValid(
+      request.operation === op &&
+        (!c.proposal.benefit_lifecycle.action ||
+          c.proposal.benefit_lifecycle.action === op),
+      "Choose the requested Benefit lifecycle action.",
+    );
+    gate(x, op);
+    const changes: {
+      label: string;
+      value: string;
+      before?: string;
+      after?: string;
+    }[] = [
+      { label: "Benefit", value: label(x.benefit) },
+      {
+        label: op === "submit_forecast" ? "Forecast lifecycle" : "Status",
+        value: "Changed",
+        before:
+          op === "submit_forecast"
+            ? "Draft"
+            : benefitStatusLabel(x.benefit.status),
+        after:
+          op === "submit_forecast"
+            ? "Submitted"
+            : op === "start_realisation"
+              ? "Realising"
+              : "Realised",
+      },
+    ];
+    if (x.version && op === "submit_forecast") {
+      const v = x.version;
+      changes.push(
+        { label: "Forecast version", value: String(v.version_number) },
+        {
+          label: "Pattern",
+          value: visible(realisationPatternLabel(v.realisation_pattern)),
+        },
+        {
+          label: "Dates",
+          value: visible(v.forecast_start_date + " – " + v.forecast_end_date),
+        },
+        {
+          label: x.benefit.benefit_class === "financial" ? "Total" : "Target",
+          value:
+            x.benefit.benefit_class === "financial"
+              ? visible(
+                  currencyAmount(
+                    v.forecast_total_amount,
+                    x.benefit.reporting_currency_snapshot,
+                  ),
+                )
+              : visible(
+                  String(v.target_measure_value ?? "Not set") +
+                    " " +
+                    (v.target_measure_unit ?? ""),
+                ),
+        },
+        {
+          label: "Periods",
+          value: x.periods.length
+            ? [...x.periods]
+                .sort((a, b) => a.display_order - b.display_order)
+                .map((p) =>
+                  visible(
+                    p.period_start +
+                      " – " +
+                      p.period_end +
+                      " · " +
+                      currencyAmount(
+                        p.forecast_amount,
+                        x.benefit.reporting_currency_snapshot,
+                      ),
+                  ),
+                )
+                .join("\n")
+            : "None",
+        },
+      );
+    }
+    const original = snapshot(x);
+    const plan: BenefitLifecyclePlan = {
+      operation: op,
+      siteId,
+      benefitId: x.benefit.id,
+      unitId: x.benefit.organisational_unit_id,
+      preparedAt: Date.now(),
+      snapshotHash: hash(original),
+      original,
+    };
+    requireValid(
+      Buffer.byteLength(JSON.stringify(plan)) <= 36000,
+      "This Benefit is too large to approve in chat. Open the Benefit page.",
+    );
+    return {
+      ok: true as const,
+      benefitLifecyclePlan: plan,
+      preview: {
+        title: actionNames[op],
+        target: "Benefits",
+        changes,
+        ...(op === "mark_realised"
+          ? {
+              note: "Marking a Benefit realised is final. It cannot be undone from chat or on the Benefit page.",
+            }
+          : op === "submit_forecast"
+            ? {
+                note: "The forecast version records submission time, not the submitter. A receipt cannot prove who submitted it.",
+              }
+            : {}),
+      },
+    };
+  } catch (e) {
+    return exception(e);
+  }
+}
+async function reread(c: Context, p: BenefitLifecyclePlan) {
+  requireValid(p.operation === opFor(c), stale);
+  const { siteId, units } = await scope(c);
+  requireValid(siteId === p.siteId, stale);
+  const list = await rows(c, "improvement_benefits", {
+    id: p.benefitId,
+    site_unit_id: units,
+    organisational_unit_id: units,
+  });
+  requireValid(
+    list.length === 1 && list[0]!.organisational_unit_id === p.unitId,
+    stale,
+  );
+  await permitted(c, list[0]!, units);
+  return data(c, list[0]!);
+}
+function recovered(c: Context, p: BenefitLifecyclePlan, x: State) {
+  const { original: o } = p;
+  const status =
+    p.operation === "submit_forecast"
+      ? "draft"
+      : p.operation === "start_realisation"
+        ? "realising"
+        : "realised";
+  requireValid(
+    x.benefit.status === status &&
+      Date.parse(x.benefit.updated_at) >= p.preparedAt &&
+      x.benefit.updated_at !== o.benefit.updated_at,
+    uncertain,
+  );
+  requireValid(
+    hash(x.benefit) ===
+      hash({ ...o.benefit, status, updated_at: x.benefit.updated_at }),
+    uncertain,
+  );
+  if (p.operation === "submit_forecast") {
+    requireValid(
+      o.version &&
+        x.version &&
+        x.benefit.current_forecast_version_id === o.version.id &&
+        x.version.id === o.version.id &&
+        x.version.lifecycle === "submitted" &&
+        x.version.submitted_at &&
+        Date.parse(x.version.submitted_at) >= p.preparedAt &&
+        hash(x.version) ===
+          hash({
+            ...o.version,
+            lifecycle: "submitted",
+            submitted_at: x.version.submitted_at,
+          }) &&
+        hash(x.periods) === o.periodsHash &&
+        hash(x.history) === o.historyHash,
+      uncertain,
+    );
+  } else {
+    const fresh = x.history.filter(
+      (h) =>
+        h.from_status === o.benefit.status &&
+        h.to_status === status &&
+        h.changed_by_membership_id === c.membershipId &&
+        h.reason === null &&
+        Date.parse(h.changed_at) >= p.preparedAt &&
+        hash(x.history.filter((q) => q.id !== h.id)) === o.historyHash,
+    );
+    requireValid(
+      x.history.length === o.historyCount + 1 &&
+        fresh.length === 1 &&
+        x.history.every(
+          (h) =>
+            h.id === fresh[0]!.id ||
+            Date.parse(h.changed_at) < Date.parse(fresh[0]!.changed_at),
+        ),
+      uncertain,
+    );
+  }
+}
+function result(p: BenefitLifecyclePlan, x: State) {
+  return {
+    ok: true as const,
+    id: p.benefitId,
+    label: label(x.benefit),
+    href: root + "/" + p.benefitId,
+    ...(p.operation === "submit_forecast"
+      ? {
+          warning:
+            "Forecast submission time is recorded, but the receipt cannot prove who submitted it.",
+        }
+      : {}),
+  };
+}
+export async function validateBenefitLifecycleReceipt(
+  c: Context,
+  p: BenefitLifecyclePlan,
+  id: string,
+) {
+  try {
+    requireValid(id === p.benefitId, stale);
+    const x = await reread(c, p);
+    recovered(c, p, x);
+    return result(p, x);
+  } catch (e) {
+    return exception(e);
+  }
+}
+const attempts = new Map<string, { expires: number; invalid: boolean }>();
+const locks = new Set<string>();
+function errorMessage(e: unknown) {
+  const code = (e as { code?: string })?.code;
+  return code === "42501"
+    ? denied
+    : code === "P0002"
+      ? "The Benefit or forecast was not found."
+      : code === "55000"
+        ? stale
+        : code === "22023"
+          ? "Fix the forecast total and period totals on the Benefit page first."
+          : uncertain;
+}
+export async function applyWorkspaceBenefitLifecycle(
+  c: Context,
+  p: BenefitLifecyclePlan,
+  token: string,
+) {
+  const lock = c.organisationId + ":" + p.benefitId;
+  if (locks.has(lock)) return fail("This Benefit is being saved.");
+  locks.add(lock);
+  try {
+    for (const [key, a] of attempts)
+      if (a.expires < Date.now()) attempts.delete(key);
+    const key = hash(token),
+      prior = attempts.get(key);
+    let x = await reread(c, p);
+    if (prior) {
+      requireValid(!prior.invalid, uncertain);
+      recovered(c, p, x);
+      return { ...result(p, x), alreadyCreated: true as const };
+    }
+    requireValid(hash(snapshot(x)) === p.snapshotHash, stale);
+    gate(x, p.operation);
+    const attempt = { expires: Date.now() + 31 * 60000, invalid: false };
+    attempts.set(key, attempt);
+    let error: unknown;
+    try {
+      const response =
+        p.operation === "submit_forecast"
+          ? await c.supabase.rpc("submit_benefit_forecast", {
+              target_forecast_version_id: p.original.version!.id,
+            })
+          : p.operation === "start_realisation"
+            ? await c.supabase.rpc("start_benefit_realisation", {
+                target_benefit_id: p.benefitId,
+              })
+            : await c.supabase.rpc("mark_benefit_realised", {
+                target_benefit_id: p.benefitId,
+              });
+      error = response.error;
+      if (
+        response.error &&
+        [
+          "42501",
+          "P0002",
+          "55000",
+          "22023",
+          "23503",
+          "23505",
+          "23514",
+        ].includes(response.error.code)
+      ) {
+        attempt.invalid = true;
+        return fail(errorMessage(response.error));
+      }
+      if (!response.error && response.data !== true) {
+        attempt.invalid = true;
+        return fail(uncertain);
+      }
+    } catch (e) {
+      error = e;
+    }
+    try {
+      x = await reread(c, p);
+      recovered(c, p, x);
+      return result(p, x);
+    } catch {
+      return fail(error ? errorMessage(error) : uncertain);
+    }
+  } catch (e) {
+    return exception(e);
+  } finally {
+    locks.delete(lock);
+  }
+}

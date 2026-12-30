@@ -20,6 +20,7 @@ import {
   validateCiProjectLifecycleReceipt,
   ciProjectLifecycleIntent,
   ciProjectLifecycleRoutingIntent,
+  ciProjectLifecyclePendingReadTarget,
   ciProjectLifecycleCorrection,
   ciProjectLifecycleOutOfScope,
   ciProjectLifecycleCancelledSince,
@@ -2437,3 +2438,358 @@ it("Step 36 strict wire payloads leave old shapes intact and require grounded su
     message: expect.stringContaining("Reasons"),
   });
 });
+
+it("Step 37 edge matrix: semicolon punctuation and courtesy-title cancellations", async () => {
+  let total = 0;
+  for (const op of Object.keys(statusFor) as Op[]) {
+    if (op === "complete") continue;
+    const f = fixture(op);
+    for (const target of [f.row.project_number, f.row.title]) {
+      const phrases = [requestFor(op, target)];
+      if (op === "hold") phrases.push("Put " + target + " on hold");
+      if (op === "resume") phrases.push("Take " + target + " off hold");
+      for (const phrase of phrases) {
+        for (const ending of [";", "; ", "; thanks", "; thanks."]) {
+          f.c.userTexts = [phrase + ending];
+          expect(
+            await prepareWorkspaceCiProjectLifecycle(f.c),
+            phrase + ending,
+          ).toMatchObject({
+            ok: true,
+            ciProjectLifecyclePlan: { projectId: f.projectId },
+          });
+          expect(
+            await ciProjectLifecycleRoutingIntent(f.c, phrase + ending),
+          ).toBe(op);
+          total++;
+        }
+      }
+    }
+  }
+  for (const title of [
+    "Thanks",
+    "Please",
+    "Now",
+    "Cheers",
+    "Okay",
+    "Thank you",
+  ]) {
+    const f = fixture("cancel");
+    f.row.title = title;
+    f.c.userTexts = ["Cancel " + title];
+    expect(await ciProjectLifecycleRoutingIntent(f.c, f.c.userTexts[0]!)).toBe(
+      "cancel",
+    );
+    expect(await prepareWorkspaceCiProjectLifecycle(f.c), title).toMatchObject({
+      ok: true,
+      ciProjectLifecyclePlan: { projectId: f.projectId },
+    });
+    f.c.userTexts = ["Cancel " + title, "Cancel"];
+    expect(await prepareWorkspaceCiProjectLifecycle(f.c)).toMatchObject({
+      ok: false,
+      message: "OK, I won't make that change.",
+    });
+    expect(f.write).not.toHaveBeenCalled();
+    total += 2;
+  }
+  console.info("Step 37 semicolon and courtesy-title matrix", total, "passed");
+});
+it("Step 37 edge matrix: exact outcome separators, questions, typed long replies and read continuations", async () => {
+  let total = 0;
+  for (const target of ["PROJ-2026-0007", "Guard retrofit"]) {
+    const f = fixture("complete");
+    for (const separator of [
+      ": ",
+      " with outcome ",
+      " with outcome: ",
+      " outcome: ",
+      ", outcome: ",
+      ". Outcome: ",
+      " - ",
+    ]) {
+      for (const value of [
+        "Scrap reduced by 20%.",
+        "It's reduced, thanks?",
+        "It’s reduced, please.",
+      ]) {
+        f.c.userTexts = ["Complete " + target + separator + value];
+        expect(
+          await prepareWorkspaceCiProjectLifecycle(f.c),
+          f.c.userTexts[0],
+        ).toMatchObject({
+          ok: true,
+          ciProjectLifecyclePlan: { completion: { outcome_summary: value } },
+        });
+        total++;
+      }
+      f.c.userTexts = [
+        "Can we complete " + target + separator + "Scrap reduced by 20%?",
+      ];
+      expect(
+        await prepareWorkspaceCiProjectLifecycle(f.c),
+        f.c.userTexts[0],
+      ).toMatchObject({
+        ok: true,
+        ciProjectLifecyclePlan: {
+          completion: { outcome_summary: "Scrap reduced by 20%" },
+        },
+      });
+      total++;
+    }
+    f.c.userTexts = ["Complete " + target, "x".repeat(8000)];
+    expect(await prepareWorkspaceCiProjectLifecycle(f.c)).toMatchObject({
+      ok: true,
+      ciProjectLifecyclePlan: {
+        completion: { outcome_summary: "x".repeat(8000) },
+      },
+    });
+    f.c.userTexts = ["Complete " + target, "x".repeat(8001)];
+    expect((await prepareWorkspaceCiProjectLifecycle(f.c)).ok).toBe(false);
+    const h = fixture("hold");
+    h.c.userTexts = ["Hold " + target, "Show me the project"];
+    expect(await ciProjectLifecyclePendingReadTarget(h.c, h.c.userTexts)).toBe(
+      h.row.project_number,
+    );
+    expect(await prepareWorkspaceCiProjectLifecycle(h.c)).toMatchObject({
+      ok: true,
+      ciProjectLifecyclePlan: { projectId: h.projectId },
+    });
+    for (const op of ["hold", "cancel"] as const) {
+      const r = fixture(op);
+      for (const reason of [
+        " because the line is down",
+        ", it's a duplicate",
+      ]) {
+        r.c.userTexts = [requestFor(op, target) + reason];
+        expect(await prepareWorkspaceCiProjectLifecycle(r.c)).toMatchObject({
+          ok: false,
+          message:
+            "Reasons for holding or cancelling a project are not recorded from chat yet.",
+        });
+        total++;
+      }
+    }
+    expect(h.write).not.toHaveBeenCalled();
+    expect(f.write).not.toHaveBeenCalled();
+    total += 4;
+  }
+  const literal = fixture("complete");
+  literal.row.title = "Guard retrofit - Phase Two";
+  literal.c.userTexts = ["Complete " + literal.row.title];
+  const result = await prepareWorkspaceCiProjectLifecycle(literal.c);
+  expect(result.ok).toBe(false);
+  expect(result).toMatchObject({
+    questionCard: { questions: [{ field_key: "project_outcome_summary" }] },
+  });
+  for (const title of ["Guard retrofit: North", "Guard retrofit - Phase Two"]) {
+    const longer = fixture("complete");
+    const project = {
+      ...longer.row,
+      id: randomUUID(),
+      project_number: "PROJ-2026-0008",
+      title,
+    };
+    longer.tables.ci_projects!.push(project);
+    longer.c.proposal = proposal("complete", {
+      target: project.project_number,
+    });
+    longer.c.userTexts = ["Complete " + title];
+    expect(await prepareWorkspaceCiProjectLifecycle(longer.c)).toMatchObject({
+      questionCard: { questions: [{ field_key: "project_outcome_summary" }] },
+    });
+    longer.c.userTexts = ["Complete " + title + ": Scrap: reduced."];
+    expect(await prepareWorkspaceCiProjectLifecycle(longer.c)).toMatchObject({
+      ok: true,
+      ciProjectLifecyclePlan: {
+        projectId: project.id,
+        completion: { outcome_summary: "Scrap: reduced." },
+      },
+    });
+    longer.c.proposal = proposal("complete");
+    expect((await prepareWorkspaceCiProjectLifecycle(longer.c)).ok).toBe(false);
+    total += 3;
+  }
+  expect(workspaceTextLimit("x".repeat(8000), true)).toBeGreaterThanOrEqual(
+    8000,
+  );
+  expect(workspaceTextLimit("x".repeat(8000))).toBe(2000);
+  console.info("Step 37 summary/reason/read matrix", total + 3, "passed");
+});
+
+it("Step 37 review: completion dash preserves literal names and asks for ambiguous outcomes", async () => {
+  let total = 0;
+  for (const form of [
+    "Complete X",
+    "Finish X",
+    "Close X",
+    "Can we complete X",
+  ]) {
+    const f = fixture("complete");
+    for (const target of [f.row.project_number, f.row.title]) {
+      const request = form.replace("X", target);
+      for (const summary of [
+        "Scrap reduced",
+        "Scrap reduced.",
+        "scrap down 20%",
+        "20% less scrap",
+        "zero defects",
+      ]) {
+        const ending = form.startsWith("Can we") ? "?" : "";
+        f.c.userTexts = [request + " - " + summary + ending];
+        expect(
+          await prepareWorkspaceCiProjectLifecycle(f.c),
+          f.c.userTexts[0],
+        ).toMatchObject({
+          ok: true,
+          ciProjectLifecyclePlan: {
+            projectId: f.projectId,
+            completion: { outcome_summary: summary },
+          },
+        });
+        total++;
+      }
+      for (const courtesy of LIFECYCLE_REQUEST_ENDINGS) {
+        for (const punctuation of ["", ".", "?"]) {
+          f.c.userTexts = [request + " - " + courtesy + punctuation];
+          expect(
+            await prepareWorkspaceCiProjectLifecycle(f.c),
+            f.c.userTexts[0],
+          ).toMatchObject({
+            ok: false,
+            questionCard: {
+              questions: [{ field_key: "project_outcome_summary" }],
+            },
+          });
+          total++;
+        }
+      }
+    }
+    for (const suffix of [
+      "Phase Two",
+      "Phase two",
+      "Line 2",
+      "North",
+      "(night)",
+      "+ North",
+    ]) {
+      for (const summary of [
+        "",
+        ": Scrap reduced",
+        " - Scrap reduced",
+        " with outcome: Scrap reduced",
+      ]) {
+        f.c.userTexts = [
+          form.replace("X", f.row.title + " - " + suffix) + summary,
+        ];
+        expect(
+          await prepareWorkspaceCiProjectLifecycle(f.c),
+          f.c.userTexts[0],
+        ).toMatchObject({
+          ok: false,
+          questionCard: { questions: [{ field_key: "project_reference" }] },
+        });
+        total++;
+      }
+    }
+    for (const suffix of [
+      ": Scrap reduced",
+      " - Scrap reduced",
+      " with outcome: Scrap reduced",
+    ]) {
+      f.c.userTexts = [
+        form.replace("X", f.row.title + " - Packing Improved") + suffix,
+      ];
+      expect(
+        await prepareWorkspaceCiProjectLifecycle(f.c),
+        f.c.userTexts[0],
+      ).toMatchObject({
+        ok: false,
+        questionCard: { questions: [{ field_key: "project_reference" }] },
+      });
+      total++;
+    }
+    f.row.title = "Guard - Line 2";
+    for (const summary of ["", ": Scrap reduced", " - Scrap reduced"]) {
+      for (const punctuation of ["", ".", "?"]) {
+        f.c.userTexts = [
+          form.replace("X", f.row.title) + summary + punctuation,
+        ];
+        const result = await prepareWorkspaceCiProjectLifecycle(f.c);
+        if (summary) {
+          expect(result, f.c.userTexts[0]).toMatchObject({
+            ok: true,
+            ciProjectLifecyclePlan: { projectId: f.projectId },
+          });
+        } else {
+          expect(result, f.c.userTexts[0]).toMatchObject({
+            ok: false,
+            questionCard: {
+              questions: [{ field_key: "project_outcome_summary" }],
+            },
+          });
+        }
+        expect(
+          await ciProjectLifecycleRoutingIntent(f.c, f.c.userTexts[0]!),
+          f.c.userTexts[0],
+        ).toBe("complete");
+        total++;
+      }
+    }
+    expect(f.write).not.toHaveBeenCalled();
+  }
+  console.info("Step 37 review dash matrix", total, "passed");
+}, 60000);
+
+it("Step 37 review: Benefit realisation does not route to CI Project; semicolon reasons are refused", async () => {
+  let total = 0;
+  const f = fixture("start");
+  for (const target of [f.row.project_number, f.row.title]) {
+    for (const opening of ["", "Can we ", "Could you "]) {
+      for (const ending of ["", ".", "?", " please"]) {
+        for (const wording of [
+          "start realisation for ",
+          "start realization for ",
+          "start the realisation for ",
+          "start realising ",
+        ]) {
+          const text = opening + wording + target + ending;
+          expect(ciProjectLifecycleIntent(text), text).toBeNull();
+          expect(
+            await ciProjectLifecycleRoutingIntent(f.c, text),
+            text,
+          ).toBeNull();
+          total++;
+        }
+      }
+    }
+  }
+  for (const op of ["hold", "cancel"] as const) {
+    const r = fixture(op);
+    for (const target of [r.row.project_number, r.row.title]) {
+      for (const opening of ["", "Can you ", "Please "]) {
+        for (const reason of [
+          "; it's a duplicate",
+          "; it is a duplicate",
+          "; because the line is down",
+        ]) {
+          r.c.userTexts = [opening + requestFor(op, target) + reason];
+          expect(
+            await prepareWorkspaceCiProjectLifecycle(r.c),
+            r.c.userTexts[0],
+          ).toMatchObject({
+            ok: false,
+            message:
+              "Reasons for holding or cancelling a project are not recorded from chat yet.",
+          });
+          total++;
+        }
+      }
+    }
+    expect(r.write).not.toHaveBeenCalled();
+  }
+  console.info(
+    "Step 37 review project routing/reasons matrix",
+    total,
+    "passed",
+  );
+}, 60000);

@@ -142,6 +142,15 @@ vi.mock(
   }),
 );
 vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/benefit-lifecycle-plan",
+  async (original) => ({
+    ...(await original<
+      typeof import("@/app/(platform)/platform/leanai/assistant/benefit-lifecycle-plan")
+    >()),
+    prepareWorkspaceBenefitLifecycle: vi.fn(),
+  }),
+);
+vi.mock(
   "@/app/(platform)/platform/leanai/assistant/ci-project-lifecycle-plan",
   async (original) => ({
     ...(await original<
@@ -2155,6 +2164,252 @@ describe("dedicated workspace action", () => {
   );
 
   it.each([
+    ["Submit the forecast for BEN-2026-0001.", "submit_forecast"],
+    ["Can we start realisation for BEN-2026-0001?", "start_realisation"],
+    ["Mark BEN-2026-0001 as realised;", "mark_realised"],
+    ["Submit forecast: BEN-2026-0001", "submit_forecast"],
+    ["Submit the forecast", "submit_forecast"],
+    ["Start realisation", "start_realisation"],
+    ["Mark the benefit as realised", "mark_realised"],
+    ...["", "Can we ", "Please "].flatMap((opening) =>
+      [
+        ["Submit the benefit forecast for BEN-2026-0001.", "submit_forecast"],
+        ["Submit benefit forecast BEN-2026-0001?", "submit_forecast"],
+        [
+          "Submit the benefits forecast for BEN-2026-0001, thanks",
+          "submit_forecast",
+        ],
+        ["Begin realising BEN-2026-0001.", "start_realisation"],
+        ["Begin realizing BEN-2026-0001?", "start_realisation"],
+        [
+          "Start the realisation for BEN-2026-0001, please",
+          "start_realisation",
+        ],
+        ["Mark BEN-2026-0001 as realised -", "mark_realised"],
+      ].map(([request, op]): [string, string] => [opening + request!, op!]),
+    ),
+  ])(
+    "routes Benefit lifecycle through server planner: %s",
+    async (message, op) => {
+      const { sendLeanAiAssistantMessageAction } = await setup(false);
+      const planner = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/benefit-lifecycle-plan")
+        ).prepareWorkspaceBenefitLifecycle,
+      );
+      planner
+        .mockReset()
+        .mockResolvedValue({ ok: false, message: "Benefit planner reached" });
+      const result = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message,
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        envelope: {
+          message: expect.stringContaining("Benefit planner reached"),
+        },
+      });
+      expect(planner).toHaveBeenCalledWith(
+        expect.objectContaining({
+          proposal: expect.objectContaining({ type: "benefit." + op }),
+          userTexts: expect.arrayContaining([message]),
+        }),
+      );
+      expect(
+        rpc.mock.calls
+          .map(([name]) => name)
+          .some((name) =>
+            [
+              "submit_benefit_forecast",
+              "start_benefit_realisation",
+              "mark_benefit_realised",
+              "approve_benefit_forecast",
+              "record_benefit_validation",
+            ].includes(name),
+          ),
+      ).toBe(false);
+    },
+  );
+  it.each([
+    [
+      "Submit the forecast for BEN-2026-0001",
+      "submit_forecast",
+      "Actually use BEN-2026-0002",
+    ],
+    [
+      "Start realisation for BEN-2026-0001",
+      "start_realisation",
+      "Change it to BEN-2026-0002",
+    ],
+    [
+      "Mark BEN-2026-0001 as realised",
+      "mark_realised",
+      "My answers: 1) Which Benefit? → BEN-2026-0002",
+    ],
+    ...[
+      ["Submit the forecast for BEN-2026-0001", "submit_forecast"],
+      ["Start realisation for BEN-2026-0001", "start_realisation"],
+      ["Mark BEN-2026-0001 as realised", "mark_realised"],
+    ].flatMap(([request, op]) =>
+      [
+        "Can you change it to Energy reduction Phase Two?",
+        "Could you use Energy reduction Phase Two please",
+        "Actually, can you change it to BEN-2026-0002?",
+        "Please use Energy reduction Phase Two",
+        "Use Energy reduction Phase Two instead",
+        "Can we change it to Energy reduction (night)?",
+        "My answers: 1) Which Benefit? → Could you use Energy reduction Phase Two please",
+      ].map((correction): [string, string, string] => [
+        request!,
+        op!,
+        correction,
+      ]),
+    ),
+  ])(
+    "continues a pending Benefit correction %s",
+    async (request, op, correction) => {
+      const { sendLeanAiAssistantMessageAction } = await setup(false);
+      const planner = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/benefit-lifecycle-plan")
+        ).prepareWorkspaceBenefitLifecycle,
+      );
+      const q = {
+        ok: false as const,
+        message: "Which Benefit?",
+        questionCard: {
+          questions: [
+            {
+              id: "benefit_q",
+              field_key: "benefit_reference",
+              prompt: "Which Benefit?",
+              options: [{ label: "BEN-2026-0001", value: "BEN-2026-0001" }],
+              allow_custom: true,
+            },
+          ],
+        },
+      };
+      planner.mockReset().mockResolvedValueOnce(q);
+      expect(
+        await sendLeanAiAssistantMessageAction({
+          pathname: "/platform/leanai",
+          message: request,
+        }),
+      ).toMatchObject({
+        ok: true,
+        envelope: {
+          question_card: { questions: [{ field_key: "benefit_reference" }] },
+        },
+      });
+      const detail = coachSessionDetail("site-current");
+      detail.messages[0]!.content = request;
+      detail.messages.push({
+        id: "assistant-1",
+        role: "assistant",
+        content: "Which Benefit?",
+        created_at: "2026-10-02T12:00:01.000Z",
+      });
+      const previous = rpc.getMockImplementation()!;
+      rpc.mockImplementation(async (name, ...args) =>
+        name === "get_ai_session_detail"
+          ? { data: detail, error: null }
+          : previous(name, ...args),
+      );
+      planner.mockClear().mockResolvedValue({
+        ok: false,
+        message: "Benefit correction reached",
+      });
+      expect(
+        await sendLeanAiAssistantMessageAction({
+          pathname: "/platform/leanai",
+          message: correction,
+          sessionId: "session-1",
+        }),
+      ).toMatchObject({
+        ok: true,
+        envelope: {
+          message: expect.stringContaining("Benefit correction reached"),
+        },
+      });
+      expect(planner).toHaveBeenCalledWith(
+        expect.objectContaining({
+          proposal: expect.objectContaining({ type: "benefit." + op }),
+          userTexts: expect.arrayContaining([request, correction]),
+        }),
+      );
+      expect(
+        rpc.mock.calls
+          .map(([name]) => name)
+          .some((name) =>
+            [
+              "submit_benefit_forecast",
+              "start_benefit_realisation",
+              "mark_benefit_realised",
+              "approve_benefit_forecast",
+              "record_benefit_validation",
+            ].includes(name),
+          ),
+      ).toBe(false);
+    },
+  );
+  it.each([
+    "Start realisation for PROJ-2026-0001",
+    "Can we start realisation for PROJ-2026-0001?",
+    "Begin realising PROJ-2026-0001, please",
+    "Start the realisation for PROJ-2026-0001.",
+  ])(
+    "does not route a Benefit operation to CI Project start: %s",
+    async (message) => {
+      const { sendLeanAiAssistantMessageAction, runCoachAiTurn } =
+        await setup(false);
+      const projectPlanner = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/ci-project-lifecycle-plan")
+        ).prepareWorkspaceCiProjectLifecycle,
+      );
+      projectPlanner.mockClear();
+      const result = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message,
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        envelope: { message: expect.stringContaining("requires a Benefit") },
+      });
+      expect(projectPlanner).not.toHaveBeenCalled();
+      expect(runCoachAiTurn).not.toHaveBeenCalled();
+      expect(rpc.mock.calls.map(([name]) => name)).not.toContain(
+        "start_project",
+      );
+    },
+  );
+  it("keeps forecast approval out of chat and withdraws Benefit requests", async () => {
+    const { sendLeanAiAssistantMessageAction, runCoachAiTurn } =
+      await setup(false);
+    for (const [message, expected] of [
+      ["Approve the forecast for BEN-2026-0001", "Use the Benefit page"],
+      [
+        "Submit forecast for BEN-2026-0001. Cancel that, thanks",
+        "OK, I won't make that change.",
+      ],
+    ]) {
+      const result = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: message!,
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        envelope: { message: expect.stringContaining(expected!) },
+      });
+      expect(result).not.toHaveProperty("recordApproval");
+    }
+    expect(runCoachAiTurn).not.toHaveBeenCalled();
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain(
+      "approve_benefit_forecast",
+    );
+  });
+  it.each([
     [
       "Hi, could you submit the charter for PROJ-2026-0001 please?",
       "submit_charter",
@@ -2351,6 +2606,89 @@ describe("dedicated workspace action", () => {
       ).toBe(false);
     },
   );
+  it("routes a typed 8000-character outcome only after a pending completion card", async () => {
+    const { sendLeanAiAssistantMessageAction } = await setup(false);
+    const planner = vi.mocked(
+      (
+        await import("@/app/(platform)/platform/leanai/assistant/ci-project-lifecycle-plan")
+      ).prepareWorkspaceCiProjectLifecycle,
+    );
+    const request = "Complete PROJ-2026-0001";
+    const prompt =
+      "What outcome summary should I record for PROJ-2026-0001 Guard retrofit?";
+    const summary = "x".repeat(8000);
+    const pendingOutcome = {
+      ok: false as const,
+      message: prompt,
+      questionCard: {
+        questions: [
+          {
+            id: "outcome",
+            field_key: "project_outcome_summary",
+            prompt,
+            options: [],
+            allow_custom: true,
+          },
+        ],
+      },
+    };
+    planner.mockReset().mockResolvedValueOnce(pendingOutcome);
+    expect(
+      await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: request,
+      }),
+    ).toMatchObject({
+      ok: true,
+      envelope: {
+        question_card: {
+          questions: [{ field_key: "project_outcome_summary" }],
+        },
+      },
+    });
+    const detail = coachSessionDetail("site-current");
+    detail.messages[0]!.content = request;
+    detail.messages.push({
+      id: "assistant-1",
+      role: "assistant",
+      content: prompt,
+      created_at: "2026-10-02T12:00:01.000Z",
+    });
+    const previous = rpc.getMockImplementation()!;
+    rpc.mockImplementation(async (name, ...args) =>
+      name === "get_ai_session_detail"
+        ? { data: detail, error: null }
+        : previous(name, ...args),
+    );
+    planner
+      .mockClear()
+      .mockResolvedValue({ ok: false, message: "Long outcome reached" });
+    expect(
+      await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: summary,
+        sessionId: "session-1",
+      }),
+    ).toMatchObject({
+      ok: true,
+      envelope: { message: expect.stringContaining("Long outcome reached") },
+    });
+    expect(planner).toHaveBeenCalledWith(
+      expect.objectContaining({
+        proposal: expect.objectContaining({ type: "project.complete" }),
+        userTexts: expect.arrayContaining([request, summary]),
+      }),
+    );
+    planner.mockClear();
+    expect(
+      await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: summary,
+        sessionId: "session-1",
+      }),
+    ).toMatchObject({ ok: false });
+    expect(planner).not.toHaveBeenCalled();
+  });
   it.each([
     "Submit the charter for PROJ-2026-0001. Cancel that, thanks",
     "Approve PROJ-2026-0001. Actually, cancel that",

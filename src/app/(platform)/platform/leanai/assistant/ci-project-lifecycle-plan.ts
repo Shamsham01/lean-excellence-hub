@@ -10,6 +10,7 @@ import { requireValid, ScheduleRefusal } from "./schedule-create-plan";
 import {
   cardAnswerValues,
   lifecycleRequestCandidates,
+  LIFECYCLE_REQUEST_ENDINGS,
   matchStrictSlots,
   normalizeStrictName,
   requestPolitenessCandidates,
@@ -101,14 +102,119 @@ type Request = {
 };
 const quoteMask = (text: string) =>
   text.replace(/"[^"]*"|“[^”]*”|‘[^’]*’|(?<!\w)'[^']*'(?!\w)/gu, " ");
-function completionParts(text: string) {
-  const r = stripLifecycleRequestOpening(text);
-  const m = matchStrictSlots(
-    /^(complete|finish|close)\s+(.+?)(?:\s+with outcome\s+|,\s*outcome\s*:\s*|\s*:\s*)(.*)$/is,
+// A spaced hyphen can be a name boundary as well as an outcome delimiter.
+// Require a recognisable outcome clause for the implicit delimiter; otherwise
+// leave the entire reference intact and ask, or use an explicit outcome marker.
+function dashOutcome(value: string) {
+  const firstClause = value
+    .split(
+      /(?:[,;]\s*|\n\s*|\s+)(?:lessons learned|sustainment(?: summary)?)\s*:/i,
+    )[0]!
+    .trim();
+  // A second separator before optional labelled fields could instead belong
+  // to a longer unknown project reference. An explicit marker after a literal
+  // full title is handled by the outer catalogue matcher.
+  if (
+    /\s+-\s+|\s+with outcome\b|[,.]?\s+outcome\s*:|:/i.test(
+      quoteMask(firstClause),
+    )
+  )
+    return false;
+  if (!firstClause) return false;
+  if (
+    [firstClause, ...lifecycleRequestCandidates(firstClause)].some(
+      (candidate) =>
+        LIFECYCLE_REQUEST_ENDINGS.some(
+          (ending) => normalizeStrictName(candidate) === ending,
+        ),
+    )
+  )
+    return false;
+  // A noun phrase (such as "Phase Two", "Line 2", or "Phase Two: ...")
+  // is not sufficient evidence of an authored outcome.
+  return (
+    /\S+\s+\p{L}+ed\b/iu.test(firstClause) ||
+    /\d+(?:[.,]\d+)?\s*%/.test(firstClause) ||
+    /^(?:zero|no|none)\s+\S/i.test(firstClause) ||
+    /\b(?:is|are|was|were|has|have|had|met|fell|rose|grew|cut|saved|achieved)\b/i.test(
+      firstClause,
+    )
+  );
+}
+function completionParts(text: string, catalogue?: readonly StrictNameEntry[]) {
+  const original = text.trim();
+  const r = stripLifecycleRequestOpening(original);
+  // Prefer the complete literal noun slot before interpreting a separator.
+  const whole = /^(?:complete|finish|close)\s+(.+)$/is.exec(r)?.[1];
+  if (
+    whole &&
+    catalogue &&
+    catalogue.some((entry) =>
+      [entry.name, ...(entry.aliases ?? [])].some((name) =>
+        [whole, ...lifecycleRequestCandidates(whole)].some(
+          (candidate) =>
+            normalizeStrictName(name) === normalizeStrictName(candidate),
+        ),
+      ),
+    )
+  )
+    return null;
+  const first = matchStrictSlots(
+    /^(complete|finish|close)\s+(.+?)(?:\s+with outcome\s*(?::\s*|\s+)|[,.]?\s+outcome\s*:\s*|\s+-\s+|\s*:\s*)(.*)$/is,
     r,
   );
+  // Multiple delimiters can occur in a literal project title or in the
+  // summary. Find the longest catalogue-backed project slot, not merely
+  // the first or last delimiter. Ambiguous exact names remain ambiguous.
+  const command = /^(complete|finish|close)\s+(.+)$/is.exec(r);
+  let selected: { target: string; value: string; dash: boolean } | undefined;
+  if (catalogue && command) {
+    const rest = command[2]!;
+    const masked = rest.replace(
+      /"[^"]*"|“[^”]*”|‘[^’]*’|(?<![\p{L}\p{N}])'(?:[^']|'(?=[\p{L}\p{N}]))*'(?![\p{L}\p{N}])/gu,
+      (quoted) => "�".repeat(quoted.length),
+    );
+    const names = new Set(
+      catalogue.flatMap((entry) =>
+        [entry.name, entry.label ?? "", ...(entry.aliases ?? [])].map(
+          normalizeStrictName,
+        ),
+      ),
+    );
+    const boundaries =
+      /(?:\s+with outcome\s*(?::\s*|\s+)|[,.]?\s+outcome\s*:\s*|\s+-\s+|\s*:\s*)/gi;
+    for (const boundary of masked.matchAll(boundaries)) {
+      const target = rest.slice(0, boundary.index);
+      if (
+        [target, ...lifecycleRequestCandidates(target)].some((candidate) =>
+          names.has(normalizeStrictName(candidate)),
+        )
+      ) {
+        selected = {
+          target,
+          value: rest.slice(boundary.index + boundary[0].length),
+          dash: /^\s+-\s+$/.test(boundary[0]),
+        };
+      }
+    }
+  }
+  const m =
+    selected && command
+      ? [r, command[1], selected.target, selected.value]
+      : first;
   if (!m) return null;
-  return { command: m[1] + " " + m[2], value: m[3]! };
+  const boundary = r.slice(
+    m[1]!.length + 1 + m[2]!.length,
+    r.length - m[3]!.length,
+  );
+  if ((selected?.dash ?? /^\s+-\s+$/.test(boundary)) && !dashOutcome(m[3]!))
+    return null;
+  // The opening matcher normalises apostrophes for grammar only, not authored text.
+  let value = original.slice(original.length - m[3]!.length);
+  const opening = original.slice(0, original.length - r.length);
+  if (/\b(?:can|could|would|shall)\s+(?:we|you)\b/i.test(opening))
+    value = value.replace(/\?$/, "");
+  return { command: m[1] + " " + m[2], value };
 }
 function completionText(value: string): CompletionText {
   // Labelled optional fields only; keep the user's wording, including courtesy.
@@ -197,6 +303,38 @@ export function ciProjectLifecycleWithdrawn(text: string): boolean {
     .slice(1)
     .some((clause) => lifecycleWithdrawalClause(clause));
 }
+function courtesyCancellationSlot(text: string) {
+  const slot = /^cancel\s+(.+)$/is.exec(
+    stripLifecycleRequestOpening(text),
+  )?.[1];
+  if (!slot || !lifecycleWithdrawalClause(text)) return null;
+  return LIFECYCLE_REQUEST_ENDINGS.some((ending) =>
+    [slot, ...lifecycleRequestCandidates(slot)].some(
+      (candidate) => normalizeStrictName(candidate) === ending,
+    ),
+  )
+    ? slot
+    : null;
+}
+function namedCourtesyCancellation(
+  text: string,
+  catalogue: readonly StrictNameEntry[],
+) {
+  const slot = courtesyCancellationSlot(text);
+  return (
+    !!slot &&
+    catalogue.some((entry) =>
+      [entry.name, ...(entry.aliases ?? [])].some(
+        (name) =>
+          normalizeStrictName(name) === normalizeStrictName(slot) ||
+          lifecycleRequestCandidates(slot).some(
+            (candidate) =>
+              normalizeStrictName(candidate) === normalizeStrictName(name),
+          ),
+      ),
+    )
+  );
+}
 const correctionPrefix =
   /^(?:(?:no|actually|sorry|rather|instead)[,:\s]+)*(?:use|make it|switch(?: to)?|change(?: (?:it )?to)?|i meant|i mean|choose|select)\s+|^(?:actually|no|sorry|rather|instead)[,:\s]+/i;
 
@@ -210,8 +348,11 @@ function changeTarget(text: string) {
 }
 
 // Captures the complete target, without deleting potential name suffixes.
-function parseRequest(text: string): Request | null {
-  const parts = completionParts(text);
+function parseRequest(
+  text: string,
+  catalogue?: readonly StrictNameEntry[],
+): Request | null {
+  const parts = completionParts(text, catalogue);
   const r = stripLifecycleRequestOpening(parts?.command ?? text).replace(
     /^(submit|approve|start|return|send|move|put|place|hold|resume|take|complete|finish|close|cancel)\s*:\s*/i,
     "$1 ",
@@ -289,7 +430,7 @@ function parseRequest(text: string): Request | null {
       const reasonTarget =
         target && (operation === "hold" || operation === "cancel")
           ? matchStrictSlots(
-              /^(.+?)(?:\s+(?:because|due to|with reason|reason)\b|\s*:)\s*.+$/is,
+              /^(.+?)(?:\s+(?:because|due to|with reason|reason)\b|\s*:\s*|[,;]\s*(?=(?:it(?:['’]s| is)|because|due to)\b))\s*.+$/is,
               target,
             )?.[1]
           : undefined;
@@ -424,7 +565,7 @@ function resolveProject<T extends StrictNameEntry>(
 function otherModule(text: string) {
   const r = stripLifecycleRequestOpening(quoteMask(text));
   return (
-    /^(?:approve|submit|start)\s+(?:the\s+|an?\s+)?(?:benefit|forecast|suggestion|action|new (?:ci )?project|5\s*s audit|five s audit|gemba walk|genba walk|(?:self |formal )?maturity assessment|skills? assessment)\b/i.test(
+    /^(?:approve|submit|start)\s+(?:the\s+|an?\s+)?(?:benefit|forecast|realisation|realization|realising|realizing|suggestion|action|new (?:ci )?project|5\s*s audit|five s audit|gemba walk|genba walk|(?:self |formal )?maturity assessment|skills? assessment)\b/i.test(
       r,
     ) ||
     /^(?:hold|resume|complete|finish|close|cancel)\s+(?:the\s+|an?\s+)?(?:benefit|forecast|suggestion|action|project action|5\s*s audit|five s audit|gemba walk|genba walk|(?:self |formal )?maturity assessment|skills? assessment|hypothesis test|problem solving case|case|phase|project phase)\b/i.test(
@@ -481,7 +622,17 @@ export async function ciProjectLifecycleRoutingIntent(
   c: CiProjectAccessContext,
   text: string,
 ): Promise<Operation | null> {
-  if (ciProjectLifecycleWithdrawn(text) || otherModule(text)) return null;
+  if (otherModule(text)) return null;
+  if (ciProjectLifecycleWithdrawn(text)) {
+    if (!courtesyCancellationSlot(text)) return null;
+    try {
+      const { unitIds } = await scope(c);
+      const catalogue = await loadCiProjectCatalogue(c, unitIds);
+      return namedCourtesyCancellation(text, catalogue) ? "cancel" : null;
+    } catch {
+      return null;
+    }
+  }
   const direct = parseRequest(text);
   if (
     direct &&
@@ -592,7 +743,7 @@ export function ciProjectLifecycleOutOfScope(text: string) {
   return !!parseRequest(text)?.outOfScope;
 }
 function parseWithPreamble(text: string, catalogue: StrictNameEntry[]) {
-  const direct = parseRequest(text);
+  const direct = parseRequest(text, catalogue);
   if (direct) return direct;
   const match = /^(.{1,80}?)[,:;.!\n]\s+(.+)$/s.exec(text.trim());
   if (!match) return null;
@@ -610,7 +761,7 @@ function parseWithPreamble(text: string, catalogue: StrictNameEntry[]) {
     )
   )
     return null;
-  return parseRequest(match[2]!);
+  return parseRequest(match[2]!, catalogue);
 }
 function correctionSlot(value: string, catalogue: StrictNameEntry[]) {
   // Preserve literal and ambiguous matches before considering correction grammar.
@@ -650,6 +801,7 @@ function userRequest(
     }
     if (
       ciProjectLifecycleWithdrawn(text) &&
+      !namedCourtesyCancellation(text, catalogue) &&
       !(
         request?.operation === "complete" &&
         !request.completion &&
@@ -757,7 +909,12 @@ function userRequest(
         quoteMask(text),
       )
     ) {
-      request = null;
+      // A read is not a cancellation of a pending Step 36 operation.
+      if (
+        !request.operation ||
+        !["hold", "resume", "complete", "cancel"].includes(request.operation)
+      )
+        request = null;
       continue;
     }
     if (
@@ -809,6 +966,22 @@ function userRequest(
     }
   }
   return request;
+}
+export async function ciProjectLifecyclePendingReadTarget(
+  c: CiProjectAccessContext,
+  texts: readonly string[],
+) {
+  try {
+    const { unitIds } = await scope(c);
+    const catalogue = await loadCiProjectCatalogue(c, unitIds);
+    const request = userRequest(catalogue, texts);
+    const found =
+      request &&
+      resolveProject(request.target, null, catalogue, request.operation);
+    return found?.project.project_number ?? found?.name ?? null;
+  } catch {
+    return null;
+  }
 }
 async function data(c: Context, project: Project) {
   const [team, history, phases, versions] = await Promise.all([
@@ -973,6 +1146,7 @@ export async function prepareWorkspaceCiProjectLifecycle(
     const last = c.userTexts.at(-1) ?? "";
     if (
       ciProjectLifecycleWithdrawn(last) &&
+      !courtesyCancellationSlot(last) &&
       (opFor(c) !== "complete" ||
         ciProjectLifecycleStandaloneWithdrawal(last) ||
         parseRequest(last) ||

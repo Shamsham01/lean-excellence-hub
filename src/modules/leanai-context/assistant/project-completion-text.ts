@@ -7,11 +7,15 @@ export function projectCompletionTurn(text: string) {
     /^(?:my answers:\s*\d+\)\s*what outcome summary should i record for .+? → |change the outcome to\s+)/is.test(
       text,
     ) ||
-    /\b(?:complete|finish|close)\s+[^\n]+?(?:\s+with outcome\s+|,\s*outcome\s*:|:\s*)/i.test(
+    /\b(?:complete|finish|close)\s+[^\n]+?(?:\s+with outcome\s*(?::|\s)|[,.]?\s+outcome\s*:|\s+-\s+|:\s*)/i.test(
       text,
     )
   );
 }
-export function workspaceTextLimit(text: string) {
-  return projectCompletionTurn(text) ? PROJECT_COMPLETION_TURN_LIMIT : 2000;
+export function workspaceTextLimit(text: string, awaitingOutcome = false) {
+  return projectCompletionTurn(text)
+    ? PROJECT_COMPLETION_TURN_LIMIT
+    : awaitingOutcome
+      ? PROJECT_COMPLETION_TEXT_LIMIT + 1
+      : 2000;
 }
