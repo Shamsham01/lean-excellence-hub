@@ -102,6 +102,45 @@ type Request = {
 };
 const quoteMask = (text: string) =>
   text.replace(/"[^"]*"|“[^”]*”|‘[^’]*’|(?<!\w)'[^']*'(?!\w)/gu, " ");
+// A spaced hyphen can be a name boundary as well as an outcome delimiter.
+// Require a recognisable outcome clause for the implicit delimiter; otherwise
+// leave the entire reference intact and ask, or use an explicit outcome marker.
+function dashOutcome(value: string) {
+  const firstClause = value
+    .split(
+      /(?:[,;]\s*|\n\s*|\s+)(?:lessons learned|sustainment(?: summary)?)\s*:/i,
+    )[0]!
+    .trim();
+  // A second separator before optional labelled fields could instead belong
+  // to a longer unknown project reference. An explicit marker after a literal
+  // full title is handled by the outer catalogue matcher.
+  if (
+    /\s+-\s+|\s+with outcome\b|[,.]?\s+outcome\s*:|:/i.test(
+      quoteMask(firstClause),
+    )
+  )
+    return false;
+  if (!firstClause) return false;
+  if (
+    [firstClause, ...lifecycleRequestCandidates(firstClause)].some(
+      (candidate) =>
+        LIFECYCLE_REQUEST_ENDINGS.some(
+          (ending) => normalizeStrictName(candidate) === ending,
+        ),
+    )
+  )
+    return false;
+  // A noun phrase (such as "Phase Two", "Line 2", or "Phase Two: ...")
+  // is not sufficient evidence of an authored outcome.
+  return (
+    /\S+\s+\p{L}+ed\b/iu.test(firstClause) ||
+    /\d+(?:[.,]\d+)?\s*%/.test(firstClause) ||
+    /^(?:zero|no|none)\s+\S/i.test(firstClause) ||
+    /\b(?:is|are|was|were|has|have|had|met|fell|rose|grew|cut|saved|achieved)\b/i.test(
+      firstClause,
+    )
+  );
+}
 function completionParts(text: string, catalogue?: readonly StrictNameEntry[]) {
   const original = text.trim();
   const r = stripLifecycleRequestOpening(original);
@@ -111,8 +150,11 @@ function completionParts(text: string, catalogue?: readonly StrictNameEntry[]) {
     whole &&
     catalogue &&
     catalogue.some((entry) =>
-      [entry.name, ...(entry.aliases ?? [])].some(
-        (name) => normalizeStrictName(name) === normalizeStrictName(whole),
+      [entry.name, ...(entry.aliases ?? [])].some((name) =>
+        [whole, ...lifecycleRequestCandidates(whole)].some(
+          (candidate) =>
+            normalizeStrictName(name) === normalizeStrictName(candidate),
+        ),
       ),
     )
   )
@@ -125,7 +167,7 @@ function completionParts(text: string, catalogue?: readonly StrictNameEntry[]) {
   // summary. Find the longest catalogue-backed project slot, not merely
   // the first or last delimiter. Ambiguous exact names remain ambiguous.
   const command = /^(complete|finish|close)\s+(.+)$/is.exec(r);
-  let selected: { target: string; value: string } | undefined;
+  let selected: { target: string; value: string; dash: boolean } | undefined;
   if (catalogue && command) {
     const rest = command[2]!;
     const masked = rest.replace(
@@ -143,10 +185,15 @@ function completionParts(text: string, catalogue?: readonly StrictNameEntry[]) {
       /(?:\s+with outcome\s*(?::\s*|\s+)|[,.]?\s+outcome\s*:\s*|\s+-\s+|\s*:\s*)/gi;
     for (const boundary of masked.matchAll(boundaries)) {
       const target = rest.slice(0, boundary.index);
-      if (names.has(normalizeStrictName(target))) {
+      if (
+        [target, ...lifecycleRequestCandidates(target)].some((candidate) =>
+          names.has(normalizeStrictName(candidate)),
+        )
+      ) {
         selected = {
           target,
           value: rest.slice(boundary.index + boundary[0].length),
+          dash: /^\s+-\s+$/.test(boundary[0]),
         };
       }
     }
@@ -156,6 +203,12 @@ function completionParts(text: string, catalogue?: readonly StrictNameEntry[]) {
       ? [r, command[1], selected.target, selected.value]
       : first;
   if (!m) return null;
+  const boundary = r.slice(
+    m[1]!.length + 1 + m[2]!.length,
+    r.length - m[3]!.length,
+  );
+  if ((selected?.dash ?? /^\s+-\s+$/.test(boundary)) && !dashOutcome(m[3]!))
+    return null;
   // The opening matcher normalises apostrophes for grammar only, not authored text.
   let value = original.slice(original.length - m[3]!.length);
   const opening = original.slice(0, original.length - r.length);
@@ -377,7 +430,7 @@ function parseRequest(
       const reasonTarget =
         target && (operation === "hold" || operation === "cancel")
           ? matchStrictSlots(
-              /^(.+?)(?:\s+(?:because|due to|with reason|reason)\b|\s*:\s*|,\s*(?=(?:it(?:['’]s| is)|because|due to)\b))\s*.+$/is,
+              /^(.+?)(?:\s+(?:because|due to|with reason|reason)\b|\s*:\s*|[,;]\s*(?=(?:it(?:['’]s| is)|because|due to)\b))\s*.+$/is,
               target,
             )?.[1]
           : undefined;
@@ -512,7 +565,7 @@ function resolveProject<T extends StrictNameEntry>(
 function otherModule(text: string) {
   const r = stripLifecycleRequestOpening(quoteMask(text));
   return (
-    /^(?:approve|submit|start)\s+(?:the\s+|an?\s+)?(?:benefit|forecast|suggestion|action|new (?:ci )?project|5\s*s audit|five s audit|gemba walk|genba walk|(?:self |formal )?maturity assessment|skills? assessment)\b/i.test(
+    /^(?:approve|submit|start)\s+(?:the\s+|an?\s+)?(?:benefit|forecast|realisation|realization|realising|realizing|suggestion|action|new (?:ci )?project|5\s*s audit|five s audit|gemba walk|genba walk|(?:self |formal )?maturity assessment|skills? assessment)\b/i.test(
       r,
     ) ||
     /^(?:hold|resume|complete|finish|close|cancel)\s+(?:the\s+|an?\s+)?(?:benefit|forecast|suggestion|action|project action|5\s*s audit|five s audit|gemba walk|genba walk|(?:self |formal )?maturity assessment|skills? assessment|hypothesis test|problem solving case|case|phase|project phase)\b/i.test(

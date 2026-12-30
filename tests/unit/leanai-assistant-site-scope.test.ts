@@ -2171,6 +2171,23 @@ describe("dedicated workspace action", () => {
     ["Submit the forecast", "submit_forecast"],
     ["Start realisation", "start_realisation"],
     ["Mark the benefit as realised", "mark_realised"],
+    ...["", "Can we ", "Please "].flatMap((opening) =>
+      [
+        ["Submit the benefit forecast for BEN-2026-0001.", "submit_forecast"],
+        ["Submit benefit forecast BEN-2026-0001?", "submit_forecast"],
+        [
+          "Submit the benefits forecast for BEN-2026-0001, thanks",
+          "submit_forecast",
+        ],
+        ["Begin realising BEN-2026-0001.", "start_realisation"],
+        ["Begin realizing BEN-2026-0001?", "start_realisation"],
+        [
+          "Start the realisation for BEN-2026-0001, please",
+          "start_realisation",
+        ],
+        ["Mark BEN-2026-0001 as realised -", "mark_realised"],
+      ].map(([request, op]) => [opening + request, op]),
+    ),
   ])(
     "routes Benefit lifecycle through server planner: %s",
     async (message, op) => {
@@ -2230,6 +2247,21 @@ describe("dedicated workspace action", () => {
       "mark_realised",
       "My answers: 1) Which Benefit? → BEN-2026-0002",
     ],
+    ...[
+      ["Submit the forecast for BEN-2026-0001", "submit_forecast"],
+      ["Start realisation for BEN-2026-0001", "start_realisation"],
+      ["Mark BEN-2026-0001 as realised", "mark_realised"],
+    ].flatMap(([request, op]) =>
+      [
+        "Can you change it to Energy reduction Phase Two?",
+        "Could you use Energy reduction Phase Two please",
+        "Actually, can you change it to BEN-2026-0002?",
+        "Please use Energy reduction Phase Two",
+        "Use Energy reduction Phase Two instead",
+        "Can we change it to Energy reduction (night)?",
+        "My answers: 1) Which Benefit? → Could you use Energy reduction Phase Two please",
+      ].map((correction) => [request, op, correction]),
+    ),
   ])(
     "continues a pending Benefit correction %s",
     async (request, op, correction) => {
@@ -2315,6 +2347,37 @@ describe("dedicated workspace action", () => {
             ].includes(name),
           ),
       ).toBe(false);
+    },
+  );
+  it.each([
+    "Start realisation for PROJ-2026-0001",
+    "Can we start realisation for PROJ-2026-0001?",
+    "Begin realising PROJ-2026-0001, please",
+    "Start the realisation for PROJ-2026-0001.",
+  ])(
+    "does not route a Benefit operation to CI Project start: %s",
+    async (message) => {
+      const { sendLeanAiAssistantMessageAction, runCoachAiTurn } =
+        await setup(false);
+      const projectPlanner = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/ci-project-lifecycle-plan")
+        ).prepareWorkspaceCiProjectLifecycle,
+      );
+      projectPlanner.mockClear();
+      const result = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message,
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        envelope: { message: expect.stringContaining("requires a Benefit") },
+      });
+      expect(projectPlanner).not.toHaveBeenCalled();
+      expect(runCoachAiTurn).not.toHaveBeenCalled();
+      expect(rpc.mock.calls.map(([name]) => name)).not.toContain(
+        "start_project",
+      );
     },
   );
   it("keeps forecast approval out of chat and withdraws Benefit requests", async () => {

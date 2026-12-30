@@ -8,6 +8,7 @@ import {
   benefitLifecycleWithdrawn,
   benefitLifecycleWithdrawalForContext,
   benefitLifecycleOutOfScope,
+  benefitLifecycleReferencesProject,
 } from "./benefit-lifecycle-plan";
 import { workspaceTextLimit } from "@/modules/leanai-context/assistant/project-completion-text";
 import {
@@ -1018,6 +1019,20 @@ export async function sendLeanAiAssistantMessage(
           : null,
       },
     });
+    if (
+      dedicatedWorkspace &&
+      !hasAttachments &&
+      benefitLifecycleReferencesProject(message)
+    ) {
+      // A project number cannot identify the Benefit for a forecast or
+      // realisation operation. Do not let the model turn it into project.start.
+      if (pendingWrite) pendingProjectWrites.set(projectReadKey, pendingWrite);
+      if (pendingBenefit)
+        pendingBenefitWrites.set(projectReadKey, pendingBenefit);
+      return direct(
+        "This lifecycle request requires a Benefit, not a CI Project.",
+      );
+    }
     const lastProjectRequest = [...history]
       .reverse()
       .find((text) => !/^My answers:/i.test(text));

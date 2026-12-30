@@ -2615,3 +2615,181 @@ it("Step 37 edge matrix: exact outcome separators, questions, typed long replies
   expect(workspaceTextLimit("x".repeat(8000))).toBe(2000);
   console.info("Step 37 summary/reason/read matrix", total + 3, "passed");
 });
+
+it("Step 37 review: completion dash preserves literal names and asks for ambiguous outcomes", async () => {
+  let total = 0;
+  for (const form of [
+    "Complete X",
+    "Finish X",
+    "Close X",
+    "Can we complete X",
+  ]) {
+    const f = fixture("complete");
+    for (const target of [f.row.project_number, f.row.title]) {
+      const request = form.replace("X", target);
+      for (const summary of [
+        "Scrap reduced",
+        "Scrap reduced.",
+        "scrap down 20%",
+        "20% less scrap",
+        "zero defects",
+      ]) {
+        const ending = form.startsWith("Can we") ? "?" : "";
+        f.c.userTexts = [request + " - " + summary + ending];
+        expect(
+          await prepareWorkspaceCiProjectLifecycle(f.c),
+          f.c.userTexts[0],
+        ).toMatchObject({
+          ok: true,
+          ciProjectLifecyclePlan: {
+            projectId: f.projectId,
+            completion: { outcome_summary: summary },
+          },
+        });
+        total++;
+      }
+      for (const courtesy of LIFECYCLE_REQUEST_ENDINGS) {
+        for (const punctuation of ["", ".", "?"]) {
+          f.c.userTexts = [request + " - " + courtesy + punctuation];
+          expect(
+            await prepareWorkspaceCiProjectLifecycle(f.c),
+            f.c.userTexts[0],
+          ).toMatchObject({
+            ok: false,
+            questionCard: {
+              questions: [{ field_key: "project_outcome_summary" }],
+            },
+          });
+          total++;
+        }
+      }
+    }
+    for (const suffix of [
+      "Phase Two",
+      "Phase two",
+      "Line 2",
+      "North",
+      "(night)",
+      "+ North",
+    ]) {
+      for (const summary of [
+        "",
+        ": Scrap reduced",
+        " - Scrap reduced",
+        " with outcome: Scrap reduced",
+      ]) {
+        f.c.userTexts = [
+          form.replace("X", f.row.title + " - " + suffix) + summary,
+        ];
+        expect(
+          await prepareWorkspaceCiProjectLifecycle(f.c),
+          f.c.userTexts[0],
+        ).toMatchObject({
+          ok: false,
+          questionCard: { questions: [{ field_key: "project_reference" }] },
+        });
+        total++;
+      }
+    }
+    for (const suffix of [
+      ": Scrap reduced",
+      " - Scrap reduced",
+      " with outcome: Scrap reduced",
+    ]) {
+      f.c.userTexts = [
+        form.replace("X", f.row.title + " - Packing Improved") + suffix,
+      ];
+      expect(
+        await prepareWorkspaceCiProjectLifecycle(f.c),
+        f.c.userTexts[0],
+      ).toMatchObject({
+        ok: false,
+        questionCard: { questions: [{ field_key: "project_reference" }] },
+      });
+      total++;
+    }
+    f.row.title = "Guard - Line 2";
+    for (const summary of ["", ": Scrap reduced", " - Scrap reduced"]) {
+      for (const punctuation of ["", ".", "?"]) {
+        f.c.userTexts = [
+          form.replace("X", f.row.title) + summary + punctuation,
+        ];
+        const result = await prepareWorkspaceCiProjectLifecycle(f.c);
+        if (summary) {
+          expect(result, f.c.userTexts[0]).toMatchObject({
+            ok: true,
+            ciProjectLifecyclePlan: { projectId: f.projectId },
+          });
+        } else {
+          expect(result, f.c.userTexts[0]).toMatchObject({
+            ok: false,
+            questionCard: {
+              questions: [{ field_key: "project_outcome_summary" }],
+            },
+          });
+        }
+        expect(
+          await ciProjectLifecycleRoutingIntent(f.c, f.c.userTexts[0]!),
+          f.c.userTexts[0],
+        ).toBe("complete");
+        total++;
+      }
+    }
+    expect(f.write).not.toHaveBeenCalled();
+  }
+  console.info("Step 37 review dash matrix", total, "passed");
+}, 60000);
+
+it("Step 37 review: Benefit realisation does not route to CI Project; semicolon reasons are refused", async () => {
+  let total = 0;
+  const f = fixture("start");
+  for (const target of [f.row.project_number, f.row.title]) {
+    for (const opening of ["", "Can we ", "Could you "]) {
+      for (const ending of ["", ".", "?", " please"]) {
+        for (const wording of [
+          "start realisation for ",
+          "start realization for ",
+          "start the realisation for ",
+          "start realising ",
+        ]) {
+          const text = opening + wording + target + ending;
+          expect(ciProjectLifecycleIntent(text), text).toBeNull();
+          expect(
+            await ciProjectLifecycleRoutingIntent(f.c, text),
+            text,
+          ).toBeNull();
+          total++;
+        }
+      }
+    }
+  }
+  for (const op of ["hold", "cancel"] as const) {
+    const r = fixture(op);
+    for (const target of [r.row.project_number, r.row.title]) {
+      for (const opening of ["", "Can you ", "Please "]) {
+        for (const reason of [
+          "; it's a duplicate",
+          "; it is a duplicate",
+          "; because the line is down",
+        ]) {
+          r.c.userTexts = [opening + requestFor(op, target) + reason];
+          expect(
+            await prepareWorkspaceCiProjectLifecycle(r.c),
+            r.c.userTexts[0],
+          ).toMatchObject({
+            ok: false,
+            message:
+              "Reasons for holding or cancelling a project are not recorded from chat yet.",
+          });
+          total++;
+        }
+      }
+    }
+    expect(r.write).not.toHaveBeenCalled();
+  }
+  console.info(
+    "Step 37 review project routing/reasons matrix",
+    total,
+    "passed",
+  );
+}, 60000);

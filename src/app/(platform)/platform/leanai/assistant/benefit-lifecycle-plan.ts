@@ -75,14 +75,44 @@ type Request = {
   multiple?: boolean;
   reason?: boolean;
   literal?: boolean;
+  conditional?: boolean;
 };
 const mask = (s: string) =>
   s.replace(/"[^"]*"|“[^”]*”|‘[^’]*’|(?<!\w)'[^']*'(?!\w)/gu, " ");
 const correctionPrefix =
   /^(?:(?:no|actually|sorry|rather|instead)[,:\s]+)*(?:use|make it|switch(?: to)?|change(?: (?:it )?to)?|i meant|i mean|choose|select)\s+|^(?:actually|no|sorry|rather|instead)[,:\s]+/i;
+// A separated terminal dash is an exterior request delimiter, not a reason.
+function benefitRequestCandidates(value: string): string[] {
+  const candidates = lifecycleRequestCandidates(value);
+  const last = candidates.at(-1) ?? value.trim();
+  const withoutDash = last.replace(/\s+[-—–]$/, "").trimEnd();
+  return withoutDash === last
+    ? candidates
+    : [...candidates, withoutDash, ...lifecycleRequestCandidates(withoutDash)];
+}
+
+// Courtesy may occur on either side of a correction discourse marker.
+function correctionText(value: string): string {
+  const opened = stripLifecycleRequestOpening(value);
+  const lead =
+    opened.match(/^(?:(?:no|actually|sorry|rather|instead)[,:\s]+)+/i)?.[0] ??
+    "";
+  return lead + stripLifecycleRequestOpening(opened.slice(lead.length));
+}
 function parse(text: string): Request | null {
   const r = stripLifecycleRequestOpening(text);
   const masked = mask(r);
+  const conditionText = benefitRequestCandidates(r).at(-1) ?? r;
+  const condition = /\s+(?:if|when|unless)\s+/i.exec(
+    conditionText.replace(
+      /"[^"]*"|“[^”]*”|‘[^’]*’|(?<!\w)'[^']*'(?!\w)/gu,
+      (quoted) => "_".repeat(quoted.length),
+    ),
+  );
+  if (condition) {
+    const request = parse(conditionText.slice(0, condition.index));
+    if (request) return { ...request, conditional: true };
+  }
   if (
     /^(?:how|what|why|when|is|are|has|have|did|should|would it|suppose|imagine)\b/i.test(
       masked,
@@ -93,31 +123,32 @@ function parse(text: string): Request | null {
     /\b(?:and|then)\s+(?:submit|start|begin|mark|set|approve|assign|add|create|complete|finish|close|cancel|hold|resume|update|edit|record|validate)\b/i.test(
       masked,
     ) &&
-    /^(?:submit\b.*\bforecast\b|(?:start|begin)\s+reali[sz](?:ation|ing)\b|(?:mark|set)\b.*\breali[sz]ed\b)/i.test(
+    /^(?:submit\b.*\bforecast\b|(?:start|begin)\s+(?:the\s+)?reali[sz](?:ation|ing)\b|(?:mark|set)\b.*\breali[sz]ed\b)/i.test(
       masked,
     )
   )
     return { operation: null, multiple: true };
-  for (const candidate of [r, ...lifecycleRequestCandidates(r)]) {
+  for (const candidate of [r, ...benefitRequestCandidates(r)]) {
     const m =
       matchStrictSlots(
-        /^submit\s+(?:the\s+)?forecast(?:\s+for|\s+of)?\s*:?\s+(.+)$/is,
+        /^submit\s+(?:the\s+)?(?:benefits?\s+)?forecast(?:\s+for|\s+of)?\s*:?\s+(.+)$/is,
         candidate,
       ) ?? matchStrictSlots(/^submit\s+(.+)\s+forecast$/is, candidate);
     if (m) return { operation: "submit_forecast", target: m[1]! };
     const start =
       matchStrictSlots(
-        /^(?:start|begin)\s+reali[sz]ation(?:\s+(?:for|of))?\s*:?\s+(.+)$/is,
+        /^(?:start|begin)\s+(?:the\s+)?reali[sz]ation(?:\s+(?:for|of))?\s*:?\s+(.+)$/is,
         candidate,
-      ) ?? matchStrictSlots(/^start\s+reali[sz]ing\s+(.+)$/is, candidate);
+      ) ??
+      matchStrictSlots(/^(?:start|begin)\s+reali[sz]ing\s+(.+)$/is, candidate);
     if (start) return { operation: "start_realisation", target: start[1]! };
     const mark =
       matchStrictSlots(/^mark\s+(.+?)\s+(?:as\s+)?reali[sz]ed$/is, candidate) ??
       matchStrictSlots(/^set\s+(.+?)\s+to\s+reali[sz]ed$/is, candidate);
     if (mark) return { operation: "mark_realised", target: mark[1]! };
-    if (/^submit\s+(?:the\s+)?forecast$/i.test(candidate))
+    if (/^submit\s+(?:the\s+)?(?:benefits?\s+)?forecast$/i.test(candidate))
       return { operation: "submit_forecast" };
-    if (/^(?:start|begin)\s+reali[sz]ation$/i.test(candidate))
+    if (/^(?:start|begin)\s+(?:the\s+)?reali[sz]ation$/i.test(candidate))
       return { operation: "start_realisation" };
     if (
       /^(?:change|update|manage)\s+(?:the\s+)?(?:status|lifecycle)\s+(?:of|for)\s+(?:(?:the\s+)?benefit\s+)?(.+)$/i.test(
@@ -166,7 +197,7 @@ function resolve(
       : slot
           .replace(/^(?:the\s+)?(?:improvement\s+)?benefit\s+/i, "")
           .replace(/^the\s+/i, ""),
-    lifecycleRequestCandidates,
+    benefitRequestCandidates,
   );
 }
 function namedBenefit(slot: string, catalogue: Catalogue) {
@@ -235,13 +266,21 @@ export function benefitLifecycleWithdrawn(text: string): boolean {
 export function benefitLifecycleOutOfScope(text: string) {
   const r = stripLifecycleRequestOpening(mask(text));
   return (
-    /^(?:approve|edit|update|create|add|validate|reject)\s+(?:the\s+)?(?:benefit\s+)?forecast\b/i.test(
+    /^(?:approve|edit|update|create|add|validate|reject)\s+(?:the\s+)?(?:benefits?\s+)?forecast\b/i.test(
       r,
     ) ||
     (/^(?:withdraw|cancel|return|validate|reject|submit|approve)\s+(?:the\s+)?(?:benefit\b|BEN-\d)/i.test(
       r,
     ) &&
       !parse(text))
+  );
+}
+export function benefitLifecycleReferencesProject(text: string): boolean {
+  const request = parse(text);
+  return (
+    !!request?.operation &&
+    !!request.target &&
+    /\bPROJ-\d/i.test(normalizeStrictName(request.target) ?? "")
   );
 }
 export function benefitLifecycleIntent(
@@ -276,7 +315,7 @@ export function benefitLifecycleCorrection(text: string) {
     !parse(text) &&
     !benefitLifecycleOutOfScope(text) &&
     !ciProjectBenefitReadIntent(text) &&
-    (correctionPrefix.test(stripLifecycleRequestOpening(text)) ||
+    (correctionPrefix.test(correctionText(text)) ||
       /\bBEN-\d/i.test(mask(text)))
   );
 }
@@ -331,14 +370,15 @@ export function benefitLifecycleCancelledSince(detail: unknown, turn: string) {
 function correctionSlot(value: string, catalogue: Catalogue) {
   // Preserve literal titles, including those starting with correction wording.
   if (resolve(value, null, catalogue, true)) return value;
-  const candidate = stripLifecycleRequestOpening(value).replace(
-    correctionPrefix,
-    "",
-  );
-  return (lifecycleRequestCandidates(candidate).at(-1) ?? candidate).replace(
-    /[, ]+instead$/i,
-    "",
-  );
+  const candidate = correctionText(value).replace(correctionPrefix, "");
+  if (
+    resolve(candidate, null, catalogue, true) ||
+    namedBenefit(candidate, catalogue)
+  )
+    return candidate;
+  const withoutCourtesy =
+    benefitRequestCandidates(candidate).at(-1) ?? candidate;
+  return withoutCourtesy.replace(/[, ]+instead$/i, "");
 }
 function userRequest(
   catalogue: Catalogue,
@@ -384,14 +424,26 @@ function userRequest(
       continue;
     }
     if (benefitLifecycleCorrection(text)) {
-      // Bare unrelated statements beginning with "use" are not corrections.
       const slot = correctionSlot(text, catalogue);
+      const correction = correctionText(text);
+      // "Use gloves when handling the seal" is an unrelated instruction,
+      // not a reference. Never ignore a correction naming a Benefit or a
+      // longer phrase that contains a real Benefit name, though.
+      const named = normalizeStrictName(slot) ?? "";
+      const containsReference =
+        /\bBEN-\d/i.test(mask(slot)) ||
+        catalogue.some((entry) =>
+          [entry.name, ...entry.aliases].some((value) => {
+            const key = normalizeStrictName(value);
+            return !!key && (named === key || named.startsWith(key + " "));
+          }),
+        );
       if (
-        resolve(slot, null, catalogue, true) ||
-        namedBenefit(slot, catalogue) ||
-        /\bBEN-\d|^\s*(?:actually|no|make it|change|switch|sorry|rather|i meant|i mean)\b/i.test(
-          text,
-        )
+        !/^use\s+/i.test(correction) ||
+        correction !== text.trim() ||
+        /\binstead[.!?]?$/i.test(correction) ||
+        containsReference ||
+        !/\s+(?:when|while)\s+\w+ing\b/i.test(correction)
       )
         pending = { ...pending, target: slot, literal: true };
       continue;
@@ -533,6 +585,8 @@ export async function prepareWorkspaceBenefitLifecycle(
         "Which single action should I prepare first?",
         ops.map((op) => ({ label: actionNames[op], value: actionNames[op] })),
       );
+    if (request.conditional)
+      return fail("Make an unconditional Benefit lifecycle request.");
     if (request.reason)
       return fail(
         "Reasons for marking a Benefit realised are not recorded from chat yet.",

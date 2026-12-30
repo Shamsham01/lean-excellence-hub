@@ -881,3 +881,170 @@ it("routing matrix distinguishes lifecycle reads, non-Benefit writes and deferre
   count++;
   tally("routing", count);
 });
+
+describe.each(ops)("Step 37 review %s", (op) => {
+  it("never falls back after polite, plain or card-answer corrections", async () => {
+    const f = fixture(op);
+    const wrong = {
+      ...f.other,
+      id: randomUUID(),
+      title: "Wrong status",
+      benefit_number: "BEN-2026-0009",
+      status: "withdrawn",
+      current_forecast_version_id: null,
+    };
+    f.tables.improvement_benefits!.push(
+      wrong,
+      {
+        ...f.other,
+        id: randomUUID(),
+        title: "Duplicate",
+        benefit_number: null,
+      },
+      {
+        ...f.other,
+        id: randomUUID(),
+        title: "Duplicate",
+        benefit_number: null,
+      },
+    );
+    const corrections = [
+      (x: string) => "Use " + x,
+      (x: string) => "Use " + x + " instead",
+      (x: string) => "Please use " + x,
+      (x: string) => "Could you use " + x + " please",
+      (x: string) => "Can you use " + x + "?",
+      (x: string) => "Can you change it to " + x + "?",
+      (x: string) => "Could you change it to " + x + "?",
+      (x: string) => "Can we change it to " + x + "?",
+      (x: string) => "Could you make it " + x + "?",
+      (x: string) => "Can you switch to " + x + "?",
+      (x: string) => "Actually, can you change it to " + x + "?",
+      (x: string) => "Change it to " + x,
+      (x: string) => "No, use " + x,
+      (x: string) => "Actually use " + x,
+      (x: string) => "Make it " + x,
+    ];
+    let count = 0;
+    for (const initial of [number, title])
+      for (const correction of corrections)
+        for (const x of [
+          otherNumber,
+          otherTitle,
+          "BEN-2026-9999",
+          otherTitle + " Phase Two",
+          otherTitle + " (night)",
+          otherTitle + " + North",
+          "Duplicate",
+          String(wrong.benefit_number),
+          String(wrong.title),
+        ])
+          for (const answer of [
+            correction(x),
+            "My answers: 1) Which Benefit? → " + correction(x),
+          ])
+            for (const model of [null, number]) {
+              const r = await prep(f, [request(op, initial), answer], model);
+              if ((x === otherNumber || x === otherTitle) && model === null) {
+                expect(r.ok, answer).toBe(true);
+                if (r.ok)
+                  expect(r.benefitLifecyclePlan.benefitId).toBe(f.other.id);
+              } else if (
+                (x === wrong.title || x === wrong.benefit_number) &&
+                model === null
+              ) {
+                expect(r.ok, answer).toBe(false);
+                expect(r).not.toHaveProperty("questionCard");
+              } else assertQuestion(r);
+              count++;
+            }
+    for (const follow of [
+      "Thanks",
+      "ok",
+      "Use gloves when handling the seal",
+    ]) {
+      const r = await prep(f, [request(op), follow]);
+      expect(r.ok).toBe(true);
+      if (r.ok) expect(r.benefitLifecyclePlan.benefitId).toBe(f.row.id);
+      count++;
+    }
+    f.other.title = "Use new equipment";
+    for (const answer of [
+      String(f.other.title),
+      "My answers: 1) Which Benefit? → " + f.other.title,
+    ]) {
+      const r = await prep(f, [request(op), answer]);
+      expect(r.ok).toBe(true);
+      if (r.ok) expect(r.benefitLifecyclePlan.benefitId).toBe(f.other.id);
+      count++;
+    }
+    expect(f.write).not.toHaveBeenCalled();
+    tally("review correction " + op, count);
+  }, 60000);
+  it("accepts expanded grammar and terminal dash; refuses conditions and reasons", async () => {
+    const f = fixture(op);
+    const extra: Record<Op, ((x: string) => string)[]> = {
+      submit_forecast: [
+        (x) => "Submit the benefit forecast for " + x,
+        (x) => "Submit benefit forecast " + x,
+        (x) => "Submit the benefits forecast for " + x,
+        (x) => "Submit forecast: " + x,
+      ],
+      start_realisation: [
+        (x) => "Begin realising " + x,
+        (x) => "Begin realizing " + x,
+        (x) => "Start the realisation for " + x,
+        (x) => "Start realisation: " + x,
+      ],
+      mark_realised: [
+        (x) => "Mark " + x + " as realised",
+        (x) => "Mark " + x + " as realized",
+      ],
+    };
+    let count = 0;
+    for (const name of [number, title])
+      for (const form of extra[op])
+        for (const opening of ["", "Can we ", "Please "])
+          for (const ending of ["", ".", "?", " please", " -", " - "]) {
+            const text = opening + form(name) + ending;
+            const r = await prep(f, [text]);
+            expect(r.ok, text).toBe(true);
+            if (r.ok) expect(r.benefitLifecyclePlan.benefitId).toBe(f.row.id);
+            expect(await benefitLifecycleRoutingIntent(f.c, text)).toBe(op);
+            count++;
+          }
+    for (const name of [number, title])
+      for (const condition of [
+        " if it is ready",
+        " when approved",
+        " unless it fails",
+      ])
+        for (const opening of ["", "Can we "]) {
+          const r = await prep(f, [opening + request(op, name) + condition]);
+          expect(r.ok).toBe(false);
+          expect(r).not.toHaveProperty("questionCard");
+          count++;
+        }
+    for (const conditionalWord of ["if", "when", "unless"]) {
+      f.row.title = "Savings " + conditionalWord + " needed";
+      const r = await prep(f, [request(op, '"' + f.row.title + '"')]);
+      expect(r.ok).toBe(true);
+      if (r.ok) expect(r.benefitLifecyclePlan.benefitId).toBe(f.row.id);
+      count++;
+    }
+    if (op === "submit_forecast")
+      for (const name of [number, title]) {
+        expect(benefitLifecycleOutOfScope("Submit the benefit " + name)).toBe(
+          true,
+        );
+        expect(
+          benefitLifecycleOutOfScope(
+            "Approve the benefits forecast for " + name,
+          ),
+        ).toBe(true);
+        count += 2;
+      }
+    expect(f.write).not.toHaveBeenCalled();
+    tally("review grammar " + op, count);
+  }, 60000);
+});
