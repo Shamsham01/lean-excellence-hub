@@ -114,6 +114,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             ...WORKSPACE_CI_PROJECT_BENEFIT_TYPES,
             ...WORKSPACE_PROJECT_LIFECYCLE_TYPES,
             "project.edit_charter",
+            "project.add_metric",
             ...WORKSPACE_BENEFIT_LIFECYCLE_TYPES,
             ...WORKSPACE_GEMBA_WALK_TYPES,
             "problem_solving.create_countermeasure",
@@ -358,6 +359,15 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
               enum: [...WORKSPACE_BENEFIT_LIFECYCLE_ACTIONS],
             }),
             target: NULLABLE_TEXT,
+          }),
+        ),
+        project_metric: nullable(
+          strictObject({
+            target: NULLABLE_TEXT,
+            name: NULLABLE_TEXT,
+            unit: NULLABLE_TEXT,
+            baseline: NULLABLE_TEXT,
+            target_value: NULLABLE_TEXT,
           }),
         ),
         project_charter: nullable(

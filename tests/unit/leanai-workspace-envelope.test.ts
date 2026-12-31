@@ -11,6 +11,7 @@ import {
   WORKSPACE_BENEFIT_LIFECYCLE_TYPES,
   emptyBenefitLifecycleProposal,
   emptyProjectCharterProposal,
+  emptyProjectMetricProposal,
   WORKSPACE_PROJECT_CHARTER_FIELDS,
   WORKSPACE_CI_PROJECT_BENEFIT_QUESTION_FIELDS,
   emptyCiProjectBenefitProposal,
@@ -959,6 +960,7 @@ describe("CI Project team and phase envelope", () => {
       "project_lifecycle",
       "benefit_lifecycle",
       "project_charter",
+      "project_metric",
     ] as const;
     for (const type of WORKSPACE_CI_PROJECT_BENEFIT_TYPES) {
       expect(schema.properties.type.enum).toContain(type);
@@ -994,6 +996,69 @@ describe("CI Project team and phase envelope", () => {
       ).toEqual([{ label: long, value: long }]);
     }
   });
+  it("accepts a single metric payload and keeps decimal and user text intact", () => {
+    const schema =
+      COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA.properties.record_proposal.anyOf[1];
+    expect(schema.properties.type.enum).toContain("project.add_metric");
+    expect(schema.properties.project_metric.anyOf[1].required).toEqual([
+      "target",
+      "name",
+      "unit",
+      "baseline",
+      "target_value",
+    ]);
+    const base = emptyProjectMetricProposal("project.add_metric");
+    expect(base?.type).toBe("project.add_metric");
+    const metric = {
+      target: "PROJ-2026-0007",
+      name: "Check yield; ready? thanks",
+      unit: "parts  per shift",
+      baseline: "-4.50",
+      target_value: "12",
+    };
+    const parse = (overrides: Record<string, unknown>, extras = {}) =>
+      parseWorkspaceRecordProposal({
+        ...base,
+        project_metric: { ...metric, ...overrides },
+        ...extras,
+      });
+    expect(parse({})).toMatchObject({
+      type: "project.add_metric",
+      project_metric: metric,
+    });
+    expect(
+      parse({ unit: null, baseline: null, target_value: null }),
+    ).toMatchObject({
+      project_metric: { unit: null, baseline: null, target_value: null },
+    });
+    // Decimal strings are kept verbatim for the planner to validate. A number
+    // instead of user-provided text does not satisfy the structured schema.
+    expect(parse({ baseline: "1,000" })).toMatchObject({
+      project_metric: { baseline: "1,000" },
+    });
+    expect(parse({ baseline: 1000 })).toBeUndefined();
+    expect(parse({ target: id })).toBeUndefined();
+    expect(parse({ target: "Guard retrofit", extra: "field" })).toBeUndefined();
+    expect(parse({ unit: "x".repeat(36001) })).toBeUndefined();
+    expect(
+      parse(
+        {},
+        {
+          project_charter: {
+            field: "objective",
+            target: metric.target,
+            value: "New",
+          },
+        },
+      ),
+    ).toBeUndefined();
+    const old = emptyProjectCharterProposal("project.edit_charter");
+    expect(old).toBeDefined();
+    const legacy: Record<string, unknown> = { ...old };
+    delete legacy.project_metric;
+    expect(parseWorkspaceRecordProposal(legacy)).toEqual(legacy);
+  });
+
   it("keeps all eleven server-supplied charter field options", () => {
     const options = WORKSPACE_PROJECT_CHARTER_FIELDS.map((field) => ({
       label: field.replaceAll("_", " "),

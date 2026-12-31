@@ -1,4 +1,10 @@
 import {
+  applyWorkspaceCiProjectMetric,
+  validateCiProjectMetricReceipt,
+  ciProjectMetricCancelledSince,
+  type CiProjectMetricPlan,
+} from "./ci-project-metric-plan";
+import {
   applyWorkspaceCiProjectCharter,
   validateCiProjectCharterReceipt,
   ciProjectCharterCancelledSince,
@@ -127,6 +133,7 @@ import {
   isWorkspaceCiProjectBenefitProposal,
   isWorkspaceProjectLifecycleProposal,
   isWorkspaceProjectCharterProposal,
+  isWorkspaceProjectMetricProposal,
   isWorkspaceBenefitLifecycleProposal,
   isWorkspaceGembaWalkProposal,
   type WorkspaceRecordProposal,
@@ -229,6 +236,7 @@ export type Created = {
     | "project_phase_completed"
     | "project_charter_submitted"
     | "project_charter_updated"
+    | "project_metric_added"
     | "project_approved"
     | "project_started"
     | "project_returned_to_draft"
@@ -359,6 +367,7 @@ export function signWorkspaceApproval(
     ciProjectBenefitPlan?: CiProjectBenefitPlan;
     ciProjectLifecyclePlan?: CiProjectLifecyclePlan;
     ciProjectCharterPlan?: CiProjectCharterPlan;
+    ciProjectMetricPlan?: CiProjectMetricPlan;
     benefitLifecyclePlan?: BenefitLifecyclePlan;
     gembaWalkPlan?: GembaWalkPlan;
     caseActivationPlan?: CaseActivationPlan;
@@ -380,6 +389,21 @@ export function signWorkspaceApproval(
   const proposal = parseWorkspaceRecordProposal(binding.proposal);
   if (!proposal) return null;
   const expiresAt = Date.now() + TTL_MS;
+  if (isWorkspaceProjectMetricProposal(proposal)) {
+    const plan = options?.ciProjectMetricPlan;
+    if (
+      !plan ||
+      plan.operation !== "add_metric" ||
+      Buffer.byteLength(JSON.stringify(plan)) > 36000
+    )
+      return null;
+    return signPayloadToken(
+      { ...binding, proposal },
+      expiresAt,
+      "project/add_metric",
+      plan,
+    );
+  }
   if (isWorkspaceProjectCharterProposal(proposal)) {
     const plan = options?.ciProjectCharterPlan;
     if (!plan || Buffer.byteLength(JSON.stringify(plan)) > 36000) return null;
@@ -920,6 +944,14 @@ export async function applyValidatedWorkspaceProposal({
     proposal.type === "action.update"
       ? readPayloadToken(binding, input.approvalToken, "action/update", 64000)
       : null;
+  const metricToken = isWorkspaceProjectMetricProposal(proposal)
+    ? readPayloadToken(
+        binding,
+        input.approvalToken,
+        "project/add_metric",
+        64000,
+      )
+    : null;
   const charterToken = isWorkspaceProjectCharterProposal(proposal)
     ? readPayloadToken(
         binding,
@@ -1227,10 +1259,14 @@ export async function applyValidatedWorkspaceProposal({
                                                                     proposal,
                                                                   )
                                                                 ? charterToken?.expiresAt
-                                                                : verifyToken(
-                                                                    binding,
-                                                                    input.approvalToken,
-                                                                  );
+                                                                : isWorkspaceProjectMetricProposal(
+                                                                      proposal,
+                                                                    )
+                                                                  ? metricToken?.expiresAt
+                                                                  : verifyToken(
+                                                                      binding,
+                                                                      input.approvalToken,
+                                                                    );
   if (!expiresAt)
     return {
       ok: false,
@@ -1348,6 +1384,7 @@ export async function applyValidatedWorkspaceProposal({
     isWorkspaceCiProjectBenefitProposal(proposal) ||
     isWorkspaceProjectLifecycleProposal(proposal) ||
     isWorkspaceProjectCharterProposal(proposal) ||
+    isWorkspaceProjectMetricProposal(proposal) ||
     isWorkspaceBenefitLifecycleProposal(proposal) ||
     isWorkspaceGembaWalkProposal(proposal)
       ? [input.approvalToken]
@@ -1357,6 +1394,66 @@ export async function applyValidatedWorkspaceProposal({
     return { ok: false, message: "This proposal is still being saved." };
   inFlight.add(key);
   try {
+    if (isWorkspaceProjectMetricProposal(proposal)) {
+      const plan = metricToken?.values as CiProjectMetricPlan | undefined;
+      if (
+        !plan ||
+        plan.operation !== "add_metric" ||
+        Buffer.byteLength(JSON.stringify(plan)) > 36000 ||
+        input.setupRetryToken ||
+        input.draftRetryToken ||
+        input.unitRetryToken ||
+        ciProjectMetricCancelledSince(sessionDetail, input.turnId) ||
+        (await benefitLifecycleReplacementSince(sessionDetail, input.turnId, {
+          supabase,
+          site,
+          organisationId,
+          membershipId,
+        }))
+      ) {
+        return {
+          ok: false,
+          message:
+            "This CI Project success measure approval is no longer valid. Request a new proposal.",
+        };
+      }
+      const context = {
+        supabase,
+        site,
+        organisationId,
+        membershipId,
+        proposal,
+      };
+      const receipt = receipts.get(key);
+      if (receipt?.result && receipt.expiresAt > Date.now()) {
+        const allowed = await validateCiProjectMetricReceipt(
+          context,
+          plan,
+          receipt.result.id,
+        );
+        if (!allowed.ok) return allowed;
+        return { ...receipt.result, ...allowed, alreadyCreated: true };
+      }
+      const applied = await applyWorkspaceCiProjectMetric(
+        context,
+        plan,
+        input.approvalToken,
+      );
+      if (!applied.ok) return applied;
+      const result: Created = {
+        ...applied,
+        recordType: "project_metric_added",
+      };
+      remember(key, { expiresAt, result });
+      for (const path of [
+        "/platform/projects",
+        applied.href,
+        "/platform",
+        "/platform/leanai",
+      ])
+        revalidatePath(path);
+      return result;
+    }
     if (isWorkspaceProjectCharterProposal(proposal)) {
       const plan = charterToken?.values as CiProjectCharterPlan | undefined;
       if (

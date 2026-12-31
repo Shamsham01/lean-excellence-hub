@@ -749,6 +749,23 @@ function fakeWorkspaceInteractiveResponse(
     ) ??
     /^(rename) (Step 39 .+?) to ([\s\S]+)$/i.exec(request) ??
     /^(actually use) (Step 39 .+)$/i.exec(request);
+  // Natural Step 40 E2E requests and guided answers. The planner still
+  // resolves and grounds every field against the user's conversation.
+  const metricRequest =
+    /^(?:Hi,?\s+)?(?:(?:could you|can we)\s+)?add a (?:success measure|metric)(?: called (.+?) to (Step 40 .+?), unit (.+?), baseline (-?\d+(?:\.\d+)?), target (-?\d+(?:\.\d+)?))?[.!?]?$/i.exec(
+      request,
+    );
+  const metricProjectAnswer =
+    /^(?:Actually use )?(Step 40 (?:packing|other) improvement)[.!?]?$/i.exec(
+      request,
+    );
+  const metricNameAnswer =
+    request === "Packing waste per shift" ||
+    /^My answers:\s*1\) What should the success measure on .+ be called\? → Packing waste per shift$/i.test(
+      request,
+    );
+  const projectMetric =
+    metricRequest || metricProjectAnswer || metricNameAnswer;
   const projectLifecycle =
     /^(?:(?:Hi,?\s+)?(?:(?:could you|can we)\s+)?)?(Submit the charter for|Approve|Start|Return|Actually use|Hold|Resume|Complete|Cancel|Put) (Step (?:35|36) .+?)(?: to draft| on hold)?(?: please)?(?:\s*:\s*(.*))?[.!?]?$/i.exec(
       request,
@@ -934,6 +951,7 @@ function fakeWorkspaceInteractiveResponse(
     !maturity &&
     !projectLifecycle &&
     !projectCharter &&
+    !projectMetric &&
     !benefitLifecycle &&
     !projectTeam &&
     !projectPhase &&
@@ -1087,6 +1105,26 @@ function fakeWorkspaceInteractiveResponse(
       setup: null,
       why: message,
       benefit_lifecycle: { action, target: benefitLifecycle[2] },
+    };
+  } else if (projectMetric) {
+    message = "Review this CI Project success measure.";
+    const corrected = /^actually use/i.test(request);
+    recordProposal = {
+      type: "project.add_metric",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      why: message,
+      project_metric: {
+        target: metricRequest?.[2] ?? metricProjectAnswer?.[1] ?? null,
+        name:
+          metricRequest?.[1] ??
+          (metricNameAnswer || corrected ? "Packing waste per shift" : null),
+        unit: metricRequest?.[3] ?? (corrected ? "kg" : null),
+        baseline: metricRequest?.[4] ?? (corrected ? "4.5" : null),
+        target_value: metricRequest?.[5] ?? (corrected ? "-3" : null),
+      },
     };
   } else if (projectCharter) {
     const verb = projectCharter[1]!.toLowerCase();
@@ -2709,6 +2747,7 @@ function fakeWorkspaceInteractiveResponse(
             project_phase_complete: null,
             project_lifecycle: null,
             project_charter: null,
+            project_metric: null,
             benefit_lifecycle: null,
             gemba_walk_start: null,
             gemba_answer_upsert: null,

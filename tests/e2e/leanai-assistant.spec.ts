@@ -5617,3 +5617,136 @@ test("LeanAI updates exactly one Draft CI Project charter field after approval",
   });
   expect(await state(projectId)).toEqual({ ...before, title: renamed });
 });
+
+test("LeanAI guides, corrects and approves exactly one CI Project success measure", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
+  test.setTimeout(300000);
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const rpc = async (name: string, args: Record<string, unknown>) => {
+    const result = await owner.rpc(name, args);
+    if (result.error) throw result.error;
+    return result.data;
+  };
+  await rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  const site = await owner
+    .from("organisation_units")
+    .select("id")
+    .eq("organisation_id", fixture.organisationId)
+    .eq("name", fixture.siteName)
+    .eq("unit_type", "site")
+    .single();
+  if (site.error) throw site.error;
+  const title = "Step 40 packing improvement";
+  const otherTitle = "Step 40 other improvement";
+  const create = (name: string) =>
+    rpc("create_improvement_project", {
+      target_title: name,
+      target_unit_id: site.data.id,
+      target_problem_statement: "Packing waste is too high.",
+      target_objective: "Reduce unnecessary packing waste.",
+    });
+  const projectId = await create(title);
+  const otherId = await create(otherTitle);
+  const measures = async (id: string) => {
+    const result = await owner
+      .from("ci_project_metrics")
+      .select(
+        "metric_key, display_name, unit_label, baseline_value, target_value",
+      )
+      .eq("organisation_id", fixture.organisationId)
+      .eq("project_id", id);
+    if (result.error) throw result.error;
+    return result.data;
+  };
+  const expectNoMeasures = async () => {
+    expect(await measures(projectId)).toEqual([]);
+    expect(await measures(otherId)).toEqual([]);
+  };
+  await expectNoMeasures();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  const workspace = page.getByTestId("leanai-workspace");
+  const scope = workspace.getByTestId("leanai-workspace-scope");
+  if ((await scope.textContent())?.trim() !== fixture.siteName)
+    await selectPlatformActiveSite(page, fixture.siteName);
+  await expect(scope).toHaveText(fixture.siteName);
+  const ask = async (message: string) => {
+    await workspace.getByRole("textbox", { name: "Ask LeanAI" }).fill(message);
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+  };
+  const approve = workspace.getByRole("button", {
+    name: "Approve & Add Measure",
+    exact: true,
+  });
+  await ask("Can we add a success measure?");
+  await expect(
+    workspace
+      .getByText(/Which CI Project should I add the success measure to/)
+      .first(),
+  ).toBeVisible({ timeout: 45000 });
+  await expectNoMeasures();
+  await ask(title);
+  await expect(
+    workspace
+      .getByText(/What should the success measure on .* be called/)
+      .first(),
+  ).toBeVisible({ timeout: 45000 });
+  await expectNoMeasures();
+  await workspace.getByLabel("Your answer").fill("Packing waste per shift");
+  await workspace.getByRole("button", { name: "Send answers" }).click();
+  await expect(approve).toBeEnabled({ timeout: 45000 });
+  await expectNoMeasures();
+  await ask("Cancel that, thanks");
+  await expect(
+    workspace.getByText(
+      /OK, I won't (?:make that change|add a success measure)/,
+    ),
+  ).toBeVisible({ timeout: 45000 });
+  await expectNoMeasures();
+
+  await workspace.getByRole("button", { name: "New conversation" }).click();
+  await ask(
+    "Hi, could you add a metric called Packing waste per shift to " +
+      title +
+      ", unit kg, baseline 4.5, target -3?",
+  );
+  await expect(approve).toBeEnabled({ timeout: 45000 });
+  await expectNoMeasures();
+  await ask("Actually use " + otherTitle);
+  await expect(
+    workspace.getByText(new RegExp("· " + otherTitle + "$")).last(),
+  ).toBeVisible({ timeout: 45000 });
+  await expect(approve).toBeEnabled({ timeout: 45000 });
+  await expectNoMeasures();
+  await approve.click();
+  await expect(
+    workspace.getByText("Success measure added", { exact: true }),
+  ).toBeVisible({ timeout: 45000 });
+  expect(await measures(projectId)).toEqual([]);
+  expect(await measures(otherId)).toEqual([
+    {
+      metric_key: expect.stringMatching(/^metric-\d+-[a-z0-9]{6}$/),
+      display_name: "Packing waste per shift",
+      unit_label: "kg",
+      baseline_value: 4.5,
+      target_value: -3,
+    },
+  ]);
+  await expect(
+    workspace.getByRole("link", { name: "Open CI Project" }).last(),
+  ).toHaveAttribute("href", "/platform/projects/" + otherId);
+});
