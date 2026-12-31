@@ -607,6 +607,28 @@ describe("record one measurement", () => {
     }
     console.log("measurement extra safety:", count);
   });
+  it("offers a uniquely resolvable active measure when an archived measure shares its name", async () => {
+    const f = fixture();
+    f.tables.ci_project_metrics!.push({
+      ...f.metric,
+      id: randomUUID(),
+      archived_at: "2026-01-01T00:00:00Z",
+    });
+    const start = "Record a measurement of 7 on " + number;
+    const ask = await f.prepare(start);
+    expect(ask.ok).toBe(false);
+    if (ask.ok) throw Error("unexpected proposal");
+    const options = ask.questionCard?.questions[0]?.options;
+    expect(options).toHaveLength(1);
+    const picked = options![0]!.value;
+    expect(picked).toContain("Active");
+    const selected = await f.prepare([
+      start,
+      answer("Which success measure?", picked),
+    ]);
+    expect(plan(selected).metricId).toBe(f.metric.id);
+    expect(f.rpc).not.toHaveBeenCalled();
+  });
   it("shows the latest earlier measurement and a non-blocking UTC-date duplicate warning", async () => {
     const f = fixture();
     for (const [value, measured_at] of [

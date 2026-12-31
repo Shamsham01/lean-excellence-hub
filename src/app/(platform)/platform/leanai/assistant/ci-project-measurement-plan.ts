@@ -24,6 +24,7 @@ import {
   stripLifecycleRequestOpening,
   cardAnswerValues,
   normalizeStrictName,
+  strictNameOptions,
   requestPolitenessCandidates,
 } from "./strict-name-match";
 import { ciProjectMetricWithdrawalRequest } from "./ci-project-metric-plan";
@@ -44,9 +45,9 @@ type Context = CiProjectAccessContext & {
 type Catalogue = Awaited<ReturnType<typeof loadCiProjectCatalogue>>;
 type Metric = Database["public"]["Tables"]["ci_project_metrics"]["Row"];
 type Request = {
-  target?: string;
-  measure?: string;
-  value?: string;
+  target?: string | undefined;
+  measure?: string | undefined;
+  value?: string | undefined;
   date?: string;
   refused?: boolean;
   notes?: boolean;
@@ -98,7 +99,13 @@ const measureCatalogue = (metrics: Metric[]) =>
     id: metric.id,
     name: metric.display_name,
     metric,
-    disambiguator: metric.unit_label ?? undefined,
+    disambiguator: [
+      metric.archived_at === null ? "Active" : "Archived",
+      metric.unit_label,
+      metric.created_at ?? metric.updated_at,
+    ]
+      .filter(Boolean)
+      .join(" · "),
   }));
 const resolveMeasure = (
   t: string | undefined,
@@ -583,7 +590,12 @@ export async function prepareWorkspaceCiProjectMeasurement(
       return question(
         "project_measurement_measure",
         "Which success measure on " + label(p.project) + "?",
-        choices(measureCatalogue(ms.filter((x) => x.archived_at === null))),
+        strictNameOptions(measureCatalogue(ms))
+          .filter((option) =>
+            ms.some((m) => m.id === option.id && m.archived_at === null),
+          )
+          .slice(0, 6)
+          .map(({ label }) => ({ label, value: label })),
       );
     requireValid(
       m.metric.archived_at === null,
