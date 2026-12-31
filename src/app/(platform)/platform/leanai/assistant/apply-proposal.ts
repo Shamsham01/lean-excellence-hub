@@ -1,4 +1,10 @@
 import {
+  applyWorkspaceCiProjectCharter,
+  validateCiProjectCharterReceipt,
+  ciProjectCharterCancelledSince,
+  type CiProjectCharterPlan,
+} from "./ci-project-charter-plan";
+import {
   applyWorkspaceBenefitLifecycle,
   validateBenefitLifecycleReceipt,
   benefitLifecycleCancelledSince,
@@ -120,6 +126,7 @@ import {
   isWorkspaceLeanMaturityProposal,
   isWorkspaceCiProjectBenefitProposal,
   isWorkspaceProjectLifecycleProposal,
+  isWorkspaceProjectCharterProposal,
   isWorkspaceBenefitLifecycleProposal,
   isWorkspaceGembaWalkProposal,
   type WorkspaceRecordProposal,
@@ -221,6 +228,7 @@ export type Created = {
     | "project_team_member_assigned"
     | "project_phase_completed"
     | "project_charter_submitted"
+    | "project_charter_updated"
     | "project_approved"
     | "project_started"
     | "project_returned_to_draft"
@@ -350,6 +358,7 @@ export function signWorkspaceApproval(
     leanMaturityPlan?: LeanMaturityPlan;
     ciProjectBenefitPlan?: CiProjectBenefitPlan;
     ciProjectLifecyclePlan?: CiProjectLifecyclePlan;
+    ciProjectCharterPlan?: CiProjectCharterPlan;
     benefitLifecyclePlan?: BenefitLifecyclePlan;
     gembaWalkPlan?: GembaWalkPlan;
     caseActivationPlan?: CaseActivationPlan;
@@ -371,6 +380,16 @@ export function signWorkspaceApproval(
   const proposal = parseWorkspaceRecordProposal(binding.proposal);
   if (!proposal) return null;
   const expiresAt = Date.now() + TTL_MS;
+  if (isWorkspaceProjectCharterProposal(proposal)) {
+    const plan = options?.ciProjectCharterPlan;
+    if (!plan || Buffer.byteLength(JSON.stringify(plan)) > 36000) return null;
+    return signPayloadToken(
+      { ...binding, proposal },
+      expiresAt,
+      "project/edit_charter",
+      plan,
+    );
+  }
   if (isWorkspaceBenefitLifecycleProposal(proposal)) {
     const plan = options?.benefitLifecyclePlan;
     if (
@@ -901,6 +920,14 @@ export async function applyValidatedWorkspaceProposal({
     proposal.type === "action.update"
       ? readPayloadToken(binding, input.approvalToken, "action/update", 64000)
       : null;
+  const charterToken = isWorkspaceProjectCharterProposal(proposal)
+    ? readPayloadToken(
+        binding,
+        input.approvalToken,
+        "project/edit_charter",
+        64000,
+      )
+    : null;
   const benefitLifecycleToken = isWorkspaceBenefitLifecycleProposal(proposal)
     ? readPayloadToken(
         binding,
@@ -1196,10 +1223,14 @@ export async function applyValidatedWorkspaceProposal({
                                                                 "unit.create"
                                                               ? (hierarchyToken?.expiresAt ??
                                                                 unitToken?.expiresAt)
-                                                              : verifyToken(
-                                                                  binding,
-                                                                  input.approvalToken,
-                                                                );
+                                                              : isWorkspaceProjectCharterProposal(
+                                                                    proposal,
+                                                                  )
+                                                                ? charterToken?.expiresAt
+                                                                : verifyToken(
+                                                                    binding,
+                                                                    input.approvalToken,
+                                                                  );
   if (!expiresAt)
     return {
       ok: false,
@@ -1316,6 +1347,7 @@ export async function applyValidatedWorkspaceProposal({
     isWorkspaceLeanMaturityProposal(proposal) ||
     isWorkspaceCiProjectBenefitProposal(proposal) ||
     isWorkspaceProjectLifecycleProposal(proposal) ||
+    isWorkspaceProjectCharterProposal(proposal) ||
     isWorkspaceBenefitLifecycleProposal(proposal) ||
     isWorkspaceGembaWalkProposal(proposal)
       ? [input.approvalToken]
@@ -1325,6 +1357,65 @@ export async function applyValidatedWorkspaceProposal({
     return { ok: false, message: "This proposal is still being saved." };
   inFlight.add(key);
   try {
+    if (isWorkspaceProjectCharterProposal(proposal)) {
+      const plan = charterToken?.values as CiProjectCharterPlan | undefined;
+      if (
+        !plan ||
+        Buffer.byteLength(JSON.stringify(plan)) > 36000 ||
+        input.setupRetryToken ||
+        input.draftRetryToken ||
+        input.unitRetryToken ||
+        ciProjectCharterCancelledSince(sessionDetail, input.turnId) ||
+        (await benefitLifecycleReplacementSince(sessionDetail, input.turnId, {
+          supabase,
+          site,
+          organisationId,
+          membershipId,
+        }))
+      ) {
+        return {
+          ok: false,
+          message:
+            "This CI Project charter approval is no longer valid. Request a new proposal.",
+        };
+      }
+      const context = {
+        supabase,
+        site,
+        organisationId,
+        membershipId,
+        proposal,
+      };
+      const receipt = receipts.get(key);
+      if (receipt?.result && receipt.expiresAt > Date.now()) {
+        const allowed = await validateCiProjectCharterReceipt(
+          context,
+          plan,
+          receipt.result.id,
+        );
+        if (!allowed.ok) return allowed;
+        return { ...receipt.result, ...allowed, alreadyCreated: true };
+      }
+      const applied = await applyWorkspaceCiProjectCharter(
+        context,
+        plan,
+        input.approvalToken,
+      );
+      if (!applied.ok) return applied;
+      const result: Created = {
+        ...applied,
+        recordType: "project_charter_updated",
+      };
+      remember(key, { expiresAt, result });
+      for (const path of [
+        "/platform/projects",
+        applied.href,
+        "/platform",
+        "/platform/leanai",
+      ])
+        revalidatePath(path);
+      return result;
+    }
     if (isWorkspaceBenefitLifecycleProposal(proposal)) {
       const plan = benefitLifecycleToken?.values as
         BenefitLifecyclePlan | undefined;

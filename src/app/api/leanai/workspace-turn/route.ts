@@ -28,7 +28,7 @@ const payloadSchema = z
   .object({
     pathname: z.literal("/platform/leanai"),
     search: z.string().max(2000).optional(),
-    message: z.string().trim().max(PROJECT_COMPLETION_TURN_LIMIT),
+    message: z.string().max(PROJECT_COMPLETION_TURN_LIMIT),
     sessionId: z.string().max(100).nullable().optional(),
     idempotencyKey: z.string().max(100).optional(),
     conversationStartedAt: z.string().max(100).optional(),

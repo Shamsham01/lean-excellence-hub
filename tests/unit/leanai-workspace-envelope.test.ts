@@ -10,6 +10,8 @@ import {
   WORKSPACE_CI_PROJECT_BENEFIT_TYPES,
   WORKSPACE_BENEFIT_LIFECYCLE_TYPES,
   emptyBenefitLifecycleProposal,
+  emptyProjectCharterProposal,
+  WORKSPACE_PROJECT_CHARTER_FIELDS,
   WORKSPACE_CI_PROJECT_BENEFIT_QUESTION_FIELDS,
   emptyCiProjectBenefitProposal,
   WORKSPACE_GEMBA_WALK_TYPES,
@@ -956,6 +958,7 @@ describe("CI Project team and phase envelope", () => {
       "project_phase_complete",
       "project_lifecycle",
       "benefit_lifecycle",
+      "project_charter",
     ] as const;
     for (const type of WORKSPACE_CI_PROJECT_BENEFIT_TYPES) {
       expect(schema.properties.type.enum).toContain(type);
@@ -991,6 +994,66 @@ describe("CI Project team and phase envelope", () => {
       ).toEqual([{ label: long, value: long }]);
     }
   });
+  it("keeps all eleven server-supplied charter field options", () => {
+    const options = WORKSPACE_PROJECT_CHARTER_FIELDS.map((field) => ({
+      label: field.replaceAll("_", " "),
+      value: field,
+    }));
+    expect(
+      parseWorkspaceQuestionCard({
+        questions: [
+          {
+            id: "charter",
+            prompt: "Which charter field should I change?",
+            field_key: "project_charter_field",
+            options,
+            allow_custom: true,
+          },
+        ],
+      })?.questions[0]?.options,
+    ).toEqual(options);
+  });
+  it.each(WORKSPACE_PROJECT_CHARTER_FIELDS)(
+    "accepts only one charter field and preserves exact value: %s",
+    (field) => {
+      const base = emptyProjectCharterProposal("project.edit_charter");
+      const schema =
+        COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA.properties.record_proposal
+          .anyOf[1];
+      expect(schema.properties.type.enum).toContain("project.edit_charter");
+      expect(
+        schema.properties.project_charter.anyOf[1].properties.field.anyOf[1]
+          .enum,
+      ).toContain(field);
+      const value =
+        field === "priority" ? "high" : "Keep  this: to - Thanks?\nSecond line";
+      const parse = (payload: Record<string, unknown>, extras = {}) =>
+        parseWorkspaceRecordProposal({
+          ...base,
+          project_charter: {
+            field,
+            target: "PROJ-2026-0007",
+            value,
+            ...payload,
+          },
+          ...extras,
+        });
+      expect(parse({})).toMatchObject({
+        type: "project.edit_charter",
+        project_charter: { field, target: "PROJ-2026-0007", value },
+      });
+      expect(parse({ field: "methodology" })).toBeUndefined();
+      expect(parse({ target: id })).toBeUndefined();
+      expect(parse({ extra_field: "objective" })).toBeUndefined();
+      expect(parse({ value: "x".repeat(8001) })).toBeUndefined();
+      expect(
+        parse(
+          {},
+          { benefit_lifecycle: { action: "cancel", target: "BEN-2026-0007" } },
+        ),
+      ).toBeUndefined();
+    },
+  );
   it.each(["return_to_draft", "withdraw", "cancel"] as const)(
     "parses only the matching Benefit lifecycle action and safe target: %s",
     (action) => {

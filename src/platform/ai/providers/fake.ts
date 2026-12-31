@@ -743,6 +743,12 @@ function fakeWorkspaceInteractiveResponse(
     /^(?:(?:Hi,?\s+)?(?:(?:could you|can we)\s+)?)?(Return|Withdraw|Cancel|Actually use) (?:the (?:benefit )?)?(Step 38 .+?)(?: to draft| benefit)?(?: please)?[.!?;]?$/i.exec(
       request,
     );
+  const projectCharter =
+    /^(?:Hi,?\s+)?(?:(?:could you|can we)\s+)?(?:set|change|update) the (objective|priority) of (Step 39 .+?) to ([\s\S]+)$/i.exec(
+      request,
+    ) ??
+    /^(rename) (Step 39 .+?) to ([\s\S]+)$/i.exec(request) ??
+    /^(actually use) (Step 39 .+)$/i.exec(request);
   const projectLifecycle =
     /^(?:(?:Hi,?\s+)?(?:(?:could you|can we)\s+)?)?(Submit the charter for|Approve|Start|Return|Actually use|Hold|Resume|Complete|Cancel|Put) (Step (?:35|36) .+?)(?: to draft| on hold)?(?: please)?(?:\s*:\s*(.*))?[.!?]?$/i.exec(
       request,
@@ -927,6 +933,7 @@ function fakeWorkspaceInteractiveResponse(
     !recognitionAward &&
     !maturity &&
     !projectLifecycle &&
+    !projectCharter &&
     !benefitLifecycle &&
     !projectTeam &&
     !projectPhase &&
@@ -1080,6 +1087,33 @@ function fakeWorkspaceInteractiveResponse(
       setup: null,
       why: message,
       benefit_lifecycle: { action, target: benefitLifecycle[2] },
+    };
+  } else if (projectCharter) {
+    const verb = projectCharter[1]!.toLowerCase();
+    const field =
+      verb === "rename"
+        ? "title"
+        : verb === "actually use"
+          ? "objective"
+          : verb;
+    message = "Review this CI Project charter edit.";
+    recordProposal = {
+      type: "project.edit_charter",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      why: message,
+      project_charter: {
+        field,
+        target: projectCharter[2],
+        value:
+          verb === "actually use"
+            ? "Reduce scrap to 5%: check results, thanks."
+            : /^(?:Hi,?\s+)?(?:could you|can we)\s+/i.test(request)
+              ? projectCharter[3]!.replace(/\?$/, "")
+              : projectCharter[3],
+      },
     };
   } else if (projectLifecycle) {
     const action = /^(?:submit|actually use)/i.test(projectLifecycle[1]!)
@@ -2674,6 +2708,7 @@ function fakeWorkspaceInteractiveResponse(
             project_team_member_assign: null,
             project_phase_complete: null,
             project_lifecycle: null,
+            project_charter: null,
             benefit_lifecycle: null,
             gemba_walk_start: null,
             gemba_answer_upsert: null,

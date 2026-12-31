@@ -151,6 +151,15 @@ vi.mock(
   }),
 );
 vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/ci-project-charter-plan",
+  async (original) => ({
+    ...(await original<
+      typeof import("@/app/(platform)/platform/leanai/assistant/ci-project-charter-plan")
+    >()),
+    prepareWorkspaceCiProjectCharter: vi.fn(),
+  }),
+);
+vi.mock(
   "@/app/(platform)/platform/leanai/assistant/ci-project-lifecycle-plan",
   async (original) => ({
     ...(await original<
@@ -2458,6 +2467,15 @@ describe("dedicated workspace action", () => {
     },
   );
   it.each([
+    ...["Submit the forecast for BEN-2026-0001", "Hold PROJ-2026-0001"].flatMap(
+      (request) =>
+        [
+          ["Return BEN-2026-0002 to draft", "return_to_draft"],
+          ["Submit the forecast for BEN-2026-0002", "submit_forecast"],
+          ["Start realisation for BEN-2026-0002", "start_realisation"],
+          ["Mark BEN-2026-0002 as realised", "mark_realised"],
+        ].map(([followup, op]) => [request, followup!, op!] as const),
+    ),
     ["Submit the forecast for BEN-2026-0001", "Cancel BEN-2026-0002", "cancel"],
     ["Return BEN-2026-0001 to draft", "Withdraw BEN-2026-0002", "withdraw"],
     ["Hold PROJ-2026-0001", "Cancel BEN-2026-0002", "cancel"],
@@ -2544,6 +2562,169 @@ describe("dedicated workspace action", () => {
       expect(result).not.toHaveProperty("recordApproval");
     },
   );
+  it.each(["Thanks", "Please", "Now", "OK", "Cheers", "Today"])(
+    "routes a unique courtesy-named Benefit only without a pending request: %s",
+    async (title) => {
+      const { sendLeanAiAssistantMessageAction } = await setup(false);
+      const module =
+        await import("@/app/(platform)/platform/leanai/assistant/benefit-lifecycle-plan");
+      const literal = vi
+        .spyOn(module, "benefitLifecycleCourtesyCancellation")
+        .mockResolvedValue(true);
+      const planner = vi.mocked(module.prepareWorkspaceBenefitLifecycle);
+      planner.mockReset().mockResolvedValue({
+        ok: false,
+        message: "Literal Benefit cancel reached",
+      });
+      try {
+        const result = await sendLeanAiAssistantMessageAction({
+          pathname: "/platform/leanai",
+          message: "Cancel " + title,
+        });
+        expect(result).toMatchObject({
+          ok: true,
+          envelope: {
+            message: expect.stringContaining("Literal Benefit cancel reached"),
+          },
+        });
+        expect(planner).toHaveBeenCalledWith(
+          expect.objectContaining({
+            allowCourtesyCancellation: true,
+            proposal: expect.objectContaining({ type: "benefit.cancel" }),
+          }),
+        );
+      } finally {
+        literal.mockRestore();
+      }
+    },
+  );
+  it.each([
+    "Cancel Thanks",
+    "Cancel Please",
+    "Cancel Now",
+    "Cancel OK",
+    "Cancel Cheers",
+    "Cancel Today",
+    "Cancel",
+  ])(
+    "courtesy cancellation withdraws with pending Benefit: %s",
+    async (followup) => {
+      const { sendLeanAiAssistantMessageAction } = await setup(false);
+      const module =
+        await import("@/app/(platform)/platform/leanai/assistant/benefit-lifecycle-plan");
+      const literal = vi
+        .spyOn(module, "benefitLifecycleCourtesyCancellation")
+        .mockResolvedValue(true);
+      const planner = vi.mocked(module.prepareWorkspaceBenefitLifecycle);
+      const request = "Submit the forecast for BEN-2026-0001";
+      planner.mockReset().mockResolvedValueOnce({
+        ok: false,
+        message: "Which Benefit?",
+        questionCard: {
+          questions: [
+            {
+              id: "reference",
+              field_key: "benefit_reference",
+              prompt: "Which Benefit?",
+              options: [],
+              allow_custom: true,
+            },
+          ],
+        },
+      });
+      try {
+        await sendLeanAiAssistantMessageAction({
+          pathname: "/platform/leanai",
+          message: request,
+        });
+        const detail = coachSessionDetail("site-current");
+        detail.messages[0]!.content = request;
+        detail.messages.push({
+          id: "assistant-1",
+          role: "assistant",
+          content: "Which Benefit?",
+          created_at: "2026-10-02T12:00:01.000Z",
+        });
+        const previous = rpc.getMockImplementation()!;
+        rpc.mockImplementation(async (name, ...args) =>
+          name === "get_ai_session_detail"
+            ? { data: detail, error: null }
+            : previous(name, ...args),
+        );
+        planner.mockClear();
+        literal.mockClear();
+        const result = await sendLeanAiAssistantMessageAction({
+          pathname: "/platform/leanai",
+          message: followup,
+          sessionId: "session-1",
+        });
+        expect(result).toMatchObject({
+          ok: true,
+          envelope: { message: "OK, I won't make that change." },
+        });
+        expect(result).not.toHaveProperty("recordApproval");
+        expect(literal).not.toHaveBeenCalled();
+        expect(planner).not.toHaveBeenCalled();
+      } finally {
+        literal.mockRestore();
+      }
+    },
+  );
+  it.each([
+    "Set the objective of PROJ-2026-0001 to Cut scrap please.",
+    "Can we change the title of PROJ-2026-0001 to Reduce scrap?",
+    "Rename PROJ-2026-0001 to Better title",
+    "Set PROJ-2026-0001 priority to high",
+    "Problem statement of PROJ-2026-0001: Scrap increasing",
+  ])("routes charter edit to server planner: %s", async (message) => {
+    const { sendLeanAiAssistantMessageAction } = await setup(false);
+    const planner = vi.mocked(
+      (
+        await import("@/app/(platform)/platform/leanai/assistant/ci-project-charter-plan")
+      ).prepareWorkspaceCiProjectCharter,
+    );
+    planner
+      .mockReset()
+      .mockResolvedValue({ ok: false, message: "Charter planner reached" });
+    const result = await sendLeanAiAssistantMessageAction({
+      pathname: "/platform/leanai",
+      message,
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      envelope: { message: expect.stringContaining("Charter planner reached") },
+    });
+    expect(planner).toHaveBeenCalledWith(
+      expect.objectContaining({
+        proposal: expect.objectContaining({ type: "project.edit_charter" }),
+        userTexts: expect.arrayContaining([message]),
+      }),
+    );
+    expect(
+      rpc.mock.calls.some(([name]) => name === "update_ci_project_draft"),
+    ).toBe(false);
+  });
+  it.each([
+    "What is the objective of PROJ-2026-0001?",
+    "Submit the charter for PROJ-2026-0001",
+    "Approve PROJ-2026-0001",
+    "Create a project",
+    "Set the priority of Action ACT-2026-0001 to high",
+    "Update the title of Benefit BEN-2026-0001 to New",
+  ])("keeps other routing outside charter: %s", async (message) => {
+    const { sendLeanAiAssistantMessageAction } = await setup(false);
+    const planner = vi.mocked(
+      (
+        await import("@/app/(platform)/platform/leanai/assistant/ci-project-charter-plan")
+      ).prepareWorkspaceCiProjectCharter,
+    );
+    planner.mockClear();
+    await sendLeanAiAssistantMessageAction({
+      pathname: "/platform/leanai",
+      message,
+    });
+    expect(planner).not.toHaveBeenCalled();
+  });
   it.each([
     "Withdraw PROJ-2026-0001",
     "Can we withdraw PROJ-2026-0001?",

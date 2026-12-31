@@ -219,7 +219,9 @@ export function LeanAiQuestionCard({
   const answer = answers[index];
   // New case fields can use the remaining text-turn capacity. Older cards
   // retain their existing input limits.
-  const completionAnswer = current.field_key === "project_outcome_summary";
+  const completionAnswer =
+    current.field_key === "project_outcome_summary" ||
+    current.field_key === "project_charter_value";
   const longAnswer =
     completionAnswer || isCaseSustainLongAnswer(current.field_key);
   const answerMax = completionAnswer

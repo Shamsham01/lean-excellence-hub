@@ -5497,3 +5497,123 @@ test("LeanAI returns, withdraws and cancels Benefits only after approval", async
   ).toBeVisible({ timeout: 45000 });
   expect(await state(cancelId)).toBe("cancelled");
 });
+
+test("LeanAI updates exactly one Draft CI Project charter field after approval", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
+  test.setTimeout(300000);
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const rpc = async (name: string, args: Record<string, unknown>) => {
+    const result = await owner.rpc(name, args);
+    if (result.error) throw result.error;
+    return result.data;
+  };
+  await rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  const site = await owner
+    .from("organisation_units")
+    .select("id")
+    .eq("organisation_id", fixture.organisationId)
+    .eq("name", fixture.siteName)
+    .eq("unit_type", "site")
+    .single();
+  if (site.error) throw site.error;
+  const title = "Step 39 packing improvement";
+  const otherTitle = "Step 39 other improvement";
+  const create = (name: string) =>
+    rpc("create_improvement_project", {
+      target_title: name,
+      target_unit_id: site.data.id,
+      target_problem_statement: "Packing rework is too high.",
+      target_objective: "Reduce unnecessary packing rework.",
+    });
+  const projectId = await create(title);
+  const otherId = await create(otherTitle);
+  const state = async (id: string) => {
+    const row = await owner
+      .from("ci_projects")
+      .select(
+        "title, status, problem_statement, objective, scope_in, scope_out, baseline_summary, target_summary, expected_impact_summary, constraints_risks, sustainment_expectation, methodology_version_id, planned_start_date, planned_end_date, priority",
+      )
+      .eq("id", id)
+      .single();
+    if (row.error) throw row.error;
+    return row.data;
+  };
+  const before = await state(projectId);
+  const beforeOther = await state(otherId);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  const workspace = page.getByTestId("leanai-workspace");
+  const scope = workspace.getByTestId("leanai-workspace-scope");
+  if ((await scope.textContent())?.trim() !== fixture.siteName)
+    await selectPlatformActiveSite(page, fixture.siteName);
+  await expect(scope).toHaveText(fixture.siteName);
+  const ask = async (message: string) => {
+    await workspace.getByRole("textbox", { name: "Ask LeanAI" }).fill(message);
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+  };
+  const fresh = async () =>
+    workspace.getByRole("button", { name: "New conversation" }).click();
+  const approve = workspace.getByRole("button", {
+    name: "Approve & Update Charter",
+    exact: true,
+  });
+  const value = "Reduce scrap to 5%: check results, thanks.";
+  await ask(
+    "Hi, could you update the objective of " + title + " to " + value + "?",
+  );
+  await expect(approve).toBeEnabled({ timeout: 45000 });
+  expect(await state(projectId)).toEqual(before);
+  expect(await state(otherId)).toEqual(beforeOther);
+  await ask("Cancel that, thanks");
+  await expect(workspace.getByText(/OK, I won't make that change/)).toBeVisible(
+    {
+      timeout: 45000,
+    },
+  );
+  expect(await state(projectId)).toEqual(before);
+
+  await fresh();
+  await ask("Set the objective of Step 39 missing improvement to " + value);
+  await expect(workspace.getByText(/Which CI Project/).first()).toBeVisible({
+    timeout: 45000,
+  });
+  await ask("Actually use " + otherTitle);
+  await expect(approve).toBeEnabled({ timeout: 45000 });
+  expect(await state(projectId)).toEqual(before);
+  expect(await state(otherId)).toEqual(beforeOther);
+  await approve.click();
+  await expect(
+    workspace.getByText("Project charter updated", { exact: true }),
+  ).toBeVisible({
+    timeout: 45000,
+  });
+  expect(await state(projectId)).toEqual(before);
+  expect(await state(otherId)).toEqual({ ...beforeOther, objective: value });
+
+  await fresh();
+  const renamed = "Step 39 renamed improvement";
+  await ask("Rename " + title + " to " + renamed);
+  await expect(approve).toBeEnabled({ timeout: 45000 });
+  expect(await state(projectId)).toEqual(before);
+  await approve.click();
+  await expect(
+    workspace.getByText("Project charter updated", { exact: true }),
+  ).toBeVisible({
+    timeout: 45000,
+  });
+  expect(await state(projectId)).toEqual({ ...before, title: renamed });
+});
