@@ -240,7 +240,7 @@ describe("project charter", () => {
       );
     }
     const f = fixture();
-    f.second.title = f.project.title;
+    f.second.title = String(f.project.title);
     await check(f, "Set objective of Guard retrofit to Reduce scrap", false);
     process.stdout.write(
       "Charter name/status matrix: " + count + " rows passed\n",

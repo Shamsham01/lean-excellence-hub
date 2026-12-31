@@ -2466,7 +2466,7 @@ describe("dedicated workspace action", () => {
       expect(projectPlanner).not.toHaveBeenCalled();
     },
   );
-  it.each([
+  it.each<[string, string, string]>([
     ...["Submit the forecast for BEN-2026-0001", "Hold PROJ-2026-0001"].flatMap(
       (request) =>
         [
@@ -2474,7 +2474,10 @@ describe("dedicated workspace action", () => {
           ["Submit the forecast for BEN-2026-0002", "submit_forecast"],
           ["Start realisation for BEN-2026-0002", "start_realisation"],
           ["Mark BEN-2026-0002 as realised", "mark_realised"],
-        ].map(([followup, op]) => [request, followup!, op!] as const),
+        ].map(
+          ([followup, op]) =>
+            [request, followup!, op!] as [string, string, string],
+        ),
     ),
     ["Submit the forecast for BEN-2026-0001", "Cancel BEN-2026-0002", "cancel"],
     ["Return BEN-2026-0001 to draft", "Withdraw BEN-2026-0002", "withdraw"],
@@ -2617,8 +2620,8 @@ describe("dedicated workspace action", () => {
         .mockResolvedValue(true);
       const planner = vi.mocked(benefitModule.prepareWorkspaceBenefitLifecycle);
       const request = "Submit the forecast for BEN-2026-0001";
-      planner.mockReset().mockResolvedValueOnce({
-        ok: false,
+      const q = {
+        ok: false as const,
         message: "Which Benefit?",
         questionCard: {
           questions: [
@@ -2631,7 +2634,8 @@ describe("dedicated workspace action", () => {
             },
           ],
         },
-      });
+      };
+      planner.mockReset().mockResolvedValueOnce(q);
       try {
         await sendLeanAiAssistantMessageAction({
           pathname: "/platform/leanai",

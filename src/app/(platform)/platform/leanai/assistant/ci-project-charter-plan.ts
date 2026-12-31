@@ -151,9 +151,9 @@ function resolve(
   );
 }
 type Request = {
-  field?: Field;
+  field?: Field | undefined;
   target?: string;
-  value?: string;
+  value?: string | undefined;
   ambiguous?: boolean;
   unsupported?: boolean;
   clear?: boolean;
