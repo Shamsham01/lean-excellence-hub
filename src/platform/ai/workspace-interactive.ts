@@ -930,6 +930,7 @@ export const WORKSPACE_CI_PROJECT_BENEFIT_QUESTION_FIELDS = [
   "project_metric_target",
   "project_metric_name",
   "project_metric_number",
+  "project_metric_confirmation",
   "project_measurement_target",
   "project_measurement_measure",
   "project_measurement_value",

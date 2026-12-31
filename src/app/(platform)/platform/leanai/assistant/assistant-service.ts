@@ -2,6 +2,7 @@ import {
   prepareWorkspaceCiProjectMeasurement,
   ciProjectMeasurementRoutingIntent,
   ciProjectMeasurementCorrection,
+  ciProjectMeasurementFollowup,
   ciProjectMeasurementWithdrawalRequest,
 } from "./ci-project-measurement-plan";
 import {
@@ -657,7 +658,12 @@ const pendingBenefitWrites = new Map<
 >();
 const pendingMeasurementWrites = new Map<
   string,
-  { awaiting: string | null; until: number }
+  {
+    awaiting: string | null;
+    approvalPending?: boolean;
+    approvalTurnId?: string;
+    until: number;
+  }
 >();
 const pendingMetricWrites = new Map<
   string,
@@ -1007,6 +1013,10 @@ export async function sendLeanAiAssistantMessage(
       benefitLifecycleNamedAction(message) &&
       (pendingBenefit || pendingWrite || pendingCharter),
     );
+    const pendingMeasurementFollowup =
+      pendingMeasurement?.approvalPending && !pendingMeasurement.awaiting
+        ? ciProjectMeasurementFollowup(message)
+        : null;
     const requestedMeasurementWrite =
       dedicatedWorkspace &&
       !hasAttachments &&
@@ -1020,6 +1030,7 @@ export async function sendLeanAiAssistantMessage(
           (!!pendingMeasurement.awaiting ||
             /^My answers:/i.test(message) ||
             ciProjectMeasurementCorrection(message) ||
+            !!pendingMeasurementFollowup ||
             ciProjectMeasurementWithdrawalRequest(message))));
     const blockedMetricWrite =
       dedicatedWorkspace &&
@@ -1991,6 +2002,7 @@ export async function sendLeanAiAssistantMessage(
                 proposal: record_proposal,
                 userTexts: [...history, input.message || message],
                 awaiting: pendingMeasurement?.awaiting ?? null,
+                pendingApproval: pendingMeasurement?.approvalPending === true,
               })
             : isWorkspaceProjectMetricProposal(record_proposal)
               ? await prepareWorkspaceCiProjectMetric({
@@ -2584,6 +2596,19 @@ export async function sendLeanAiAssistantMessage(
                                                                                 })();
           if (!valid.ok) {
             if (
+              isWorkspaceProjectMeasurementProposal(record_proposal) &&
+              pendingMeasurementFollowup === "note" &&
+              pendingMeasurement?.approvalPending &&
+              valid.message ===
+                "Notes on measurements are added on the CI Project page. The pending measurement has no note."
+            ) {
+              pendingMeasurementWrites.set(
+                projectTurnKey(result.assistantMessageId),
+                pendingMeasurement,
+              );
+              return direct(valid.message);
+            }
+            if (
               valid.message === "OK, I won't make that change." &&
               (isWorkspaceCiProjectBenefitProposal(record_proposal) ||
                 isWorkspaceProjectLifecycleProposal(record_proposal) ||
@@ -2972,6 +2997,13 @@ export async function sendLeanAiAssistantMessage(
                                                                                   : undefined,
             );
             if (token) {
+              if (
+                isWorkspaceProjectMeasurementProposal(record_proposal) &&
+                pendingMeasurement?.approvalPending
+              )
+                notes.push(
+                  "The new measurement proposal replaces your previous proposal.",
+                );
               if (isWorkspaceLeanMaturityProposal(record_proposal))
                 envelope.message =
                   "Review this Maturity change before approving.";
@@ -3015,8 +3047,28 @@ export async function sendLeanAiAssistantMessage(
     ) {
       pendingMeasurementWrites.set(projectTurnKey(result.assistantMessageId), {
         awaiting: envelope.question_card?.questions[0]?.field_key ?? null,
+        approvalPending:
+          !!recordApproval || pendingMeasurement?.approvalPending === true,
+        ...(recordApproval
+          ? { approvalTurnId: result.assistantMessageId }
+          : pendingMeasurement?.approvalTurnId
+            ? { approvalTurnId: pendingMeasurement.approvalTurnId }
+            : {}),
         until: Date.now() + 30 * 60 * 1000,
       });
+    } else if (
+      pendingMeasurement?.approvalPending &&
+      requestedMeasurementWrite &&
+      dedicatedWorkspace &&
+      !hasAttachments &&
+      !recordApproval &&
+      !envelope.question_card &&
+      !envelope.record_proposal
+    ) {
+      pendingMeasurementWrites.set(
+        projectTurnKey(result.assistantMessageId),
+        pendingMeasurement,
+      );
     }
     if (
       dedicatedWorkspace &&
@@ -3200,7 +3252,7 @@ export async function applyLeanAiProposalAction(input: {
         message: "This LeanAI conversation is no longer available.",
       } as const;
 
-    return await applyValidatedWorkspaceProposal({
+    const applied = await applyValidatedWorkspaceProposal({
       sessionDetail: detail,
       input,
       supabase,
@@ -3208,6 +3260,22 @@ export async function applyLeanAiProposalAction(input: {
       organisationId: view.organisationId,
       membershipId: view.membershipId,
     });
+    // A successfully recorded measurement is no longer awaiting approval.
+    // Clear only the matching card, not a later replacement or another thread.
+    if (applied.ok && applied.recordType === "project_measurement_recorded") {
+      for (const [key, pending] of pendingMeasurementWrites) {
+        const [org, member, session, siteId] = JSON.parse(key) as string[];
+        if (
+          org === view.organisationId &&
+          member === view.membershipId &&
+          session === input.sessionId &&
+          siteId === siteUnitId &&
+          pending.approvalTurnId === input.turnId
+        )
+          pendingMeasurementWrites.delete(key);
+      }
+    }
+    return applied;
   } catch {
     return {
       ok: false,

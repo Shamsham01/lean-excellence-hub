@@ -24,6 +24,7 @@ import {
   stripLifecycleRequestOpening,
   cardAnswerValues,
   normalizeStrictName,
+  normalizeLiteralName,
   strictNameOptions,
   requestPolitenessCandidates,
 } from "./strict-name-match";
@@ -41,6 +42,7 @@ export {
 } from "./ci-project-measurement-apply";
 type Context = CiProjectAccessContext & {
   proposal: WorkspaceProjectMeasurementProposal;
+  pendingApproval?: boolean;
 };
 type Catalogue = Awaited<ReturnType<typeof loadCiProjectCatalogue>>;
 type Metric = Database["public"]["Tables"]["ci_project_metrics"]["Row"];
@@ -94,8 +96,8 @@ const resolveProject = (
         t ? projectAlternate(t) : undefined,
         lifecycleRequestCandidates,
       );
-const measureCatalogue = (metrics: Metric[]) =>
-  metrics.map((metric) => ({
+function measureCatalogue(metrics: Metric[]) {
+  const entries = metrics.map((metric) => ({
     id: metric.id,
     name: metric.display_name,
     metric,
@@ -107,18 +109,71 @@ const measureCatalogue = (metrics: Metric[]) =>
       .filter(Boolean)
       .join(" · "),
   }));
-const resolveMeasure = (
-  t: string | undefined,
-  p: string | null,
-  metrics: Metric[],
-) =>
-  resolveRequestName(
-    t,
-    p,
-    measureCatalogue(metrics),
-    t?.replace(measurePrefix, ""),
-    lifecycleRequestCandidates,
+  // A stable option number keeps even otherwise identical active rows
+  // distinguishable without exposing database identifiers.
+  const groups = new Map<string, typeof entries>();
+  for (const entry of entries) {
+    const groupKey = JSON.stringify([
+      normalizeStrictName(entry.name),
+      entry.disambiguator,
+    ]);
+    const group = groups.get(groupKey) ?? [];
+    group.push(entry);
+    groups.set(groupKey, group);
+  }
+  for (const group of groups.values()) {
+    if (group.length > 1) {
+      group.sort((a, b) => a.id.localeCompare(b.id));
+      group.forEach((entry, index) => {
+        entry.disambiguator =
+          "Option " + (index + 1) + " · " + entry.disambiguator;
+      });
+    }
+  }
+  return entries;
+}
+function measureMatches(t: string | undefined, metrics: Metric[]) {
+  if (!t || !normalizeStrictName(t)) return [];
+  const catalogue = measureCatalogue(metrics);
+  const labels = new Map(
+    strictNameOptions(catalogue).map((entry) => [entry.id, entry.label]),
   );
+  function matches(slot: string) {
+    // Match the whole slot against the whole catalogue before considering
+    // archived status. This protects longer literal archived names from
+    // being shortened to a different active name via courtesy removal.
+    for (const candidate of [slot, ...lifecycleRequestCandidates(slot)]) {
+      for (const normalize of [normalizeLiteralName, normalizeStrictName]) {
+        const key = normalize(candidate);
+        if (!key) continue;
+        const found = catalogue.filter((entry) =>
+          [entry.name, labels.get(entry.id) ?? ""].some(
+            (name) => normalize(name) === key,
+          ),
+        );
+        if (found.length) return found;
+      }
+    }
+    return [];
+  }
+  const exact = matches(t);
+  return exact.length ? exact : matches(t.replace(measurePrefix, ""));
+}
+function resolveMeasure(
+  t: string | undefined,
+  proposed: string | null,
+  metrics: Metric[],
+) {
+  const found = measureMatches(t, metrics);
+  const active = found.filter((entry) => entry.metric.archived_at === null);
+  const preferred = active.length ? active : found;
+  if (preferred.length !== 1) return null;
+  const entry = preferred[0]!;
+  const proposedMatches = proposed ? measureMatches(proposed, metrics) : [];
+  return !proposed || proposedMatches.some((match) => match.id === entry.id)
+    ? entry
+    : null;
+}
 function ambiguousLiteral(
   slot: string | undefined,
   entries: readonly { name: string; aliases?: string[] }[],
@@ -155,6 +210,8 @@ function split(text: string, re: RegExp) {
   );
 }
 function numeric(t: string) {
+  // An incomplete decimal is not the same as a whole number.
+  if (/^-?\d+\.(?:\s*[?!])*$/.test(t.trim())) return t.trim();
   return variants(t).find((x) => decimal.test(x)) ?? t.trim();
 }
 function dateValue(t: string) {
@@ -211,6 +268,59 @@ function correction(
   }
   return null;
 }
+function measurementFollowup(
+  text: string,
+):
+  | { kind: "note" }
+  | { kind: "date" | "value"; slot: string }
+  | { kind: "correction" }
+  | null {
+  const answers = cardAnswerValues(text);
+  const content = answers.length === 1 ? answers[0]! : text;
+  const change = correction(content);
+  if (change?.field === "date" || change?.field === "value")
+    return { kind: change.field, slot: change.slot };
+  if (change) return { kind: "correction" };
+  const body = stripLifecycleRequestOpening(content);
+  if (
+    /^(?:(?:add|include|record|save|set|change|update)\s+(?:a\s+|the\s+)?)?notes?\b/i.test(
+      body,
+    )
+  )
+    return { kind: "note" };
+  const date = /^(?:dated|date)(?:\s*[:=]\s*|\s+)(.*)$/is.exec(body);
+  if (date) return { kind: "date", slot: date[1]! };
+  const onDate = /^on\s+(.+)$/is.exec(body);
+  if (
+    onDate &&
+    /^(?:\d|today\b|tomorrow\b|yesterday\b|(?:next|last|this)\s+(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|(?:mon|tues|wednes|thurs|fri|satur|sun)day\b)/i.test(
+      onDate[1]!,
+    )
+  )
+    return { kind: "date", slot: onDate[1]! };
+  if (/^\d{1,4}[-/]\d{1,2}[-/]\d{1,4}/.test(body))
+    return { kind: "date", slot: body };
+  const value =
+    /^(?:measured\s+)?value(?:\s*[:=]\s*|\s+)(?:to\s+)?(.*)$/is.exec(body);
+  if (value) return { kind: "value", slot: value[1]! };
+  if (
+    (/^[+-]?(?:\d|\.\d)/.test(body) && !/^5s\b/i.test(body)) ||
+    variants(body).some((variant) =>
+      /^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten)$/i.test(
+        variant,
+      ),
+    ) ||
+    (answers.length === 1 &&
+      /What value|Enter the measured value/i.test(text.split(" → ")[0]!))
+  )
+    return { kind: "value", slot: body };
+  return null;
+}
+
+export function ciProjectMeasurementFollowup(text: string) {
+  return measurementFollowup(text)?.kind ?? null;
+}
+
 export function ciProjectMeasurementCorrection(text: string) {
   return !!correction(text) || /^PROJ-\d[\d-]*[.!?]?$/i.test(text.trim());
 }
@@ -251,13 +361,22 @@ export function ciProjectMeasurementCancelledSince(
     messages
       .slice(i + 1)
       .some(
-        (m) =>
-          m.role === "user" &&
-          (ciProjectMeasurementIntent(m.content) ||
-            ciProjectMeasurementCorrection(m.content) ||
-            ciProjectMeasurementWithdrawalRequest(m.content) ||
-            /^my answers:/i.test(m.content)),
+        (m) => m.role === "user" && measurementApprovalReplacedBy(m.content),
       )
+  );
+}
+function measurementApprovalReplacedBy(text: string) {
+  if (ciProjectMeasurementWithdrawalRequest(text)) return true;
+  const followup = measurementFollowup(text);
+  // Unsupported notes and invalid date/value changes must keep the original
+  // signed card usable. A valid replacement invalidates its old signature.
+  if (followup?.kind === "note") return false;
+  if (followup?.kind === "date") return dateValue(followup.slot) !== null;
+  if (followup?.kind === "value") return decimal.test(numeric(followup.slot));
+  return (
+    ciProjectMeasurementIntent(text) ||
+    ciProjectMeasurementCorrection(text) ||
+    /^my answers:/i.test(text)
   );
 }
 function command(text: string) {
@@ -378,7 +497,7 @@ async function requestFrom(
     return found;
   };
   let r: Request | null = null;
-  for (const raw of texts) {
+  for (const [index, raw] of texts.entries()) {
     if (raw.includes("\n\n[Attached:")) {
       r = null;
       continue;
@@ -394,7 +513,23 @@ async function requestFrom(
     const directMetric =
       pendingProject &&
       resolveMeasure(text, null, await metrics(pendingProject));
-    const change = directProject || directMetric ? null : correction(text);
+    const followup = measurementFollowup(raw);
+    const selectorCard =
+      answers.length === 1 &&
+      /Which CI Project|Which success measure/i.test(raw.split(" → ")[0]!);
+    const existingMeasure =
+      pendingProject && r
+        ? resolveMeasure(r.measure, null, await metrics(pendingProject))
+        : null;
+    const explicitValueEdit =
+      c.pendingApproval &&
+      existingMeasure &&
+      !selectorCard &&
+      (followup?.kind === "date" || followup?.kind === "value");
+    const change =
+      (directProject || directMetric) && !explicitValueEdit
+        ? null
+        : correction(text);
     if (r && change) {
       if (change.field === "project") {
         r.target =
@@ -409,9 +544,51 @@ async function requestFrom(
             : change.slot;
         delete r.ambiguous;
       } else if (change.field === "measure") r.measure = change.slot;
-      else if (change.field === "value") r.value = change.slot;
-      else if (change.field === "date") r.date = change.slot;
+      else if (change.field === "value") {
+        if (
+          !c.pendingApproval ||
+          index === texts.length - 1 ||
+          decimal.test(numeric(change.slot))
+        )
+          r.value = change.slot;
+      } else if (change.field === "date") {
+        if (
+          !c.pendingApproval ||
+          index === texts.length - 1 ||
+          dateValue(change.slot)
+        )
+          r.date = change.slot;
+      }
       continue;
+    }
+    if (
+      r &&
+      pendingProject &&
+      ((directMetric === null && !directProject) || explicitValueEdit)
+    ) {
+      if (followup?.kind === "note") {
+        if (index === texts.length - 1) r.notes = true;
+        continue;
+      }
+      if (
+        existingMeasure &&
+        (followup?.kind === "date" || followup?.kind === "value")
+      ) {
+        if (followup.kind === "date") {
+          if (
+            !c.pendingApproval ||
+            index === texts.length - 1 ||
+            dateValue(followup.slot)
+          )
+            r.date = followup.slot;
+        } else if (
+          !c.pendingApproval ||
+          index === texts.length - 1 ||
+          decimal.test(numeric(followup.slot))
+        )
+          r.value = followup.slot;
+        continue;
+      }
     }
     const candidates = requestCandidates(text);
     if (candidates.length) {
@@ -431,17 +608,6 @@ async function requestFrom(
           ambiguous = true;
         if (project) {
           // Keep the longest literal project or metric slot; date handling is lower priority.
-          const ms = await metrics(project);
-          const metric = resolveMeasure(item.measure, null, ms);
-          if (
-            !metric &&
-            ambiguousLiteral(
-              item.measure,
-              measureCatalogue(ms),
-              item.measure?.replace(measurePrefix, ""),
-            )
-          )
-            ambiguous = true;
           full.push(item);
         }
       }
@@ -534,7 +700,11 @@ type PrepareResult =
       };
     };
 export async function prepareWorkspaceCiProjectMeasurement(
-  c: Context & { userTexts: readonly string[]; awaiting?: string | null },
+  c: Context & {
+    userTexts: readonly string[];
+    awaiting?: string | null;
+    pendingApproval?: boolean;
+  },
 ): Promise<PrepareResult> {
   try {
     const { site, unitIds } = await scope(c);
@@ -553,7 +723,11 @@ export async function prepareWorkspaceCiProjectMeasurement(
           : "Make one explicit CI Project measurement request.",
       );
     if (r.multiple) return fail("Record only one measurement per request.");
-    if (r.notes) return fail(unsupportedNote);
+    if (r.notes)
+      return fail(
+        unsupportedNote +
+          (c.pendingApproval ? " The pending measurement has no note." : ""),
+      );
     if (r.refused)
       return fail("Make an unconditional CI Project measurement request.");
     const p =
@@ -580,23 +754,35 @@ export async function prepareWorkspaceCiProjectMeasurement(
       c.proposal.project_measurement.measure,
       ms,
     );
-    if (
-      !m &&
-      r.measure &&
-      blocked.test(variants(r.measure).at(-1) ?? r.measure)
-    )
-      return fail("Make an unconditional CI Project measurement request.");
-    if (!m)
+    if (!m) {
+      const matches = measureMatches(r.measure, ms);
+      if (
+        !matches.length &&
+        r.measure &&
+        blocked.test(variants(r.measure).at(-1) ?? r.measure)
+      )
+        return fail("Make an unconditional CI Project measurement request.");
+      const activeMatches = matches.filter(
+        (entry) => entry.metric.archived_at === null,
+      );
+      if (matches.length && !activeMatches.length)
+        return fail(
+          "That success measure is archived, so measurements cannot be recorded on it.",
+        );
       return question(
         "project_measurement_measure",
         "Which success measure on " + label(p.project) + "?",
         strictNameOptions(measureCatalogue(ms))
-          .filter((option) =>
-            ms.some((m) => m.id === option.id && m.archived_at === null),
+          .filter(
+            (option) =>
+              ms.some((m) => m.id === option.id && m.archived_at === null) &&
+              (activeMatches.length <= 1 ||
+                activeMatches.some((entry) => entry.id === option.id)),
           )
           .slice(0, 6)
           .map(({ label }) => ({ label, value: label })),
       );
+    }
     requireValid(
       m.metric.archived_at === null,
       "That success measure is archived, so measurements cannot be recorded on it.",
@@ -615,8 +801,8 @@ export async function prepareWorkspaceCiProjectMeasurement(
               label(p.project) +
               "?",
       );
-    const date = r.date ? dateValue(r.date) : null;
-    if (r.date && !date) return fail(datePrompt);
+    const date = r.date !== undefined ? dateValue(r.date) : null;
+    if (r.date !== undefined && !date) return fail(datePrompt);
     const measurements = await rows(c, "ci_project_metric_measurements", {
       metric_id: m.id,
     });

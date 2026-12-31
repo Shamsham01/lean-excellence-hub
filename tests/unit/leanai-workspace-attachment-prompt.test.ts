@@ -141,6 +141,91 @@ describe("LeanAI attachment prompt and fake provider", () => {
     expect(prompt).toContain("Approve & Add Measure");
     expect(prompt).toContain("Never approve forecasts");
   });
+  it("includes Step 42 guided name and measurement correction boundaries", () => {
+    const prompt = buildWorkspaceAssistantSystemPrompt(options);
+    expect(prompt).toContain("retain it and ask for the name again");
+    expect(prompt).toContain('unquoted comma or " and "');
+    expect(prompt).toContain(
+      "explicit confirmation using project_metric_confirmation",
+    );
+    expect(prompt).toContain("numeric value ending in a bare full stop");
+    expect(prompt).toContain("Prefer an exact active measure");
+    expect(prompt).toContain("A valid change replaces the earlier approval");
+    expect(prompt).toContain("leave the earlier approval unchanged");
+    expect(prompt).toContain(
+      "Never clear fields, edit several fields at once, or edit methodology or planned dates",
+    );
+  });
+  it.each([
+    [
+      "Add a success measure called Scrap rate and Defects to Step 40 packing improvement",
+      "project.add_metric",
+      "project_metric",
+      { target: "Step 40 packing improvement", name: "Scrap rate and Defects" },
+    ],
+    [
+      "Add a success measure to Step 40 packing improvement",
+      "project.add_metric",
+      "project_metric",
+      { target: "Step 40 packing improvement", name: null },
+    ],
+    [
+      "Set target to 10",
+      "project.add_metric",
+      "project_metric",
+      { target_value: "10", name: null },
+    ],
+    [
+      "My answers: 1) What should the success measure on PROJ-2026-0007 · Step 40 packing improvement be called? → Scrap rate and Defects",
+      "project.add_metric",
+      "project_metric",
+      { name: "Scrap rate and Defects" },
+    ],
+    [
+      "My answers: 1) Should I add “Scrap rate and Defects” as one success measure? → Yes, one measure",
+      "project.add_metric",
+      "project_metric",
+      { name: null },
+    ],
+    [
+      "My answers: 1) Should I add “Scrap rate and Defects” as one success measure? → No, add them one at a time",
+      "project.add_metric",
+      "project_metric",
+      { name: null },
+    ],
+    [
+      "Add a note: checked",
+      "project.record_measurement",
+      "project_measurement",
+      { target: null, measure: null, value: null, measured_on: null },
+    ],
+    [
+      "on 2020-12-20",
+      "project.record_measurement",
+      "project_measurement",
+      { measured_on: "2020-12-20" },
+    ],
+    [
+      "6.25",
+      "project.record_measurement",
+      "project_measurement",
+      { value: "6.25" },
+    ],
+    [
+      "7.",
+      "project.record_measurement",
+      "project_measurement",
+      { value: null },
+    ],
+  ] as const)(
+    "provides Step 42 fixture %s without inventing a value",
+    async (request, type, key, payload) => {
+      const result = await provider.createResponse(input(request));
+      expect(result.parsedJson).toMatchObject({
+        record_proposal: { type, [key]: payload },
+      });
+    },
+  );
   it("includes Step 39 single-field charter boundaries", () => {
     const prompt = buildWorkspaceAssistantSystemPrompt(options);
     expect(prompt).toContain("project.edit_charter");
@@ -165,7 +250,7 @@ describe("LeanAI attachment prompt and fake provider", () => {
   });
 
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v45");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v46");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,

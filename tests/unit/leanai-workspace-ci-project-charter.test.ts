@@ -683,6 +683,70 @@ describe("project charter", () => {
       "Step 41 charter clear/deferred matrix: " + count + " rows passed\n",
     );
   });
+  it("Step 42: routes planned start/end dates only for exact site projects", async () => {
+    const f = fixture();
+    let count = 0;
+    const courtesies = [
+      ["", ""],
+      ["Can we ", "?"],
+      ["Could you ", ", please?"],
+      ["Please, ", "."],
+      ["Hi, could you ", " thanks!"],
+      ["Kindly ", ", thanks"],
+    ] as const;
+    for (const target of [number, "Guard retrofit", '"Guard retrofit"'])
+      for (const verb of ["Set", "Change", "Update", "Edit"])
+        for (const field of ["planned start date", "planned end date"])
+          for (const preposition of ["of", "for", "on", "in"])
+            for (const article of ["", "the "])
+              for (const [opening, ending] of courtesies) {
+                const wording = `${opening}${verb} ${article}${field} ${preposition} ${target} to 2026-01-05${ending}`;
+                expect(
+                  await ciProjectCharterRoutingIntent(f.c, wording),
+                  wording,
+                ).toBe(true);
+                expect(await f.prepare(wording), wording).toMatchObject({
+                  ok: false,
+                  message:
+                    "Change methodology or planned dates on the CI Project page.",
+                });
+                count++;
+              }
+    for (const target of [
+      "the audit",
+      "training",
+      "the training session",
+      "Unknown",
+      "Guard retrofit Phase Two",
+      "Guard retrofit + North",
+      "PROJ-2026-9999",
+      number + " Phase Two",
+    ])
+      for (const field of ["planned start date", "planned end date"])
+        for (const [opening, ending] of courtesies) {
+          const wording = `${opening}set the ${field} of ${target} to Monday${ending}`;
+          expect(
+            await ciProjectCharterRoutingIntent(f.c, wording),
+            wording,
+          ).toBe(false);
+          count++;
+        }
+    // Another site's project must not be recognised by the new grammar.
+    f.project.site_unit_id = randomUUID();
+    for (const target of [number, "Guard retrofit"])
+      for (const field of ["planned start date", "planned end date"]) {
+        const wording = `Set ${field} of ${target} to 2026-01-05`;
+        expect(await ciProjectCharterRoutingIntent(f.c, wording), wording).toBe(
+          false,
+        );
+        count++;
+      }
+    expect(f.rpc).not.toHaveBeenCalled();
+    process.stdout.write(
+      "Step 42 planned date routing matrix: " + count + " rows passed\n",
+    );
+  });
+
   it("Step 41: trims only non-title outer whitespace across all value paths", async () => {
     const f = fixture();
     let count = 0;

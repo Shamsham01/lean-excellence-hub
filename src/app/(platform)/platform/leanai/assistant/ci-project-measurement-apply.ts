@@ -1,4 +1,5 @@
 import "server-only";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Database } from "@/platform/supabase/database.types";
 import {
   type CiProjectAccessContext,
@@ -32,6 +33,8 @@ const stale =
   "This CI Project or success measure changed. Request a new proposal before approving.";
 const uncertain =
   "I couldn't verify the measurement. Check the CI Project before trying again.";
+const duplicateWarning =
+  "More than one matching measurement may have been recorded. Check the CI Project page.";
 const unavailable =
   "Measurements can be recorded only on an Active, On hold or Completed CI Project.";
 const archived =
@@ -103,13 +106,11 @@ function matchingMeasurements(
   c: CiProjectAccessContext,
   p: CiProjectMeasurementPlan,
   x: Awaited<ReturnType<typeof reread>>,
-  id?: string,
 ) {
   const signed = canonicalDecimal(p.value);
   const old = new Set(p.measurementIds);
   return x.measurements.filter(
     (m) =>
-      (!id || m.id === id) &&
       !old.has(m.id) &&
       m.recorded_by_membership_id === c.membershipId &&
       Date.parse(m.created_at) >= p.preparedAt &&
@@ -127,7 +128,8 @@ function recovered(
   x: Awaited<ReturnType<typeof reread>>,
   id?: string,
 ) {
-  const matches = matchingMeasurements(c, p, x, id);
+  const matches = matchingMeasurements(c, p, x);
+  requireValid(matches.length <= 1, duplicateWarning);
   requireValid(
     matches.length === 1 &&
       uuid.test(matches[0]!.id) &&
@@ -135,6 +137,16 @@ function recovered(
     uncertain,
   );
   return matches[0]!;
+}
+// A second server may have passed its preflight before our RPC committed.
+// Give concurrent appends time to settle before claiming success. This is
+// deliberately not an atomic or durable idempotency guarantee.
+async function settledRead(
+  c: CiProjectAccessContext,
+  p: CiProjectMeasurementPlan,
+) {
+  await delay(1500);
+  return reread(c, p);
 }
 function result(p: CiProjectMeasurementPlan, project: Project, id: string) {
   return {
@@ -150,7 +162,7 @@ export async function validateCiProjectMeasurementReceipt(
   id: string,
 ) {
   try {
-    const x = await reread(c, p);
+    const x = await settledRead(c, p);
     return result(p, x.project, recovered(c, p, x, id).id);
   } catch (e) {
     return exception(e);
@@ -172,6 +184,7 @@ export async function applyWorkspaceCiProjectMeasurement(
     let x = await reread(c, p);
     if (prior) {
       requireValid(!prior.invalid, uncertain);
+      x = await settledRead(c, p);
       return {
         ...result(p, x.project, recovered(c, p, x, prior.id).id),
         alreadyCreated: true as const,
@@ -184,7 +197,9 @@ export async function applyWorkspaceCiProjectMeasurement(
     );
     // If a matching append occurred after preparation but this process has no
     // attempt record, it is unsafe to retry or claim it as our own.
-    requireValid(matchingMeasurements(c, p, x).length === 0, uncertain);
+    const matches = matchingMeasurements(c, p, x);
+    requireValid(matches.length <= 1, duplicateWarning);
+    requireValid(matches.length === 0, uncertain);
     // Existing measurement IDs are deliberately not part of the stale comparison.
     // Record no second attempt even when the first result is uncertain.
     const attempt: { expires: number; invalid: boolean; id?: string } = {
@@ -223,7 +238,7 @@ export async function applyWorkspaceCiProjectMeasurement(
     } catch {
       /* Read only to recover this exact attempted approval. */
     }
-    x = await reread(c, p);
+    x = await settledRead(c, p);
     return result(p, x.project, recovered(c, p, x, attempt.id).id);
   } catch (e) {
     return exception(e);

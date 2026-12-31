@@ -156,6 +156,7 @@ type Request = {
   value?: string | undefined;
   ambiguous?: boolean;
   unsupported?: boolean;
+  catalogueRequired?: boolean;
   clear?: boolean;
   multiple?: boolean;
   refused?: boolean;
@@ -201,11 +202,11 @@ function parse(text: string, catalogue?: Catalogue): Request | null {
   )
     return { clear: true };
   const deferred = matchStrictSlots(
-    /^(?:set|change|update|edit)\s+(?:the\s+)?(?:methodology|planned dates?|start date|end date)\s+(?:of|for|on|in)\s+(.+)$/is,
+    /^(?:set|change|update|edit)\s+(?:the\s+)?(methodology|planned dates?|(?:planned\s+)?(?:start|end) date)\s+(?:of|for|on|in)\s+(.+)$/is,
     command,
   );
   if (deferred) {
-    const rest = deferred[1]!;
+    const rest = deferred[2]!;
     // A title can contain a value delimiter. Try the complete title first,
     // then every complete project slot before a delimiter, never a prefix.
     const slots = [
@@ -223,6 +224,9 @@ function parse(text: string, catalogue?: Catalogue): Request | null {
     const distinct = new Set(matches.map((m) => m.id));
     return {
       unsupported: true,
+      // A newly recognised planned endpoint can also describe training or an
+      // audit. Only claim it if the full project slot resolves at this site.
+      catalogueRequired: /^planned\s+(?:start|end) date$/i.test(deferred[1]!),
       target: matches[0]?.slot ?? slots[1] ?? rest,
       ambiguous: distinct.size > 1 && matches[0]?.slot !== rest,
     };
@@ -372,6 +376,7 @@ export async function ciProjectCharterRoutingIntent(
   const p = parse(text);
   if (!p) return false;
   if (
+    !p.catalogueRequired &&
     /\b(?:PROJ-\d[\d-]*|(?:ci )?project|charter)\b/i.test(p.target ?? text) &&
     ciProjectCharterIntent(text)
   )
