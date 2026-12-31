@@ -2959,6 +2959,7 @@ describe("dedicated workspace action", () => {
         title: "Record measurement",
         target: "CI Projects",
         changes: [{ label: "Measured value", value: "4.50" }],
+        note: "A recorded measurement cannot be edited or removed afterwards.",
       },
     };
     planner.mockReset().mockResolvedValue(valid);
