@@ -14,6 +14,8 @@ import {
 import {
   prepareWorkspaceCiProjectMeasurement,
   ciProjectMeasurementRoutingIntent,
+  ciProjectMeasurementFollowup,
+  ciProjectMeasurementCancelledSince,
 } from "@/app/(platform)/platform/leanai/assistant/ci-project-measurement-plan";
 
 vi.mock("server-only", () => ({}));
@@ -137,10 +139,12 @@ function fixture(title = "Guard retrofit") {
     text: string | string[],
     target: string | null = null,
     awaiting?: string,
+    pendingApproval?: boolean,
   ) =>
     prepareWorkspaceCiProjectMeasurement({
       ...c,
       ...(awaiting ? { awaiting } : {}),
+      ...(pendingApproval ? { pendingApproval } : {}),
       userTexts: Array.isArray(text) ? text : [text],
       proposal: {
         ...c.proposal,
@@ -630,6 +634,232 @@ describe("record one measurement", () => {
     ]);
     expect(plan(selected).metricId).toBe(f.metric.id);
     expect(f.rpc).not.toHaveBeenCalled();
+  });
+  it("Step 42 resolves active measures before archived duplicates in every mode", async () => {
+    let count = 0;
+    for (const state of ["active + archived", "two active", "archived only"]) {
+      const f = fixture();
+      f.tables.ci_project_metrics!.push(
+        {
+          ...f.metric,
+          id: randomUUID(),
+          display_name: "SCRAP",
+          archived_at: "2026-01-01",
+        },
+        { ...f.metric, id: randomUUID(), display_name: "Waste" },
+      );
+      if (state === "two active") {
+        f.tables.ci_project_metrics!.push({
+          ...f.metric,
+          id: randomUUID(),
+          display_name: "scrap",
+        });
+      } else if (state === "archived only") {
+        f.metric.archived_at = "2026-01-01";
+      }
+      for (const n of ["Scrap", "scrap", "SCRAP", '"Scrap"']) {
+        for (const history of [
+          [request(number, n)],
+          ["Record a measurement of 7 on " + number, n],
+          [
+            "Record a measurement of 7 on " + number,
+            answer("Which success measure?", n),
+          ],
+          [request(number, "Waste"), "Change the measure to " + n],
+          [
+            request(number, "Waste"),
+            answer("Confirm?", "Change the measure to " + n),
+          ],
+        ]) {
+          const r = await f.prepare(history);
+          if (state === "active + archived") {
+            expect(plan(r).metricId, history.join(" / ")).toBe(f.metric.id);
+          } else if (state === "archived only") {
+            expect(r.ok, history.join(" / ")).toBe(false);
+            if (r.ok) throw Error("unexpected proposal");
+            expect(r.message).toContain("That success measure is archived");
+          } else {
+            expect(field(r), history.join(" / ")).toBe(
+              "project_measurement_measure",
+            );
+            if (r.ok) throw Error("unexpected proposal");
+            const options = r.questionCard!.questions[0]!.options!;
+            expect(options).toHaveLength(2);
+            expect(new Set(options.map((o) => o.value)).size).toBe(2);
+            for (const option of options) {
+              expect(option.label).not.toContain("Archived");
+              expect(option.label).not.toContain("Waste");
+              expect(option.label).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/i);
+              const picked = await f.prepare([
+                ...history,
+                answer("Which success measure?", String(option.value)),
+              ]);
+              expect(plan(picked).metricId).not.toBe(
+                f.tables.ci_project_metrics![2]!.id,
+              );
+              count++;
+            }
+          }
+          count++;
+        }
+      }
+      expect(f.rpc).not.toHaveBeenCalled();
+    }
+    const f = fixture();
+    f.tables.ci_project_metrics!.push({
+      ...f.metric,
+      id: randomUUID(),
+      display_name: "Scrap please",
+      archived_at: "2026-01-01",
+    });
+    const longer = await f.prepare(request(number, "Scrap please"));
+    expect(longer.ok).toBe(false);
+    if (!longer.ok) expect(longer.message).toContain("archived");
+    count++;
+    console.log("Step 42 archived measure preference:", count);
+  });
+  it("Step 42 accepts valid pending measurement changes, leaves invalid or note changes approvable", async () => {
+    const f = fixture();
+    let count = 0;
+    const cancelledSince = (content: string) =>
+      ciProjectMeasurementCancelledSince(
+        {
+          messages: [
+            { id: "proposal", role: "assistant", content: "Review" },
+            { id: "later", role: "user", content },
+          ],
+        },
+        "proposal",
+      );
+    for (const [content, kind, expected, valid] of [
+      ["on 2020-12-20", "date", "2020-12-20T12:00:00.000Z", true],
+      ["dated 20/12/2020", "date", "2020-12-20T12:00:00.000Z", true],
+      ["date: 2020-12-20.", "date", "2020-12-20T12:00:00.000Z", true],
+      [
+        "Change the date to 2020-12-20",
+        "date",
+        "2020-12-20T12:00:00.000Z",
+        true,
+      ],
+      ["8", "value", "8", true],
+      ["4.50", "value", "4.50", true],
+      ["value: -3.5", "value", "-3.5", true],
+      ["Could you change the value to 9?", "value", "9", true],
+      ["on 2099-12-20", "date", "Enter a date", false],
+      ["on 2020-02-30", "date", "Enter a date", false],
+      ["dated Monday", "date", "Enter a date", false],
+      ["Change the date to invalid", "date", "Enter a date", false],
+      ["7.", "value", "Enter the measured value as a number", false],
+      ["8 kg", "value", "Enter the measured value as a number", false],
+      ["seven", "value", "Enter the measured value as a number", false],
+      [
+        "Change the value to unknown",
+        "value",
+        "Enter the measured value as a number",
+        false,
+      ],
+      [
+        "Add a note: checked",
+        "note",
+        "The pending measurement has no note.",
+        false,
+      ],
+    ] as const) {
+      for (const message of [content, answer("Confirm?", content)]) {
+        expect(ciProjectMeasurementFollowup(message), message).toBe(kind);
+        expect(cancelledSince(message), message).toBe(valid);
+        const r = await f.prepare([request(), message], null, undefined, true);
+        expect(r.ok, message).toBe(valid);
+        if (r.ok) {
+          if (kind === "date")
+            expect(r.ciProjectMeasurementPlan.measuredAt).toBe(expected);
+          else expect(r.ciProjectMeasurementPlan.value).toBe(expected);
+        } else expect(r.message, message).toContain(expected);
+        count++;
+      }
+    }
+    for (const message of [
+      "Thank you",
+      "What is the project status?",
+      "Show actions",
+      "Interesting",
+      "One more thing: show my actions",
+      "5S audit results",
+      "On another topic, show my actions",
+    ]) {
+      expect(ciProjectMeasurementFollowup(message)).toBeNull();
+      expect(cancelledSince(message)).toBe(false);
+      count++;
+    }
+    for (const message of [
+      "Cancel that",
+      "Never mind",
+      answer("Confirm?", "Cancel"),
+    ]) {
+      expect(cancelledSince(message)).toBe(true);
+      const r = await f.prepare([request(), message], null, undefined, true);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.questionCard).toBeUndefined();
+      count++;
+    }
+    // Invalid prior edits do not poison the unchanged approval when a later
+    // valid change is submitted.
+    expect(
+      plan(
+        await f.prepare(
+          [request(), "8 kg", "on 2020-12-20"],
+          null,
+          undefined,
+          true,
+        ),
+      ).value,
+    ).toBe("7");
+    expect(
+      plan(
+        await f.prepare(
+          [request(), "on 2099-12-20", "8"],
+          null,
+          undefined,
+          true,
+        ),
+      ).measuredAt,
+    ).toBeNull();
+    count += 2;
+    expect(f.rpc).not.toHaveBeenCalled();
+    console.log("Step 42 pending measurement changes:", count);
+  });
+  it("Step 42 asks again for incomplete decimals and preserves valid decimal and date controls", async () => {
+    let count = 0;
+    const f = fixture();
+    const start = "Record a measurement on " + number;
+    for (const value of ["7.", "7.0", "7.50", "-7.", "-7.0"]) {
+      for (const history of [
+        [request(number, "Scrap", value)],
+        [start, "Scrap", value],
+        [start, "Scrap", answer("What value should I record?", value)],
+        [request(), "Change the value to " + value],
+      ]) {
+        const r = await f.prepare(history);
+        if (/\.$/.test(value)) {
+          expect(field(r), history.join(" / ")).toBe(
+            "project_measurement_value",
+          );
+          if (!r.ok)
+            expect(r.message).toContain("Enter the measured value as a number");
+        } else expect(plan(r).value).toBe(value);
+        count++;
+      }
+    }
+    for (const message of [
+      request(number + "."),
+      request("Guard retrofit."),
+      request() + " on 2020-12-20.",
+    ]) {
+      expect(plan(await f.prepare(message)).value).toBe("7");
+      count++;
+    }
+    expect(f.rpc).not.toHaveBeenCalled();
+    console.log("Step 42 incomplete decimal and period controls:", count);
   });
   it("shows the latest earlier measurement and a non-blocking UTC-date duplicate warning", async () => {
     const f = fixture();

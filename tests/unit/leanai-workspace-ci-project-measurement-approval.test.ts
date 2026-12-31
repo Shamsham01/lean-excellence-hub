@@ -17,6 +17,12 @@ import {
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+// The settle interval itself is asserted in the Step 42 race tests.
+vi.mock("node:timers/promises", async (original) => {
+  const actual = await original<typeof import("node:timers/promises")>();
+  const setTimeout = vi.fn(async () => {});
+  return { ...actual, setTimeout, default: { ...actual, setTimeout } };
+});
 const { permission, scoped, entitlement, scope, trial } = vi.hoisted(() => ({
   permission: vi.fn(),
   scoped: vi.fn(),
@@ -301,6 +307,42 @@ describe("Step 41 signed append-only measurements", () => {
     }
     expect(f.write).not.toHaveBeenCalled();
   });
+  it.each([
+    ["Add a note: checked", true],
+    ["7.", true],
+    ["on 2020-02-30", true],
+    ["Change the value to seven", true],
+    ["Thanks", true],
+    ["on 2020-12-20", false],
+    ["5.50", false],
+    ["Change the value to 6", false],
+    ["My answers: 1) Enter the measured value as a number → 7.50", false],
+    ["Cancel that", false],
+  ] as const)(
+    "Step 42 signed prior approval after %s is usable: %s",
+    async (content, allowed) => {
+      const f = fixture();
+      const a = await approval(f);
+      const result = await applyValidatedWorkspaceProposal({
+        ...f.c,
+        input: a.input,
+        sessionDetail: {
+          messages: [
+            { id: a.binding.turnId, role: "assistant", content: "Review" },
+            { id: "followup", role: "user", content },
+          ],
+        },
+      });
+      expect(result.ok).toBe(allowed);
+      if (allowed) expect(f.write).toHaveBeenCalledTimes(1);
+      else {
+        expect(f.write).not.toHaveBeenCalled();
+        expect(result).toMatchObject({
+          message: expect.stringContaining("no longer valid"),
+        });
+      }
+    },
+  );
   it("serialises concurrent double approval", async () => {
     const f = fixture(),
       a = await approval(f);

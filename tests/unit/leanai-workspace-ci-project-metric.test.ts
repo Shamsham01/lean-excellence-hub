@@ -481,6 +481,245 @@ describe("project success measure", () => {
     console.info("Step 40 guided rows:", rows);
   }, 30000);
 
+  it("Step 42 generated labelled optional answers retain values while asking for the name", async () => {
+    let rows = 0;
+    for (const target of [number, "Guard retrofit"]) {
+      const f = fixture();
+      const start = "Add a success measure to " + target;
+      const nameQuestion = await f.prepare(start);
+      const namePrompt = prompt(nameQuestion)!;
+      expect(namePrompt).toMatch(/^What should the success measure/);
+      rows++;
+      for (const [field, answer, key] of [
+        ["target", "10", "targetValue"],
+        ["target value", "4.50", "targetValue"],
+        ["baseline", "-12.50", "baseline"],
+        ["unit", "%", "unit"],
+      ] as const) {
+        for (const wording of [
+          field + (field === "unit" ? ": " : " ") + answer,
+          "Set " + field + " to " + answer,
+          "Set the " + field + " to " + answer,
+          "Could you set " + field + " to " + answer,
+        ]) {
+          for (const reply of [wording, option(namePrompt, wording)]) {
+            const pending = await f.prepare(
+              [start, reply],
+              null,
+              "project_metric_name",
+            );
+            expect(prompt(pending), reply).toBe(namePrompt);
+            rows++;
+            for (const suppliedName of [
+              "Scrap rate",
+              option(namePrompt, "Scrap rate"),
+            ]) {
+              const r = value(
+                await f.prepare(
+                  [start, reply, suppliedName],
+                  null,
+                  "project_metric_name",
+                ),
+              );
+              expect(r.name, reply).toBe("Scrap rate");
+              expect(r[key], reply).toBe(answer);
+              rows++;
+            }
+          }
+        }
+      }
+      for (const field of ["target", "baseline"]) {
+        for (const bad of ["1e3", "NaN", "2%", "1,000", "wrong"]) {
+          for (const wording of [
+            field + ": " + bad,
+            "Set " + field + " to " + bad,
+          ]) {
+            for (const reply of [wording, option(namePrompt, wording)]) {
+              const pending = await f.prepare(
+                [start, reply],
+                null,
+                "project_metric_name",
+              );
+              const numberPrompt = prompt(pending)!;
+              expect(numberPrompt, reply).toBe(
+                "Enter a number such as 12 or 4.5.",
+              );
+              rows++;
+              for (const corrected of ["4.50", option(numberPrompt, "4.50")]) {
+                const history = [start, reply, corrected];
+                expect(
+                  prompt(
+                    await f.prepare(history, null, "project_metric_number"),
+                  ),
+                ).toBe(namePrompt);
+                rows++;
+                const r = value(
+                  await f.prepare(
+                    [...history, "Scrap rate"],
+                    null,
+                    "project_metric_name",
+                  ),
+                );
+                expect(r.name).toBe("Scrap rate");
+                expect(field === "target" ? r.targetValue : r.baseline).toBe(
+                  "4.50",
+                );
+                rows++;
+              }
+            }
+          }
+        }
+      }
+      // Several labelled answers accumulate rather than replacing each other.
+      const r = value(
+        await f.prepare(
+          [start, "Set target to 10", "baseline 12", "unit: %", "Scrap rate"],
+          null,
+          "project_metric_name",
+        ),
+      );
+      expect([r.name, r.targetValue, r.baseline, r.unit]).toEqual([
+        "Scrap rate",
+        "10",
+        "12",
+        "%",
+      ]);
+      rows++;
+      expect(f.rpc).not.toHaveBeenCalled();
+    }
+    console.info("Step 42 labelled optional answer rows:", rows);
+  }, 30000);
+
+  it("Step 42 joined measure names require confirmation unless quoted", async () => {
+    let rows = 0;
+    for (const target of [number, "Guard retrofit"]) {
+      const f = fixture();
+      const unnamed = "Add a success measure to " + target;
+      const namePrompt = prompt(await f.prepare(unnamed))!;
+      for (const name of [
+        "Scrap rate and Defects",
+        "Scrap rate, Defects",
+        "Scrap rate AND Defects",
+      ]) {
+        const starts = [
+          [proposal(name, target)],
+          ["Add " + target + " a metric called " + name],
+          [unnamed, name],
+          [unnamed, option(namePrompt, name)],
+          [
+            "Add a metric called Scrap to " + target,
+            "Change the name to " + name,
+          ],
+        ];
+        for (const start of starts) {
+          const pending = await f.prepare(
+            start,
+            null,
+            start.length === 1 ? undefined : "project_metric_name",
+          );
+          expect(pending.ok, start.join(" // ")).toBe(false);
+          if (pending.ok || !pending.questionCard)
+            throw Error("Missing confirmation");
+          const question = pending.questionCard.questions[0]!;
+          expect(question.field_key).toBe("project_metric_confirmation");
+          expect(question.prompt).toBe(
+            "Should I add “" + name + "” as one success measure?",
+          );
+          expect(question.options.map((o) => o.label)).toEqual([
+            "Yes, one measure",
+            "No, add them one at a time",
+          ]);
+          rows++;
+          for (const yes of [
+            "Yes",
+            "Yes, one measure",
+            option(question.prompt, "Yes, one measure"),
+          ]) {
+            const r = value(
+              await f.prepare(
+                [...start, yes],
+                null,
+                "project_metric_confirmation",
+              ),
+            );
+            expect(r.name, yes).toBe(name);
+            rows++;
+          }
+          for (const no of [
+            "No",
+            "No, add them one at a time",
+            option(question.prompt, "No, add them one at a time"),
+          ]) {
+            const refused = await f.prepare(
+              [...start, no],
+              null,
+              "project_metric_confirmation",
+            );
+            expect(refused.ok, no).toBe(false);
+            expect(refused.ok ? "" : refused.message).toBe(
+              "Add one success measure per request.",
+            );
+            expect(prompt(refused)).toBeUndefined();
+            rows++;
+          }
+          const unknown = await f.prepare(
+            [...start, option(question.prompt, "Maybe")],
+            null,
+            "project_metric_confirmation",
+          );
+          expect(prompt(unknown)).toBe(question.prompt);
+          rows++;
+        }
+        for (const [open, close] of [
+          ['"', '"'],
+          ["“", "”"],
+          ["'", "'"],
+          ["‘", "’"],
+        ]) {
+          const quoted = open + name + close;
+          for (const start of [
+            [proposal(quoted, target)],
+            [unnamed, quoted],
+            [unnamed, option(namePrompt, quoted)],
+          ]) {
+            expect(
+              value(await f.prepare(start, null, "project_metric_name")).name,
+            ).toBe(name);
+            rows++;
+          }
+        }
+        const plural = await f.prepare(
+          "Add success measures " + name + " to " + target,
+        );
+        expect(plural.ok).toBe(false);
+        expect(plural.ok ? "" : plural.message).toBe(
+          "Add only one success measure per request.",
+        );
+        expect(prompt(plural)).toBeUndefined();
+        rows++;
+      }
+      const unselected = "Add a metric called Scrap rate and Defects";
+      expect(prompt(await f.prepare(unselected))).toBe(
+        "Which CI Project should I add the success measure to?",
+      );
+      rows++;
+      const confirmationPrompt =
+        "Should I add “Scrap rate and Defects” as one success measure?";
+      for (const reply of [target, option("Which CI Project?", target)]) {
+        expect(prompt(await f.prepare([unselected, reply]))).toBe(
+          confirmationPrompt,
+        );
+        rows++;
+        expect(prompt(await f.prepare([unselected, "Yes", reply]))).toBe(
+          confirmationPrompt,
+        );
+        rows++;
+      }
+      expect(f.rpc).not.toHaveBeenCalled();
+    }
+    console.info("Step 42 joined-name confirmation rows:", rows);
+  }, 30000);
+
   it("invalid input, duplicate and archived names", async () => {
     const f = fixture();
     let rows = 0;

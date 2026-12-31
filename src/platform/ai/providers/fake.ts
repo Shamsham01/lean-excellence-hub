@@ -752,9 +752,11 @@ function fakeWorkspaceInteractiveResponse(
   // Natural Step 40 E2E requests and guided answers. The planner still
   // resolves and grounds every field against the user's conversation.
   const metricRequest =
-    /^(?:Hi,?\s+)?(?:(?:could you|can we)\s+)?add a (?:success measure|metric)(?: called (.+?) to (Step 40 .+?), unit (.+?), baseline (-?\d+(?:\.\d+)?), target (-?\d+(?:\.\d+)?))?[.!?]?$/i.exec(
+    /^(?:Hi,?\s+)?(?:(?:could you|can we)\s+)?add a (?:success measure|metric)(?: called (.+?) to (Step 40 .+?)(?:, unit (.+?), baseline (-?\d+(?:\.\d+)?), target (-?\d+(?:\.\d+)?))?)?[.!?]?$/i.exec(
       request,
     );
+  const metricGuidedTarget =
+    /^add a success measure to (Step 40 .+?)[.!?]?$/i.exec(request);
   const metricProjectAnswer =
     /^(?:Actually use )?(Step 40 (?:packing|other) improvement)[.!?]?$/i.exec(
       request,
@@ -764,8 +766,23 @@ function fakeWorkspaceInteractiveResponse(
     /^My answers:\s*1\) What should the success measure on .+ be called\? → Packing waste per shift$/i.test(
       request,
     );
+  const metricLabelledTarget = /^Set target to (10)$/i.exec(request);
+  const metricCombinedNameAnswer =
+    /^(?:My answers:\s*1\) What should the success measure on .+ be called\? → )?(Scrap rate and Defects)$/i.exec(
+      request,
+    );
+  const metricCombinedConfirmation =
+    /^(?:My answers:\s*1\) Should I add [“"]Scrap rate and Defects[”"] as one success measure\? → )(Yes, one measure|No, add them one at a time)$/i.exec(
+      request,
+    );
   const projectMetric =
-    metricRequest || metricProjectAnswer || metricNameAnswer;
+    metricRequest ||
+    metricGuidedTarget ||
+    metricProjectAnswer ||
+    metricNameAnswer ||
+    metricLabelledTarget ||
+    metricCombinedNameAnswer ||
+    metricCombinedConfirmation;
   // Natural measurement fixture requests. The server planner independently
   // validates and grounds the project, measure, decimal and optional date.
   const measurementRequest =
@@ -781,11 +798,17 @@ function fakeWorkspaceInteractiveResponse(
     /^My answers:\s*1\) What value should I record for .+\? → (-?\d+(?:\.\d+)?)$/i.exec(
       request,
     );
+  const measurementPendingDate = /^on (2020-12-20)$/i.exec(request);
+  const measurementPendingValue = /^(6\.25|7\.)$/.exec(request);
+  const measurementPendingNote = request === "Add a note: checked";
   const projectMeasurement =
     measurementRequest ||
     measurementProjectAnswer ||
     measurementMeasureAnswer ||
-    measurementValueAnswer;
+    measurementValueAnswer ||
+    measurementPendingDate ||
+    measurementPendingValue ||
+    measurementPendingNote;
   const projectLifecycle =
     /^(?:(?:Hi,?\s+)?(?:(?:could you|can we)\s+)?)?(Submit the charter for|Approve|Start|Return|Actually use|Hold|Resume|Complete|Cancel|Put) (Step (?:35|36) .+?)(?: to draft| on hold)?(?: please)?(?:\s*:\s*(.*))?[.!?]?$/i.exec(
       request,
@@ -1148,9 +1171,14 @@ function fakeWorkspaceInteractiveResponse(
         value:
           measurementRequest?.[1] ??
           measurementValueAnswer?.[1] ??
+          (measurementPendingValue?.[1] === "7."
+            ? null
+            : measurementPendingValue?.[1]) ??
           (corrected ? "-3.25" : null),
         measured_on:
-          measurementRequest?.[4] ?? (corrected ? "2020-12-30" : null),
+          measurementRequest?.[4] ??
+          measurementPendingDate?.[1] ??
+          (corrected ? "2020-12-30" : null),
       },
     };
   } else if (projectMetric) {
@@ -1164,13 +1192,21 @@ function fakeWorkspaceInteractiveResponse(
       setup: null,
       why: message,
       project_metric: {
-        target: metricRequest?.[2] ?? metricProjectAnswer?.[1] ?? null,
+        target:
+          metricRequest?.[2] ??
+          metricGuidedTarget?.[1] ??
+          metricProjectAnswer?.[1] ??
+          null,
         name:
           metricRequest?.[1] ??
+          metricCombinedNameAnswer?.[1] ??
           (metricNameAnswer || corrected ? "Packing waste per shift" : null),
         unit: metricRequest?.[3] ?? (corrected ? "kg" : null),
         baseline: metricRequest?.[4] ?? (corrected ? "4.5" : null),
-        target_value: metricRequest?.[5] ?? (corrected ? "-3" : null),
+        target_value:
+          metricRequest?.[5] ??
+          metricLabelledTarget?.[1] ??
+          (corrected ? "-3" : null),
       },
     };
   } else if (projectCharter) {

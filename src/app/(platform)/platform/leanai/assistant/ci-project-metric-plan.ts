@@ -40,6 +40,8 @@ type OptionalField = "unit" | "baseline" | "targetValue";
 type Request = {
   target?: string;
   name?: string;
+  confirmName?: boolean;
+  declinedName?: boolean;
   unit?: string | null;
   baseline?: string | null;
   targetValue?: string | null;
@@ -110,6 +112,43 @@ function authored(text: string) {
   return /^(?:"[^"]*"|“[^”]*”|‘[^’]*’|'[^']*')$/s.test(t)
     ? t.slice(1, -1).trim()
     : t;
+}
+
+function setName(request: Request, text: string) {
+  request.name = authored(text);
+  request.confirmName = /(?:\s+and\s+|,)/i.test(maskQuotes(text));
+}
+function nameConfirmation(text: string): "yes" | "no" | null {
+  const normalized = normalizeStrictName(text);
+  if (/^yes(?:,? one measure)?$/.test(normalized)) return "yes";
+  if (/^no(?:,? add them one at a time)?$/.test(normalized)) return "no";
+  return null;
+}
+function labelledOptionalAnswer(text: string) {
+  const command = stripLifecycleRequestOpening(text);
+  const match = new RegExp(
+    "^(?:(set|make)\\s+(?:the\\s+)?)?(" + field + ")\\b([^]*)$",
+    "i",
+  ).exec(command);
+  if (!match) return null;
+  const label = optionalField(match[2]!);
+  const tail = match[3]!;
+  // A bare numeric field label isn't a supplied name or a supplied value.
+  if (!tail.trim() && label !== "unit") return { field: label };
+  // Do not interpret an ordinary name beginning with a field word as an
+  // assignment. Require an explicit separator, or a complete numeric value.
+  const explicit = /^(?:\s*[:=]\s*|\s+(?:to|is|of)(?:\s+|$))([^]*)$/i.exec(
+    tail,
+  );
+  if (explicit) return { field: label, value: explicit[1]! };
+  if (!/^\s+\S/.test(tail)) return null;
+  const value = tail.trim();
+  const numeric = [value, ...lifecycleRequestCandidates(value)].some((v) =>
+    decimal.test(v),
+  );
+  if (numeric || (label === "unit" && match[1] && /^\S+$/.test(value)))
+    return { field: label, value };
+  return null;
 }
 
 function optionalField(text: string): OptionalField {
@@ -233,14 +272,14 @@ function parsedCommand(text: string, catalogue?: Catalogue): Request | null {
     if (name !== undefined) {
       // In reverse grammar the name comes last; a polite question mark belongs
       // to the asking clause, not the new measure name. Non-polite '?' remains.
-      result.name = authored(name);
+      setName(result, name);
       if (
         questionEnding &&
         !target?.endsWith("?") &&
-        /\?$/.test(result.name) &&
+        /\?$/.test(result.name ?? "") &&
         command.endsWith(name)
       )
-        result.name = result.name.slice(0, -1);
+        result.name = result.name!.slice(0, -1);
     }
     if (
       name &&
@@ -481,21 +520,45 @@ function requestFrom(
       if (i < 0) continue;
       const prompt = text.slice(0, i),
         value = text.slice(i + 3);
+      const confirmed =
+        r.confirmName &&
+        !r.ambiguous &&
+        !!resolve(r.target, null, catalogue) &&
+        !!r.name?.trim() &&
+        r.name.length <= 160 &&
+        !invalidNumber(r) &&
+        /as one success measure/i.test(prompt) &&
+        nameConfirmation(value);
+      if (confirmed) {
+        r.confirmName = false;
+        if (confirmed === "no") r.declinedName = true;
+        continue;
+      }
       if (standaloneWithdrawal(value)) {
         r = null;
         continue;
       }
       const change = fieldCorrection(value);
+      const labelled = labelledOptionalAnswer(value);
+      if (!r.name?.trim() && labelled && !/Which CI Project/i.test(prompt)) {
+        if (labelled.value !== undefined)
+          r[labelled.field] = optionalValue(labelled.value, labelled.field);
+        continue;
+      }
       if (change && !/what should the success measure/i.test(prompt)) {
-        if (change.field === "name") r.name = authored(change.value);
+        if (change.field === "name") setName(r, change.value);
         else r[change.field] = optionalValue(change.value, change.field);
       } else if (
         /what should the success measure|measure.*be called|name.*160/i.test(
           prompt,
         )
       )
-        r.name = authored(value);
-      else if (/enter a number/i.test(prompt)) {
+        setName(r, value);
+      else if (/as one success measure/i.test(prompt)) {
+        // A custom card response is not an implicit approval or project
+        // correction; repeat the confirmation until the user chooses.
+        continue;
+      } else if (/enter a number/i.test(prompt)) {
         const bad = invalidNumber(r);
         if (bad) r[bad] = optionalValue(value, bad);
       } else {
@@ -506,13 +569,37 @@ function requestFrom(
       }
       continue;
     }
+    const confirmed =
+      r?.confirmName &&
+      !r.ambiguous &&
+      !!resolve(r.target, null, catalogue) &&
+      !!r.name?.trim() &&
+      r.name.length <= 160 &&
+      !invalidNumber(r) &&
+      nameConfirmation(text);
+    if (r && confirmed) {
+      r.confirmName = false;
+      if (confirmed === "no") r.declinedName = true;
+      continue;
+    }
     if (standaloneWithdrawal(text)) {
       r = null;
       continue;
     }
     const change = fieldCorrection(text);
+    const labelled = labelledOptionalAnswer(text);
+    if (
+      r &&
+      !r.name?.trim() &&
+      labelled &&
+      resolve(r.target, null, catalogue)
+    ) {
+      if (labelled.value !== undefined)
+        r[labelled.field] = optionalValue(labelled.value, labelled.field);
+      continue;
+    }
     if (r && change) {
-      if (change.field === "name") r.name = authored(change.value);
+      if (change.field === "name") setName(r, change.value);
       else r[change.field] = optionalValue(change.value, change.field);
       continue;
     }
@@ -538,7 +625,7 @@ function requestFrom(
         r.target = c.slot;
         delete r.ambiguous;
       } else {
-        r.name = authored(text);
+        setName(r, text);
       }
       continue;
     }
@@ -572,16 +659,16 @@ function requestFrom(
       delete r.ambiguous;
       continue;
     }
+    const bad = invalidNumber(r);
+    if (bad) {
+      r[bad] = optionalValue(text, bad);
+      continue;
+    }
     if (
       found &&
       (r.name === undefined || !r.name.trim() || r.name.length > 160)
     ) {
-      r.name = authored(text);
-      continue;
-    }
-    const bad = invalidNumber(r);
-    if (bad) {
-      r[bad] = optionalValue(text, bad);
+      setName(r, text);
       continue;
     }
     if (direct || c.explicit || /^PROJ-\d/i.test(text)) {
@@ -674,6 +761,7 @@ export async function prepareWorkspaceCiProjectMetric(
       return fail(
         "Record measurements, or edit or remove success measures on the CI Project page.",
       );
+    if (r.declinedName) return fail("Add one success measure per request.");
     if (r.multiple) return fail("Add only one success measure per request.");
     if (r.refused)
       return fail("Make an unconditional CI Project success measure request.");
@@ -696,6 +784,8 @@ export async function prepareWorkspaceCiProjectMetric(
       "What should the success measure on " +
       label(found.project) +
       " be called?";
+    if (invalidNumber(r))
+      return question("project_metric_number", numberPrompt);
     if (!r.name?.trim()) return question("project_metric_name", prompt);
     const name = r.name.trim();
     if (name.length > 160)
@@ -703,8 +793,18 @@ export async function prepareWorkspaceCiProjectMetric(
         "project_metric_name",
         "Enter a success measure name of 1–160 characters.",
       );
-    if (invalidNumber(r))
-      return question("project_metric_number", numberPrompt);
+    if (r.confirmName)
+      return question(
+        "project_metric_confirmation",
+        "Should I add “" + visible(name) + "” as one success measure?",
+        [
+          { label: "Yes, one measure", value: "Yes, one measure" },
+          {
+            label: "No, add them one at a time",
+            value: "No, add them one at a time",
+          },
+        ],
+      );
     const metrics = await rows(c, "ci_project_metrics", {
       project_id: found.id,
     });
@@ -906,11 +1006,27 @@ export async function applyWorkspaceCiProjectMetric(
           ? { target_target_value: p.targetValue as unknown as number }
           : {}),
       });
+      if (r.error?.code === "23505") {
+        // Another instance may have created the metric with the same signed
+        // key. Only recover the unique, exact read-back owned by this caller.
+        try {
+          x = await reread(c, p);
+          const metric = recovered(c, p, x);
+          attempt.id = metric.id;
+          return {
+            ...result(p, x.project, metric),
+            alreadyCreated: true as const,
+          };
+        } catch {
+          attempt.invalid = true;
+          return fail(
+            "A success measure with this name already exists, or the measure key is already in use. Request a new proposal.",
+          );
+        }
+      }
       if (
         r.error &&
-        ["42501", "P0002", "22023", "23505", "23514", "55000"].includes(
-          r.error.code,
-        )
+        ["42501", "P0002", "22023", "23514", "55000"].includes(r.error.code)
       ) {
         attempt.invalid = true;
         return fail(
@@ -920,9 +1036,7 @@ export async function applyWorkspaceCiProjectMetric(
               ? "The CI Project could not be found."
               : r.error.code === "55000"
                 ? unavailable
-                : r.error.code === "23505"
-                  ? "A success measure with this name already exists, or the measure key is already in use. Request a new proposal."
-                  : "The success measure was not accepted. Check the CI Project page.",
+                : "The success measure was not accepted. Check the CI Project page.",
         );
       }
       if (!r.error) {

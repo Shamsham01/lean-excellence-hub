@@ -2468,6 +2468,78 @@ describe("LeanAI Workspace", () => {
       );
     },
   );
+  it("keeps the old measurement card for a note and settles it only when replaced", async () => {
+    const proposal = {
+      type: "project.record_measurement",
+      project_measurement: {
+        target: "Guard retrofit",
+        measure: "Scrap",
+        value: "4.50",
+        measured_on: null,
+      },
+    };
+    const approval = (value: string, message: string) => ({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        message,
+        proposal: null,
+        record_proposal: {
+          ...proposal,
+          project_measurement: { ...proposal.project_measurement, value },
+        },
+      },
+      recordApproval: {
+        turnId: "turn-" + value,
+        proposalKey: "key-" + value,
+        token: "signed",
+        preview: {
+          title: "Review measurement " + value,
+          target: "CI Project",
+          changes: [{ label: "Measured value", value }],
+        },
+      },
+    });
+    send.mockResolvedValueOnce(approval("4.50", "Review measurement"));
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        message:
+          "Notes on measurements are added on the CI Project page. The pending measurement has no note.",
+      },
+    });
+    send.mockResolvedValueOnce(
+      approval(
+        "5.50",
+        "The new measurement proposal replaces your previous proposal.",
+      ),
+    );
+    mount();
+    await ask("Record a measurement", "Review measurement 4.50");
+    const old = await screen.findByRole("region", {
+      name: "Review measurement 4.50",
+    });
+    await ask(
+      "Add a note: checked",
+      "Notes on measurements are added on the CI Project page. The pending measurement has no note.",
+    );
+    expect(
+      within(old).getByRole("button", { name: "Approve & Record Measurement" }),
+    ).toBeEnabled();
+    await ask("5.50", "Review measurement 5.50");
+    expect(within(old).getByText("Replaced")).toBeVisible();
+    expect(
+      within(old).queryByRole("button", {
+        name: "Approve & Record Measurement",
+      }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Approve & Record Measurement" }),
+    ).toBeEnabled();
+    expect(apply).not.toHaveBeenCalled();
+  });
   it.each([
     [
       "start_maturity_assessment",

@@ -574,8 +574,15 @@ export function LeanAiWorkspace({
         result.envelope.message,
         result.envelope.permission_note,
       );
+      const replacesMeasurement =
+        result.recordApproval &&
+        result.envelope.record_proposal?.type ===
+          "project.record_measurement" &&
+        result.envelope.message.includes(
+          "The new measurement proposal replaces your previous proposal.",
+        );
       setMessages((rows) => [
-        ...(result.envelope.message === "Maturity request cancelled."
+        ...(replacesMeasurement
           ? rows.map((row) =>
               row.cards
                 ? {
@@ -583,14 +590,30 @@ export function LeanAiWorkspace({
                     cards: row.cards.map((card) =>
                       card.kind === "proposal" &&
                       !card.settled &&
-                      card.approval?.proposal.type.startsWith("maturity.")
-                        ? { ...card, settled: "Cancelled" }
+                      card.approval?.proposal.type ===
+                        "project.record_measurement"
+                        ? { ...card, settled: "Replaced" }
                         : card,
                     ),
                   }
                 : row,
             )
-          : rows),
+          : result.envelope.message === "Maturity request cancelled."
+            ? rows.map((row) =>
+                row.cards
+                  ? {
+                      ...row,
+                      cards: row.cards.map((card) =>
+                        card.kind === "proposal" &&
+                        !card.settled &&
+                        card.approval?.proposal.type.startsWith("maturity.")
+                          ? { ...card, settled: "Cancelled" }
+                          : card,
+                      ),
+                    }
+                  : row,
+              )
+            : rows),
         {
           id: replyId,
           role: "assistant",

@@ -5749,6 +5749,73 @@ test("LeanAI guides, corrects and approves exactly one CI Project success measur
   await expect(
     workspace.getByRole("link", { name: "Open CI Project" }).last(),
   ).toHaveAttribute("href", "/platform/projects/" + otherId);
+
+  // A joined name is not silently accepted as a single measure.
+  await workspace.getByRole("button", { name: "New conversation" }).click();
+  await ask("Add a success measure called Scrap rate and Defects to " + title);
+  await expect(
+    workspace
+      .getByText(
+        /Should I add .*Scrap rate and Defects.* as one success measure/,
+      )
+      .first(),
+  ).toBeVisible({ timeout: 45000 });
+  expect(await measures(projectId)).toEqual([]);
+  await expect(approve).toHaveCount(0);
+  await workspace
+    .getByRole("button", { name: "No, add them one at a time", exact: true })
+    .click();
+  await workspace.getByRole("button", { name: "Send answers" }).click();
+  await expect(
+    workspace.getByText(/Add one success measure per request/),
+  ).toBeVisible({ timeout: 45000 });
+  expect(await measures(projectId)).toEqual([]);
+
+  // A labelled optional answer can arrive before the required name.
+  await workspace.getByRole("button", { name: "New conversation" }).click();
+  await ask("Add a success measure to " + title);
+  await expect(
+    workspace
+      .getByText(/What should the success measure on .* be called/)
+      .last(),
+  ).toBeVisible({ timeout: 45000 });
+  await ask("Set target to 10");
+  await expect(
+    workspace
+      .getByText(/What should the success measure on .* be called/)
+      .last(),
+  ).toBeVisible({ timeout: 45000 });
+  await workspace
+    .getByLabel("Your answer")
+    .last()
+    .fill("Scrap rate and Defects");
+  await workspace.getByRole("button", { name: "Send answers" }).last().click();
+  await expect(
+    workspace
+      .getByText(
+        /Should I add .*Scrap rate and Defects.* as one success measure/,
+      )
+      .first(),
+  ).toBeVisible({ timeout: 45000 });
+  await workspace
+    .getByRole("button", { name: "Yes, one measure", exact: true })
+    .click();
+  await workspace.getByRole("button", { name: "Send answers" }).last().click();
+  await expect(approve).toBeEnabled({ timeout: 45000 });
+  expect(await measures(projectId)).toEqual([]);
+  await approve.click();
+  await expect(
+    workspace.getByText("Success measure added", { exact: true }),
+  ).toBeVisible({ timeout: 45000 });
+  expect(await measures(projectId)).toEqual([
+    {
+      metric_key: expect.stringMatching(/^metric-\d+-[a-z0-9]{6}$/),
+      display_name: "Scrap rate and Defects",
+      unit_label: null,
+      baseline_value: null,
+      target_value: 10,
+    },
+  ]);
 });
 
 test("LeanAI records exactly one append-only CI Project measurement after approval", async ({
@@ -5922,5 +5989,49 @@ test("LeanAI records exactly one append-only CI Project measurement after approv
     workspace.getByRole("link", { name: "Open CI Project" }).last(),
   ).toHaveAttribute("href", "/platform/projects/" + second.projectId);
   await expect(approve).toHaveCount(0);
+  expect(await records(second.metricId)).toEqual(saved);
+
+  // Pending approvals support grounded date/value replacements, but not notes.
+  await workspace.getByRole("button", { name: "New conversation" }).click();
+  await ask("Record a measurement of 4.5 for " + name + " on " + title);
+  await expect(approve).toBeEnabled({ timeout: 45000 });
+  await ask("Add a note: checked");
+  await expect(
+    workspace.getByText(/The pending measurement has no note/),
+  ).toBeVisible({ timeout: 45000 });
+  await expect(approve).toBeEnabled();
+  expect(await records(first.metricId)).toEqual([]);
+  await ask("on 2020-12-20");
+  const replacement = workspace.getByText(
+    /The new measurement proposal replaces your previous proposal/,
+  );
+  await expect(replacement).toBeVisible({ timeout: 45000 });
+  await expect(approve).toHaveCount(1);
+  await expect(approve).toBeEnabled();
+  await ask("7.");
+  await expect(
+    workspace
+      .getByText(/Enter the measured value as a number, such as 7 or 4\.5/)
+      .first(),
+  ).toBeVisible({ timeout: 45000 });
+  await expect(replacement).toHaveCount(1);
+  await expect(approve).toBeEnabled();
+  expect(await records(first.metricId)).toEqual([]);
+  await ask("6.25");
+  await expect(replacement).toHaveCount(2, { timeout: 45000 });
+  await expect(approve).toHaveCount(1);
+  await expect(approve).toBeEnabled();
+  expect(await records(first.metricId)).toEqual([]);
+  await approve.click();
+  await expect(
+    workspace.getByText(/Measurement recorded/i).first(),
+  ).toBeVisible({ timeout: 45000 });
+  const changed = await records(first.metricId);
+  expect(changed).toHaveLength(1);
+  expect(changed[0]?.measured_value).toBe(6.25);
+  expect(new Date(changed[0]!.measured_at).toISOString()).toBe(
+    "2020-12-20T12:00:00.000Z",
+  );
+  expect(changed[0]?.note).toBeNull();
   expect(await records(second.metricId)).toEqual(saved);
 });
