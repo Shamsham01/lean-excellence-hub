@@ -136,7 +136,7 @@ export function choices(list: StrictNameEntry[]) {
     .slice(0, 6)
     .map(({ label }) => ({ label, value: label }));
 }
-export async function scope(c: CiProjectAccessContext) {
+export async function scope(c: CiProjectAccessContext, charterEdit = false) {
   const site =
     c.site.mode === "site" &&
     c.site.sites.find((s) => s.id === c.site.activeSiteId);
@@ -170,7 +170,8 @@ export async function scope(c: CiProjectAccessContext) {
   }
   const e = await assertPlanModuleWrite("projects");
   requireValid(e.ok, e.ok ? "" : e.error);
-  requireValid(await currentMemberHasPermission("projects.manage"), denied);
+  if (!charterEdit)
+    requireValid(await currentMemberHasPermission("projects.manage"), denied);
   const resolved = await resolveActiveSiteScope(
     c.supabase,
     c.site,
@@ -230,6 +231,7 @@ export async function permitted(
   c: CiProjectAccessContext,
   p: Project,
   units: string[],
+  charterEdit = false,
 ) {
   requireValid(
     p.site_unit_id &&
@@ -240,7 +242,10 @@ export async function permitted(
   const manage =
     (await currentMemberHasScopedPermission("projects.manage")) ||
     (await currentMemberHasScopedPermission("projects.manage", p.unit_id));
-  requireValid(manage, denied);
+  requireValid(
+    manage || (charterEdit && p.created_by_membership_id === c.membershipId),
+    denied,
+  );
 }
 async function state(c: Context, project: Project, units: string[]) {
   await permitted(c, project, units);

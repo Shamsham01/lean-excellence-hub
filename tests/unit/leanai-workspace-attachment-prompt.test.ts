@@ -124,6 +124,15 @@ describe("LeanAI attachment prompt and fake provider", () => {
     },
   );
 
+  it("includes Step 39 single-field charter boundaries", () => {
+    const prompt = buildWorkspaceAssistantSystemPrompt(options);
+    expect(prompt).toContain("project.edit_charter");
+    expect(prompt).toContain("project_charter_field");
+    expect(prompt).toContain("project_charter_value");
+    expect(prompt).toContain("creator or scoped projects.manage");
+    expect(prompt).toContain("Never clear fields, edit several fields at once");
+    expect(prompt).toContain("Preserve the user's value exactly");
+  });
   it("includes Step 38 Benefit lifecycle boundaries", () => {
     const prompt = buildWorkspaceAssistantSystemPrompt(options);
     expect(prompt).toContain("benefit.return_to_draft");
@@ -139,7 +148,7 @@ describe("LeanAI attachment prompt and fake provider", () => {
   });
 
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v42");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v43");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,

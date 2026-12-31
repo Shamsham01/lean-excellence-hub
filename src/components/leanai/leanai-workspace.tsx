@@ -2,6 +2,7 @@
 
 import {
   workspaceTextLimit,
+  projectCharterTurn,
   PROJECT_COMPLETION_TEXT_LIMIT,
 } from "@/modules/leanai-context/assistant/project-completion-text";
 
@@ -156,7 +157,7 @@ export function LeanAiWorkspace({
   usageStatus?: LeanAiAllowanceStatus | undefined;
 }) {
   const [messages, setMessages] = useState<WorkspaceMessage[]>([]);
-  const awaitingProjectOutcome =
+  const awaitingCharterValue =
     [...messages]
       .reverse()
       .find((message) => message.role === "assistant")
@@ -165,9 +166,23 @@ export function LeanAiWorkspace({
           card.kind === "questions" &&
           !card.settled &&
           card.questions.some(
-            (question) => question.field_key === "project_outcome_summary",
+            (question) => question.field_key === "project_charter_value",
           ),
       ) ?? false;
+  const awaitingProjectOutcome =
+    (awaitingCharterValue ||
+      [...messages]
+        .reverse()
+        .find((message) => message.role === "assistant")
+        ?.cards?.some(
+          (card) =>
+            card.kind === "questions" &&
+            !card.settled &&
+            card.questions.some(
+              (question) => question.field_key === "project_outcome_summary",
+            ),
+        )) ??
+    false;
   const [restoredHistory, setRestoredHistory] = useState(false);
   const restoreSuppressed = useRef(false);
   const [draft, setDraft] = useState("");
@@ -459,7 +474,7 @@ export function LeanAiWorkspace({
     }
     const turn = retry ?? {
       id: crypto.randomUUID(),
-      text: trimmed,
+      text: awaitingCharterValue || projectCharterTurn(text) ? text : trimmed,
       visibleText:
         (visibleText ?? trimmed) || "Please review the attached files.",
       startedAt: boundary.current ?? new Date().toISOString(),
@@ -643,7 +658,8 @@ export function LeanAiWorkspace({
             ? null
             : question.options[chosen.optionIndex];
         const limit =
-          question.field_key === "project_outcome_summary"
+          question.field_key === "project_outcome_summary" ||
+          question.field_key === "project_charter_value"
             ? PROJECT_COMPLETION_TEXT_LIMIT + 1
             : isCaseSustainLongAnswer(question.field_key)
               ? Math.max(
@@ -654,7 +670,7 @@ export function LeanAiWorkspace({
                 )
               : answerLimit;
         parts.push(
-          `${index + 1}) ${question.prompt} → ${(option?.label ?? chosen.text).trim().slice(0, limit)}`,
+          `${index + 1}) ${question.prompt} → ${(question.field_key === "project_charter_value" ? (option?.label ?? chosen.text) : (option?.label ?? chosen.text).trim()).slice(0, limit)}`,
         );
         if (option?.value && question.field_key)
           options.push({
@@ -922,6 +938,10 @@ export function LeanAiWorkspace({
             "Open Gemba walk",
           ],
           gemba_walk_action: ["Gemba action created", "Open Gemba walk"],
+          project_charter_updated: [
+            "Project charter updated",
+            "Open CI Project",
+          ],
           project_charter_submitted: [
             "Project charter submitted",
             "Open CI Project",
@@ -1595,7 +1615,8 @@ export function LeanAiWorkspace({
                 : "Ask LeanAI about your workspace"
             }
             onSubmit={() => {
-              const note = draft.trim();
+              const note =
+                awaitingCharterValue && !tweak ? draft : draft.trim();
               const context = tweak
                 ? JSON.stringify({
                     title: tweak.title,

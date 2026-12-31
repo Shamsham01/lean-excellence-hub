@@ -16,6 +16,7 @@ import {
   WORKSPACE_LEAN_MATURITY_TYPES,
   WORKSPACE_CI_PROJECT_BENEFIT_TYPES,
   WORKSPACE_PROJECT_LIFECYCLE_TYPES,
+  WORKSPACE_PROJECT_CHARTER_FIELDS,
   WORKSPACE_BENEFIT_LIFECYCLE_TYPES,
   WORKSPACE_BENEFIT_LIFECYCLE_ACTIONS,
   WORKSPACE_PROJECT_LIFECYCLE_ACTIONS,
@@ -112,6 +113,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             ...WORKSPACE_LEAN_MATURITY_TYPES,
             ...WORKSPACE_CI_PROJECT_BENEFIT_TYPES,
             ...WORKSPACE_PROJECT_LIFECYCLE_TYPES,
+            "project.edit_charter",
             ...WORKSPACE_BENEFIT_LIFECYCLE_TYPES,
             ...WORKSPACE_GEMBA_WALK_TYPES,
             "problem_solving.create_countermeasure",
@@ -356,6 +358,16 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
               enum: [...WORKSPACE_BENEFIT_LIFECYCLE_ACTIONS],
             }),
             target: NULLABLE_TEXT,
+          }),
+        ),
+        project_charter: nullable(
+          strictObject({
+            field: nullable({
+              type: "string",
+              enum: [...WORKSPACE_PROJECT_CHARTER_FIELDS],
+            }),
+            target: NULLABLE_TEXT,
+            value: NULLABLE_TEXT,
           }),
         ),
         project_lifecycle: nullable(

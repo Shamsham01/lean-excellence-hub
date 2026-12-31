@@ -32,6 +32,7 @@ import {
   visible,
   question,
   choices,
+  loadCiProjectCatalogue,
 } from "./ci-project-benefit-plan";
 
 type Context = CiProjectAccessContext & {
@@ -238,6 +239,16 @@ function parse(
     };
   return null;
 }
+function benefitSlot(value: string): string {
+  return (
+    [value, ...benefitRequestCandidates(value)].find((v) =>
+      /\s+benefit$/i.test(v),
+    ) ?? value
+  )
+    .replace(/^(?:the\s+)?(?:improvement\s+)?benefit\s+/i, "")
+    .replace(/^the\s+/i, "")
+    .replace(/\s+benefit$/i, "");
+}
 function resolve(
   slot: string | undefined,
   proposed: string | null,
@@ -251,22 +262,32 @@ function resolve(
     )
   )
     return null;
-  return resolveRequestName(
+  const alternate = literal ? undefined : benefitSlot(slot);
+  const match = resolveRequestName(
     slot,
     proposed,
     catalogue,
-    literal
-      ? undefined
-      : (
-          [slot, ...benefitRequestCandidates(slot)].find((v) =>
-            /\s+benefit$/i.test(v),
-          ) ?? slot
-        )
-          .replace(/^(?:the\s+)?(?:improvement\s+)?benefit\s+/i, "")
-          .replace(/^the\s+/i, "")
-          .replace(/\s+benefit$/i, ""),
+    alternate,
     benefitRequestCandidates,
   );
+  if (match || !proposed || benefitSlot(proposed) === proposed) return match;
+  // A model may echo the decorated card answer instead of the bare title.
+  // Do not interpret that as a shorter title if the complete name exists.
+  const model = resolveRequestName(
+    proposed,
+    null,
+    catalogue,
+    benefitSlot(proposed),
+    benefitRequestCandidates,
+  );
+  const user = resolveRequestName(
+    slot,
+    null,
+    catalogue,
+    alternate,
+    benefitRequestCandidates,
+  );
+  return model && user && model.id === user.id ? user : null;
 }
 function namedBenefit(slot: string, catalogue: Catalogue) {
   const key = normalizeStrictName(slot);
@@ -288,9 +309,7 @@ export async function benefitLifecycleTargetSelection(
   try {
     const { units } = await scope(c);
     const catalogue = await loadBenefitCatalogue(c, units);
-    return (
-      !!resolve(text, null, catalogue, true) || namedBenefit(text, catalogue)
-    );
+    return !!resolve(text, null, catalogue) || namedBenefit(text, catalogue);
   } catch {
     return false;
   }
@@ -338,6 +357,52 @@ export function benefitLifecycleWithdrawn(text: string): boolean {
         )
     );
   });
+}
+// A bare courtesy cancellation is a chat withdrawal except when the caller
+// has no pending proposal/card and exactly one site Benefit has that title.
+// The service checks project-title precedence before opting into this rule.
+function courtesyCancellationTitle(text: string): string | null {
+  const opened = stripLifecycleRequestOpening(text);
+  const target = /^cancel\s+(thanks|please|now|ok|cheers|today)[.!?;]*$/i.exec(
+    opened.trim(),
+  )?.[1];
+  return target ?? null;
+}
+function uniqueCourtesyCancellation(text: string, catalogue: Catalogue) {
+  const target = courtesyCancellationTitle(text);
+  return (
+    target !== null &&
+    catalogue.filter(
+      (entry) =>
+        normalizeStrictName(entry.name) === normalizeStrictName(target),
+    ).length === 1
+  );
+}
+export async function benefitLifecycleCourtesyCancellation(
+  c: CiProjectAccessContext,
+  text: string,
+): Promise<boolean> {
+  if (!courtesyCancellationTitle(text)) return false;
+  try {
+    const { units } = await scope(c);
+    if (!uniqueCourtesyCancellation(text, await loadBenefitCatalogue(c, units)))
+      return false;
+    return !(await loadCiProjectCatalogue(c, units)).some(
+      (entry) =>
+        normalizeStrictName(entry.name) ===
+        normalizeStrictName(courtesyCancellationTitle(text)!),
+    );
+  } catch {
+    return false;
+  }
+}
+export function benefitLifecycleNamedAction(text: string): boolean {
+  const request = parse(text);
+  return Boolean(
+    request?.operation &&
+    request.target &&
+    !/^(?:the|(?:the\s+)?benefit)[.!?;]*$/i.test(request.target),
+  );
 }
 export function benefitLifecycleOutOfScope(text: string) {
   const r = stripLifecycleRequestOpening(mask(text));
@@ -463,7 +528,12 @@ export async function benefitLifecycleReplacementSince(
     if (m.role !== "user") continue;
     if (benefitLifecycleWithdrawn(m.content)) return true;
     const op = await benefitLifecycleRoutingIntent(c, m.content);
-    if (op === "cancel" || op === "withdraw") return true;
+    if (
+      op === "cancel" ||
+      op === "withdraw" ||
+      (op && benefitLifecycleNamedAction(m.content))
+    )
+      return true;
   }
   return false;
 }
@@ -483,9 +553,21 @@ function correctionSlot(value: string, catalogue: Catalogue) {
 function userRequest(
   catalogue: Catalogue,
   texts: readonly string[],
+  allowCourtesyCancellation: boolean,
 ): Request | null {
   let pending: Request | null = null;
   for (const text of texts) {
+    const literalCancellation =
+      allowCourtesyCancellation &&
+      text === texts.at(-1) &&
+      uniqueCourtesyCancellation(text, catalogue);
+    if (literalCancellation) {
+      pending = {
+        operation: "cancel",
+        target: courtesyCancellationTitle(text)!,
+      };
+      continue;
+    }
     if (text.includes("\n\n[Attached:") || benefitLifecycleWithdrawn(text)) {
       pending = null;
       continue;
@@ -504,7 +586,7 @@ function userRequest(
         pending = {
           ...current,
           target: correctionSlot(answer, catalogue),
-          literal: true,
+          literal: false,
         };
       continue;
     }
@@ -723,11 +805,19 @@ export type BenefitLifecyclePlan = {
   original: ReturnType<typeof snapshot>;
 };
 export async function prepareWorkspaceBenefitLifecycle(
-  c: Context & { userTexts: readonly string[] },
+  c: Context & {
+    userTexts: readonly string[];
+    allowCourtesyCancellation?: boolean;
+  },
 ) {
   try {
     const last = c.userTexts.at(-1) ?? "";
-    if (benefitLifecycleWithdrawn(last))
+    const allowCourtesyCancellation =
+      c.allowCourtesyCancellation ?? c.userTexts.length === 1;
+    if (
+      benefitLifecycleWithdrawn(last) &&
+      !(allowCourtesyCancellation && courtesyCancellationTitle(last))
+    )
       return fail("OK, I won't make that change.");
     if (benefitLifecycleOutOfScope(last))
       return fail(
@@ -735,7 +825,21 @@ export async function prepareWorkspaceBenefitLifecycle(
       );
     const { siteId, units } = await scope(c);
     const catalogue = await loadBenefitCatalogue(c, units);
-    const request = userRequest(catalogue, c.userTexts);
+    if (
+      benefitLifecycleWithdrawn(last) &&
+      (!uniqueCourtesyCancellation(last, catalogue) ||
+        (await loadCiProjectCatalogue(c, units)).some(
+          (entry) =>
+            normalizeStrictName(entry.name) ===
+            normalizeStrictName(courtesyCancellationTitle(last)!),
+        ))
+    )
+      return fail("OK, I won't make that change.");
+    const request = userRequest(
+      catalogue,
+      c.userTexts,
+      allowCourtesyCancellation,
+    );
     requireValid(request, "Make one explicit Benefit lifecycle request.");
     if (request.multiple)
       return question(

@@ -360,6 +360,45 @@ describe("LeanAI Workspace", () => {
     });
   });
 
+  it.each([true, false])(
+    "preserves a long exact charter value via %s card or typed response",
+    async (useCard) => {
+      const value =
+        "Save  the line: to - check? Thanks.\n".repeat(140) + "Please";
+      const prompt = "What should the objective be?";
+      send.mockResolvedValueOnce({
+        ...reply,
+        envelope: {
+          ...reply.envelope,
+          question_card: {
+            questions: [
+              {
+                id: "q1",
+                prompt,
+                field_key: "project_charter_value",
+                options: [],
+                allow_custom: true,
+              },
+            ],
+          },
+        },
+      });
+      mount();
+      await ask("Set the objective of PROJ-2026-0007", prompt);
+      if (useCard) {
+        fireEvent.change(screen.getByRole("textbox", { name: "Your answer" }), {
+          target: { value },
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
+      } else {
+        await ask(value);
+      }
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      expect(send.mock.calls[1]?.[0]).toMatchObject({
+        message: useCard ? "My answers: 1) " + prompt + " → " + value : value,
+      });
+    },
+  );
   it("only offers user-perspective follow-ups and opens a created record after explicit approval", async () => {
     send.mockResolvedValueOnce({
       ...reply,
@@ -2128,6 +2167,13 @@ describe("LeanAI Workspace", () => {
       "Approve & Return to Draft",
     ],
     [
+      "edit_charter",
+      "project_charter",
+      "project_charter_updated",
+      "Project charter updated",
+      "Approve & Update Charter",
+    ],
+    [
       "submit_forecast",
       "benefit_lifecycle",
       "benefit_forecast_submitted",
@@ -2220,7 +2266,9 @@ describe("LeanAI Workspace", () => {
           target: "Yield improvement",
           ...(key === "project_lifecycle" || key === "benefit_lifecycle"
             ? { action: op }
-            : {}),
+            : key === "project_charter"
+              ? { field: "objective", value: "Cut scrap." }
+              : {}),
         },
       };
       const lifecycleNote =

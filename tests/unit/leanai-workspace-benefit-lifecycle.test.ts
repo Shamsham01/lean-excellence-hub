@@ -12,6 +12,9 @@ import {
 import {
   applyWorkspaceBenefitLifecycle,
   benefitLifecycleIntent,
+  benefitLifecycleCourtesyCancellation,
+  benefitLifecycleNamedAction,
+  benefitLifecycleReplacementSince,
   benefitLifecycleRoutingIntent,
   benefitLifecycleOutOfScope,
   benefitLifecycleTargetSelection,
@@ -1430,4 +1433,152 @@ it("Step 38 withdrawal clash routing across prior and current actions", async ()
     expect(f.write).not.toHaveBeenCalled();
   }
   console.info("Step 38 cross-action routing:", count, "passed");
+});
+
+it("Step 39 Benefit card title grammar across all lifecycle operations", async () => {
+  const bare: Record<Op, string[]> = {
+    submit_forecast: ["Submit the forecast"],
+    start_realisation: ["Start realisation"],
+    mark_realised: ["Mark the benefit as realised"],
+    return_to_draft: ["Return the benefit to draft"],
+    withdraw: ["Withdraw", "Withdraw the benefit", "Withdraw benefit"],
+    cancel: ["Cancel the benefit", "Cancel benefit"],
+  };
+  let count = 0;
+  for (const op of [...ops, ...newOps]) {
+    const f = fixture(op);
+    for (const opening of bare[op]) {
+      assertQuestion(await prep(f, [opening]));
+      for (const target of [
+        title,
+        number,
+        "the " + title + " benefit",
+        "the " + title + " benefit.",
+      ]) {
+        for (const model of [null, title, target]) {
+          const r = await prep(
+            f,
+            [opening, "My answers: 1) Which Benefit? → " + target],
+            model,
+          );
+          expect(r.ok, opening + " / " + target + " / " + model).toBe(true);
+          if (r.ok) expect(r.benefitLifecyclePlan.benefitId).toBe(f.row.id);
+          count++;
+        }
+      }
+      for (const target of [
+        "the " + title + " Phase Two benefit",
+        "the Unknown benefit",
+      ]) {
+        assertQuestion(
+          await prep(
+            f,
+            [opening, "My answers: 1) Which Benefit? → " + target],
+            title,
+          ),
+        );
+        count++;
+      }
+    }
+    expect(f.write).not.toHaveBeenCalled();
+  }
+  console.info("Step 39 Benefit decorated card titles:", count, "passed");
+});
+
+it("Step 39 standalone courtesy cancellation and pending withdrawal controls", async () => {
+  const f = fixture("cancel");
+  let count = 0;
+  for (const name of ["Thanks", "Please", "Now", "OK", "Cheers", "Today"]) {
+    f.row.title = name;
+    for (const text of [
+      "Cancel " + name,
+      "Cancel " + name.toLowerCase() + ".",
+      "Could you cancel " + name + "?",
+    ]) {
+      expect(await benefitLifecycleCourtesyCancellation(f.c, text)).toBe(true);
+      const accepted = await prep(f, [text], name);
+      expect(accepted.ok, text).toBe(true);
+      if (accepted.ok)
+        expect(accepted.benefitLifecyclePlan.benefitId).toBe(f.row.id);
+      for (const history of [
+        [request("cancel"), text],
+        [request("cancel"), "My answers: 1) Which Benefit? → " + text],
+      ]) {
+        const refused = await prep(f, history);
+        expect(refused.ok, history.join(" / ")).toBe(false);
+        expect(refused).not.toHaveProperty("questionCard");
+        count++;
+      }
+      f.other.title = name;
+      expect(await benefitLifecycleCourtesyCancellation(f.c, text)).toBe(false);
+      const ambiguous = await prep(f, [text]);
+      expect(ambiguous.ok).toBe(false);
+      expect(ambiguous).not.toHaveProperty("questionCard");
+      f.other.title = otherTitle;
+      f.tables.ci_projects = [
+        {
+          id: randomUUID(),
+          organisation_id: f.c.organisationId,
+          site_unit_id: f.siteId,
+          unit_id: f.unitId,
+          title: name,
+          project_number: "PROJ-2026-0010",
+          status: "draft",
+        },
+      ];
+      expect(await benefitLifecycleCourtesyCancellation(f.c, text)).toBe(false);
+      expect((await prep(f, [text])).ok).toBe(false);
+      f.tables.ci_projects = [];
+      count += 3;
+    }
+    f.row.title = title;
+    expect(
+      await benefitLifecycleCourtesyCancellation(f.c, "Cancel " + name),
+    ).toBe(false);
+    expect((await prep(f, ["Cancel " + name])).ok).toBe(false);
+    count++;
+  }
+  expect(await benefitLifecycleCourtesyCancellation(f.c, "Cancel")).toBe(false);
+  expect((await prep(f, ["Cancel"])).ok).toBe(false);
+  expect(f.write).not.toHaveBeenCalled();
+  console.info("Step 39 Benefit courtesy cancellation:", count + 1, "passed");
+});
+
+it("Step 39 named replacements invalidate the old approval across all Benefit operations", async () => {
+  const f = fixture("cancel");
+  let count = 0;
+  for (const op of [...ops, ...newOps]) {
+    for (const text of forms[op].flatMap((form) => [
+      form(number),
+      form(title),
+    ])) {
+      expect(benefitLifecycleNamedAction(text), text).toBe(true);
+      expect(
+        await benefitLifecycleReplacementSince(
+          {
+            messages: [
+              { id: "old", role: "user", content: request("cancel") },
+              { id: "new", role: "user", content: text },
+            ],
+          },
+          "old",
+          f.c,
+        ),
+        text,
+      ).toBe(true);
+      count++;
+    }
+  }
+  for (const text of [
+    "Withdraw",
+    "Cancel the benefit",
+    "Return to draft",
+    "Submit the forecast",
+    "Start realisation",
+    "Thanks",
+  ]) {
+    expect(benefitLifecycleNamedAction(text), text).toBe(false);
+    count++;
+  }
+  console.info("Step 39 Benefit named replacements:", count, "passed");
 });
