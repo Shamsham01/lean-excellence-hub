@@ -938,6 +938,10 @@ export function LeanAiWorkspace({
             "Open Gemba walk",
           ],
           gemba_walk_action: ["Gemba action created", "Open Gemba walk"],
+          project_measurement_recorded: [
+            "Measurement recorded",
+            "Open CI Project",
+          ],
           project_metric_added: ["Success measure added", "Open CI Project"],
           project_charter_updated: [
             "Project charter updated",

@@ -16,7 +16,10 @@ import {
   applyWorkspaceCiProjectMetric,
   validateCiProjectMetricReceipt,
   ciProjectMetricRoutingIntent,
+  ciProjectMetricOutOfScope,
 } from "@/app/(platform)/platform/leanai/assistant/ci-project-metric-plan";
+
+import { ciProjectMeasurementRoutingIntent } from "@/app/(platform)/platform/leanai/assistant/ci-project-measurement-plan";
 
 vi.mock("server-only", () => ({}));
 const mocks = vi.hoisted(() => ({
@@ -685,6 +688,28 @@ describe("project success measure", () => {
     expect(f.rpc).not.toHaveBeenCalled();
   });
 
+  it("keeps metric creation and other modules distinct from measurement recording", async () => {
+    const f = fixture();
+    const cases = [
+      ["Record a measurement on " + number, true, true],
+      ["Record a reading of 4.5 for Scrap on " + number, true, false],
+      ["Record Scrap on " + number + " as 4.5", true, false],
+      ["Can we record a measurement for Scrap on Guard retrofit?", true, true],
+      ["Add metric Scrap to " + number, false, false],
+      ["Remove a metric from " + number, false, true],
+      ["Edit a success measure on " + number, false, true],
+      ["Show metrics on " + number, false, false],
+      ["Add a containment measure to PS-0007", false, false],
+    ] as const;
+    for (const [text, measurement, oldBlock] of cases) {
+      expect(await ciProjectMeasurementRoutingIntent(f.c, text), text).toBe(
+        measurement,
+      );
+      expect(ciProjectMetricOutOfScope(text), text).toBe(oldBlock);
+    }
+    expect(f.rpc).not.toHaveBeenCalled();
+    console.info("Step 41 metric routing rows:", cases.length);
+  });
   it("creator and scoped access, exact RPC, stale snapshot, receipt and read-only recovery", async () => {
     for (const status of ["draft", "submitted", "approved"]) {
       const f = fixture();

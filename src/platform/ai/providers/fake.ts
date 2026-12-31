@@ -766,6 +766,26 @@ function fakeWorkspaceInteractiveResponse(
     );
   const projectMetric =
     metricRequest || metricProjectAnswer || metricNameAnswer;
+  // Natural measurement fixture requests. The server planner independently
+  // validates and grounds the project, measure, decimal and optional date.
+  const measurementRequest =
+    /^(?:Hi,?\s+)?(?:(?:could you|can we)\s+)?record a measurement(?: of (-?\d+(?:\.\d+)?) for (.+?) on (Step 41 .+?)(?: on (\d{4}-\d{2}-\d{2}))?)?[.!?]?$/i.exec(
+      request,
+    );
+  const measurementProjectAnswer =
+    /^(?:Actually use )?(Step 41 (?:packing|other) improvement)[.!?]?$/i.exec(
+      request,
+    );
+  const measurementMeasureAnswer = request === "Packing waste per hour";
+  const measurementValueAnswer =
+    /^My answers:\s*1\) What value should I record for .+\? → (-?\d+(?:\.\d+)?)$/i.exec(
+      request,
+    );
+  const projectMeasurement =
+    measurementRequest ||
+    measurementProjectAnswer ||
+    measurementMeasureAnswer ||
+    measurementValueAnswer;
   const projectLifecycle =
     /^(?:(?:Hi,?\s+)?(?:(?:could you|can we)\s+)?)?(Submit the charter for|Approve|Start|Return|Actually use|Hold|Resume|Complete|Cancel|Put) (Step (?:35|36) .+?)(?: to draft| on hold)?(?: please)?(?:\s*:\s*(.*))?[.!?]?$/i.exec(
       request,
@@ -952,6 +972,7 @@ function fakeWorkspaceInteractiveResponse(
     !projectLifecycle &&
     !projectCharter &&
     !projectMetric &&
+    !projectMeasurement &&
     !benefitLifecycle &&
     !projectTeam &&
     !projectPhase &&
@@ -1105,6 +1126,32 @@ function fakeWorkspaceInteractiveResponse(
       setup: null,
       why: message,
       benefit_lifecycle: { action, target: benefitLifecycle[2] },
+    };
+  } else if (projectMeasurement) {
+    message = "Review this CI Project measurement.";
+    const corrected = /^actually use/i.test(request);
+    recordProposal = {
+      type: "project.record_measurement",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      why: message,
+      project_measurement: {
+        target:
+          measurementRequest?.[3] ?? measurementProjectAnswer?.[1] ?? null,
+        measure:
+          measurementRequest?.[2] ??
+          (measurementMeasureAnswer || corrected
+            ? "Packing waste per hour"
+            : null),
+        value:
+          measurementRequest?.[1] ??
+          measurementValueAnswer?.[1] ??
+          (corrected ? "-3.25" : null),
+        measured_on:
+          measurementRequest?.[4] ?? (corrected ? "2020-12-30" : null),
+      },
     };
   } else if (projectMetric) {
     message = "Review this CI Project success measure.";
@@ -2748,6 +2795,7 @@ function fakeWorkspaceInteractiveResponse(
             project_lifecycle: null,
             project_charter: null,
             project_metric: null,
+            project_measurement: null,
             benefit_lifecycle: null,
             gemba_walk_start: null,
             gemba_answer_upsert: null,

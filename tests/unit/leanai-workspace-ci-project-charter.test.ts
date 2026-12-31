@@ -619,6 +619,136 @@ describe("project charter", () => {
     });
     expect(await f.prepare(req)).toMatchObject({ ok: false });
   });
+  it("Step 41: routes clear and deferred charter requests by exact number or title", async () => {
+    const f = fixture();
+    let count = 0;
+    for (const target of [number, "Guard retrofit", '"Guard retrofit"'])
+      for (const preposition of ["of", "for", "on", "in"]) {
+        for (const verb of ["Clear", "Remove", "Blank", "Delete"])
+          for (const field of [
+            "objective",
+            "title",
+            "problem statement",
+            "priority",
+          ]) {
+            const wording = `${verb} the ${field} ${preposition} ${target}`;
+            expect(
+              await ciProjectCharterRoutingIntent(f.c, wording),
+              wording,
+            ).toBe(true);
+            expect(await f.prepare(wording), wording).toMatchObject({
+              ok: false,
+              message:
+                "Fields cannot be cleared from chat. Open the CI Project page.",
+            });
+            count++;
+          }
+        for (const verb of ["Set", "Change", "Update", "Edit"])
+          for (const [field, value] of [
+            ["methodology", "PDCA"],
+            ["planned dates", "2027-01-01"],
+            ["start date", "2027-01-01"],
+            ["end date", "2027-01-02"],
+          ]) {
+            const wording = `${verb} the ${field} ${preposition} ${target} to ${value}`;
+            expect(
+              await ciProjectCharterRoutingIntent(f.c, wording),
+              wording,
+            ).toBe(true);
+            expect(await f.prepare(wording), wording).toMatchObject({
+              ok: false,
+              message:
+                "Change methodology or planned dates on the CI Project page.",
+            });
+            count++;
+          }
+      }
+    for (const wording of [
+      "Clear objective of Unknown",
+      "Clear objective of Guard retrofit Phase Two",
+      "Set methodology of Guard retrofit Phase Two to PDCA",
+      "Remove the measure from Guard retrofit",
+      "Remove a team member from Guard retrofit",
+      "Remove the success measure on " + number,
+      "Set methodology of BEN-2026-0007 to PDCA",
+      "Clear the objective of BEN-2026-0007",
+    ]) {
+      expect(await ciProjectCharterRoutingIntent(f.c, wording), wording).toBe(
+        false,
+      );
+      count++;
+    }
+    expect(f.rpc).not.toHaveBeenCalled();
+    process.stdout.write(
+      "Step 41 charter clear/deferred matrix: " + count + " rows passed\n",
+    );
+  });
+  it("Step 41: trims only non-title outer whitespace across all value paths", async () => {
+    const f = fixture();
+    let count = 0;
+    for (const target of [number, "Guard retrofit"])
+      for (const field of [
+        "objective",
+        "problem statement",
+        "expected impact",
+        "scope in",
+        "scope out",
+        "baseline summary",
+        "target summary",
+        "constraints and risks",
+        "sustainment expectation",
+        "priority",
+      ])
+        for (const whitespace of ["  ", "\n", "\t "]) {
+          const value =
+            field === "priority"
+              ? "HIGH"
+              : "Reduce  scrap.\nKeep  the line moving. Thanks.";
+          const expected = field === "priority" ? "high" : value;
+          const padded = whitespace + value + whitespace;
+          const request = `Set ${field} of ${target}`;
+          for (const wording of [
+            [request + " to " + padded],
+            [request, padded],
+            [
+              request,
+              "My answers: 1) What should the " + field + " be? → " + padded,
+            ],
+            [request + " to Different", "Change the value to " + padded],
+            [request, "Change the value to " + padded],
+          ]) {
+            expect(
+              await f.prepare(wording),
+              JSON.stringify(wording),
+            ).toMatchObject({
+              ok: true,
+              ciProjectCharterPlan: { value: expected },
+            });
+            count++;
+          }
+        }
+    for (const target of [number, "Guard retrofit"])
+      for (const wording of [
+        ["Set title of " + target + " to New title "],
+        ["Set title of " + target + " to  New title"],
+        ["Set title of " + target, " New title "],
+        [
+          "Set title of " + target,
+          "My answers: 1) What should the title be? → New title ",
+        ],
+        ["Set title of " + target, "Change the value to New title "],
+        ["Set title of " + target, "Change the value to  New title"],
+      ]) {
+        expect(await f.prepare(wording), JSON.stringify(wording)).toMatchObject(
+          { ok: false },
+        );
+        count++;
+      }
+    expect(f.rpc).not.toHaveBeenCalled();
+    process.stdout.write(
+      "Step 41 charter whitespace matrix: " + count + " rows passed\n",
+    );
+  });
   it("writes one field only, recovers read-only and rejects stale/changed snapshots", async () => {
     for (const lost of [false, true]) {
       const f = fixture(),

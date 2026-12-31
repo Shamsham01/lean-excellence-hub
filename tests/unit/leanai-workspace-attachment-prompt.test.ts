@@ -129,6 +129,10 @@ describe("LeanAI attachment prompt and fake provider", () => {
     expect(prompt).toContain("project.add_metric");
     expect(prompt).toContain("project_metric_target");
     expect(prompt).toContain("project_metric_name");
+    expect(prompt).toContain("project.record_measurement");
+    expect(prompt).toContain("project_measurement_target");
+    expect(prompt).toContain("project_measurement_measure");
+    expect(prompt).toContain("project_measurement_value");
     expect(prompt).toContain("creator or scoped projects.manage access");
     expect(prompt).toContain("Draft/Submitted/Approved");
     expect(prompt).toContain(
@@ -161,7 +165,7 @@ describe("LeanAI attachment prompt and fake provider", () => {
   });
 
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v44");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v45");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
