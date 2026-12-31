@@ -179,20 +179,54 @@ function parse(text: string, catalogue?: Catalogue): Request | null {
   const read =
     /^(?:how|what|why|when|is|are|has|have|did|show|tell me|can we see)\b/i;
   if (read.test(command)) return null;
+  const clearing = matchStrictSlots(
+    new RegExp(
+      "^(?:clear|remove|blank|delete)\\s+(?:the\\s+)?(?:" +
+        fieldPattern +
+        ")\\s+(?:of|for|on|in)\\s+(.+)$",
+      "is",
+    ),
+    command,
+  );
+  if (clearing) return { clear: true, target: clearing[1]! };
+  // Preserve explicit project-field requests without a named target, while
+  // never treating a team member or success measure as a charter field.
   if (
-    /^(?:clear|remove|blank|delete)\b/i.test(command) &&
-    new RegExp("\\b(?:" + fieldPattern + ")\\b", "i").test(command) &&
-    /\b(?:project|PROJ-)\b/i.test(command)
+    new RegExp(
+      "^(?:clear|remove|blank|delete)\\s+(?:the\\s+)?(?:(?:ci\\s+)?project|PROJ-\\d[\\d-]*)\\s+(?:" +
+        fieldPattern +
+        ")$",
+      "i",
+    ).test(command)
   )
     return { clear: true };
-  if (
-    /^(?:set|change|update|edit)\b/i.test(command) &&
-    /^(?:set|change|update|edit)\s+(?:the\s+)?(?:methodology|planned dates?|start date|end date)\b/i.test(
-      command,
-    ) &&
-    /\b(?:project|PROJ-)\b/i.test(command)
-  )
-    return { unsupported: true };
+  const deferred = matchStrictSlots(
+    /^(?:set|change|update|edit)\s+(?:the\s+)?(?:methodology|planned dates?|start date|end date)\s+(?:of|for|on|in)\s+(.+)$/is,
+    command,
+  );
+  if (deferred) {
+    const rest = deferred[1]!;
+    // A title can contain a value delimiter. Try the complete title first,
+    // then every complete project slot before a delimiter, never a prefix.
+    const slots = [
+      rest,
+      ...splitPositions(rest)
+        .filter((s) => !/^\s+-\s+$/.test(s[0]))
+        .map((s) => rest.slice(0, s.index)),
+    ];
+    const matches = catalogue
+      ? slots.flatMap((slot) => {
+          const found = resolve(slot, null, catalogue);
+          return found ? [{ slot, id: found.id }] : [];
+        })
+      : [];
+    const distinct = new Set(matches.map((m) => m.id));
+    return {
+      unsupported: true,
+      target: matches[0]?.slot ?? slots[1] ?? rest,
+      ambiguous: distinct.size > 1 && matches[0]?.slot !== rest,
+    };
+  }
   const m = matchStrictSlots(
     new RegExp(
       "^(?:(?:set|change|update|edit)\\s+)?(?:the\\s+)?(" +
@@ -273,14 +307,20 @@ function parse(text: string, catalogue?: Catalogue): Request | null {
   const rest = (m?.[2] ?? rename?.[1] ?? generic?.[1])!;
   if (catalogue && resolve(rest, null, catalogue)) return make(rest);
   const splits = splitPositions(rest);
+  const valueAfter = (s: RegExpMatchArray & { index?: number }) => {
+    const separator = s[0];
+    const end =
+      field === "title"
+        ? separator.replace(/(\S\s)\s+$/, "$1").length
+        : separator.length;
+    return rest.slice(s.index! + end);
+  };
   if (catalogue) {
     // Disambiguate all delimiter candidates against the complete catalogue.
     const matches = splits.flatMap((s) => {
       const slot = rest.slice(0, s.index);
       const found = resolve(slot, null, catalogue);
-      return found
-        ? [{ found, target: slot, value: rest.slice(s.index + s[0].length) }]
-        : [];
+      return found ? [{ found, target: slot, value: valueAfter(s) }] : [];
     });
     const ids = new Set(matches.map((m) => m.found.id));
     if (ids.size > 1) return { field, ambiguous: true };
@@ -310,7 +350,7 @@ function parse(text: string, catalogue?: Catalogue): Request | null {
   }
   if (splits.length) {
     const s = splits[0]!;
-    return make(rest.slice(0, s.index), rest.slice(s.index + s[0].length));
+    return make(rest.slice(0, s.index), valueAfter(s));
   }
   return make(rest);
 }
@@ -341,7 +381,11 @@ export async function ciProjectCharterRoutingIntent(
     const { unitIds } = await scope(c, true);
     const catalogue = await loadCiProjectCatalogue(c, unitIds);
     const parsed = parse(text, catalogue);
-    return !!parsed?.target && !!resolve(parsed.target, null, catalogue);
+    return (
+      !!parsed?.target &&
+      !parsed.ambiguous &&
+      !!resolve(parsed.target, null, catalogue)
+    );
   } catch {
     return false;
   }
@@ -394,7 +438,7 @@ function requestFrom(texts: readonly string[], catalogue: Catalogue) {
       continue;
     }
     const changeValue =
-      /^change the (?:new )?(?:value|title|name|problem statement|objective|expected impact|scope in|scope out|baseline(?: summary)?|target(?: summary)?|constraints(?: and risks)?|sustainment(?: expectation)?|priority) to\s+(.*)$/is.exec(
+      /^change the (?:new )?(?:value|title|name|problem statement|objective|expected impact|scope in|scope out|baseline(?: summary)?|target(?: summary)?|constraints(?: and risks)?|sustainment(?: expectation)?|priority) to\s(.*)$/is.exec(
         stripLifecycleRequestOpening(text),
       );
     // Once both the project and field are known, the pending question is
@@ -564,7 +608,10 @@ export async function prepareWorkspaceCiProjectCharter(
       return fail(
         "Fields cannot be cleared from chat. Open the CI Project page.",
       );
-    const v = validValue(r.field, r.value);
+    const v = validValue(
+      r.field,
+      r.field === "title" ? r.value : r.value.trim(),
+    );
     if (v === null)
       return question(
         "project_charter_value",

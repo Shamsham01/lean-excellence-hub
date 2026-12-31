@@ -2283,6 +2283,13 @@ describe("LeanAI Workspace", () => {
       "Approve & Add Measure",
     ],
     [
+      "record_measurement",
+      "project_measurement",
+      "project_measurement_recorded",
+      "Measurement recorded",
+      "Approve & Record Measurement",
+    ],
+    [
       "submit_forecast",
       "benefit_lifecycle",
       "benefit_forecast_submitted",
@@ -2384,17 +2391,25 @@ describe("LeanAI Workspace", () => {
                     baseline: "-4.50",
                     target_value: null,
                   }
-                : {}),
+                : key === "project_measurement"
+                  ? {
+                      measure: "Yield per shift",
+                      value: "-4.50",
+                      measured_on: null,
+                    }
+                  : {}),
         },
       };
       const lifecycleNote =
-        key === "benefit_lifecycle" && op === "return_to_draft"
-          ? "Active validation assignments are closed, and a submitted forecast returns to draft."
-          : key === "benefit_lifecycle" && op === "withdraw"
-            ? "Withdrawing a Benefit is final. It cannot be undone from chat or on the Benefit page."
-            : key === "benefit_lifecycle" && op === "cancel"
-              ? "Cancelling a Benefit is final. It cannot be undone from chat or on the Benefit page."
-              : undefined;
+        op === "record_measurement"
+          ? "A recorded measurement cannot be edited or removed afterwards."
+          : key === "benefit_lifecycle" && op === "return_to_draft"
+            ? "Active validation assignments are closed, and a submitted forecast returns to draft."
+            : key === "benefit_lifecycle" && op === "withdraw"
+              ? "Withdrawing a Benefit is final. It cannot be undone from chat or on the Benefit page."
+              : key === "benefit_lifecycle" && op === "cancel"
+                ? "Cancelling a Benefit is final. It cannot be undone from chat or on the Benefit page."
+                : undefined;
       send.mockResolvedValueOnce({
         ...reply,
         envelope: {

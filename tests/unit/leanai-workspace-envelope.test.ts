@@ -12,6 +12,7 @@ import {
   emptyBenefitLifecycleProposal,
   emptyProjectCharterProposal,
   emptyProjectMetricProposal,
+  emptyProjectMeasurementProposal,
   WORKSPACE_PROJECT_CHARTER_FIELDS,
   WORKSPACE_CI_PROJECT_BENEFIT_QUESTION_FIELDS,
   emptyCiProjectBenefitProposal,
@@ -961,6 +962,7 @@ describe("CI Project team and phase envelope", () => {
       "benefit_lifecycle",
       "project_charter",
       "project_metric",
+      "project_measurement",
     ] as const;
     for (const type of WORKSPACE_CI_PROJECT_BENEFIT_TYPES) {
       expect(schema.properties.type.enum).toContain(type);
@@ -1056,6 +1058,65 @@ describe("CI Project team and phase envelope", () => {
     expect(old).toBeDefined();
     const legacy: Record<string, unknown> = { ...old };
     delete legacy.project_metric;
+    expect(parseWorkspaceRecordProposal(legacy)).toEqual(legacy);
+  });
+
+  it("accepts exactly one measurement proposal and preserves explicit decimal text", () => {
+    const schema =
+      COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA.properties.record_proposal.anyOf[1];
+    expect(schema.properties.type.enum).toContain("project.record_measurement");
+    expect(schema.properties.project_measurement.anyOf[1].required).toEqual([
+      "target",
+      "measure",
+      "value",
+      "measured_on",
+    ]);
+    const base = emptyProjectMeasurementProposal("project.record_measurement");
+    expect(base?.type).toBe("project.record_measurement");
+    const payload = {
+      target: "PROJ-2026-0007",
+      measure: "Yield per shift",
+      value: "-4.50",
+      measured_on: "30/12/2026",
+    };
+    const parse = (overrides: Record<string, unknown>, extras = {}) =>
+      parseWorkspaceRecordProposal({
+        ...base,
+        project_measurement: { ...payload, ...overrides },
+        ...extras,
+      });
+    expect(parse({})).toMatchObject({
+      type: "project.record_measurement",
+      project_measurement: payload,
+    });
+    expect(parse({ value: null, measured_on: null })).toMatchObject({
+      project_measurement: { value: null, measured_on: null },
+    });
+    expect(parse({ value: 4.5 })).toBeUndefined();
+    expect(parse({ value: "1,000" })).toMatchObject({
+      project_measurement: { value: "1,000" },
+    });
+    expect(parse({ target: id })).toBeUndefined();
+    expect(parse({ measure: id })).toBeUndefined();
+    expect(parse({ note: "No notes" })).toBeUndefined();
+    expect(
+      parse(
+        {},
+        {
+          project_metric: {
+            target: payload.target,
+            name: "Yield",
+            unit: null,
+            baseline: null,
+            target_value: null,
+          },
+        },
+      ),
+    ).toBeUndefined();
+    const legacy: Record<string, unknown> = {
+      ...emptyProjectMetricProposal("project.add_metric"),
+    };
+    delete legacy.project_measurement;
     expect(parseWorkspaceRecordProposal(legacy)).toEqual(legacy);
   });
 

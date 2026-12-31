@@ -151,6 +151,15 @@ vi.mock(
   }),
 );
 vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/ci-project-measurement-plan",
+  async (original) => ({
+    ...(await original<
+      typeof import("@/app/(platform)/platform/leanai/assistant/ci-project-measurement-plan")
+    >()),
+    prepareWorkspaceCiProjectMeasurement: vi.fn(),
+  }),
+);
+vi.mock(
   "@/app/(platform)/platform/leanai/assistant/ci-project-metric-plan",
   async (original) => ({
     ...(await original<
@@ -1829,6 +1838,38 @@ describe("dedicated workspace action", () => {
     ...gembaWalkProposals,
     ...maturityProposals,
     ...ciProjectBenefitProposals,
+    {
+      type: "project.record_measurement",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      problem_solving_case: null,
+      project: null,
+      schedule: null,
+      suggestion_review: null,
+      recognition: null,
+      suggestion_implementation: null,
+      suggestion_project: null,
+      suggestion_action: null,
+      project_benefit: null,
+      project_action: null,
+      standalone_benefit: null,
+      containment: null,
+      current_condition_item: null,
+      hypothesis: null,
+      countermeasure: null,
+      case_activation: null,
+      stage_move: null,
+      problem_solving_action: null,
+      why: "Record one measurement",
+      project_measurement: {
+        target: "PROJ-2026-0001",
+        measure: "Scrap",
+        value: "4.50",
+        measured_on: null,
+      },
+    },
   ];
   async function attachmentDraftTurn(
     proposal: WorkspaceRecordProposal,
@@ -2717,6 +2758,202 @@ describe("dedicated workspace action", () => {
       rpc.mock.calls.some(([name]) => name === "update_ci_project_draft"),
     ).toBe(false);
   });
+  it.each([
+    "Record a measurement on PROJ-2026-0001",
+    "Record a reading of 4.5 for Scrap on PROJ-2026-0001",
+    "Can we record the value 7 for KPI Scrap on PROJ-2026-0001?",
+    "Record Scrap on PROJ-2026-0001 as -3",
+    "Scrap on PROJ-2026-0001 measured 0",
+    "Record a measurement",
+  ])(
+    "routes measurement requests to the server planner: %s",
+    async (message) => {
+      const { sendLeanAiAssistantMessageAction } = await setup(false);
+      const m =
+        await import("@/app/(platform)/platform/leanai/assistant/ci-project-measurement-plan");
+      const planner = vi.mocked(m.prepareWorkspaceCiProjectMeasurement);
+      planner.mockReset().mockResolvedValue({
+        ok: false,
+        message: "Measurement planner reached",
+      });
+      const result = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message,
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        envelope: {
+          message: expect.stringContaining("Measurement planner reached"),
+        },
+      });
+      expect(planner).toHaveBeenCalledWith(
+        expect.objectContaining({
+          proposal: expect.objectContaining({
+            type: "project.record_measurement",
+          }),
+          userTexts: expect.arrayContaining([message]),
+        }),
+      );
+      expect(
+        rpc.mock.calls.some(([name]) => name === "record_metric_measurement"),
+      ).toBe(false);
+    },
+  );
+  it("signs a scoped measurement approval without calling the write RPC", async () => {
+    const { sendLeanAiAssistantMessageAction } = await setup(false);
+    const m =
+      await import("@/app/(platform)/platform/leanai/assistant/ci-project-measurement-plan");
+    const planner = vi.mocked(m.prepareWorkspaceCiProjectMeasurement);
+    const plan: import("@/app/(platform)/platform/leanai/assistant/ci-project-measurement-plan").CiProjectMeasurementPlan =
+      {
+        operation: "record_measurement",
+        projectId: "11111111-1111-4111-8111-111111111111",
+        metricId: "22222222-2222-4222-8222-222222222222",
+        unitId: "site-current",
+        siteId: "site-current",
+        preparedAt: Date.now(),
+        snapshotHash: "signed snapshot",
+        status: "active",
+        value: "4.50",
+        measuredAt: null,
+        measurementIds: [],
+      };
+    planner.mockReset().mockResolvedValue({
+      ok: true,
+      ciProjectMeasurementPlan: plan,
+      preview: {
+        title: "Record measurement",
+        target: "CI Projects",
+        changes: [{ label: "Measured value", value: "4.50" }],
+        note: "A recorded measurement cannot be edited or removed afterwards.",
+      },
+    });
+    vi.stubEnv("SUPABASE_SECRET_KEY", "test-approval-signing-key");
+    try {
+      const result = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: "Record Scrap on PROJ-2026-0001 as 4.50",
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        envelope: { record_proposal: { type: "project.record_measurement" } },
+        recordApproval: {
+          token: expect.any(String),
+          preview: {
+            note: "A recorded measurement cannot be edited or removed afterwards.",
+          },
+        },
+      });
+      expect(rpc.mock.calls.map(([name]) => name)).not.toContain(
+        "record_metric_measurement",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it.each([
+    "Show metrics on PROJ-2026-0001",
+    "Add a success measure called Scrap to PROJ-2026-0001",
+    "Remove the Scrap measure from PROJ-2026-0001",
+    "Rename the metric Scrap on PROJ-2026-0001",
+    "Add a containment measure to PS-0007",
+    "Set the objective of PROJ-2026-0001 to Cut scrap",
+    "Approve PROJ-2026-0001",
+    "Create a project",
+    "Submit forecast BEN-2026-0001",
+    "Record a finding in the 5S audit",
+    "Complete the Gemba walk",
+  ])("does not steal other requests for measurement: %s", async (message) => {
+    const { sendLeanAiAssistantMessageAction } = await setup(false);
+    const planner = vi.mocked(
+      (
+        await import("@/app/(platform)/platform/leanai/assistant/ci-project-measurement-plan")
+      ).prepareWorkspaceCiProjectMeasurement,
+    );
+    planner.mockReset();
+    await sendLeanAiAssistantMessageAction({
+      pathname: "/platform/leanai",
+      message,
+    });
+    expect(planner).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["project_measurement_target", "PROJ-2026-0001"],
+    [
+      "project_measurement_measure",
+      "My answers: 1) Which success measure? → Scrap",
+    ],
+    ["project_measurement_value", "4.50"],
+    ["project_measurement_value", "Cancel that"],
+    ["project_measurement_value", "Could you change the value to 5?"],
+  ] as const)(
+    "keeps guided measurement continuation %s %s",
+    async (field, followup) => {
+      const { sendLeanAiAssistantMessageAction } = await setup(false);
+      const planner = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/ci-project-measurement-plan")
+        ).prepareWorkspaceCiProjectMeasurement,
+      );
+      const request = "Record a measurement";
+      planner.mockReset().mockResolvedValue({
+        ok: false,
+        message: "Need an answer",
+        questionCard: {
+          questions: [
+            {
+              id: "q",
+              field_key: field,
+              prompt: "Please answer",
+              options: [],
+              allow_custom: true,
+            },
+          ],
+        },
+      });
+      const first = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: request,
+      });
+      expect(first).toMatchObject({
+        ok: true,
+        envelope: { question_card: { questions: [{ field_key: field }] } },
+      });
+      const detail = coachSessionDetail("site-current");
+      detail.messages[0]!.content = request;
+      detail.messages.push({
+        id: "assistant-1",
+        role: "assistant",
+        content: "Need an answer",
+        created_at: "2026-10-02T12:00:01.000Z",
+      });
+      const previous = rpc.getMockImplementation()!;
+      rpc.mockImplementation(async (name, ...args) =>
+        name === "get_ai_session_detail"
+          ? { data: detail, error: null }
+          : previous(name, ...args),
+      );
+      planner.mockReset().mockResolvedValue({
+        ok: false,
+        message: "Measurement answer reached",
+      });
+      const second = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: followup,
+        sessionId: "session-1",
+      });
+      expect(second.ok).toBe(true);
+      expect(planner).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userTexts: expect.arrayContaining([request, followup]),
+          awaiting: field,
+        }),
+      );
+      expect(
+        rpc.mock.calls.some(([name]) => name === "record_metric_measurement"),
+      ).toBe(false);
+    },
+  );
   it.each([
     "Add a success measure called Scrap to PROJ-2026-0001",
     "Can we create a KPI called Energy for PROJ-2026-0001?",

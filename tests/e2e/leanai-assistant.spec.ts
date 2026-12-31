@@ -5750,3 +5750,177 @@ test("LeanAI guides, corrects and approves exactly one CI Project success measur
     workspace.getByRole("link", { name: "Open CI Project" }).last(),
   ).toHaveAttribute("href", "/platform/projects/" + otherId);
 });
+
+test("LeanAI records exactly one append-only CI Project measurement after approval", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
+  test.setTimeout(300000);
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const rpc = async (name: string, args: Record<string, unknown>) => {
+    const result = await owner.rpc(name, args);
+    if (result.error) throw result.error;
+    return result.data;
+  };
+  await rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  const site = await owner
+    .from("organisation_units")
+    .select("id")
+    .eq("organisation_id", fixture.organisationId)
+    .eq("name", fixture.siteName)
+    .eq("unit_type", "site")
+    .single();
+  if (site.error) throw site.error;
+  const methodologyId = await rpc("create_ci_project_methodology_draft", {
+    target_name: "Step 41 methodology",
+    target_code: "step41",
+  });
+  const version = await owner
+    .from("ci_project_methodology_versions")
+    .select("id")
+    .eq("methodology_id", methodologyId)
+    .single();
+  if (version.error) throw version.error;
+  await rpc("add_ci_project_methodology_phase", {
+    target_methodology_version_id: version.data.id,
+    target_phase_key: "define",
+    target_title: "Define",
+    target_display_order: 1,
+  });
+  await rpc("publish_ci_project_methodology_version", {
+    target_methodology_version_id: version.data.id,
+  });
+  const title = "Step 41 packing improvement";
+  const otherTitle = "Step 41 other improvement";
+  const name = "Packing waste per hour";
+  const create = async (projectTitle: string) => {
+    const projectId = await rpc("create_improvement_project", {
+      target_title: projectTitle,
+      target_unit_id: site.data.id,
+      target_problem_statement: "Packing waste is too high.",
+      target_objective: "Reduce packing waste.",
+    });
+    await rpc("update_ci_project_draft", {
+      target_project_id: projectId,
+      target_methodology_version_id: version.data.id,
+    });
+    const metricId = await rpc("create_ci_project_metric", {
+      target_project_id: projectId,
+      target_metric_key: "packing-waste",
+      target_display_name: name,
+      target_unit_label: "kg",
+      target_baseline_value: 7,
+      target_target_value: 4,
+    });
+    await rpc("submit_project", { target_project_id: projectId });
+    await rpc("approve_project", { target_project_id: projectId });
+    await rpc("start_project", { target_project_id: projectId });
+    return { projectId, metricId };
+  };
+  const first = await create(title);
+  const second = await create(otherTitle);
+  const records = async (metricId: string) => {
+    const result = await owner
+      .from("ci_project_metric_measurements")
+      .select("measured_value, measured_at, note")
+      .eq("organisation_id", fixture.organisationId)
+      .eq("metric_id", metricId);
+    if (result.error) throw result.error;
+    return result.data;
+  };
+  const expectNoMeasurements = async () => {
+    expect(await records(first.metricId)).toEqual([]);
+    expect(await records(second.metricId)).toEqual([]);
+  };
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  const workspace = page.getByTestId("leanai-workspace");
+  const scope = workspace.getByTestId("leanai-workspace-scope");
+  if ((await scope.textContent())?.trim() !== fixture.siteName)
+    await selectPlatformActiveSite(page, fixture.siteName);
+  await expect(scope).toHaveText(fixture.siteName);
+  const ask = async (message: string) => {
+    await workspace.getByRole("textbox", { name: "Ask LeanAI" }).fill(message);
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+  };
+  const approve = workspace.getByRole("button", {
+    name: "Approve & Record Measurement",
+    exact: true,
+  });
+  await ask("Can we record a measurement?");
+  await expect(
+    workspace.getByText(/Which CI Project is the measurement for/).first(),
+  ).toBeVisible({ timeout: 45000 });
+  await expectNoMeasurements();
+  await ask(title);
+  await expect(
+    workspace.getByText(/Which success measure on/).first(),
+  ).toBeVisible({ timeout: 45000 });
+  await expectNoMeasurements();
+  await ask(name);
+  await expect(
+    workspace.getByText(/What value should I record for/).first(),
+  ).toBeVisible({ timeout: 45000 });
+  await workspace.getByLabel("Your answer").fill("4.5");
+  await workspace.getByRole("button", { name: "Send answers" }).click();
+  await expect(approve).toBeEnabled({ timeout: 45000 });
+  await expect(
+    workspace.getByText(
+      /A recorded measurement cannot be edited or removed afterwards/,
+    ),
+  ).toBeVisible();
+  await expectNoMeasurements();
+  await ask("Cancel that, thanks");
+  await expect(workspace.getByText(/OK, I won't/)).toBeVisible({
+    timeout: 45000,
+  });
+  await expectNoMeasurements();
+
+  await workspace.getByRole("button", { name: "New conversation" }).click();
+  await ask(
+    "Hi, could you record a measurement of -3.25 for " +
+      name +
+      " on " +
+      title +
+      " on 2020-12-30?",
+  );
+  await expect(approve).toBeEnabled({ timeout: 45000 });
+  await expectNoMeasurements();
+  await ask("Actually use " + otherTitle);
+  await expect(approve).toBeEnabled({ timeout: 45000 });
+  await expect(
+    workspace.getByText(new RegExp("· " + otherTitle + "$")).last(),
+  ).toBeVisible({
+    timeout: 45000,
+  });
+  await expectNoMeasurements();
+  await approve.click();
+  await expect(
+    workspace.getByText(/Measurement recorded/i).first(),
+  ).toBeVisible({ timeout: 45000 });
+  expect(await records(first.metricId)).toEqual([]);
+  const saved = await records(second.metricId);
+  expect(saved).toHaveLength(1);
+  expect(saved[0]?.measured_value).toBe(-3.25);
+  expect(new Date(saved[0]!.measured_at).toISOString()).toBe(
+    "2020-12-30T12:00:00.000Z",
+  );
+  expect(saved[0]?.note).toBeNull();
+  await expect(
+    workspace.getByRole("link", { name: "Open CI Project" }).last(),
+  ).toHaveAttribute("href", "/platform/projects/" + second.projectId);
+  await expect(approve).toHaveCount(0);
+  expect(await records(second.metricId)).toEqual(saved);
+});
