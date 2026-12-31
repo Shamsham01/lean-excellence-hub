@@ -622,6 +622,8 @@ describe("record one measurement", () => {
     expect(options).toHaveLength(1);
     const picked = options![0]!.value;
     expect(picked).toContain("Active");
+    if (typeof picked !== "string")
+      throw Error("Expected an offered measure label");
     const selected = await f.prepare([
       start,
       answer("Which success measure?", picked),
