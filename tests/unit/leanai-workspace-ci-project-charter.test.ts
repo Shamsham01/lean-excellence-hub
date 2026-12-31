@@ -412,6 +412,150 @@ describe("project charter", () => {
       "Charter correction/withdrawal matrix: " + count + " rows passed\n",
     );
   });
+  it("Step 40 pending value answers preserve user prose and keep resolved project corrections", async () => {
+    let count = 0;
+    const f = fixture();
+    for (const target of [number, "Guard retrofit"])
+      for (const value of [
+        "Use standard work",
+        "Make it easier for operators",
+        "Change the handover process",
+        "Show operators the standard work",
+        "What operators need is less waiting",
+        "Reduce scrap",
+        "Keep the line open. Never mind the old method.",
+        "Show project " + number,
+      ])
+        for (const answer of [
+          value,
+          "My answers: 1) What should the objective be? → " + value,
+        ]) {
+          const r = await f.prepare(["Set objective of " + target, answer]);
+          expect(r, answer).toMatchObject({
+            ok: true,
+            ciProjectCharterPlan: {
+              field: "objective",
+              projectId: f.project.id,
+              value,
+            },
+          });
+          count++;
+        }
+    for (const target of [number, "Guard retrofit"]) {
+      for (const correction of [
+        "Use Other project instead",
+        "Can you change it to " + other + "?",
+        "Actually use " + other,
+      ]) {
+        const r = await f.prepare([
+          "Set objective of " + target,
+          correction,
+          "Reduce scrap",
+        ]);
+        expect(r, correction).toMatchObject({
+          ok: true,
+          ciProjectCharterPlan: {
+            field: "objective",
+            projectId: f.second.id,
+            value: "Reduce scrap",
+          },
+        });
+        count++;
+      }
+      for (const withdrawal of [
+        "Never mind",
+        "Cancel that",
+        "Cancel that, thanks",
+        "My answers: 1) What should the objective be? → Never mind",
+      ]) {
+        const r = await f.prepare(["Set objective of " + target, withdrawal]);
+        expect(r, withdrawal).toMatchObject({ ok: false });
+        expect(r).not.toHaveProperty("questionCard");
+        count++;
+      }
+      for (const reply of [
+        "Change the value to Reduce scrap. Thanks",
+        "Change the new objective to Reduce scrap. Thanks",
+      ]) {
+        expect(
+          await f.prepare(["Set objective of " + target, reply]),
+          reply,
+        ).toMatchObject({
+          ok: true,
+          ciProjectCharterPlan: {
+            field: "objective",
+            projectId: f.project.id,
+            value: "Reduce scrap. Thanks",
+          },
+        });
+        count++;
+      }
+    }
+    expect(f.rpc).not.toHaveBeenCalled();
+    process.stdout.write(
+      "Charter pending value phrasing matrix: " + count + " rows passed\n",
+    );
+  });
+  it("Step 40 explicit field grammar distinguishes second field labels from literal values", async () => {
+    let count = 0;
+    const f = fixture();
+    for (const target of [number, "Guard retrofit"])
+      for (const verb of ["Set", "Change", "Update", "Edit"])
+        for (const label of [
+          " and priority to high",
+          " and set priority to high",
+          " and the priority to high",
+          "; priority to high",
+          "; priority: high",
+          " and set the priority to high",
+        ]) {
+          const request =
+            verb + " objective of " + target + " to Reduce scrap" + label;
+          expect(await f.prepare(request), request).toMatchObject({
+            ok: false,
+            message: "Choose one charter field per request.",
+          });
+          count++;
+        }
+    for (const target of [number, "Guard retrofit"]) {
+      for (const verb of ["Set", "Change", "Update", "Edit"])
+        for (const value of [
+          "Standardise priority to high",
+          "Set priority to high in the standard",
+          "Record the priority: high",
+        ]) {
+          const request = verb + " objective of " + target + " to " + value;
+          expect(await f.prepare(request), request).toMatchObject({
+            ok: true,
+            ciProjectCharterPlan: { field: "objective", value },
+          });
+          count++;
+        }
+      expect(
+        await f.prepare("Set " + target + " priority to high"),
+      ).toMatchObject({
+        ok: true,
+        ciProjectCharterPlan: { field: "priority", value: "high" },
+      });
+      count++;
+      expect(
+        await f.prepare(
+          "Rename " + target + " to New guards with priority to high",
+        ),
+      ).toMatchObject({
+        ok: true,
+        ciProjectCharterPlan: {
+          field: "title",
+          value: "New guards with priority to high",
+        },
+      });
+      count++;
+    }
+    expect(f.rpc).not.toHaveBeenCalled();
+    process.stdout.write(
+      "Charter second-field phrasing matrix: " + count + " rows passed\n",
+    );
+  });
   it("validates values and permission gates, routes only charter requests", async () => {
     const f = fixture();
     const req = "Set objective of " + number + " to New objective";

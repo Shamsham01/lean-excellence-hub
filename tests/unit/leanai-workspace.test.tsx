@@ -399,6 +399,108 @@ describe("LeanAI Workspace", () => {
       });
     },
   );
+  it("uses two required success measure questions before showing one approval", async () => {
+    const projectPrompt =
+      "Which CI Project should I add the success measure to?";
+    const namePrompt =
+      "What should the success measure on PROJ-2026-0007 · Guard retrofit be called?";
+    const recordProposal = {
+      type: "project.add_metric",
+      project_metric: {
+        target: "PROJ-2026-0007",
+        name: "Use standard work; check yield? thanks",
+        unit: null,
+        baseline: null,
+        target_value: null,
+      },
+    };
+    const questionReply = (
+      field_key: string,
+      prompt: string,
+      options: Array<{ label: string; value: string }> = [],
+      allow_custom = true,
+    ) => ({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        question_card: {
+          questions: [
+            { id: "metric", prompt, field_key, options, allow_custom },
+          ],
+        },
+      },
+    });
+    send.mockResolvedValueOnce(
+      questionReply(
+        "project_metric_target",
+        projectPrompt,
+        [{ label: "PROJ-2026-0007 · Guard retrofit", value: "PROJ-2026-0007" }],
+        false,
+      ),
+    );
+    send.mockResolvedValueOnce(
+      questionReply("project_metric_name", namePrompt),
+    );
+    send.mockResolvedValueOnce({
+      ...reply,
+      envelope: {
+        ...reply.envelope,
+        proposal: null,
+        record_proposal: recordProposal,
+      },
+      recordApproval: {
+        turnId: "turn",
+        proposalKey: "key",
+        token: "signed",
+        preview: {
+          title: "Review success measure",
+          target: "CI Project",
+          changes: [
+            { label: "Name", value: recordProposal.project_metric.name },
+            { label: "Unit", value: "(not set)" },
+            { label: "Baseline", value: "(not set)" },
+            { label: "Target", value: "(not set)" },
+          ],
+          note: "This adds one success measure. It can be removed on the CI Project page until the project starts.",
+        },
+      },
+    });
+    mount();
+    await ask("Add a success measure", projectPrompt);
+    expect(
+      screen.queryByRole("button", { name: "Approve & Add Measure" }),
+    ).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "PROJ-2026-0007 · Guard retrofit" }),
+    );
+    await screen.findByText(namePrompt);
+    expect(
+      screen.queryByRole("button", { name: "Approve & Add Measure" }),
+    ).toBeNull();
+    const value = recordProposal.project_metric.name;
+    fireEvent.change(screen.getByRole("textbox", { name: "Your answer" }), {
+      target: { value },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
+    await screen.findByRole("button", { name: "Approve & Add Measure" });
+    expect(send.mock.calls[1]?.[0]).toMatchObject({
+      message:
+        "My answers: 1) " +
+        projectPrompt +
+        " → PROJ-2026-0007 · Guard retrofit",
+    });
+    expect(send.mock.calls[2]?.[0]).toMatchObject({
+      message: "My answers: 1) " + namePrompt + " → " + value,
+    });
+    expect(
+      screen.getByText(
+        "Nothing is saved until you click Approve & Add Measure.",
+      ),
+    ).toBeVisible();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
   it("only offers user-perspective follow-ups and opens a created record after explicit approval", async () => {
     send.mockResolvedValueOnce({
       ...reply,
@@ -2174,6 +2276,13 @@ describe("LeanAI Workspace", () => {
       "Approve & Update Charter",
     ],
     [
+      "add_metric",
+      "project_metric",
+      "project_metric_added",
+      "Success measure added",
+      "Approve & Add Measure",
+    ],
+    [
       "submit_forecast",
       "benefit_lifecycle",
       "benefit_forecast_submitted",
@@ -2268,7 +2377,14 @@ describe("LeanAI Workspace", () => {
             ? { action: op }
             : key === "project_charter"
               ? { field: "objective", value: "Cut scrap." }
-              : {}),
+              : key === "project_metric"
+                ? {
+                    name: "Yield per shift",
+                    unit: "kg",
+                    baseline: "-4.50",
+                    target_value: null,
+                  }
+                : {}),
         },
       };
       const lifecycleNote =

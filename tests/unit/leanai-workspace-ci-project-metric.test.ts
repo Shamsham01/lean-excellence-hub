@@ -1,0 +1,770 @@
+import { randomUUID } from "node:crypto";
+import { beforeEach, describe, it, expect, vi } from "vitest";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/platform/supabase/database.types";
+import type { ActiveSiteContext } from "@/modules/organisation/site-context";
+import {
+  type WorkspaceProjectMetricProposal,
+  emptyProjectMetricProposal,
+} from "@/platform/ai/workspace-interactive";
+import {
+  LIFECYCLE_REQUEST_OPENINGS,
+  LIFECYCLE_REQUEST_ENDINGS,
+} from "@/app/(platform)/platform/leanai/assistant/strict-name-match";
+import {
+  prepareWorkspaceCiProjectMetric,
+  applyWorkspaceCiProjectMetric,
+  validateCiProjectMetricReceipt,
+  ciProjectMetricRoutingIntent,
+} from "@/app/(platform)/platform/leanai/assistant/ci-project-metric-plan";
+
+vi.mock("server-only", () => ({}));
+const mocks = vi.hoisted(() => ({
+  permission: vi.fn(),
+  scoped: vi.fn(),
+  entitlement: vi.fn(),
+  scope: vi.fn(),
+  trial: vi.fn(),
+}));
+vi.mock("@/modules/platform-shell/permissions", () => ({
+  currentMemberHasPermission: mocks.permission,
+  currentMemberHasScopedPermission: mocks.scoped,
+}));
+vi.mock("@/modules/billing/assert-module-write", () => ({
+  assertPlanModuleWrite: mocks.entitlement,
+}));
+vi.mock("@/modules/trial/load", () => ({
+  loadCurrentOrganisationTrial: mocks.trial,
+}));
+vi.mock("@/lib/organisation/portfolio-site-scope", async (original) => ({
+  ...(await original<
+    typeof import("@/lib/organisation/portfolio-site-scope")
+  >()),
+  resolveActiveSiteScope: mocks.scope,
+}));
+type Row = Record<string, unknown>;
+const number = "PROJ-2026-0007",
+  other = "PROJ-2026-0008";
+function fixture(title = "Guard retrofit") {
+  const organisationId = randomUUID(),
+    membershipId = randomUUID(),
+    siteId = randomUUID(),
+    unitId = randomUUID(),
+    projectId = randomUUID();
+  const site: ActiveSiteContext = {
+    mode: "site",
+    activeSiteId: siteId,
+    sites: [{ id: siteId, name: "Packing", code: "PACK" }],
+    locked: false,
+  };
+  const project: Row = {
+    id: projectId,
+    organisation_id: organisationId,
+    site_unit_id: siteId,
+    unit_id: unitId,
+    project_number: number,
+    title,
+    status: "draft",
+    objective: "Old objective",
+    priority: "normal",
+    updated_at: "2026-12-01T12:00:00Z",
+    created_by_membership_id: randomUUID(),
+    methodology_version_id: null,
+    planned_start_date: null,
+    planned_end_date: null,
+  };
+  const second: Row = {
+    ...project,
+    id: randomUUID(),
+    project_number: other,
+    title: "Other project",
+  };
+  const tables: Record<string, Row[]> = {
+    ci_projects: [project, second],
+    ci_project_metrics: [],
+    organisation_units: [
+      { id: siteId, organisation_id: organisationId, name: "Packing" },
+      { id: unitId, organisation_id: organisationId, name: "Line 2" },
+    ],
+  };
+  mocks.scope.mockResolvedValue({ unitIds: [siteId, unitId] });
+  const from = vi.fn((table: string) => {
+    let result = tables[table] ?? [];
+    const q = {
+      select: () => q,
+      eq: (k: string, v: unknown) => {
+        result = result.filter((r) => r[k] === v);
+        return q;
+      },
+      in: (k: string, v: unknown[]) => {
+        result = result.filter((r) => v.includes(r[k]));
+        return q;
+      },
+      order: () => q,
+      range: async () => ({ data: structuredClone(result), error: null }),
+    };
+    return q;
+  });
+  const mode = { lost: false, invalid: false };
+  const rpc = vi.fn(async (name: string, args: Row = {}) => {
+    if (name === "get_current_organisation_billing")
+      return {
+        data: [
+          {
+            organisation_id: organisationId,
+            organisation_status: "active",
+            billing_state: "active",
+            plan_code: "professional",
+          },
+        ],
+        error: null,
+      };
+    if (name !== "create_ci_project_metric") throw Error(name);
+    const id = randomUUID();
+    tables.ci_project_metrics!.push({
+      id,
+      organisation_id: organisationId,
+      project_id: args.target_project_id,
+      metric_key: args.target_metric_key,
+      display_name: args.target_display_name,
+      unit_label: args.target_unit_label ?? null,
+      baseline_value: args.target_baseline_value ?? null,
+      target_value: args.target_target_value ?? null,
+      archived_at: null,
+      created_by_membership_id: membershipId,
+      created_at: new Date(Date.now() + 1).toISOString(),
+      updated_at: new Date(Date.now() + 1).toISOString(),
+      is_locked: false,
+    });
+    if (mode.lost) throw Error("lost response");
+    return { data: mode.invalid ? false : id, error: null };
+  });
+  const c = {
+    supabase: { from, rpc } as unknown as SupabaseClient<Database>,
+    site,
+    organisationId,
+    membershipId,
+    proposal: emptyProjectMetricProposal(
+      "project.add_metric",
+    ) as WorkspaceProjectMetricProposal,
+    userTexts: [] as string[],
+  };
+  const prepare = (
+    text: string | string[],
+    target: string | null = null,
+    awaiting?: string,
+  ) =>
+    prepareWorkspaceCiProjectMetric({
+      ...c,
+      ...(awaiting ? { awaiting } : {}),
+      userTexts: Array.isArray(text) ? text : [text],
+      proposal: {
+        ...c.proposal,
+        project_metric: {
+          name: null,
+          target,
+          unit: null,
+          baseline: null,
+          target_value: null,
+        },
+      },
+    });
+  return { c, project, second, tables, rpc, prepare, mode };
+}
+beforeEach(() => {
+  vi.resetAllMocks();
+  mocks.permission.mockResolvedValue(true);
+  mocks.scoped.mockResolvedValue(true);
+  mocks.entitlement.mockResolvedValue({ ok: true });
+  mocks.trial.mockResolvedValue({
+    active: true,
+    status: "provisioned",
+    readOnly: false,
+    expiresAt: "2099-01-01",
+  });
+});
+
+const proposal = (name: string, project = number) =>
+  "Add a success measure called " + name + " to " + project;
+const option = (prompt: string, answer: string) =>
+  "My answers: 1) " + prompt + " → " + answer;
+function value(r: Awaited<ReturnType<ReturnType<typeof fixture>["prepare"]>>) {
+  if (!r.ok) throw Error(r.message);
+  return r.ciProjectMetricPlan;
+}
+function prompt(r: Awaited<ReturnType<ReturnType<typeof fixture>["prepare"]>>) {
+  if (r.ok) throw Error("Unexpected proposal");
+  return "questionCard" in r ? r.questionCard?.questions[0]?.prompt : undefined;
+}
+
+describe("project success measure", () => {
+  it("generated literal and longer unknown project names, decorated names, every status", async () => {
+    let rows = 0;
+    for (const target of [
+      number,
+      "Guard retrofit",
+      "GUARD    RETROFIT",
+      "guard retrofit",
+      '"Guard retrofit"',
+      "the Guard retrofit project",
+    ]) {
+      const f = fixture();
+      expect(value(await f.prepare(proposal("Scrap", target))).projectId).toBe(
+        f.project.id,
+      );
+      rows++;
+      for (const suffix of [
+        " Phase Two",
+        " Team B",
+        " Project X",
+        " Extended",
+        " (night)",
+        " + North",
+      ]) {
+        expect(
+          (await f.prepare(proposal("Scrap", target + suffix), number)).ok,
+          target + suffix,
+        ).toBe(false);
+        rows++;
+      }
+      expect(f.rpc).not.toHaveBeenCalled();
+    }
+    for (const title of [
+      "Guard to Line 2",
+      "Guard for line",
+      "Guard on Line 2",
+      "Guard: Line 2",
+      "Guard - Line 2",
+      "Operator’s guard",
+      "Check if ready",
+      "Guard when ready",
+      "Guard unless ready",
+      "Thanks for packing",
+      "Guard retrofit please",
+      "Guard retrofit?",
+      "Guard retrofit, unit North",
+    ]) {
+      const f = fixture(title);
+      expect(
+        value(await f.prepare(proposal("Flow to line on target", title)))
+          .projectId,
+      ).toBe(f.project.id);
+      rows++;
+    }
+    for (const status of [
+      "draft",
+      "submitted",
+      "approved",
+      "active",
+      "on_hold",
+      "completed",
+      "cancelled",
+    ]) {
+      const f = fixture();
+      f.project.status = status;
+      expect((await f.prepare(proposal("Scrap"))).ok, status).toBe(
+        ["draft", "submitted", "approved"].includes(status),
+      );
+      rows++;
+    }
+    const f = fixture();
+    for (const target of ["Unknown title", "BEN-2026-0007", "PROJ-2026-9999"]) {
+      expect((await f.prepare(proposal("Scrap", target), number)).ok).toBe(
+        false,
+      );
+      rows++;
+    }
+    f.second.title = f.project.title;
+    expect((await f.prepare(proposal("Scrap", "Guard retrofit"))).ok).toBe(
+      false,
+    );
+    rows++;
+    expect((await f.prepare(proposal("Scrap", number))).ok).toBe(true);
+    rows++;
+    const first = fixture("Guard retrofit, unit North");
+    first.second.title = "Guard retrofit";
+    expect(
+      value(
+        await first.prepare(proposal("Scrap", "Guard retrofit, unit North")),
+      ).projectId,
+    ).toBe(first.project.id);
+    rows++;
+    const options = await first.prepare("Add a metric called Scrap");
+    if (options.ok || !("questionCard" in options))
+      throw Error("Expected a project card");
+    const offered = options.questionCard!.questions[0]!.options.find((o) =>
+      o.label.includes(number),
+    )!;
+    expect(
+      value(
+        await first.prepare([
+          "Add a metric called Scrap",
+          option("Which CI Project?", offered.value!),
+        ]),
+      ).projectId,
+    ).toBe(first.project.id);
+    rows++;
+    console.info("Step 40 name/status rows:", rows);
+  }, 30000);
+
+  it("generated every grammar synonym and conversational opening/ending with labelled options", async () => {
+    const f = fixture(),
+      failures: string[] = [];
+    let rows = 0;
+    const checks = async (request: string, expectedName = "Scrap rate") => {
+      rows++;
+      const r = await f.prepare(request);
+      if (
+        !r.ok ||
+        r.ciProjectMetricPlan.name !== expectedName ||
+        r.ciProjectMetricPlan.projectId !== f.project.id
+      )
+        failures.push(
+          request + " => " + (r.ok ? r.ciProjectMetricPlan.name : r.message),
+        );
+    };
+    const separators = [
+      " ",
+      ", ",
+      ". ",
+      " ; ",
+      " - ",
+      "... ",
+      "… ",
+      "\n",
+      "! ",
+      "? ",
+    ];
+    let rotated = 0;
+    for (const target of [number, "Guard retrofit"]) {
+      for (const noun of ["success measure", "measure", "metric", "kpi"]) {
+        for (const verb of ["Add", "Create"]) {
+          for (const delimiter of ["to", "for", "on", "in"]) {
+            for (const named of ["", "called ", "named "]) {
+              const req =
+                verb +
+                " a new " +
+                noun +
+                " " +
+                named +
+                "Scrap rate " +
+                delimiter +
+                " " +
+                target;
+              await checks(req);
+              const i = rotated++;
+              await checks(
+                LIFECYCLE_REQUEST_OPENINGS[
+                  i % LIFECYCLE_REQUEST_OPENINGS.length
+                ]! +
+                  separators[i % separators.length]! +
+                  req +
+                  separators[(i + 3) % separators.length] +
+                  LIFECYCLE_REQUEST_ENDINGS[
+                    (i + 5) % LIFECYCLE_REQUEST_ENDINGS.length
+                  ],
+              );
+            }
+          }
+        }
+        await checks("Add " + target + " a " + noun + " called Scrap rate");
+      }
+      for (const [i, opening] of LIFECYCLE_REQUEST_OPENINGS.entries()) {
+        await checks(
+          opening +
+            separators[i % separators.length] +
+            proposal("Scrap rate", target),
+        );
+      }
+      for (const [i, ending] of LIFECYCLE_REQUEST_ENDINGS.entries()) {
+        await checks(
+          proposal("Scrap rate", target) +
+            separators[i % separators.length] +
+            ending,
+        );
+      }
+      for (const name of [
+        "Thanks",
+        "Please check?",
+        "scrap; rework",
+        "baseline variation",
+        "Flow to line for packing on time",
+        "cycle time - seconds",
+      ]) {
+        await checks(proposal(name, target), name);
+      }
+      for (const ordered of [
+        "unit kg, baseline -1.25, target 4.50",
+        "target 4.50, baseline -1.25, unit kg",
+        "baseline -1.25, target 4.50, unit kg",
+        "unit kg, target 4.50, baseline -1.25",
+        "baseline -1.25, unit kg, target 4.50",
+        "target 4.50, unit kg, baseline -1.25",
+      ]) {
+        const r = value(
+          await f.prepare(proposal("Scrap rate", target) + " with " + ordered),
+        );
+        rows++;
+        expect([r.unit, r.baseline, r.targetValue]).toEqual([
+          "kg",
+          "-1.25",
+          "4.50",
+        ]);
+      }
+    }
+    expect(failures).toEqual([]);
+    expect(f.rpc).not.toHaveBeenCalled();
+    console.info("Step 40 wording rows:", rows);
+  }, 30000);
+
+  it("guided questions are one at a time; answers are authored, not inferred", async () => {
+    let rows = 0;
+    for (const name of [
+      "Use standard work",
+      "Make it easier",
+      "Change the handover process",
+      "Show operators",
+      "What operators need",
+      "Scrap; rework",
+      "Please",
+    ]) {
+      for (const target of [
+        number,
+        "Guard retrofit",
+        "the Guard retrofit project",
+      ]) {
+        const f = fixture();
+        const a = await f.prepare("Add a metric");
+        rows++;
+        expect(prompt(a)).toBe(
+          "Which CI Project should I add the success measure to?",
+        );
+        for (const reply of [
+          target,
+          option(
+            "Which CI Project should I add the success measure to?",
+            target,
+          ),
+        ]) {
+          const b = await f.prepare(["Add a metric", reply]);
+          rows++;
+          expect(prompt(b)).toMatch(/^What should the success measure/);
+          for (const answer of [
+            name,
+            option(
+              "What should the success measure on project be called?",
+              name,
+            ),
+          ]) {
+            const r = value(
+              await f.prepare(
+                ["Add a metric", reply, answer],
+                null,
+                "project_metric_name",
+              ),
+            );
+            rows++;
+            expect(r.name).toBe(name);
+            expect([r.unit, r.baseline, r.targetValue]).toEqual([
+              null,
+              null,
+              null,
+            ]);
+          }
+        }
+        expect(f.rpc).not.toHaveBeenCalled();
+      }
+    }
+    console.info("Step 40 guided rows:", rows);
+  }, 30000);
+
+  it("invalid input, duplicate and archived names", async () => {
+    const f = fixture();
+    let rows = 0;
+    for (const name of ["", " ".repeat(4), "x".repeat(161)]) {
+      expect((await f.prepare(proposal(name))).ok).toBe(false);
+      rows++;
+    }
+    for (const field of ["baseline", "target"]) {
+      for (const bad of [
+        "1,000",
+        "2%",
+        "4 kg",
+        "1e3",
+        "NaN",
+        "Infinity",
+        "4..5",
+      ]) {
+        const r = await f.prepare(proposal("Scrap") + ", " + field + " " + bad);
+        rows++;
+        expect(prompt(r)).toBe("Enter a number such as 12 or 4.5.");
+      }
+      for (const unset of ["none", "skip", "no unit"]) {
+        const r = value(
+          await f.prepare(proposal("Scrap") + ", " + field + " " + unset),
+        );
+        rows++;
+        expect(field === "baseline" ? r.baseline : r.targetValue).toBeNull();
+      }
+    }
+    const existing = {
+      id: randomUUID(),
+      organisation_id: f.c.organisationId,
+      project_id: f.project.id,
+      metric_key: "old",
+      display_name: " SCRAP ",
+      archived_at: null,
+    };
+    f.tables.ci_project_metrics!.push(existing);
+    expect((await f.prepare(proposal("Scrap"))).ok).toBe(false);
+    rows++;
+    Object.assign(existing, { archived_at: "2026-12-01" });
+    expect((await f.prepare(proposal("Scrap"))).ok).toBe(true);
+    rows++;
+    expect(
+      value(await f.prepare(proposal("  Scrap  ") + ", unit    kg / h   "))
+        .unit,
+    ).toBe("kg / h");
+    rows++;
+    expect(f.rpc).not.toHaveBeenCalled();
+    console.info("Step 40 value rows:", rows);
+  }, 30000);
+
+  it("withdrawals and project/field corrections never silently fall back", async () => {
+    let rows = 0;
+    for (const target of [number, "Guard retrofit"]) {
+      const f = fixture();
+      const req = proposal("Scrap", target);
+      for (const verb of [
+        "Use",
+        "Actually use",
+        "No, use",
+        "Make it",
+        "Change it to",
+        "Change to",
+        "Can you change it to",
+        "Could you use",
+      ]) {
+        for (const correction of [
+          other,
+          "Other project",
+          "PROJ-2026-9999",
+          "Other project Phase Two",
+        ]) {
+          for (const end of ["", " please"]) {
+            const text = verb + " " + correction + end;
+            for (const follow of [text, option("Which CI Project?", text)]) {
+              const r = await f.prepare([req, follow]);
+              rows++;
+              if ([other, "Other project"].includes(correction))
+                expect(value(r).projectId, text).toBe(f.second.id);
+              else expect(r.ok, text).toBe(false);
+            }
+          }
+        }
+      }
+      for (const [field, v, key] of [
+        ["name", "Defects", "name"],
+        ["unit", "%", "unit"],
+        ["baseline", "-1.5", "baseline"],
+        ["target", "4.50", "targetValue"],
+      ] as const) {
+        for (const intro of [
+          "Change the ",
+          "Can you change the ",
+          "Could you set ",
+        ]) {
+          const text = intro + field + " to " + v;
+          for (const follow of [text, option("Confirm?", text)]) {
+            const r = value(await f.prepare([req, follow]));
+            rows++;
+            expect(r[key]).toBe(v);
+          }
+        }
+      }
+      for (const withdrawal of [
+        "Cancel that",
+        "Never mind",
+        "Not now",
+        "Hold off",
+        "Cancel the request",
+        "Cancel that, thanks",
+        "Scratch that",
+        "Actually, leave it",
+      ]) {
+        for (const start of [
+          req,
+          "Add a measure",
+          "Add a metric to " + target,
+        ]) {
+          for (const follow of [
+            withdrawal,
+            option("What should the success measure be called?", withdrawal),
+          ]) {
+            const r = await f.prepare([start, follow]);
+            rows++;
+            expect(r.ok).toBe(false);
+            expect(prompt(r)).toBeUndefined();
+          }
+        }
+      }
+      for (const form of [
+        "Use",
+        "Actually use",
+        "No, use",
+        "Make it",
+        "Change it to",
+        "Change to",
+        "Can you change it to",
+        "Could you use",
+      ]) {
+        for (const ending of ["", " please"]) {
+          for (const target of [other, "Other project"]) {
+            const follow = form + " " + target + ending;
+            // Model repeating old target never overrides the actual correction.
+            expect((await f.prepare([req, follow], number)).ok).toBe(false);
+            rows++;
+            f.second.status = "active";
+            for (const answer of [
+              follow,
+              option("Which CI Project?", follow),
+            ]) {
+              expect((await f.prepare([req, answer])).ok).toBe(false);
+              rows++;
+            }
+            f.second.status = "draft";
+          }
+          const duplicate = {
+            ...f.second,
+            id: randomUUID(),
+            project_number: "PROJ-2026-9998",
+          };
+          f.tables.ci_projects!.push(duplicate);
+          for (const answer of [
+            form + " Other project" + ending,
+            option("Which CI Project?", form + " Other project" + ending),
+          ]) {
+            expect((await f.prepare([req, answer])).ok).toBe(false);
+            rows++;
+          }
+          f.tables.ci_projects!.pop();
+        }
+      }
+      f.second.status = "active";
+      expect((await f.prepare([req, "Use " + other + " instead"])).ok).toBe(
+        false,
+      );
+      rows++;
+      expect(
+        (await f.prepare([req, "Use " + other + " instead"], number)).ok,
+      ).toBe(false);
+      rows++;
+      expect(f.rpc).not.toHaveBeenCalled();
+    }
+    console.info("Step 40 correction/withdrawal rows:", rows);
+  }, 30000);
+
+  it("routing refuses unrelated and unsupported actions without writing", async () => {
+    const f = fixture();
+    for (const text of [
+      "Show project metrics",
+      "Add a containment measure to PS-0007",
+      "Set objective of Guard retrofit to add measure",
+      "Start Guard retrofit",
+      "Submit forecast for BEN-2026-1",
+    ])
+      expect(await ciProjectMetricRoutingIntent(f.c, text), text).toBe(false);
+    for (const text of [
+      "Add a measure",
+      "Create a metric called Scrap to Guard retrofit",
+      "Record measurement for " + number,
+      "Remove a metric from " + number,
+      "Edit a success measure on " + number,
+    ])
+      expect(await ciProjectMetricRoutingIntent(f.c, text), text).toBe(true);
+    expect(f.rpc).not.toHaveBeenCalled();
+  });
+
+  it("creator and scoped access, exact RPC, stale snapshot, receipt and read-only recovery", async () => {
+    for (const status of ["draft", "submitted", "approved"]) {
+      const f = fixture();
+      f.project.status = status;
+      mocks.scoped.mockResolvedValue(false);
+      expect((await f.prepare(proposal("Scrap"))).ok).toBe(false);
+      f.project.created_by_membership_id = f.c.membershipId;
+      const plan = value(
+        await f.prepare(proposal("Scrap") + ", unit kg, baseline -3.50"),
+      );
+      expect(f.rpc).not.toHaveBeenCalled();
+      f.mode.lost = true;
+      const applied = await applyWorkspaceCiProjectMetric(
+        f.c,
+        plan,
+        randomUUID(),
+      );
+      expect(applied.ok).toBe(true);
+      expect(f.rpc).toHaveBeenCalledExactlyOnceWith(
+        "create_ci_project_metric",
+        {
+          target_project_id: f.project.id,
+          target_metric_key: plan.metricKey,
+          target_display_name: "Scrap",
+          target_unit_label: "kg",
+          target_baseline_value: "-3.50",
+        },
+      );
+      if (!applied.ok) throw Error(applied.message);
+      expect(
+        (await validateCiProjectMetricReceipt(f.c, plan, applied.id)).ok,
+      ).toBe(true);
+      f.project.status = "active";
+      expect(
+        (await validateCiProjectMetricReceipt(f.c, plan, applied.id)).ok,
+      ).toBe(false);
+    }
+    const f = fixture();
+    mocks.scoped.mockResolvedValue(true);
+    const plan = value(await f.prepare(proposal("Scrap")));
+    f.project.updated_at = "2026-12-30T00:00:00Z";
+    expect(
+      (await applyWorkspaceCiProjectMetric(f.c, plan, randomUUID())).ok,
+    ).toBe(false);
+    expect(f.rpc).not.toHaveBeenCalled();
+  });
+
+  it("rechecks subscription, scope, module and trial eligibility", async () => {
+    const f = fixture();
+    const plan = value(await f.prepare(proposal("Scrap")));
+    mocks.entitlement.mockResolvedValue({
+      ok: false,
+      error: "Projects entitlement required",
+    });
+    expect((await f.prepare(proposal("Scrap"))).ok).toBe(false);
+    expect(
+      (await applyWorkspaceCiProjectMetric(f.c, plan, randomUUID())).ok,
+    ).toBe(false);
+    mocks.entitlement.mockResolvedValue({ ok: true });
+    mocks.trial.mockResolvedValue({
+      active: true,
+      readOnly: true,
+      status: "provisioned",
+      expiresAt: "2099-01-01",
+    });
+    expect((await f.prepare(proposal("Scrap"))).ok).toBe(false);
+    expect(
+      (await applyWorkspaceCiProjectMetric(f.c, plan, randomUUID())).ok,
+    ).toBe(false);
+    mocks.trial.mockResolvedValue({
+      active: true,
+      readOnly: false,
+      status: "provisioned",
+      expiresAt: "2099-01-01",
+    });
+    mocks.scope.mockResolvedValue({ unitIds: [] });
+    expect((await f.prepare(proposal("Scrap"))).ok).toBe(false);
+    expect(
+      (await applyWorkspaceCiProjectMetric(f.c, plan, randomUUID())).ok,
+    ).toBe(false);
+    expect(f.rpc).not.toHaveBeenCalled();
+  });
+});

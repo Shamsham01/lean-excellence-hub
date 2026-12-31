@@ -151,6 +151,15 @@ vi.mock(
   }),
 );
 vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/ci-project-metric-plan",
+  async (original) => ({
+    ...(await original<
+      typeof import("@/app/(platform)/platform/leanai/assistant/ci-project-metric-plan")
+    >()),
+    prepareWorkspaceCiProjectMetric: vi.fn(),
+  }),
+);
+vi.mock(
   "@/app/(platform)/platform/leanai/assistant/ci-project-charter-plan",
   async (original) => ({
     ...(await original<
@@ -2708,6 +2717,184 @@ describe("dedicated workspace action", () => {
       rpc.mock.calls.some(([name]) => name === "update_ci_project_draft"),
     ).toBe(false);
   });
+  it.each([
+    "Add a success measure called Scrap to PROJ-2026-0001",
+    "Can we create a KPI called Energy for PROJ-2026-0001?",
+    "Add PROJ-2026-0001 a measure named Yield",
+    "Add a success measure",
+  ])("routes measure requests to the server planner: %s", async (message) => {
+    const { sendLeanAiAssistantMessageAction } = await setup(false);
+    const planner = vi.mocked(
+      (
+        await import("@/app/(platform)/platform/leanai/assistant/ci-project-metric-plan")
+      ).prepareWorkspaceCiProjectMetric,
+    );
+    planner
+      .mockReset()
+      .mockResolvedValue({ ok: false, message: "Measure planner reached" });
+    const result = await sendLeanAiAssistantMessageAction({
+      pathname: "/platform/leanai",
+      message,
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      envelope: { message: expect.stringContaining("Measure planner reached") },
+    });
+    expect(planner).toHaveBeenCalledWith(
+      expect.objectContaining({
+        proposal: expect.objectContaining({ type: "project.add_metric" }),
+        userTexts: expect.arrayContaining([message]),
+      }),
+    );
+    expect(
+      rpc.mock.calls.some(([name]) => name === "create_ci_project_metric"),
+    ).toBe(false);
+  });
+  it.each([
+    "Record a measurement on PROJ-2026-0001",
+    "Remove the Scrap measure from PROJ-2026-0001",
+    "Rename the metric Scrap on PROJ-2026-0001",
+    "Show metrics on PROJ-2026-0001",
+    "Add a containment measure to PS-0007",
+    "Change the objective of PROJ-2026-0001 to Cut scrap",
+    "Approve PROJ-2026-0001",
+    "Create a project",
+    "Submit forecast BEN-2026-0001",
+  ])(
+    "keeps unrelated requests outside the metric planner: %s",
+    async (message) => {
+      const { sendLeanAiAssistantMessageAction } = await setup(false);
+      const planner = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/ci-project-metric-plan")
+        ).prepareWorkspaceCiProjectMetric,
+      );
+      planner.mockReset();
+      await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message,
+      });
+      expect(planner).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    [
+      "project_metric_name",
+      "Add a measure to PROJ-2026-0001",
+      "Show operators the standard work",
+    ],
+    [
+      "project_metric_name",
+      "Add a measure to PROJ-2026-0001",
+      "Use standard work",
+    ],
+    [
+      "project_metric_name",
+      "Add a measure to PROJ-2026-0001",
+      "What operators need",
+    ],
+    ["project_metric_target", "Add a measure", "PROJ-2026-0001"],
+    [
+      "project_metric_name",
+      "Add a measure to PROJ-2026-0001",
+      "My answers: 1) Name? → Scrap",
+    ],
+    [
+      "project_charter_value",
+      "Set objective of PROJ-2026-0001",
+      "Show operators the standard work",
+    ],
+    [
+      "project_charter_value",
+      "Set objective of PROJ-2026-0001",
+      "What operators need is less waiting",
+    ],
+    [
+      "project_charter_value",
+      "Set objective of PROJ-2026-0001",
+      "Use standard work",
+    ],
+  ] as const)(
+    "keeps pending guided answers in the appropriate planner: %s %s %s",
+    async (field, request, followup) => {
+      const { sendLeanAiAssistantMessageAction } = await setup(false);
+      const metric = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/ci-project-metric-plan")
+        ).prepareWorkspaceCiProjectMetric,
+      );
+      const charter = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/ci-project-charter-plan")
+        ).prepareWorkspaceCiProjectCharter,
+      );
+      const questionCard = {
+        questions: [
+          {
+            id: "q",
+            field_key: field,
+            prompt: "Please answer",
+            options: [],
+            allow_custom: true,
+          },
+        ],
+      };
+      const ask = {
+        ok: false as const,
+        message: "Need an answer",
+        questionCard,
+      };
+      metric.mockReset().mockResolvedValue(ask);
+      charter.mockReset().mockResolvedValue(ask);
+      const result = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: request,
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        envelope: { question_card: { questions: [{ field_key: field }] } },
+      });
+      const detail = coachSessionDetail("site-current");
+      detail.messages[0]!.content = request;
+      detail.messages.push({
+        id: "assistant-1",
+        role: "assistant",
+        content: "Need an answer",
+        created_at: "2026-10-02T12:00:01.000Z",
+      });
+      const previous = rpc.getMockImplementation()!;
+      rpc.mockImplementation(async (name, ...args) =>
+        name === "get_ai_session_detail"
+          ? { data: detail, error: null }
+          : previous(name, ...args),
+      );
+      metric
+        .mockReset()
+        .mockResolvedValue({ ok: false, message: "Metric answer reached" });
+      charter
+        .mockReset()
+        .mockResolvedValue({ ok: false, message: "Charter answer reached" });
+      const second = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: followup,
+        sessionId: "session-1",
+      });
+      expect(second.ok).toBe(true);
+      const chosen = field === "project_charter_value" ? charter : metric;
+      expect(chosen).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userTexts: expect.arrayContaining([request, followup]),
+        }),
+      );
+      expect(
+        rpc.mock.calls.some(([name]) =>
+          ["create_ci_project_metric", "update_ci_project_draft"].includes(
+            name,
+          ),
+        ),
+      ).toBe(false);
+    },
+  );
   it.each([
     "What is the objective of PROJ-2026-0001?",
     "Submit the charter for PROJ-2026-0001",

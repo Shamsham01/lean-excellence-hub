@@ -91,7 +91,7 @@ export function ciProjectCharterCorrection(text: string) {
     corrected(text).explicit || /^PROJ-\d+[-\d]*[.!?]?$/i.test(text.trim())
   );
 }
-function standaloneWithdrawal(text: string): boolean {
+export function ciProjectCharterStandaloneWithdrawal(text: string): boolean {
   return [text, ...lifecycleRequestCandidates(text)].some((t) => {
     const s = stripLifecycleRequestOpening(t)
       .trim()
@@ -104,8 +104,8 @@ function standaloneWithdrawal(text: string): boolean {
 }
 export function ciProjectCharterWithdrawalRequest(text: string): boolean {
   return /^my answers:/i.test(text)
-    ? cardAnswerValues(text).some(standaloneWithdrawal)
-    : standaloneWithdrawal(text) ||
+    ? cardAnswerValues(text).some(ciProjectCharterStandaloneWithdrawal)
+    : ciProjectCharterStandaloneWithdrawal(text) ||
         isWithdrawn(text) ||
         text
           .replace(
@@ -114,7 +114,7 @@ export function ciProjectCharterWithdrawalRequest(text: string): boolean {
           )
           .split(/[.!?;\n]+/)
           .slice(1)
-          .some(standaloneWithdrawal);
+          .some(ciProjectCharterStandaloneWithdrawal);
 }
 export function ciProjectCharterCancelledSince(detail: unknown, turn: string) {
   const messages = (
@@ -257,9 +257,9 @@ function parse(text: string, catalogue?: Catalogue): Request | null {
     const multiple =
       value !== undefined &&
       new RegExp(
-        "(?:\\band\\s+(?:the\\s+)?|;\\s*)(?:" +
+        "(?:\\band\\s+|;\\s*)(?:(?:set|change|update|edit)\\s+)?(?:the\\s+)?(?:" +
           fieldPattern +
-          ")\\s+(?:to\\s+|of\\s+|for\\s+|:)",
+          ")(?:\\s+(?:to\\s+|of\\s+|for\\s+)|\\s*:)",
         "i",
       ).test(value);
     const clear =
@@ -267,7 +267,9 @@ function parse(text: string, catalogue?: Catalogue): Request | null {
       /^(?:clear|remove|blank|empty|null)$/i.test(value.trim());
     return { field, target, value, multiple, clear };
   };
-  if (priority) return make(priority[1]!, priority[2]!);
+  // The explicit field-of-project grammar takes precedence: an objective
+  // may itself contain the words "priority to".
+  if (!m && priority) return make(priority[1]!, priority[2]!);
   const rest = (m?.[2] ?? rename?.[1] ?? generic?.[1])!;
   if (catalogue && resolve(rest, null, catalogue)) return make(rest);
   const splits = splitPositions(rest);
@@ -360,7 +362,7 @@ function requestFrom(texts: readonly string[], catalogue: Catalogue) {
           text,
         );
       if (valueAnswer) {
-        if (standaloneWithdrawal(valueAnswer[1]!)) r = null;
+        if (ciProjectCharterStandaloneWithdrawal(valueAnswer[1]!)) r = null;
         else r.value = valueAnswer[1]!;
         continue;
       }
@@ -368,7 +370,7 @@ function requestFrom(texts: readonly string[], catalogue: Catalogue) {
         const i = part.indexOf(" → ");
         if (i < 0) continue;
         const value = part.slice(i + 3);
-        if (standaloneWithdrawal(value)) {
+        if (ciProjectCharterStandaloneWithdrawal(value)) {
           r = null;
           break;
         }
@@ -387,8 +389,31 @@ function requestFrom(texts: readonly string[], catalogue: Catalogue) {
       }
       continue;
     }
-    if (standaloneWithdrawal(text)) {
+    if (ciProjectCharterStandaloneWithdrawal(text)) {
       r = null;
+      continue;
+    }
+    const changeValue =
+      /^change the (?:new )?(?:value|title|name|problem statement|objective|expected impact|scope in|scope out|baseline(?: summary)?|target(?: summary)?|constraints(?: and risks)?|sustainment(?: expectation)?|priority) to\s+(.*)$/is.exec(
+        stripLifecycleRequestOpening(text),
+      );
+    // Once both the project and field are known, the pending question is
+    // for the value. Ordinary prose may begin with any verb or read-like
+    // opening. Only an explicitly resolved project correction overrides it.
+    if (
+      r?.field &&
+      r.value === undefined &&
+      resolve(r.target, null, catalogue)
+    ) {
+      if (changeValue) {
+        r.value = text
+          .trimStart()
+          .slice(text.trim().length - changeValue[1]!.length);
+      } else {
+        const c = corrected(text);
+        if (c.explicit && resolve(c.slot, null, catalogue)) r.target = c.slot;
+        else r.value = text;
+      }
       continue;
     }
     const parsed = parse(text, catalogue);
@@ -409,12 +434,10 @@ function requestFrom(texts: readonly string[], catalogue: Catalogue) {
       )
     )
       continue;
-    const changeValue =
-      /^change the (?:new )?(?:value|title|name|problem statement|objective|expected impact|scope in|scope out|baseline(?: summary)?|target(?: summary)?|constraints(?: and risks)?|sustainment(?: expectation)?|priority) to\s+(.*)$/is.exec(
-        stripLifecycleRequestOpening(text),
-      );
     if (changeValue) {
-      r.value = text.slice(text.length - changeValue[1]!.length);
+      r.value = text
+        .trimStart()
+        .slice(text.trim().length - changeValue[1]!.length);
       continue;
     }
     const c = corrected(text);

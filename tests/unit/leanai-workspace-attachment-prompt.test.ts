@@ -124,6 +124,19 @@ describe("LeanAI attachment prompt and fake provider", () => {
     },
   );
 
+  it("includes Step 40 guided success measure boundaries", () => {
+    const prompt = buildWorkspaceAssistantSystemPrompt(options);
+    expect(prompt).toContain("project.add_metric");
+    expect(prompt).toContain("project_metric_target");
+    expect(prompt).toContain("project_metric_name");
+    expect(prompt).toContain("creator or scoped projects.manage access");
+    expect(prompt).toContain("Draft/Submitted/Approved");
+    expect(prompt).toContain(
+      "Never ask for optional fields merely because they are missing",
+    );
+    expect(prompt).toContain("Approve & Add Measure");
+    expect(prompt).toContain("Never approve forecasts");
+  });
   it("includes Step 39 single-field charter boundaries", () => {
     const prompt = buildWorkspaceAssistantSystemPrompt(options);
     expect(prompt).toContain("project.edit_charter");
@@ -148,7 +161,7 @@ describe("LeanAI attachment prompt and fake provider", () => {
   });
 
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v43");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v44");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,
