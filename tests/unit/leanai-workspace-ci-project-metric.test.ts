@@ -497,7 +497,7 @@ describe("project success measure", () => {
         ["unit", "%", "unit"],
       ] as const) {
         for (const wording of [
-          field + " " + answer,
+          field + (field === "unit" ? ": " : " ") + answer,
           "Set " + field + " to " + answer,
           "Set the " + field + " to " + answer,
           "Could you set " + field + " to " + answer,
@@ -531,7 +531,7 @@ describe("project success measure", () => {
       for (const field of ["target", "baseline"]) {
         for (const bad of ["1e3", "NaN", "2%", "1,000", "wrong"]) {
           for (const wording of [
-            field + " " + bad,
+            field + ": " + bad,
             "Set " + field + " to " + bad,
           ]) {
             for (const reply of [wording, option(namePrompt, wording)]) {
@@ -573,7 +573,7 @@ describe("project success measure", () => {
       // Several labelled answers accumulate rather than replacing each other.
       const r = value(
         await f.prepare(
-          [start, "Set target to 10", "baseline 12", "unit %", "Scrap rate"],
+          [start, "Set target to 10", "baseline 12", "unit: %", "Scrap rate"],
           null,
           "project_metric_name",
         ),

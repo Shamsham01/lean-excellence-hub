@@ -127,10 +127,28 @@ function nameConfirmation(text: string): "yes" | "no" | null {
 function labelledOptionalAnswer(text: string) {
   const command = stripLifecycleRequestOpening(text);
   const match = new RegExp(
-    "^(?:set\\s+(?:the\\s+)?)?(" + field + ")\\b\\s+(?:to\\s+)?([^]*)$",
+    "^(?:(set|make)\\s+(?:the\\s+)?)?(" + field + ")\\b([^]*)$",
     "i",
   ).exec(command);
-  return match ? { field: optionalField(match[1]!), value: match[2]! } : null;
+  if (!match) return null;
+  const label = optionalField(match[2]!);
+  const tail = match[3]!;
+  // A bare numeric field label isn't a supplied name or a supplied value.
+  if (!tail.trim() && label !== "unit") return { field: label };
+  // Do not interpret an ordinary name beginning with a field word as an
+  // assignment. Require an explicit separator, or a complete numeric value.
+  const explicit = /^(?:\s*[:=]\s*|\s+(?:to|is|of)(?:\s+|$))([^]*)$/i.exec(
+    tail,
+  );
+  if (explicit) return { field: label, value: explicit[1]! };
+  if (!/^\s+\S/.test(tail)) return null;
+  const value = tail.trim();
+  const numeric = [value, ...lifecycleRequestCandidates(value)].some((v) =>
+    decimal.test(v),
+  );
+  if (numeric || (label === "unit" && match[1] && /^\S+$/.test(value)))
+    return { field: label, value };
+  return null;
 }
 
 function optionalField(text: string): OptionalField {
@@ -523,7 +541,8 @@ function requestFrom(
       const change = fieldCorrection(value);
       const labelled = labelledOptionalAnswer(value);
       if (!r.name?.trim() && labelled && !/Which CI Project/i.test(prompt)) {
-        r[labelled.field] = optionalValue(labelled.value, labelled.field);
+        if (labelled.value !== undefined)
+          r[labelled.field] = optionalValue(labelled.value, labelled.field);
         continue;
       }
       if (change && !/what should the success measure/i.test(prompt)) {
@@ -575,7 +594,8 @@ function requestFrom(
       labelled &&
       resolve(r.target, null, catalogue)
     ) {
-      r[labelled.field] = optionalValue(labelled.value, labelled.field);
+      if (labelled.value !== undefined)
+        r[labelled.field] = optionalValue(labelled.value, labelled.field);
       continue;
     }
     if (r && change) {

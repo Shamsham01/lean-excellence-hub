@@ -323,6 +323,136 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
 });
+describe("Step 42 measure-name regression", () => {
+  const start = `Add a success measure to ${projectNumber}`;
+  function prepare(f: Fixture, userTexts: string[]) {
+    const proposal = emptyProjectMetricProposal("project.add_metric");
+    if (!proposal || proposal.type !== "project.add_metric")
+      throw Error("Invalid metric proposal");
+    return prepareWorkspaceCiProjectMetric({
+      ...f.context,
+      proposal,
+      userTexts,
+      awaiting: "project_metric_name",
+    });
+  }
+  async function namePrompt(f: Fixture) {
+    const r = await prepare(f, [start]);
+    if (r.ok || !r.questionCard) throw Error("Expected a name question");
+    const q = r.questionCard.questions[0]!;
+    expect(q.field_key).toBe("project_metric_name");
+    return q.prompt;
+  }
+  const card = (prompt: string, answer: string) =>
+    `My answers: 1) ${prompt} → ${answer}`;
+
+  it("preserves ordinary names, including courtesy and quoted text", async () => {
+    const names = [
+      "Target attainment",
+      "Baseline stability",
+      "Unit cost",
+      "Units per hour",
+      "Target hit rate %",
+      "Baseline OEE",
+    ].flatMap((name) => [name, name + " please", name + " thanks"]);
+    names.push(
+      "Target attainment 10",
+      "target wrong",
+      "baseline NaN",
+      "unit %",
+      "unit kg",
+    );
+    const f = fixture("metric");
+    const prompt = await namePrompt(f);
+    let count = 0;
+    for (const [input, expected] of [
+      ...names.map((name) => [name, name] as const),
+      ['"Target: 10"', "Target: 10"],
+      ['"Set unit kg"', "Set unit kg"],
+      ['"target"', "target"],
+    ]) {
+      for (const reply of [input!, card(prompt, input!)]) {
+        const r = await prepare(f, [start, reply]);
+        if (!r.ok) throw Error(reply + ": " + r.message);
+        expect(r.ciProjectMetricPlan).toMatchObject({
+          name: expected,
+          baseline: null,
+          targetValue: null,
+          unit: null,
+        });
+        count++;
+      }
+    }
+    expect(f.write).not.toHaveBeenCalled();
+    console.info("Step 42 literal name regression rows:", count);
+  });
+
+  it("retains explicit assignments and asks exactly the name question again", async () => {
+    const assignments = [
+      ["target 10", "targetValue", "10"],
+      ["Target: 10", "targetValue", "10"],
+      ["Set target to 10", "targetValue", "10"],
+      ["baseline is 4.5", "baseline", "4.5"],
+      ["unit = %", "unit", "%"],
+      ["unit: kg", "unit", "kg"],
+      ["Set unit kg", "unit", "kg"],
+      ["Make unit kg", "unit", "kg"],
+      ["target of 10", "targetValue", "10"],
+      ["baseline -4.50", "baseline", "-4.50"],
+      ["target 10 please", "targetValue", "10"],
+    ] as const;
+    const f = fixture("metric");
+    const prompt = await namePrompt(f);
+    let count = 0;
+    for (const [input, key, expected] of assignments) {
+      for (const reply of [input, card(prompt, input)]) {
+        const pending = await prepare(f, [start, reply]);
+        expect(pending.ok, reply).toBe(false);
+        if (pending.ok || !pending.questionCard) throw Error(reply);
+        expect(pending.questionCard.questions[0]).toMatchObject({
+          field_key: "project_metric_name",
+          prompt,
+        });
+        const r = await prepare(f, [start, reply, "Target attainment"]);
+        if (!r.ok) throw Error(reply + ": " + r.message);
+        expect(r.ciProjectMetricPlan).toMatchObject({
+          name: "Target attainment",
+          baseline: null,
+          targetValue: null,
+          unit: null,
+          [key]: expected,
+        });
+        count++;
+      }
+    }
+    expect(f.write).not.toHaveBeenCalled();
+    console.info("Step 42 explicit assignment regression rows:", count);
+  });
+
+  it("asks for the name when only a numeric field label is supplied", async () => {
+    const f = fixture("metric");
+    const prompt = await namePrompt(f);
+    for (const input of ["target", "baseline"]) {
+      for (const reply of [input, card(prompt, input)]) {
+        const pending = await prepare(f, [start, reply]);
+        if (pending.ok || !pending.questionCard) throw Error(reply);
+        expect(pending.questionCard.questions[0]).toMatchObject({
+          field_key: "project_metric_name",
+          prompt,
+        });
+        const r = await prepare(f, [start, reply, "Baseline stability"]);
+        if (!r.ok) throw Error(reply + ": " + r.message);
+        expect(r.ciProjectMetricPlan).toMatchObject({
+          name: "Baseline stability",
+          targetValue: null,
+          baseline: null,
+        });
+      }
+    }
+    expect(f.write).not.toHaveBeenCalled();
+  });
+});
+
 describe("Step 42 approval hardening", () => {
   const dates = [null, "2026-12-30"] as const;
   it.each(dates)(
