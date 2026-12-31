@@ -2566,12 +2566,12 @@ describe("dedicated workspace action", () => {
     "routes a unique courtesy-named Benefit only without a pending request: %s",
     async (title) => {
       const { sendLeanAiAssistantMessageAction } = await setup(false);
-      const module =
+      const benefitModule =
         await import("@/app/(platform)/platform/leanai/assistant/benefit-lifecycle-plan");
       const literal = vi
-        .spyOn(module, "benefitLifecycleCourtesyCancellation")
+        .spyOn(benefitModule, "benefitLifecycleCourtesyCancellation")
         .mockResolvedValue(true);
-      const planner = vi.mocked(module.prepareWorkspaceBenefitLifecycle);
+      const planner = vi.mocked(benefitModule.prepareWorkspaceBenefitLifecycle);
       planner.mockReset().mockResolvedValue({
         ok: false,
         message: "Literal Benefit cancel reached",
@@ -2610,12 +2610,12 @@ describe("dedicated workspace action", () => {
     "courtesy cancellation withdraws with pending Benefit: %s",
     async (followup) => {
       const { sendLeanAiAssistantMessageAction } = await setup(false);
-      const module =
+      const benefitModule =
         await import("@/app/(platform)/platform/leanai/assistant/benefit-lifecycle-plan");
       const literal = vi
-        .spyOn(module, "benefitLifecycleCourtesyCancellation")
+        .spyOn(benefitModule, "benefitLifecycleCourtesyCancellation")
         .mockResolvedValue(true);
-      const planner = vi.mocked(module.prepareWorkspaceBenefitLifecycle);
+      const planner = vi.mocked(benefitModule.prepareWorkspaceBenefitLifecycle);
       const request = "Submit the forecast for BEN-2026-0001";
       planner.mockReset().mockResolvedValueOnce({
         ok: false,
