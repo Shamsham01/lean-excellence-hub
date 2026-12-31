@@ -73,7 +73,7 @@ function fixture(title = "Guard retrofit") {
     planned_start_date: null,
     planned_end_date: null,
   };
-  const second = {
+  const second: Row = {
     ...project,
     id: randomUUID(),
     project_number: other,
@@ -299,7 +299,7 @@ describe("project success measure", () => {
       value(
         await first.prepare([
           "Add a metric called Scrap",
-          option("Which CI Project?", offered.value),
+          option("Which CI Project?", offered.value!),
         ]),
       ).projectId,
     ).toBe(first.project.id);
@@ -356,8 +356,8 @@ describe("project success measure", () => {
               await checks(
                 LIFECYCLE_REQUEST_OPENINGS[
                   i % LIFECYCLE_REQUEST_OPENINGS.length
-                ] +
-                  separators[i % separators.length] +
+                ]! +
+                  separators[i % separators.length]! +
                   req +
                   separators[(i + 3) % separators.length] +
                   LIFECYCLE_REQUEST_ENDINGS[

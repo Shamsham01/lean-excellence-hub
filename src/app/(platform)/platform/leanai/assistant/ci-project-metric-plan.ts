@@ -1,7 +1,10 @@
 import "server-only";
 import { randomBytes } from "node:crypto";
 import type { Database } from "@/platform/supabase/database.types";
-import type { WorkspaceProjectMetricProposal } from "@/platform/ai/workspace-interactive";
+import type {
+  WorkspaceProjectMetricProposal,
+  WorkspaceQuestionCard,
+} from "@/platform/ai/workspace-interactive";
 import { projectStatusLabel } from "@/lib/projects/status";
 import {
   type CiProjectAccessContext,
@@ -484,10 +487,8 @@ function requestFrom(
       }
       const change = fieldCorrection(value);
       if (change && !/what should the success measure/i.test(prompt)) {
-        r[change.field] =
-          change.field === "name"
-            ? authored(change.value)
-            : optionalValue(change.value, change.field);
+        if (change.field === "name") r.name = authored(change.value);
+        else r[change.field] = optionalValue(change.value, change.field);
       } else if (
         /what should the success measure|measure.*be called|name.*160/i.test(
           prompt,
@@ -511,10 +512,8 @@ function requestFrom(
     }
     const change = fieldCorrection(text);
     if (r && change) {
-      r[change.field] =
-        change.field === "name"
-          ? authored(change.value)
-          : optionalValue(change.value, change.field);
+      if (change.field === "name") r.name = authored(change.value);
+      else r[change.field] = optionalValue(change.value, change.field);
       continue;
     }
     // An explicit answer to the name question is authored text. The only
@@ -646,9 +645,21 @@ function projectQuestion(catalogue: Catalogue) {
     choices(catalogue),
   );
 }
+type MetricPrepareResult =
+  | { ok: false; message: string; questionCard?: WorkspaceQuestionCard }
+  | {
+      ok: true;
+      ciProjectMetricPlan: CiProjectMetricPlan;
+      preview: {
+        title: string;
+        target: string;
+        changes: { label: string; value: string }[];
+        note: string;
+      };
+    };
 export async function prepareWorkspaceCiProjectMetric(
   c: Context & { userTexts: readonly string[]; awaiting?: string | null },
-) {
+): Promise<MetricPrepareResult> {
   try {
     const { site, unitIds } = await scope(c, true);
     const catalogue = await loadCiProjectCatalogue(c, unitIds);

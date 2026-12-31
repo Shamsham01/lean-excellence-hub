@@ -2839,16 +2839,13 @@ describe("dedicated workspace action", () => {
           },
         ],
       };
-      metric.mockReset().mockResolvedValue({
-        ok: false,
+      const ask = {
+        ok: false as const,
         message: "Need an answer",
         questionCard,
-      });
-      charter.mockReset().mockResolvedValue({
-        ok: false,
-        message: "Need an answer",
-        questionCard,
-      });
+      };
+      metric.mockReset().mockResolvedValue(ask);
+      charter.mockReset().mockResolvedValue(ask);
       const result = await sendLeanAiAssistantMessageAction({
         pathname: "/platform/leanai",
         message: request,
