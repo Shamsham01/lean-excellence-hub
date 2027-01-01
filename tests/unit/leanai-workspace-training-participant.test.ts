@@ -654,6 +654,18 @@ describe("Step 43 routing review", () => {
       expect(r.kind, request).toBe("project");
       expect(await trainingParticipantRoutingIntent(f.c, request)).toBe(false);
     }
+    for (const names of [
+      "Scrap rate and Defects",
+      "Scrap rate, Defects",
+      "Scrap rate AND Defects",
+    ]) {
+      expect(
+        await trainingParticipantRoute(
+          f.c,
+          "Add success measures " + names + " to Session redesign",
+        ),
+      ).toEqual({ kind: "none" });
+    }
     expect(
       await trainingParticipantRoutingIntent(
         f.c,

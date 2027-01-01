@@ -391,7 +391,7 @@ export async function trainingParticipantRoute(
   )
     return { kind: "project" };
   if (
-    /^add\s+(?:(?:an?|the)\s+)?(?:new\s+)?(?:action|success measure|measure|metric|kpi|containment|hypothesis|countermeasure|team member|finding|observation|note|criterion|lesson|current condition|sustain plan|benefit|evidence|training session)\b/i.test(
+    /^add\s+(?:(?:an?|the)\s+)?(?:new\s+)?(?:actions?|success measures?|measures?|metrics?|kpis?|containments?|hypothesis|hypotheses|countermeasures?|team members?|findings?|observations?|notes?|criterion|criteria|lessons?|current condition|sustain plan|benefits?|evidence|training sessions?|training courses?|training requirements?|training curricula|training curriculum|training completions?)\b/i.test(
       unquoted,
     )
   )
