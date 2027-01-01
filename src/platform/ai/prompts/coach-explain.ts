@@ -116,6 +116,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             "project.edit_charter",
             "project.add_metric",
             "project.record_measurement",
+            "training.add_session_participant",
             ...WORKSPACE_BENEFIT_LIFECYCLE_TYPES,
             ...WORKSPACE_GEMBA_WALK_TYPES,
             "problem_solving.create_countermeasure",
@@ -361,6 +362,9 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             }),
             target: NULLABLE_TEXT,
           }),
+        ),
+        training_participant: nullable(
+          strictObject({ session: NULLABLE_TEXT, person: NULLABLE_TEXT }),
         ),
         project_measurement: nullable(
           strictObject({

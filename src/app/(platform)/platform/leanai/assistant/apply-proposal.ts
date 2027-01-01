@@ -1,4 +1,10 @@
 import {
+  applyWorkspaceTrainingParticipant,
+  validateTrainingParticipantReceipt,
+  trainingParticipantCancelledSince,
+  type TrainingParticipantPlan,
+} from "./training-session-participant-plan";
+import {
   applyWorkspaceCiProjectMeasurement,
   validateCiProjectMeasurementReceipt,
   type CiProjectMeasurementPlan,
@@ -141,6 +147,7 @@ import {
   isWorkspaceProjectCharterProposal,
   isWorkspaceProjectMetricProposal,
   isWorkspaceProjectMeasurementProposal,
+  isWorkspaceTrainingParticipantProposal,
   isWorkspaceBenefitLifecycleProposal,
   isWorkspaceGembaWalkProposal,
   type WorkspaceRecordProposal,
@@ -245,6 +252,7 @@ export type Created = {
     | "project_charter_updated"
     | "project_metric_added"
     | "project_measurement_recorded"
+    | "training_participant_added"
     | "project_approved"
     | "project_started"
     | "project_returned_to_draft"
@@ -377,6 +385,7 @@ export function signWorkspaceApproval(
     ciProjectCharterPlan?: CiProjectCharterPlan;
     ciProjectMetricPlan?: CiProjectMetricPlan;
     ciProjectMeasurementPlan?: CiProjectMeasurementPlan;
+    trainingParticipantPlan?: TrainingParticipantPlan;
     benefitLifecyclePlan?: BenefitLifecyclePlan;
     gembaWalkPlan?: GembaWalkPlan;
     caseActivationPlan?: CaseActivationPlan;
@@ -398,6 +407,21 @@ export function signWorkspaceApproval(
   const proposal = parseWorkspaceRecordProposal(binding.proposal);
   if (!proposal) return null;
   const expiresAt = Date.now() + TTL_MS;
+  if (isWorkspaceTrainingParticipantProposal(proposal)) {
+    const plan = options?.trainingParticipantPlan;
+    if (
+      !plan ||
+      plan.operation !== "add_session_participant" ||
+      Buffer.byteLength(JSON.stringify(plan)) > 36000
+    )
+      return null;
+    return signPayloadToken(
+      { ...binding, proposal },
+      expiresAt,
+      "training/add_session_participant",
+      plan,
+    );
+  }
   if (isWorkspaceProjectMeasurementProposal(proposal)) {
     const plan = options?.ciProjectMeasurementPlan;
     if (
@@ -968,6 +992,14 @@ export async function applyValidatedWorkspaceProposal({
     proposal.type === "action.update"
       ? readPayloadToken(binding, input.approvalToken, "action/update", 64000)
       : null;
+  const trainingToken = isWorkspaceTrainingParticipantProposal(proposal)
+    ? readPayloadToken(
+        binding,
+        input.approvalToken,
+        "training/add_session_participant",
+        64000,
+      )
+    : null;
   const measurementToken = isWorkspaceProjectMeasurementProposal(proposal)
     ? readPayloadToken(
         binding,
@@ -1210,99 +1242,102 @@ export async function applyValidatedWorkspaceProposal({
         64_000,
       )
     : null;
-  const expiresAt = isWorkspaceBenefitLifecycleProposal(proposal)
-    ? benefitLifecycleToken?.expiresAt
-    : isWorkspaceProjectLifecycleProposal(proposal)
-      ? ciProjectLifecycleToken?.expiresAt
-      : isWorkspaceCiProjectBenefitProposal(proposal)
-        ? ciProjectBenefitToken?.expiresAt
-        : isWorkspaceLeanMaturityProposal(proposal)
-          ? maturityToken?.expiresAt
-          : isWorkspaceGembaWalkProposal(proposal)
-            ? gembaWalkToken?.expiresAt
-            : isWorkspaceFiveSAuditProposal(proposal)
-              ? fiveSAuditToken?.expiresAt
-              : isWorkspaceCaseSustainClosureProposal(proposal)
-                ? sustainClosureToken?.expiresAt
-                : isWorkspaceCauseCountermeasureDecisionProposal(proposal)
-                  ? causeDecisionToken?.expiresAt
-                  : isWorkspaceHypothesisTestProposal(proposal)
-                    ? hypothesisTestToken?.expiresAt
-                    : proposal.type === "problem_solving.create_action"
-                      ? problemSolvingActionToken?.expiresAt
-                      : proposal.type === "problem_solving.move_stage"
-                        ? stageMoveToken?.expiresAt
-                        : proposal.type === "problem_solving.activate_case"
-                          ? caseActivationToken?.expiresAt
-                          : proposal.type ===
-                              "problem_solving.create_countermeasure"
-                            ? countermeasureToken?.expiresAt
+  const expiresAt = isWorkspaceTrainingParticipantProposal(proposal)
+    ? trainingToken?.expiresAt
+    : isWorkspaceBenefitLifecycleProposal(proposal)
+      ? benefitLifecycleToken?.expiresAt
+      : isWorkspaceProjectLifecycleProposal(proposal)
+        ? ciProjectLifecycleToken?.expiresAt
+        : isWorkspaceCiProjectBenefitProposal(proposal)
+          ? ciProjectBenefitToken?.expiresAt
+          : isWorkspaceLeanMaturityProposal(proposal)
+            ? maturityToken?.expiresAt
+            : isWorkspaceGembaWalkProposal(proposal)
+              ? gembaWalkToken?.expiresAt
+              : isWorkspaceFiveSAuditProposal(proposal)
+                ? fiveSAuditToken?.expiresAt
+                : isWorkspaceCaseSustainClosureProposal(proposal)
+                  ? sustainClosureToken?.expiresAt
+                  : isWorkspaceCauseCountermeasureDecisionProposal(proposal)
+                    ? causeDecisionToken?.expiresAt
+                    : isWorkspaceHypothesisTestProposal(proposal)
+                      ? hypothesisTestToken?.expiresAt
+                      : proposal.type === "problem_solving.create_action"
+                        ? problemSolvingActionToken?.expiresAt
+                        : proposal.type === "problem_solving.move_stage"
+                          ? stageMoveToken?.expiresAt
+                          : proposal.type === "problem_solving.activate_case"
+                            ? caseActivationToken?.expiresAt
                             : proposal.type ===
-                                "problem_solving.create_hypothesis"
-                              ? hypothesisToken?.expiresAt
+                                "problem_solving.create_countermeasure"
+                              ? countermeasureToken?.expiresAt
                               : proposal.type ===
-                                  "problem_solving.create_current_condition_item"
-                                ? currentConditionItemToken?.expiresAt
+                                  "problem_solving.create_hypothesis"
+                                ? hypothesisToken?.expiresAt
                                 : proposal.type ===
-                                    "problem_solving.create_containment"
-                                  ? containmentToken?.expiresAt
+                                    "problem_solving.create_current_condition_item"
+                                  ? currentConditionItemToken?.expiresAt
                                   : proposal.type ===
-                                      "benefit.create_standalone"
-                                    ? standaloneBenefitToken?.expiresAt
-                                    : proposal.type === "project.create_action"
-                                      ? projectActionToken?.expiresAt
+                                      "problem_solving.create_containment"
+                                    ? containmentToken?.expiresAt
+                                    : proposal.type ===
+                                        "benefit.create_standalone"
+                                      ? standaloneBenefitToken?.expiresAt
                                       : proposal.type ===
-                                          "project.create_benefit"
-                                        ? projectBenefitToken?.expiresAt
+                                          "project.create_action"
+                                        ? projectActionToken?.expiresAt
                                         : proposal.type ===
-                                            "suggestion.create_action"
-                                          ? suggestionActionToken?.expiresAt
+                                            "project.create_benefit"
+                                          ? projectBenefitToken?.expiresAt
                                           : proposal.type ===
-                                              "suggestion.create_project"
-                                            ? suggestionProjectToken?.expiresAt
+                                              "suggestion.create_action"
+                                            ? suggestionActionToken?.expiresAt
                                             : proposal.type ===
-                                                "suggestion.implement"
-                                              ? suggestionImplementToken?.expiresAt
+                                                "suggestion.create_project"
+                                              ? suggestionProjectToken?.expiresAt
                                               : proposal.type ===
-                                                  "recognition.award"
-                                                ? recognitionAwardToken?.expiresAt
+                                                  "suggestion.implement"
+                                                ? suggestionImplementToken?.expiresAt
                                                 : proposal.type ===
-                                                    "suggestion.review"
-                                                  ? suggestionReviewToken?.expiresAt
+                                                    "recognition.award"
+                                                  ? recognitionAwardToken?.expiresAt
                                                   : proposal.type ===
-                                                      "schedule.update"
-                                                    ? scheduleUpdateToken?.expiresAt
+                                                      "suggestion.review"
+                                                    ? suggestionReviewToken?.expiresAt
                                                     : proposal.type ===
-                                                        "schedule.create"
-                                                      ? scheduleToken?.expiresAt
+                                                        "schedule.update"
+                                                      ? scheduleUpdateToken?.expiresAt
                                                       : proposal.type ===
-                                                          "action.update"
-                                                        ? actionUpdateToken?.expiresAt
+                                                          "schedule.create"
+                                                        ? scheduleToken?.expiresAt
                                                         : proposal.type ===
-                                                            "unit.update"
-                                                          ? updateToken?.expiresAt
-                                                          : setupPurpose
-                                                            ? setupToken?.expiresAt
-                                                            : proposal.type ===
-                                                                "unit.create"
-                                                              ? (hierarchyToken?.expiresAt ??
-                                                                unitToken?.expiresAt)
-                                                              : isWorkspaceProjectCharterProposal(
-                                                                    proposal,
-                                                                  )
-                                                                ? charterToken?.expiresAt
-                                                                : isWorkspaceProjectMetricProposal(
+                                                            "action.update"
+                                                          ? actionUpdateToken?.expiresAt
+                                                          : proposal.type ===
+                                                              "unit.update"
+                                                            ? updateToken?.expiresAt
+                                                            : setupPurpose
+                                                              ? setupToken?.expiresAt
+                                                              : proposal.type ===
+                                                                  "unit.create"
+                                                                ? (hierarchyToken?.expiresAt ??
+                                                                  unitToken?.expiresAt)
+                                                                : isWorkspaceProjectCharterProposal(
                                                                       proposal,
                                                                     )
-                                                                  ? metricToken?.expiresAt
-                                                                  : isWorkspaceProjectMeasurementProposal(
+                                                                  ? charterToken?.expiresAt
+                                                                  : isWorkspaceProjectMetricProposal(
                                                                         proposal,
                                                                       )
-                                                                    ? measurementToken?.expiresAt
-                                                                    : verifyToken(
-                                                                        binding,
-                                                                        input.approvalToken,
-                                                                      );
+                                                                    ? metricToken?.expiresAt
+                                                                    : isWorkspaceProjectMeasurementProposal(
+                                                                          proposal,
+                                                                        )
+                                                                      ? measurementToken?.expiresAt
+                                                                      : verifyToken(
+                                                                          binding,
+                                                                          input.approvalToken,
+                                                                        );
   if (!expiresAt)
     return {
       ok: false,
@@ -1412,7 +1447,8 @@ export async function applyValidatedWorkspaceProposal({
     membershipId,
     input.sessionId,
     input.proposalKey,
-    ...(isWorkspaceHypothesisTestProposal(proposal) ||
+    ...(isWorkspaceTrainingParticipantProposal(proposal) ||
+    isWorkspaceHypothesisTestProposal(proposal) ||
     isWorkspaceCauseCountermeasureDecisionProposal(proposal) ||
     isWorkspaceCaseSustainClosureProposal(proposal) ||
     isWorkspaceFiveSAuditProposal(proposal) ||
@@ -1431,6 +1467,59 @@ export async function applyValidatedWorkspaceProposal({
     return { ok: false, message: "This proposal is still being saved." };
   inFlight.add(key);
   try {
+    if (isWorkspaceTrainingParticipantProposal(proposal)) {
+      const plan = trainingToken?.values as TrainingParticipantPlan | undefined;
+      if (
+        !plan ||
+        plan.operation !== "add_session_participant" ||
+        Buffer.byteLength(JSON.stringify(plan)) > 36000 ||
+        input.setupRetryToken ||
+        input.draftRetryToken ||
+        input.unitRetryToken ||
+        trainingParticipantCancelledSince(sessionDetail, input.turnId)
+      )
+        return {
+          ok: false,
+          message:
+            "This training participant approval is no longer valid. Request a new proposal.",
+        };
+      const context = {
+        supabase,
+        site,
+        organisationId,
+        membershipId,
+        proposal,
+      };
+      const receipt = receipts.get(key);
+      if (receipt?.result && receipt.expiresAt > Date.now()) {
+        const allowed = await validateTrainingParticipantReceipt(
+          context,
+          plan,
+          receipt.result.id,
+        );
+        if (!allowed.ok) return allowed;
+        return { ...receipt.result, ...allowed, alreadyCreated: true };
+      }
+      const applied = await applyWorkspaceTrainingParticipant(
+        context,
+        plan,
+        input.approvalToken,
+      );
+      if (!applied.ok) return applied;
+      const result: Created = {
+        ...applied,
+        recordType: "training_participant_added",
+      };
+      remember(key, { expiresAt, result });
+      for (const path of [
+        "/platform/training",
+        "/platform/training/sessions",
+        applied.href,
+        "/platform/leanai",
+      ])
+        revalidatePath(path);
+      return result;
+    }
     if (isWorkspaceProjectMeasurementProposal(proposal)) {
       const plan = measurementToken?.values as
         CiProjectMeasurementPlan | undefined;

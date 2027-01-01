@@ -160,6 +160,15 @@ vi.mock(
   }),
 );
 vi.mock(
+  "@/app/(platform)/platform/leanai/assistant/training-session-participant-plan",
+  async (original) => ({
+    ...(await original<
+      typeof import("@/app/(platform)/platform/leanai/assistant/training-session-participant-plan")
+    >()),
+    prepareWorkspaceTrainingParticipant: vi.fn(),
+  }),
+);
+vi.mock(
   "@/app/(platform)/platform/leanai/assistant/ci-project-metric-plan",
   async (original) => ({
     ...(await original<
@@ -3072,6 +3081,87 @@ describe("dedicated workspace action", () => {
     expect(planner).not.toHaveBeenCalled();
   });
   it.each([
+    ["training_participant_session", "Fire safety"],
+    ["training_participant_person", "Sam Jones"],
+    [
+      "training_participant_person",
+      "My answers: 1) Who should I add? → Sam Jones",
+    ],
+    ["training_participant_person", "Cancel that"],
+    [
+      "training_participant_person",
+      "Could you change the person to Alex Owner?",
+    ],
+  ] as const)(
+    "routes pending training participant %s %s",
+    async (field, followup) => {
+      const { sendLeanAiAssistantMessageAction } = await setup(false);
+      const planner = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/training-session-participant-plan")
+        ).prepareWorkspaceTrainingParticipant,
+      );
+      const request = "Add a training participant";
+      planner.mockReset().mockResolvedValue({
+        ok: false,
+        message: "Need an answer",
+        questionCard: {
+          questions: [
+            {
+              id: "q",
+              field_key: field,
+              prompt: "Please answer",
+              options: [],
+              allow_custom: true,
+            },
+          ],
+        },
+      });
+      const first = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: request,
+      });
+      expect(first).toMatchObject({
+        ok: true,
+        envelope: { question_card: { questions: [{ field_key: field }] } },
+      });
+      const detail = coachSessionDetail("site-current");
+      detail.messages[0]!.content = request;
+      detail.messages.push({
+        id: "assistant-1",
+        role: "assistant",
+        content: "Need an answer",
+        created_at: "2026-10-02T12:00:01.000Z",
+      });
+      const previous = rpc.getMockImplementation()!;
+      rpc.mockImplementation(async (name, ...args) =>
+        name === "get_ai_session_detail"
+          ? { data: detail, error: null }
+          : previous(name, ...args),
+      );
+      planner.mockReset().mockResolvedValue({
+        ok: false,
+        message: "Training participant answer reached",
+      });
+      await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: followup,
+        sessionId: "session-1",
+      });
+      expect(planner).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userTexts: expect.arrayContaining([request, followup]),
+          awaiting: field,
+        }),
+      );
+      expect(
+        rpc.mock.calls.some(
+          ([name]) => name === "add_training_session_participant",
+        ),
+      ).toBe(false);
+    },
+  );
+  it.each([
     ["project_measurement_target", "PROJ-2026-0001"],
     [
       "project_measurement_measure",
@@ -3225,6 +3315,17 @@ describe("dedicated workspace action", () => {
       "What operators need",
     ],
     ["project_metric_target", "Add a measure", "PROJ-2026-0001"],
+    [
+      "project_metric_confirmation",
+      "Add a measure to PROJ-2026-0001",
+      "Yes, use it as the name",
+    ],
+    [
+      "project_metric_confirmation",
+      "Add a measure to PROJ-2026-0001",
+      "No, set the unit",
+    ],
+    ["project_metric_unit", "Add a measure to PROJ-2026-0001", "kg"],
     [
       "project_metric_name",
       "Add a measure to PROJ-2026-0001",

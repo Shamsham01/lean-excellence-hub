@@ -540,13 +540,23 @@ describe("project success measure", () => {
                 null,
                 "project_metric_name",
               );
-              const numberPrompt = prompt(pending)!;
+              const ambiguousPrompt = prompt(pending)!;
+              expect(ambiguousPrompt, reply).toMatch(
+                /^Is “.*” the name of the success measure\?$/,
+              );
+              const choice = option(ambiguousPrompt, "No, set the " + field);
+              const fieldQuestion = await f.prepare(
+                [start, reply, choice],
+                null,
+                "project_metric_confirmation",
+              );
+              const numberPrompt = prompt(fieldQuestion)!;
               expect(numberPrompt, reply).toBe(
                 "Enter a number such as 12 or 4.5.",
               );
               rows++;
               for (const corrected of ["4.50", option(numberPrompt, "4.50")]) {
-                const history = [start, reply, corrected];
+                const history = [start, reply, choice, corrected];
                 expect(
                   prompt(
                     await f.prepare(history, null, "project_metric_number"),
@@ -588,6 +598,186 @@ describe("project success measure", () => {
       expect(f.rpc).not.toHaveBeenCalled();
     }
     console.info("Step 42 labelled optional answer rows:", rows);
+  }, 30000);
+
+  it("Step 43 ambiguity, incomplete decimal and guided courtesy matrix", async () => {
+    let rows = 0;
+    for (const target of [number, "Guard retrofit"]) {
+      const f = fixture();
+      const start = "Add a success measure to " + target;
+      const namePrompt = prompt(await f.prepare(start))!;
+      for (const [name, field, key, fieldValue] of [
+        ["Unit of measure", "unit", "unit", "kg"],
+        ["Target to actual variance", "target", "targetValue", "10"],
+        ["Target is too high", "target", "targetValue", "10"],
+        ["Baseline of production", "baseline", "baseline", "4.5"],
+        ["unit = twenty characters here", "unit", "unit", "%"],
+        ["unit: longerthan12chars", "unit", "unit", "kg"],
+      ] as const) {
+        for (const reply of [name, option(namePrompt, name)]) {
+          const pending = await f.prepare(
+            [start, reply],
+            null,
+            "project_metric_name",
+          );
+          const q = prompt(pending)!;
+          expect(q).toBe(`Is “${name}” the name of the success measure?`);
+          rows++;
+          for (const choice of [
+            "Yes",
+            option(q, "Yes"),
+            "Yes, use it as the name",
+            option(q, "Yes, use it as the name"),
+          ]) {
+            const plan = value(
+              await f.prepare(
+                [start, reply, choice],
+                null,
+                "project_metric_confirmation",
+              ),
+            );
+            expect(plan.name).toBe(name);
+            expect(plan[key]).toBeNull();
+            rows++;
+          }
+          for (const choice of [
+            "No",
+            option(q, "No"),
+            "No, set the " + field,
+            option(q, "No, set the " + field),
+          ]) {
+            const ask = await f.prepare(
+              [start, reply, choice],
+              null,
+              "project_metric_confirmation",
+            );
+            expect(prompt(ask)).toBe(
+              field === "unit"
+                ? "What unit should I use?"
+                : "Enter a number such as 12 or 4.5.",
+            );
+            rows++;
+            if (field !== "unit") {
+              for (const invalid of ["7.", option(prompt(ask)!, "7.")]) {
+                expect(
+                  prompt(
+                    await f.prepare(
+                      [start, reply, choice, invalid],
+                      null,
+                      "project_metric_number",
+                    ),
+                  ),
+                ).toBe("Enter a number such as 12 or 4.5.");
+                rows++;
+              }
+            }
+            for (const answer of [
+              fieldValue,
+              option(prompt(ask)!, fieldValue),
+            ]) {
+              const history = [start, reply, choice, answer];
+              expect(
+                prompt(
+                  await f.prepare(
+                    history,
+                    null,
+                    field === "unit"
+                      ? "project_metric_unit"
+                      : "project_metric_number",
+                  ),
+                ),
+              ).toBe(namePrompt);
+              const plan = value(
+                await f.prepare(
+                  [...history, "Scrap rate"],
+                  null,
+                  "project_metric_name",
+                ),
+              );
+              expect(plan.name).toBe("Scrap rate");
+              expect(plan[key]).toBe(fieldValue);
+              rows++;
+            }
+          }
+        }
+      }
+      for (const [field, key] of [
+        ["baseline", "baseline"],
+        ["target", "targetValue"],
+      ] as const) {
+        for (const n of ["7.", "7.0", "7.50"]) {
+          const reply = field + " is " + n;
+          for (const text of [reply, option(namePrompt, reply)]) {
+            const history = [start, text];
+            const q = prompt(
+              await f.prepare(history, null, "project_metric_name"),
+            );
+            expect(q).toBe(
+              n === "7." ? "Enter a number such as 12 or 4.5." : namePrompt,
+            );
+            const planHistory = n === "7." ? [...history, "7.0"] : history;
+            expect(
+              value(
+                await f.prepare(
+                  [...planHistory, "Scrap rate"],
+                  null,
+                  "project_metric_name",
+                ),
+              )[key],
+            ).toBe(n === "7." ? "7.0" : n);
+            rows++;
+          }
+          for (const history of [
+            [start + ", " + reply],
+            [proposal("Scrap rate", target) + ", " + reply],
+            [proposal("Scrap rate", target), "Set " + field + " to " + n],
+            [
+              proposal("Scrap rate", target) + ", " + field + ": wrong",
+              option(
+                "Enter a number such as 12 or 4.5.",
+                "Set " + field + " to " + n,
+              ),
+            ],
+          ]) {
+            const result = await f.prepare(history);
+            if (n === "7.")
+              expect(prompt(result)).toBe("Enter a number such as 12 or 4.5.");
+            else if (history[0]!.startsWith(start))
+              expect(prompt(result)).toBe(namePrompt);
+            else expect(value(result)[key]).toBe(n);
+            rows++;
+          }
+        }
+      }
+      for (const [reply, expected] of [
+        ["Please use Unit price", "Unit price"],
+        ["Could you use Unit price", "Unit price"],
+        ["Please call it Unit price", "Unit price"],
+        ["Could you name it Unit price", "Unit price"],
+        ["“Please use Unit price”", "Please use Unit price"],
+        ["Please set target to 10", null],
+      ] as const) {
+        for (const text of [reply, option(namePrompt, reply)]) {
+          const history = [start, text];
+          const result = await f.prepare(history, null, "project_metric_name");
+          if (expected === null) {
+            expect(prompt(result)).toBe(namePrompt);
+            expect(
+              value(
+                await f.prepare(
+                  [...history, "Scrap rate"],
+                  null,
+                  "project_metric_name",
+                ),
+              ).targetValue,
+            ).toBe("10");
+          } else expect(value(result).name).toBe(expected);
+          rows++;
+        }
+      }
+      expect(f.rpc).not.toHaveBeenCalled();
+    }
+    console.info("Step 43 metric leftovers rows:", rows);
   }, 30000);
 
   it("Step 42 joined measure names require confirmation unless quoted", async () => {

@@ -2283,6 +2283,13 @@ describe("LeanAI Workspace", () => {
       "Approve & Add Measure",
     ],
     [
+      "add_session_participant",
+      "training_participant",
+      "training_participant_added",
+      "Training participant added",
+      "Approve & Add Participant",
+    ],
+    [
       "record_measurement",
       "project_measurement",
       "project_measurement_recorded",
@@ -2377,28 +2384,36 @@ describe("LeanAI Workspace", () => {
     "renders CI Project operation %s with explicit approval",
     async (op, key, recordType, title, button) => {
       const proposal = {
-        type: (key === "benefit_lifecycle" ? "benefit." : "project.") + op,
-        [key]: {
-          target: "Yield improvement",
-          ...(key === "project_lifecycle" || key === "benefit_lifecycle"
-            ? { action: op }
-            : key === "project_charter"
-              ? { field: "objective", value: "Cut scrap." }
-              : key === "project_metric"
-                ? {
-                    name: "Yield per shift",
-                    unit: "kg",
-                    baseline: "-4.50",
-                    target_value: null,
-                  }
-                : key === "project_measurement"
-                  ? {
-                      measure: "Yield per shift",
-                      value: "-4.50",
-                      measured_on: null,
-                    }
-                  : {}),
-        },
+        type:
+          (key === "training_participant"
+            ? "training."
+            : key === "benefit_lifecycle"
+              ? "benefit."
+              : "project.") + op,
+        [key]:
+          key === "training_participant"
+            ? { session: "Fire safety", person: "Sam Jones" }
+            : {
+                target: "Yield improvement",
+                ...(key === "project_lifecycle" || key === "benefit_lifecycle"
+                  ? { action: op }
+                  : key === "project_charter"
+                    ? { field: "objective", value: "Cut scrap." }
+                    : key === "project_metric"
+                      ? {
+                          name: "Yield per shift",
+                          unit: "kg",
+                          baseline: "-4.50",
+                          target_value: null,
+                        }
+                      : key === "project_measurement"
+                        ? {
+                            measure: "Yield per shift",
+                            value: "-4.50",
+                            measured_on: null,
+                          }
+                        : {}),
+              },
       };
       const lifecycleNote =
         op === "record_measurement"
@@ -2437,9 +2452,11 @@ describe("LeanAI Workspace", () => {
           ? { warning: "The receipt cannot prove who submitted it." }
           : {}),
         href:
-          key === "benefit_lifecycle"
-            ? "/platform/benefits/test"
-            : "/platform/projects/test",
+          key === "training_participant"
+            ? "/platform/training/sessions/test"
+            : key === "benefit_lifecycle"
+              ? "/platform/benefits/test"
+              : "/platform/projects/test",
       });
       mount();
       await ask("CI Project request", "Review CI Project");
@@ -2458,13 +2475,19 @@ describe("LeanAI Workspace", () => {
       expect(
         card.getByRole("link", {
           name:
-            key === "benefit_lifecycle" ? "Open Benefit" : "Open CI Project",
+            key === "training_participant"
+              ? "Open training session"
+              : key === "benefit_lifecycle"
+                ? "Open Benefit"
+                : "Open CI Project",
         }),
       ).toHaveAttribute(
         "href",
-        key === "benefit_lifecycle"
-          ? "/platform/benefits/test"
-          : "/platform/projects/test",
+        key === "training_participant"
+          ? "/platform/training/sessions/test"
+          : key === "benefit_lifecycle"
+            ? "/platform/benefits/test"
+            : "/platform/projects/test",
       );
     },
   );
