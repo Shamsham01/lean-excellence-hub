@@ -367,6 +367,9 @@ describe("public marketing homepage", () => {
     expect(
       within(footer).getByText(/© \d{4} Lean Excellence Hub/),
     ).toBeInTheDocument();
+    expect(
+      within(footer).getByRole("link", { name: "Demo booking privacy" }),
+    ).toHaveAttribute("href", "/privacy/demo-bookings");
   });
 
   it("makes the skip-link target focusable", () => {

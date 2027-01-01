@@ -61,6 +61,9 @@ export function MarketingFooter() {
               <li>
                 <Link href="/terms">Terms</Link>
               </li>
+              <li>
+                <Link href="/privacy/demo-bookings">Demo booking privacy</Link>
+              </li>
             </ul>
           </div>
         </div>
