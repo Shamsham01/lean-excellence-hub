@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { computePortfolioMetrics } from "@/lib/projects/portfolio-metrics";
 import type { ProjectPortfolioItem } from "@/lib/projects/types";
@@ -78,15 +78,26 @@ describe("portfolio metrics helper", () => {
   ];
 
   it("aggregates active, on hold, overdue, and completed YTD counts", () => {
-    const metrics = computePortfolioMetrics(items, 4, 2);
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 31, 12));
+      const metrics = computePortfolioMetrics(items, 4, 2);
 
-    expect(metrics).toEqual({
-      active: 1,
-      onHold: 1,
-      overdue: 2,
-      completedYtd: 1,
-      meetingTarget: 2,
-      openActions: 4,
-    });
+      expect(metrics).toEqual({
+        active: 1,
+        onHold: 1,
+        overdue: 2,
+        completedYtd: 1,
+        meetingTarget: 2,
+        openActions: 4,
+      });
+      vi.setSystemTime(new Date(2027, 0, 1, 12));
+      expect(computePortfolioMetrics(items, 4, 2)).toEqual({
+        ...metrics,
+        completedYtd: 0,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
