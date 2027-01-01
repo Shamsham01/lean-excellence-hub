@@ -1,6 +1,7 @@
 import {
   prepareWorkspaceTrainingParticipant,
-  trainingParticipantRoutingIntent,
+  trainingParticipantRoute,
+  trainingProjectPrompt,
   trainingParticipantCorrection,
   trainingParticipantFollowup,
   trainingParticipantWithdrawal,
@@ -655,6 +656,7 @@ const pendingProjectWrites = new Map<
       | "complete"
       | "cancel";
     awaitingOutcome?: boolean;
+    teamTexts?: string[];
     until: number;
   }
 >();
@@ -667,7 +669,16 @@ const pendingBenefitWrites = new Map<
 >();
 const pendingTrainingWrites = new Map<
   string,
-  { awaiting: string | null; until: number; approvalTurnId?: string }
+  {
+    awaiting: string | null;
+    until: number;
+    approvalTurnId?: string;
+    selectedTexts?: string[];
+  }
+>();
+const pendingTrainingProjects = new Map<
+  string,
+  { request: string; projectRequest: string | null; until: number }
 >();
 const pendingMeasurementWrites = new Map<
   string,
@@ -898,6 +909,26 @@ export async function sendLeanAiAssistantMessage(
         turn,
       ]);
     const projectReadKey = projectTurnKey(lastTurn);
+    const direct = (message: string, href?: string) => ({
+      ok: true as const,
+      sessionId: resolved.sessionId,
+      modelClass: "economy" as const,
+      externalSources: [],
+      usedWebSearch: false,
+      envelope: {
+        message,
+        permission_note: null,
+        follow_up_prompts: [],
+        suggested_next_step: href
+          ? {
+              label: href.includes("/results/")
+                ? "Open official result"
+                : "Open Maturity assessment",
+              route: href,
+            }
+          : null,
+      },
+    });
     for (const [key, value] of pendingProjectWrites) {
       if (value.until < Date.now()) pendingProjectWrites.delete(key);
     }
@@ -911,10 +942,97 @@ export async function sendLeanAiAssistantMessage(
       if (value.until < Date.now()) pendingTrainingWrites.delete(key);
     const pendingTraining = pendingTrainingWrites.get(projectReadKey);
     pendingTrainingWrites.delete(projectReadKey);
+    for (const [key, value] of pendingTrainingProjects)
+      if (value.until < Date.now()) pendingTrainingProjects.delete(key);
+    const pendingCollision = pendingTrainingProjects.get(projectReadKey);
+    pendingTrainingProjects.delete(projectReadKey);
+    const choice =
+      pendingCollision && dedicatedWorkspace && !hasAttachments
+        ? userAnswerTexts(message)
+            .map((v) => v.trim().toLowerCase())
+            .filter((v) => v === "ci project" || v === "training session")
+        : [];
+    const selected = choice.length === 1 ? choice[0] : null;
+    const route =
+      dedicatedWorkspace && !hasAttachments
+        ? await trainingParticipantRoute(
+            maturityContext,
+            selected && pendingCollision ? pendingCollision.request : message,
+          )
+        : { kind: "none" as const };
+    const questionCard = () => {
+      const response = direct(trainingProjectPrompt);
+      return {
+        ...response,
+        envelope: {
+          ...response.envelope,
+          question_card: {
+            questions: [
+              {
+                id: "training_project_module",
+                field_key: "training_participant_module" as const,
+                prompt: trainingProjectPrompt,
+                options: ["CI Project", "Training session"].map((value) => ({
+                  label: value,
+                  value,
+                })),
+                allow_custom: false,
+              },
+            ],
+          },
+        },
+      };
+    };
+    if (route.kind === "ambiguous" && !selected) {
+      // The new request supersedes an older guided write. This card itself
+      // is deterministic and has no persisted AI turn or approval.
+      pendingProjectWrites.delete(projectReadKey);
+      pendingBenefitWrites.delete(projectReadKey);
+      pendingMetricWrites.delete(projectReadKey);
+      pendingMeasurementWrites.delete(projectReadKey);
+      pendingCharterWrites.delete(projectReadKey);
+      pendingProjectReads.delete(projectReadKey);
+
+      pendingTrainingProjects.set(projectReadKey, {
+        request: message,
+        projectRequest: route.projectRequest,
+        until: Date.now() + 30 * 60 * 1000,
+      });
+      return questionCard();
+    }
+    if (
+      pendingCollision &&
+      !selected &&
+      /^My answers:/i.test(message) &&
+      message.includes(trainingProjectPrompt) &&
+      !trainingParticipantWithdrawal(message)
+    ) {
+      pendingTrainingProjects.set(projectReadKey, pendingCollision);
+      return questionCard();
+    }
+    if (pendingCollision && !selected && trainingParticipantWithdrawal(message))
+      return direct("OK, I won't make that change.");
+    if (selected === "ci project" && pendingCollision?.projectRequest === null)
+      return direct("Use the CI Project page to manage its team.");
+    const selectedTrainingTexts =
+      selected === "training session" && pendingCollision
+        ? [pendingCollision.request]
+        : pendingTraining?.selectedTexts
+          ? [...pendingTraining.selectedTexts, input.message || message]
+          : undefined;
+    const selectedProjectRequest =
+      selected === "ci project" && pendingCollision
+        ? pendingCollision.projectRequest
+        : selected !== "training session" && route.kind === "project"
+          ? route.projectRequest
+          : undefined;
     const requestedTrainingWrite =
       dedicatedWorkspace &&
       !hasAttachments &&
-      ((await trainingParticipantRoutingIntent(maturityContext, message)) ||
+      selected !== "ci project" &&
+      (selected === "training session" || route.kind !== "project") &&
+      (selected === "training session" ||
+        route.kind === "training" ||
         (!!pendingTraining &&
           ((!!pendingTraining.awaiting &&
             trainingParticipantFollowup(message)) ||
@@ -936,6 +1054,12 @@ export async function sendLeanAiAssistantMessage(
     pendingCharterWrites.delete(projectReadKey);
     const pendingWrite = pendingProjectWrites.get(projectReadKey);
     pendingProjectWrites.delete(projectReadKey);
+    const selectedTeamTexts = selectedProjectRequest
+      ? [selectedProjectRequest]
+      : pendingWrite?.teamTexts
+        ? [...pendingWrite.teamTexts, message]
+        : undefined;
+
     for (const [key, value] of pendingProjectReads) {
       if (value.until < Date.now()) pendingProjectReads.delete(key);
     }
@@ -1046,6 +1170,7 @@ export async function sendLeanAiAssistantMessage(
         ? ciProjectMeasurementFollowup(message)
         : null;
     const requestedMeasurementWrite =
+      !selectedProjectRequest &&
       !requestedTrainingWrite &&
       dedicatedWorkspace &&
       !hasAttachments &&
@@ -1069,6 +1194,7 @@ export async function sendLeanAiAssistantMessage(
       !requestedMeasurementWrite &&
       ciProjectMetricOutOfScope(message);
     const requestedMetricWrite =
+      !selectedProjectRequest &&
       dedicatedWorkspace &&
       !hasAttachments &&
       !projectRead &&
@@ -1085,6 +1211,7 @@ export async function sendLeanAiAssistantMessage(
             ciProjectMetricCorrection(message) ||
             ciProjectMetricWithdrawalRequest(message))));
     const requestedBenefitWrite =
+      !selectedProjectRequest &&
       dedicatedWorkspace &&
       !hasAttachments &&
       !projectRead &&
@@ -1107,6 +1234,7 @@ export async function sendLeanAiAssistantMessage(
               : null))
         : null;
     const newCharterRequest =
+      !selectedProjectRequest &&
       dedicatedWorkspace &&
       !hasAttachments &&
       !projectRead &&
@@ -1116,6 +1244,7 @@ export async function sendLeanAiAssistantMessage(
       !blockedMetricWrite &&
       (await ciProjectCharterRoutingIntent(maturityContext, message));
     const requestedCharterWrite =
+      !selectedProjectRequest &&
       dedicatedWorkspace &&
       !hasAttachments &&
       !projectRead &&
@@ -1141,19 +1270,23 @@ export async function sendLeanAiAssistantMessage(
       !requestedTrainingWrite &&
       !requestedMeasurementWrite &&
       !requestedMetricWrite
-        ? /^My answers:/i.test(message)
-          ? pendingLifecycle
-            ? (ciProjectLifecycleSelectedAction(message) ?? pendingLifecycle)
-            : (pendingWrite?.operation ?? null)
-          : ((ciProjectLifecycleHasOutcome(message) ? lifecycleRoute : null) ??
-            ciProjectWriteIntent(message) ??
-            lifecycleRoute ??
-            (pendingLifecycle &&
-            (ciProjectLifecycleCorrection(message) ||
-              (pendingWrite?.awaitingOutcome &&
-                !ciProjectLifecycleOtherModule(message)))
-              ? pendingLifecycle
-              : null))
+        ? selectedProjectRequest
+          ? "assign_team_member"
+          : /^My answers:/i.test(message)
+            ? pendingLifecycle
+              ? (ciProjectLifecycleSelectedAction(message) ?? pendingLifecycle)
+              : (pendingWrite?.operation ?? null)
+            : ((ciProjectLifecycleHasOutcome(message)
+                ? lifecycleRoute
+                : null) ??
+              ciProjectWriteIntent(message) ??
+              lifecycleRoute ??
+              (pendingLifecycle &&
+              (ciProjectLifecycleCorrection(message) ||
+                (pendingWrite?.awaitingOutcome &&
+                  !ciProjectLifecycleOtherModule(message)))
+                ? pendingLifecycle
+                : null))
         : null;
     if (
       message.length > LEANAI_ASSISTANT_MAX_MESSAGE_CHARS &&
@@ -1236,26 +1369,6 @@ export async function sendLeanAiAssistantMessage(
       !/framework builder|create a framework|publish a framework/i.test(
         message,
       );
-    const direct = (message: string, href?: string) => ({
-      ok: true as const,
-      sessionId: resolved.sessionId,
-      modelClass: "economy" as const,
-      externalSources: [],
-      usedWebSearch: false,
-      envelope: {
-        message,
-        permission_note: null,
-        follow_up_prompts: [],
-        suggested_next_step: href
-          ? {
-              label: href.includes("/results/")
-                ? "Open official result"
-                : "Open Maturity assessment",
-              route: href,
-            }
-          : null,
-      },
-    });
     if (blockedMetricWrite && !projectRead)
       return direct(
         "Use the CI Project page to edit or remove success measures.",
@@ -2065,7 +2178,10 @@ export async function sendLeanAiAssistantMessage(
             ? await prepareWorkspaceTrainingParticipant({
                 ...maturityContext,
                 proposal: record_proposal,
-                userTexts: [...history, input.message || message],
+                userTexts: selectedTrainingTexts ?? [
+                  ...history,
+                  input.message || message,
+                ],
                 awaiting: pendingTraining?.awaiting ?? null,
               })
             : isWorkspaceProjectMeasurementProposal(record_proposal)
@@ -2108,7 +2224,10 @@ export async function sendLeanAiAssistantMessage(
                         ? await prepareWorkspaceCiProjectBenefit({
                             ...maturityContext,
                             proposal: record_proposal,
-                            userTexts: [...history, message],
+                            userTexts: selectedTeamTexts ?? [
+                              ...history,
+                              message,
+                            ],
                           })
                         : isWorkspaceLeanMaturityProposal(record_proposal)
                           ? await prepareWorkspaceLeanMaturity({
@@ -3135,6 +3254,9 @@ export async function sendLeanAiAssistantMessage(
       (requestedTrainingWrite || pendingTrainingAction)
     )
       pendingTrainingWrites.set(projectTurnKey(result.assistantMessageId), {
+        ...(selectedTrainingTexts
+          ? { selectedTexts: selectedTrainingTexts }
+          : {}),
         awaiting: envelope.question_card?.questions[0]?.field_key ?? null,
         until: Date.now() + 30 * 60 * 1000,
         ...(recordApproval
@@ -3231,6 +3353,7 @@ export async function sendLeanAiAssistantMessage(
     ) {
       pendingBenefitWrites.delete(projectTurnKey(result.assistantMessageId));
       pendingProjectWrites.set(projectTurnKey(result.assistantMessageId), {
+        ...(selectedTeamTexts ? { teamTexts: selectedTeamTexts } : {}),
         operation: (requestedProjectWrite || pendingLifecycleAction)!,
         awaitingOutcome: !!envelope.question_card?.questions.some(
           (q) => q.field_key === "project_outcome_summary",

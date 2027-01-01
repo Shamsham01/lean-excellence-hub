@@ -167,9 +167,9 @@ function resolve<T extends StrictNameEntry>(
     exterior ? lifecycleRequestCandidates : () => [],
   );
 }
-function findSession(
+function findSession<T extends StrictNameEntry>(
   slot: string | undefined,
-  list: readonly SessionEntry[],
+  list: readonly T[],
   proposed?: string | null,
 ) {
   if (!slot || !normalizeStrictName(slot)) return null;
@@ -207,11 +207,11 @@ function findSession(
     );
   const unwrap = (value: string) =>
     value
-      .replace(/^(?:training\s+)?session\s+/i, "")
-      .replace(/\s+training\s+session$/i, "");
+      .replace(/^(?:(?:training|course)\s+)?session\s+/i, "")
+      .replace(/\s+(?:(?:training|course)\s+)?session$/i, "");
   const alternate =
     [withoutArticle, ...lifecycleRequestCandidates(withoutArticle)].find((v) =>
-      /\s+training\s+session$/i.test(v),
+      /\s+(?:(?:training|course)\s+)?session$/i.test(v),
     ) ?? withoutArticle;
   return resolveRequestName(
     slot,
@@ -231,7 +231,10 @@ const blocked =
   /\b(?:don't|do not|shouldn't|should not|never|unless|if|when|suppose|imagine)\b/i;
 const emptySession = /^(?:(?:the\s+)?(?:training\s+)?session|training)$/i;
 const emptyPerson =
-  /^(?:someone|somebody|a person|a participant|participant|person)$/i;
+  /^(?:someone|somebody|a person|(?:an? )?(?:participant|attendee)|person)$/i;
+// Shared by routing and preparation: the complete slot follows the connector.
+const participantConnector =
+  /\s+(?:as\s+(?:an?\s+)?(?:participant|attendee)\s+(?:to|in|of|on)|to)\s+/gi;
 function removeIntent(text: string) {
   return /^remove\s+.+\s+from\s+.+/i.test(stripLifecycleRequestOpening(text));
 }
@@ -245,7 +248,7 @@ function grammar(
   const body = command.replace(/^(?:add|invite)(?:\s*:\s*|\s+|$)/i, "");
   if (!body || emptyPerson.test(body)) return {};
   const missingSession =
-    /^(.+?)\s+(?:as\s+(?:a\s+)?participant(?:\s+(?:to|in|of))?|to)\s*$/i.exec(
+    /^(.+?)\s+(?:as\s+(?:an?\s+)?(?:participant|attendee)(?:\s+(?:to|in|of|on))?|to)\s*$/i.exec(
       body,
     );
   if (missingSession)
@@ -264,9 +267,7 @@ function grammar(
 
   const masked = mask(body);
   const candidates: Slots[] = [];
-  for (const m of masked.matchAll(
-    /\s+(?:as\s+(?:a\s+)?participant\s+(?:to|in|of)|to)\s+/gi,
-  )) {
+  for (const m of masked.matchAll(participantConnector)) {
     const p = body.slice(0, m.index).trim(),
       s = body.slice(m.index + m[0].length).trim();
     candidates.push({
@@ -365,79 +366,137 @@ export function trainingParticipantCorrection(text: string) {
 export function trainingParticipantWithdrawal(text: string) {
   return withdrawn(text);
 }
+export const trainingProjectPrompt =
+  "Did you mean the CI Project or the training session?";
+export type TrainingParticipantRoute =
+  | { kind: "none" | "training" }
+  | { kind: "project"; projectRequest?: string }
+  | { kind: "ambiguous"; projectRequest: string | null };
+
+export async function trainingParticipantRoute(
+  c: CiProjectAccessContext,
+  text: string,
+): Promise<TrainingParticipantRoute> {
+  const none = { kind: "none" } as const;
+  if (/^my answers:/i.test(text)) return none;
+  const command = stripLifecycleRequestOpening(text);
+  if (!/^(?:add|invite|remove)\b/i.test(command)) return none;
+  const unquoted = mask(command);
+  // Existing team-role grammar and project references always have priority.
+  // Do not invent unsupported roles/removals: let the existing handler decide.
+  if (
+    /\b(?:project team|team (?:of|for|on)|PROJ-\d[\d-]*|as\s+(?:an?\s+|the\s+)?(?:member|owner|lead|contributor|sponsor|facilitator))\b/i.test(
+      unquoted,
+    )
+  )
+    return { kind: "project" };
+  if (
+    /^add\s+(?:(?:an?|the)\s+)?(?:new\s+)?(?:action|success measure|measure|metric|kpi|containment|hypothesis|countermeasure|team member|finding|observation|note|criterion|lesson|current condition|sustain plan|benefit|evidence|training session)\b/i.test(
+      unquoted,
+    )
+  )
+    return none;
+  if (
+    /\b(?:CI Project|P?PS-\d|problem solving|Gemba|5S|maturity)\b/i.test(
+      unquoted,
+    ) &&
+    !/\b(?:training|participant|attendee|course session)\b/i.test(unquoted)
+  )
+    return none;
+  const explicit = /\b(?:training|participant|attendee|course session)\b/i.test(
+    unquoted,
+  );
+  const body = command.replace(/^(?:add|invite|remove)(?:\s*:\s*|\s+|$)/i, "");
+  const slots = [
+    ...mask(body).matchAll(
+      removeIntent(command) ? /\s+from\s+/gi : participantConnector,
+    ),
+  ].map((m) => ({
+    person: body.slice(0, m.index).trim(),
+    session: body.slice(m.index + m[0].length).trim(),
+  }));
+  if (/^to\s+/i.test(body))
+    slots.push({ person: "", session: body.replace(/^to\s+/i, "") });
+  if (!slots.length) return explicit ? { kind: "training" } : none;
+  const site = c.site.mode === "site" ? c.site.activeSiteId : null;
+  if (!site) return explicit ? { kind: "training" } : none;
+  const [trainingRows, projectRows] = await Promise.all([
+    sessionRows(c).catch(() => []),
+    rows(c, "ci_projects", { site_unit_id: site }).catch(() => []),
+  ]);
+  const sessions = trainingRows.map((s) => ({
+    id: s.id,
+    name: s.title,
+    aliases: s.scheduled_start
+      ? [
+          s.title + " on " + dateLabel(s.scheduled_start, false),
+          s.title + " on " + dateLabel(s.scheduled_start),
+        ]
+      : [],
+  }));
+  const projects = projectRows.map((p) => ({
+    id: p.id,
+    name: p.title,
+    aliases: p.project_number ? [p.project_number] : [],
+  }));
+  // Match complete slots only, including explicit session wrappers. Check each
+  // candidate separately so duplicate real titles still route to clarification.
+  const sessionMatch = slots.some((s) =>
+    sessions.some((e) => !!findSession(s.session, [e])),
+  );
+  const projectMatches = slots.flatMap((s) =>
+    projects
+      .filter(
+        (e) =>
+          !!resolveRequestName(
+            s.session,
+            null,
+            [e],
+            s.session.replace(/^the\s+/i, ""),
+            lifecycleRequestCandidates,
+          ),
+      )
+      .map((p) => ({ slot: s, project: p })),
+  );
+  if (projectMatches.length) {
+    const unique = new Set(projectMatches.map((m) => m.project.id));
+    const distinctSlots = new Set(
+      projectMatches.map((m) => JSON.stringify(m.slot)),
+    );
+    const match = projectMatches[0]!;
+    // Only reconstruct a team request when the full slot is grounded. Multiple
+    // possible project/person splits must re-enter the existing guided flow.
+    const projectRequest = /^(?:add|invite)\b/i.test(command)
+      ? distinctSlots.size !== 1
+        ? "Add a member to the CI Project team"
+        : "Add " +
+          (match.slot.person || "someone") +
+          " to the team of " +
+          (unique.size === 1 && !/["“”]/.test(match.project.name)
+            ? '"' + match.project.name + '"'
+            : match.slot.session)
+      : undefined;
+    if (sessionMatch)
+      return { kind: "ambiguous", projectRequest: projectRequest ?? null };
+    return { kind: "project", ...(projectRequest ? { projectRequest } : {}) };
+  }
+  if (
+    !sessionMatch &&
+    /\b(?:CI Project|P?PS-\d|problem solving|Gemba walk|5S audit|maturity assessment)\b/i.test(
+      unquoted,
+    )
+  )
+    return none;
+  return explicit || sessionMatch ? { kind: "training" } : none;
+}
+
 export async function trainingParticipantRoutingIntent(
   c: CiProjectAccessContext,
   text: string,
 ) {
-  if (/^my answers:/i.test(text)) return false;
-  const command = stripLifecycleRequestOpening(text);
-  if (!/^(?:add|invite|remove)\b/i.test(command)) return false;
-  if (
-    /^add\s+(?:(?:an?|the)\s+)?(?:new\s+)?(?:action|success measure|metric|kpi|containment|hypothesis|countermeasure|team member)\b/i.test(
-      command,
-    )
-  )
-    return false;
-  if (
-    /^add\s+(?:(?:an?|the)\s+)?(?:new\s+)?training\s+session\b/i.test(command)
-  )
-    return false;
-  if (
-    /^add\s+(?:(?:an?|the)\s+)?(?:training\s+)?participant[.!?]?$/i.test(
-      command,
-    )
-  )
-    return true;
-  if (/\btraining\s+(?:session|participant)\b/i.test(command)) return true;
-  if (
-    /\b(?:CI Project|PROJ-\d|P?PS-\d|problem solving|Gemba|5S|maturity)\b/i.test(
-      command,
-    )
-  )
-    return false;
-  if (
-    /\b(?:the\s+)?session\b/i.test(command) ||
-    /\bas\s+(?:a\s+)?participant[.!?]?$/i.test(command)
-  )
-    return true;
-  if (!/\s+(?:to|from)\s+/i.test(command)) return false;
-  try {
-    const list = await sessionRows(c);
-    const catalogue = list.map((s) => ({
-      id: s.id,
-      name: s.title,
-      aliases: s.scheduled_start
-        ? [
-            s.title + " on " + dateLabel(s.scheduled_start, false),
-            s.title + " on " + dateLabel(s.scheduled_start),
-          ]
-        : [],
-      session: s,
-      course: "",
-      version: 0,
-    }));
-    // A catalogue reference can route even if ambiguous/longer. Resolution
-    // still requires one exact full slot in the planner; this never selects a row.
-    const slot = grammar(command, catalogue, [])?.session;
-    const referenced = (v: string | undefined) =>
-      !!v &&
-      catalogue.some(
-        (entry) =>
-          !!findSession(v, [entry]) ||
-          (!!normalizeStrictName(entry.name) &&
-            normalizeStrictName(v).includes(normalizeStrictName(entry.name))),
-      );
-    return (
-      referenced(slot) ||
-      (removeIntent(command) &&
-        [...mask(command).matchAll(/\s+from\s+/gi)].some((m) =>
-          referenced(command.slice(m.index + m[0].length)),
-        ))
-    );
-  } catch {
-    return false;
-  }
+  return (await trainingParticipantRoute(c, text)).kind === "training";
 }
+
 function requestFrom(
   texts: readonly string[],
   list: SessionEntry[],

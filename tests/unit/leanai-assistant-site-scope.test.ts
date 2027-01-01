@@ -11,6 +11,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetPermissionResolutionStoreForTests } from "@/modules/platform-shell/permission-resolution-store";
 
 const rpc = vi.fn();
+const from = vi.fn();
 const loadActiveSiteContext = vi.fn();
 
 vi.mock("server-only", () => ({}));
@@ -18,7 +19,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 vi.mock("@/platform/supabase/server", () => ({
-  createServerSupabaseClient: vi.fn(async () => ({ rpc })),
+  createServerSupabaseClient: vi.fn(async () => ({ rpc, from })),
 }));
 
 vi.mock("@/modules/organisation/site-context-server", () => ({
@@ -532,6 +533,7 @@ describe("dedicated workspace action", () => {
     membershipId = "mem-a",
   ) {
     rpc.mockReset();
+    from.mockReset();
     resetPermissionResolutionStoreForTests();
     loadActiveSiteContext.mockResolvedValue(
       siteContext("site", "site-current"),
@@ -3080,6 +3082,134 @@ describe("dedicated workspace action", () => {
     });
     expect(planner).not.toHaveBeenCalled();
   });
+  it.each(["CI Project", "Training session"] as const)(
+    "routes exact training/project collision card to %s",
+    async (choice) => {
+      const { sendLeanAiAssistantMessageAction, runCoachAiTurn } =
+        await setup(false);
+      from.mockImplementation((table: string) => {
+        const data =
+          table === "training_sessions"
+            ? [
+                {
+                  id: "session-a",
+                  organisation_id: "org-a",
+                  site_unit_id: "site-current",
+                  title: "Fire safety refresher",
+                  scheduled_start: null,
+                },
+              ]
+            : table === "ci_projects"
+              ? [
+                  {
+                    id: "project-a",
+                    organisation_id: "org-a",
+                    site_unit_id: "site-current",
+                    title: "Fire safety refresher",
+                    project_number: "PROJ-2026-0007",
+                  },
+                ]
+              : [];
+        const q = {
+          select: () => q,
+          eq: () => q,
+          in: () => q,
+          order: () => q,
+          range: async () => ({ data, error: null }),
+        };
+        return q;
+      });
+      const project = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/ci-project-benefit-plan")
+        ).prepareWorkspaceCiProjectBenefit,
+      );
+      const training = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/training-session-participant-plan")
+        ).prepareWorkspaceTrainingParticipant,
+      );
+      project
+        .mockReset()
+        .mockResolvedValue({ ok: false, message: "Project team reached" });
+      training
+        .mockReset()
+        .mockResolvedValue({ ok: false, message: "Training reached" });
+      const request = "Add Sam Jones to Fire safety refresher";
+      const prompt = "Did you mean the CI Project or the training session?";
+      const first = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: request,
+      });
+      expect(first).toMatchObject({
+        ok: true,
+        envelope: {
+          message: prompt,
+          question_card: {
+            questions: [
+              {
+                prompt,
+                options: [
+                  { label: "CI Project", value: "CI Project" },
+                  { label: "Training session", value: "Training session" },
+                ],
+              },
+            ],
+          },
+        },
+      });
+      expect(runCoachAiTurn).not.toHaveBeenCalled();
+      expect(project).not.toHaveBeenCalled();
+      expect(training).not.toHaveBeenCalled();
+      const next = await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message: "My answers: 1) " + prompt + " → " + choice,
+      });
+      expect(next.ok).toBe(true);
+      if (choice === "CI Project") {
+        expect(project).toHaveBeenCalledWith(
+          expect.objectContaining({
+            userTexts: ['Add Sam Jones to the team of "Fire safety refresher"'],
+          }),
+        );
+        expect(training).not.toHaveBeenCalled();
+      } else {
+        expect(training).toHaveBeenCalledWith(
+          expect.objectContaining({ userTexts: [request] }),
+        );
+        expect(project).not.toHaveBeenCalled();
+      }
+    },
+  );
+  it.each([
+    "Add Ada Smith to the team of Session redesign as member",
+    "Add Ada Smith to Session redesign project team",
+  ])(
+    "keeps project team handler despite session title: %s",
+    async (message) => {
+      const { sendLeanAiAssistantMessageAction } = await setup(false);
+      const project = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/ci-project-benefit-plan")
+        ).prepareWorkspaceCiProjectBenefit,
+      );
+      const training = vi.mocked(
+        (
+          await import("@/app/(platform)/platform/leanai/assistant/training-session-participant-plan")
+        ).prepareWorkspaceTrainingParticipant,
+      );
+      project
+        .mockReset()
+        .mockResolvedValue({ ok: false, message: "Project team reached" });
+      training.mockReset();
+      await sendLeanAiAssistantMessageAction({
+        pathname: "/platform/leanai",
+        message,
+      });
+      expect(project).toHaveBeenCalled();
+      expect(training).not.toHaveBeenCalled();
+    },
+  );
   it.each([
     ["training_participant_session", "Fire safety"],
     ["training_participant_person", "Sam Jones"],

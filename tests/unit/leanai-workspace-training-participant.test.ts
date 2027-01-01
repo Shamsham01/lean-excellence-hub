@@ -15,6 +15,7 @@ import {
 import {
   prepareWorkspaceTrainingParticipant,
   trainingParticipantRoutingIntent,
+  trainingParticipantRoute,
 } from "@/app/(platform)/platform/leanai/assistant/training-session-participant-plan";
 import {
   signWorkspaceApproval,
@@ -91,6 +92,7 @@ function fixture() {
   ];
   const tables: Record<string, Row[]> = {
     training_sessions: [session],
+    ci_projects: [],
     training_course_versions: [
       {
         id: versionId,
@@ -625,6 +627,130 @@ describe("Step 43 training participant", () => {
       count++;
     }
     console.info("Step 43 routing rows:", count);
+  });
+});
+describe("Step 43 routing review", () => {
+  it("does not steal project team wording, including literal session words", async () => {
+    const f = fixture();
+    f.tables.ci_projects!.push(
+      ...["Session redesign", "Training session rollout"].map((title, i) => ({
+        id: randomUUID(),
+        organisation_id: f.c.organisationId,
+        site_unit_id: f.siteId,
+        title,
+        project_number: i === 0 ? "PROJ-2026-0007" : "PROJ-2026-0008",
+      })),
+    );
+    for (const request of [
+      "Add Ada Smith to the team of Session redesign as member",
+      "Add Ada Smith to Session redesign project team",
+      "Add Ada Smith as contributor on PROJ-2026-0007",
+      "Remove Ada Smith from the team of Training session rollout",
+      "Add Ada Smith to Training session rollout as owner",
+      "Add Ada Smith to Session redesign",
+      "Add Ada Smith to Training session rollout",
+    ]) {
+      const r = await trainingParticipantRoute(f.c, request);
+      expect(r.kind, request).toBe("project");
+      expect(await trainingParticipantRoutingIntent(f.c, request)).toBe(false);
+    }
+    expect(
+      await trainingParticipantRoutingIntent(
+        f.c,
+        "Add Ada Smith to Session redesign advanced",
+      ),
+    ).toBe(false);
+  });
+  it("routes and prepares the full participant/attendee connector matrix", async () => {
+    const f = fixture();
+    let rows = 0;
+    const forms = [
+      ...["a participant", "participant", "an attendee"].flatMap((noun) =>
+        ["in", "of", "to", "on"].flatMap((conn) =>
+          ["", "the "].map(
+            (article) =>
+              "as " + noun + " " + conn + " " + article + sessionTitle,
+          ),
+        ),
+      ),
+      ...["", "the "].flatMap((article) =>
+        ["", " session", " training session", " course session"].map(
+          (suffix) => "to " + article + sessionTitle + suffix,
+        ),
+      ),
+    ];
+    for (const form of forms)
+      for (const opening of ["", "Please ", "Can you "])
+        for (const ending of ["", " thanks", ", cheers"]) {
+          const request = opening + "Add " + personName + " " + form + ending;
+          expect(
+            await trainingParticipantRoutingIntent(f.c, request),
+            request,
+          ).toBe(true);
+          const result = await f.prepare(request);
+          expect(result.ok, request).toBe(true);
+          if (result.ok)
+            expect(result.trainingParticipantPlan.sessionId).toBe(f.sessionId);
+          rows++;
+        }
+    console.info("Step 43 review training phrasing rows:", rows);
+    const unknown =
+      "Add Sam Jones as a participant in Fire safety refresher advanced";
+    expect(await trainingParticipantRoutingIntent(f.c, unknown)).toBe(true);
+    expect((await f.prepare(unknown)).ok).toBe(false);
+    expect(
+      await trainingParticipantRoutingIntent(
+        f.c,
+        "Add Sam Jones to Fire safety refresher advanced",
+      ),
+    ).toBe(false);
+    expect(
+      await trainingParticipantRoutingIntent(
+        f.c,
+        "Add Sam Jones to Session redesign",
+      ),
+    ).toBe(false);
+    expect(
+      await trainingParticipantRoutingIntent(
+        f.c,
+        "Add Sam Jones to Unknown session",
+      ),
+    ).toBe(false);
+    expect(f.write).not.toHaveBeenCalled();
+  });
+  it("requires a module choice when exact titles collide", async () => {
+    const f = fixture();
+    f.tables.ci_projects!.push({
+      id: randomUUID(),
+      organisation_id: f.c.organisationId,
+      site_unit_id: f.siteId,
+      title: sessionTitle,
+      project_number: "PROJ-2026-0007",
+    });
+    for (const request of [
+      "Add Sam Jones to " + sessionTitle,
+      "Add Sam Jones as a participant in " + sessionTitle,
+    ]) {
+      const route = await trainingParticipantRoute(f.c, request);
+      expect(route).toEqual({
+        kind: "ambiguous",
+        projectRequest: 'Add Sam Jones to the team of "' + sessionTitle + '"',
+      });
+      expect(await trainingParticipantRoutingIntent(f.c, request)).toBe(false);
+    }
+    expect(
+      await trainingParticipantRoute(
+        f.c,
+        "Add Sam Jones to the team of " + sessionTitle + " as member",
+      ),
+    ).toEqual({ kind: "project" });
+    expect(
+      await trainingParticipantRoute(
+        f.c,
+        "Remove Sam Jones from " + sessionTitle,
+      ),
+    ).toEqual({ kind: "ambiguous", projectRequest: null });
+    expect(f.write).not.toHaveBeenCalled();
   });
 });
 describe("Step 43 signed approvals", () => {

@@ -935,6 +935,7 @@ export const WORKSPACE_CI_PROJECT_BENEFIT_QUESTION_FIELDS = [
   "project_metric_unit",
   "training_participant_session",
   "training_participant_person",
+  "training_participant_module",
   "project_measurement_target",
   "project_measurement_measure",
   "project_measurement_value",
