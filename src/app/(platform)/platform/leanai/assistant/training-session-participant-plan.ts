@@ -172,16 +172,47 @@ function findSession(
   list: readonly SessionEntry[],
   proposed?: string | null,
 ) {
-  if (!slot) return null;
+  if (!slot || !normalizeStrictName(slot)) return null;
+  const labels = new Map(strictNameOptions(list).map((o) => [o.id, o.label]));
+  const named = (value: string) =>
+    [value, ...lifecycleRequestCandidates(value)].some((v) => {
+      const key = normalizeStrictName(v);
+      return (
+        !!key &&
+        list.some((e) =>
+          [e.name, ...(e.aliases ?? []), labels.get(e.id) ?? ""].some(
+            (n) => normalizeStrictName(n) === key,
+          ),
+        )
+      );
+    });
+  // First try the literal slot, then just the exterior article. A real
+  // title (including a duplicate) cannot be shortened to a different session.
+  if (named(slot))
+    return resolveRequestName(
+      slot,
+      proposed,
+      list,
+      undefined,
+      lifecycleRequestCandidates,
+    );
+  const withoutArticle = slot.replace(/^the\s+/i, "");
+  if (named(withoutArticle))
+    return resolveRequestName(
+      withoutArticle,
+      proposed,
+      list,
+      undefined,
+      lifecycleRequestCandidates,
+    );
   const unwrap = (value: string) =>
     value
-      .replace(/^(?:the\s+)?(?:training\s+)?session\s+/i, "")
-      .replace(/^(?:the\s+)?(.+?)\s+training\s+session$/i, "$1")
-      .replace(/^the\s+/i, "");
+      .replace(/^(?:training\s+)?session\s+/i, "")
+      .replace(/\s+training\s+session$/i, "");
   const alternate =
-    [slot, ...lifecycleRequestCandidates(slot)].find((v) =>
+    [withoutArticle, ...lifecycleRequestCandidates(withoutArticle)].find((v) =>
       /\s+training\s+session$/i.test(v),
-    ) ?? slot;
+    ) ?? withoutArticle;
   return resolveRequestName(
     slot,
     proposed,

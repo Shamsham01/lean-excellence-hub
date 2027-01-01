@@ -5,6 +5,7 @@ import type { Database } from "@/platform/supabase/database.types";
 import type { ActiveSiteContext } from "@/modules/organisation/site-context";
 import {
   emptyTrainingParticipantProposal,
+  emptyProjectMetricProposal,
   parseWorkspaceRecordProposal,
 } from "@/platform/ai/workspace-interactive";
 import {
@@ -342,6 +343,23 @@ describe("Step 43 training participant", () => {
       ).toBe(true);
       count++;
     }
+    // A literal full title containing the grammar's session suffix wins.
+    f.session.title = sessionTitle;
+    f.directory[0]!.display_name = personName;
+    const literal = {
+      ...f.session,
+      id: randomUUID(),
+      title: sessionTitle + " training session",
+    };
+    f.tables.training_sessions!.push(literal);
+    const literalResult = await f.prepare(
+      "Add Sam Jones to the " + literal.title,
+    );
+    expect(literalResult.ok).toBe(true);
+    if (literalResult.ok)
+      expect(literalResult.trainingParticipantPlan.sessionId).toBe(literal.id);
+    f.tables.training_sessions!.pop();
+    count++;
     f.session.title = "Operator’s safety";
     f.directory[0]!.display_name = "Sam O’Neil";
     expect((await f.prepare("Add Sam O'Neil to Operator's safety")).ok).toBe(
@@ -641,6 +659,15 @@ describe("Step 43 signed approvals", () => {
   it("locks simultaneous approval and rejects cross-purpose, cross-user, expired, and switched-site tokens", async () => {
     const f = fixture(),
       a = await approval(f);
+    const metric = emptyProjectMetricProposal("project.add_metric")!;
+    expect(
+      (
+        await applyValidatedWorkspaceProposal({
+          ...f.c,
+          input: { ...a.input, proposal: metric },
+        })
+      ).ok,
+    ).toBe(false);
     const wrong = fixture();
     expect(
       (await applyValidatedWorkspaceProposal({ ...wrong.c, input: a.input }))
@@ -673,6 +700,46 @@ describe("Step 43 signed approvals", () => {
     expect([one.ok, two.ok].filter(Boolean)).toHaveLength(1);
     expect(f.write).toHaveBeenCalledTimes(1);
     expect((await a.apply()).ok).toBe(true);
+  });
+  it("recovers a concurrent 23505 from separate process-local maps without adding a second participant", async () => {
+    const f = fixture(),
+      a = await approval(f);
+    // Reimport the apply pipeline to emulate a second instance sharing only the DB.
+    vi.resetModules();
+    const second = (
+      await import("@/app/(platform)/platform/leanai/assistant/apply-proposal")
+    ).applyValidatedWorkspaceProposal;
+    let entered = 0,
+      release!: () => void;
+    const both = new Promise<void>((r) => {
+      release = r;
+    });
+    f.write.mockImplementation(async (name, args) => {
+      expect(name).toBe("add_training_session_participant");
+      entered++;
+      if (entered === 2) release();
+      await both;
+      if (f.participants.length)
+        return { data: null, error: { code: "23505", message: "duplicate" } };
+      const row = {
+        id: randomUUID(),
+        organisation_id: f.c.organisationId,
+        session_id: args.target_session_id,
+        membership_id: args.target_membership_id,
+        status: "invited",
+        created_at: new Date(Date.now() + 10).toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      f.participants.push(row);
+      return { data: row.id, error: null };
+    });
+    const results = await Promise.all([
+      a.apply(),
+      second({ ...f.c, input: a.input }),
+    ]);
+    expect(results.every((r) => r.ok)).toBe(true);
+    expect(f.participants).toHaveLength(1);
+    expect(f.write).toHaveBeenCalledTimes(2);
   });
   it.each(["permission", "entitlement", "trial", "subscription"] as const)(
     "rechecks access before apply and replay: %s",
