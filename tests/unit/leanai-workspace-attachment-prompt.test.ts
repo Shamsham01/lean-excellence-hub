@@ -131,6 +131,9 @@ describe("LeanAI attachment prompt and fake provider", () => {
     expect(prompt).toContain("project_metric_name");
     expect(prompt).toContain("project.record_measurement");
     expect(prompt).toContain("training.add_session_participant");
+    expect(prompt).toContain("training.remove_session_participant");
+    expect(prompt).toContain("Approve & Remove Participant");
+    expect(prompt).toContain("Invited, Attended or Absent");
     expect(prompt).toContain("training_participant_session");
     expect(prompt).toContain("training_participant_person");
     expect(prompt).toContain("project_metric_unit");
@@ -198,6 +201,12 @@ describe("LeanAI attachment prompt and fake provider", () => {
       { name: null },
     ],
     [
+      "Remove me from the Step 44 Fire safety refresher training session",
+      "training.remove_session_participant",
+      "training_participant",
+      { session: "Step 44 Fire safety refresher", person: "me" },
+    ],
+    [
       "Invite me to Step 43 Fire safety refresher",
       "training.add_session_participant",
       "training_participant",
@@ -260,7 +269,7 @@ describe("LeanAI attachment prompt and fake provider", () => {
   });
 
   it("separates temporary analysis, evidence, and approval, without web search", () => {
-    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v47");
+    expect(WORKSPACE_ASSISTANT_PROMPT_VERSION).toBe("v48");
     const prompt = buildWorkspaceAssistantSystemPrompt({
       ...options,
       hasAttachments: true,

@@ -13,6 +13,8 @@ import {
   emptyProjectCharterProposal,
   emptyProjectMetricProposal,
   emptyProjectMeasurementProposal,
+  emptyTrainingParticipantProposal,
+  isWorkspaceTrainingParticipantProposal,
   WORKSPACE_PROJECT_CHARTER_FIELDS,
   WORKSPACE_CI_PROJECT_BENEFIT_QUESTION_FIELDS,
   emptyCiProjectBenefitProposal,
@@ -951,6 +953,45 @@ describe("Step 8 draft envelopes", () => {
   });
 });
 
+describe("Step 44 training participant removal envelope", () => {
+  it.each([
+    "training.add_session_participant",
+    "training.remove_session_participant",
+  ] as const)("parses %s with the original strict payload", (type) => {
+    const schema =
+      COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA.properties.record_proposal.anyOf[1];
+    expect(schema.properties.type.enum).toContain(type);
+    const empty = emptyTrainingParticipantProposal(type)!;
+    expect(empty.type).toBe(type);
+    expect(isWorkspaceTrainingParticipantProposal(empty)).toBe(true);
+    const parsed = parseWorkspaceRecordProposal({
+      ...empty,
+      training_participant: {
+        session: "Fire safety refresher",
+        person: "Sam Jones",
+      },
+    });
+    expect(parsed).toMatchObject({
+      type,
+      training_participant: {
+        session: "Fire safety refresher",
+        person: "Sam Jones",
+      },
+    });
+    for (const payload of [
+      { session: "Fire safety" },
+      { session: id, person: "Sam Jones" },
+      { session: "Fire safety", person: "<b>Sam</b>" },
+      { session: "Fire safety", person: "Sam Jones", extra: "x" },
+    ])
+      expect(
+        parseWorkspaceRecordProposal({
+          ...empty,
+          training_participant: payload,
+        }),
+      ).toBeUndefined();
+  });
+});
 describe("CI Project team and phase envelope", () => {
   it("exposes strict fields and keeps old proposal shapes", () => {
     const schema =

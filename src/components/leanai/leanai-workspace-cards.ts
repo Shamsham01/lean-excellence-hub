@@ -23,6 +23,8 @@ export function decisionApprovalLabel(type: string): string | undefined {
     case "benefit.cancel":
       return "Approve & Cancel Benefit";
 
+    case "training.remove_session_participant":
+      return "Approve & Remove Participant";
     case "training.add_session_participant":
       return "Approve & Add Participant";
     case "project.record_measurement":

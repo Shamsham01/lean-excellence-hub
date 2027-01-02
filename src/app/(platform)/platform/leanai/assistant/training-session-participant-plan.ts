@@ -54,14 +54,29 @@ type Slots = {
   refused?: boolean;
   multiple?: boolean;
 };
-export type TrainingParticipantPlan = {
-  operation: "add_session_participant";
+export type TrainingParticipantOperation =
+  "add_session_participant" | "remove_session_participant";
+type CommonTrainingParticipantPlan = {
   siteId: string;
   sessionId: string;
   personId: string;
   preparedAt: number;
   snapshotHash: string;
 };
+type RemovableParticipantStatus = "invited" | "attended" | "absent";
+export type TrainingParticipantPlan = CommonTrainingParticipantPlan &
+  (
+    | { operation: "add_session_participant" }
+    | {
+        operation: "remove_session_participant";
+        participantId: string;
+        participantStatus: RemovableParticipantStatus;
+      }
+  );
+const removing = (c: Context) =>
+  c.proposal.type === "training.remove_session_participant";
+const removable = (status: string): status is RemovableParticipantStatus =>
+  status === "invited" || status === "attended" || status === "absent";
 const allowed = (s: Session) => ["scheduled", "in_progress"].includes(s.status);
 const denied =
   "You do not have organisation-wide permission to manage training sessions.";
@@ -84,10 +99,12 @@ const dateLabel = (v: string | null, year = true) =>
         timeZone: "Europe/London",
       }).format(new Date(v))
     : "No date set";
-async function access(c: CiProjectAccessContext) {
+async function access(c: CiProjectAccessContext, removal = false) {
   const site = await workspaceWriteSite(
     c,
-    "Choose a specific site before adding a training participant in chat.",
+    removal
+      ? "Choose a specific site before removing a training participant in chat."
+      : "Choose a specific site before adding a training participant in chat.",
     "This trial is read-only. Training sessions cannot be changed.",
   );
   const e = await assertPlanModuleWrite("training");
@@ -99,6 +116,16 @@ async function access(c: CiProjectAccessContext) {
     denied,
   );
   return site;
+}
+// The service uses the same access gate before displaying a removal-specific
+// module-disambiguation card. The planner still repeats it on every turn.
+export async function checkTrainingRemovalAccess(c: CiProjectAccessContext) {
+  try {
+    await access(c, true);
+    return { ok: true as const };
+  } catch (e) {
+    return exception(e);
+  }
 }
 async function sessionRows(c: CiProjectAccessContext) {
   const site = c.site.mode === "site" ? c.site.activeSiteId : null;
@@ -239,6 +266,8 @@ const emptyPerson =
 // Shared by routing and preparation: the complete slot follows the connector.
 const participantConnector =
   /\s+(?:as\s+(?:an?\s+)?(?:participant|attendee)\s+(?:to|in|of|on)|to)\s+/gi;
+const removalConnector =
+  /\s+(?:as\s+(?:an?\s+)?(?:participant|attendee)\s+(?:from|of|in)|from)\s+/gi;
 function removeIntent(text: string) {
   return /^remove\s+.+\s+from\s+.+/i.test(stripLifecycleRequestOpening(text));
 }
@@ -246,22 +275,27 @@ function grammar(
   text: string,
   list: readonly SessionEntry[],
   persons: readonly PersonEntry[],
+  removal = false,
 ): Slots | null {
   const command = stripLifecycleRequestOpening(text);
-  if (!/^(?:add|invite)\b/i.test(command)) return null;
-  const body = command.replace(/^(?:add|invite)(?:\s*:\s*|\s+|$)/i, "");
+  const verb = removal ? /^remove\b/i : /^(?:add|invite)\b/i;
+  if (!verb.test(command)) return null;
+  const body = command.replace(/^(?:add|invite|remove)(?:\s*:\s*|\s+|$)/i, "");
   if (!body || emptyPerson.test(body)) return {};
-  const missingSession =
-    /^(.+?)\s+(?:as\s+(?:an?\s+)?(?:participant|attendee)(?:\s+(?:to|in|of|on))?|to)\s*$/i.exec(
-      body,
-    );
+  const missingSession = (
+    removal
+      ? /^(.+?)\s+(?:as\s+(?:an?\s+)?(?:participant|attendee)(?:\s+(?:from|of|in))?|from)\s*$/i
+      : /^(.+?)\s+(?:as\s+(?:an?\s+)?(?:participant|attendee)(?:\s+(?:to|in|of|on))?|to)\s*$/i
+  ).exec(body);
   if (missingSession)
     return {
       person: emptyPerson.test(missingSession[1]!)
         ? undefined
         : missingSession[1]!,
     };
-  const missingPerson = /^to\s+(.+)$/i.exec(body);
+  const missingPerson = (removal ? /^from\s+(.+)$/i : /^to\s+(.+)$/i).exec(
+    body,
+  );
   if (missingPerson)
     return {
       session: emptySession.test(missingPerson[1]!)
@@ -271,7 +305,9 @@ function grammar(
 
   const masked = mask(body);
   const candidates: Slots[] = [];
-  for (const m of masked.matchAll(participantConnector)) {
+  for (const m of masked.matchAll(
+    removal ? removalConnector : participantConnector,
+  )) {
     const p = body.slice(0, m.index).trim(),
       s = body.slice(m.index + m[0].length).trim();
     candidates.push({
@@ -373,9 +409,49 @@ export function trainingParticipantWithdrawal(text: string) {
 export const trainingProjectPrompt =
   "Did you mean the CI Project or the training session?";
 export type TrainingParticipantRoute =
-  | { kind: "none" | "training" }
+  | { kind: "none" }
+  | { kind: "training"; operation?: TrainingParticipantOperation }
   | { kind: "project"; projectRequest?: string }
-  | { kind: "ambiguous"; projectRequest: string | null };
+  | {
+      kind: "ambiguous";
+      projectRequest: string | null;
+      operation?: TrainingParticipantOperation;
+    };
+
+// An explicit training-session wrapper identifies the destination, not
+// the thing being added. For an unresolved person, require a complete,
+// name-shaped noun slot rather than arbitrary authored prose. Existing
+// directory matches and explicit participant/attendee grammar take priority.
+// This is only routing evidence: the planner still requires an exact person
+// match or asks for a person; it never guesses from this shape.
+function unresolvedPersonReference(slot: string) {
+  const name = normalizeStrictName(slot);
+  if (!name) return false;
+  const quoted = /^["“‘'].*["”’']$/u.test(slot.trim());
+  // Operation objects remain with their original handlers. Check both the
+  // namespace/prefix ("project action ...") and the noun head of a modified
+  // object ("cost savings", "financial benefit", "skill requirement").
+  // A genuine directory match or explicit participant role still wins.
+  if (
+    /^(?:an?|the|new|project|case|problem solving|suggestion|action|benefits?|savings?|recognition|standalone|items?|details?|comments?|completion|root cause|phase|question|criterion|criteria|notes?|measures?|metrics?|kpis?|containments?|hypothes(?:is|es)|countermeasures?|findings?|observations?|lessons?|evidence|current condition|sustain plan|training|skills?|gemba|maturity|target condition|effectiveness)\b/i.test(
+      name,
+    ) ||
+    (!quoted &&
+      /\b(?:actions?|benefits?|savings?|recognition|requirements?|assessments?|measures?|metrics?|measurements?|kpis?|comments?|notes?|observations?|findings?|walks?|audits?|courses?|completion|checks?)$/i.test(
+        name,
+      )) ||
+    /\b(?:to|from|for|of|about|with|called|named|as|and|or|in|on)\b/i.test(name)
+  )
+    return false;
+  const words = name.split(/\s+/u);
+  return (
+    (words.length >= 2 || quoted) &&
+    words.length <= 8 &&
+    words.every((word) =>
+      /^\p{L}[\p{L}\p{M}]*(?:[-'’]\p{L}[\p{L}\p{M}]*)*\.?$/u.test(word),
+    )
+  );
+}
 
 export async function trainingParticipantRoute(
   c: CiProjectAccessContext,
@@ -411,24 +487,32 @@ export async function trainingParticipantRoute(
   const participantRole =
     /\s+as\s+(?:an?\s+)?(?:participant|attendee)(?:\s+(?:to|in|of|on))?\s*$/i;
   const outside = [body, ...lifecycleRequestCandidates(body)];
+  const isRemoval = /^remove\b/i.test(command);
   if (
-    !removeIntent(command) &&
+    !isRemoval &&
     outside.some((v) => guided.test(v) || participantRole.test(mask(v)))
   )
     return { kind: "training" };
 
-  const isRemoval = removeIntent(command);
+  const removalOperation = isRemoval
+    ? { operation: "remove_session_participant" as const }
+    : {};
+  const training = { kind: "training" as const, ...removalOperation };
+  // Only explicit guided participant wording can start a removal without a
+  // session connector. Do not consume generic remove requests.
+  if (isRemoval && outside.some((v) => guided.test(v))) return training;
   const slots = [
-    ...mask(body).matchAll(isRemoval ? /\s+from\s+/gi : participantConnector),
+    ...mask(body).matchAll(isRemoval ? removalConnector : participantConnector),
   ].map((m) => ({
     person: body.slice(0, m.index).trim(),
     session: body.slice(m.index + m[0].length).trim(),
     role: /^\s+as\s+/i.test(m[0]),
   }));
-  if (/^to\s+/i.test(body))
+  const leadingConnector = isRemoval ? /^from\s+/i : /^to\s+/i;
+  if (leadingConnector.test(body))
     slots.push({
       person: "",
-      session: body.replace(/^to\s+/i, ""),
+      session: body.replace(leadingConnector, ""),
       role: false,
     });
   if (!slots.length) return none;
@@ -451,10 +535,14 @@ export async function trainingParticipantRoute(
   // Explicit participant role requests can ask for a real session without
   // catalogues, but an incidental occurrence of training cannot.
   if (!site)
-    return slots.some(
-      (s) => s.role || (guidedPerson(s.person) && sessionWrapper(s.session)),
+    return slots.some((s) =>
+      isRemoval
+        ? sessionWrapper(s.session)
+        : s.role ||
+          (sessionWrapper(s.session) &&
+            (guidedPerson(s.person) || unresolvedPersonReference(s.person))),
     )
-      ? { kind: "training" }
+      ? training
       : none;
 
   const [trainingRows, projectRows] = await Promise.all([
@@ -479,6 +567,20 @@ export async function trainingParticipantRoute(
   const sessionMatches = slots.filter((s) =>
     sessions.some((e) => !!findSession(s.session, [e])),
   );
+  // A title that happens to begin or end with "training session" isn't
+  // an exterior wrapper. Only an actual wrapper can support the unresolved
+  // person-name fallback for Step 43's explicit-session wording.
+  const explicitWrapper = (slot: string) =>
+    sessionWrapper(slot) &&
+    !sessions.some((entry) =>
+      resolveRequestName(
+        slot,
+        null,
+        [entry],
+        slot.replace(/^the\s+/i, ""),
+        lifecycleRequestCandidates,
+      ),
+    );
   const projectMatches = slots.flatMap((s) =>
     projects
       .filter(
@@ -515,6 +617,32 @@ export async function trainingParticipantRoute(
   const similarPerson = (slot: string) =>
     exactPerson(slot) || personOptions(slot, persons).length > 0;
   const pluralOrConditional = blocked.test(unquoted) || withdrawn(command);
+  const severalPeople = (slot: string) => {
+    if (exactPerson(slot) || !/\band\b|,/i.test(mask(slot))) return false;
+    const parts = slot.split(/\s+and\s+|,\s*/i).map((part) => part.trim());
+    // At least one grounded person, and (for add/invite) every component
+    // must be a person reference. Recognition for Sam Jones and Ada Smith
+    // is authored recognition content, not two participant names.
+    return (
+      parts.some(similarPerson) &&
+      (isRemoval ||
+        parts.every(
+          (part) =>
+            part && (similarPerson(part) || unresolvedPersonReference(part)),
+        ))
+    );
+  };
+
+  // Step 44: a plural person request for a real session, or explicit session
+  // wrapper, must reach the planner's one-person refusal rather than chat.
+  if (
+    candidates.some(
+      (s) =>
+        (sessionMatches.includes(s) || sessionWrapper(s.session)) &&
+        severalPeople(s.person),
+    )
+  )
+    return training;
 
   if (projectMatches.length && sessionMatches.length) {
     // A module question is meaningful only when the request could actually
@@ -523,7 +651,7 @@ export async function trainingParticipantRoute(
     const matches = projectMatches.filter(
       (m) =>
         sessionMatches.includes(m.slot) &&
-        exactPerson(m.slot.person) &&
+        similarPerson(m.slot.person) &&
         !/\band\b|,/i.test(mask(m.slot.person)),
     );
     if (!matches.length || pluralOrConditional) return { kind: "project" };
@@ -540,17 +668,23 @@ export async function trainingParticipantRoute(
           (unique.size === 1 && !/["“”]/.test(match.project.name)
             ? '"' + match.project.name + '"'
             : match.slot.session);
-    return { kind: "ambiguous", projectRequest };
+    return { kind: "ambiguous", projectRequest, ...removalOperation };
   }
 
   // An explicit participant/attendee clause is itself person grammar.
   // Otherwise require an active/similar directory person or guided subject:
   // a session title is not evidence that "a metric", "savings" or a note
-  // refers to a participant. The planner still strictly resolves both slots.
-  const personRequest = candidates.some(
-    (s) => s.role || similarPerson(s.person),
+  // refers to a participant. An explicit wrapper only admits an unresolved
+  // name-shaped person slot. The planner still strictly resolves both slots.
+  const personRequest = candidates.some((s) =>
+    isRemoval
+      ? (sessionWrapper(s.session) || sessionMatches.includes(s)) &&
+        similarPerson(s.person)
+      : s.role ||
+        similarPerson(s.person) ||
+        (explicitWrapper(s.session) && unresolvedPersonReference(s.person)),
   );
-  return personRequest ? { kind: "training" } : none;
+  return personRequest ? training : none;
 }
 
 export async function trainingParticipantRoutingIntent(
@@ -565,6 +699,7 @@ function requestFrom(
   list: SessionEntry[],
   persons: PersonEntry[],
   awaiting?: string | null,
+  removal = false,
 ): Slots | null {
   let r: Slots | null = null;
   for (const [i, text] of texts.entries()) {
@@ -581,7 +716,7 @@ function requestFrom(
           r[selected.field] = selected.value;
           if (selected.field === "person") r.personReply = true;
         } else if (/Which training session/i.test(text)) r.session = v;
-        else if (/Who should I add/i.test(text)) {
+        else if (/Who should I (?:add|remove)/i.test(text)) {
           r.person = v;
           r.personReply = true;
         }
@@ -596,12 +731,19 @@ function requestFrom(
         continue;
       }
     }
-    const command = grammar(text, list, persons);
+    const command = grammar(text, list, persons, removal);
     if (command) {
       r = command;
       continue;
     }
     if (!r) continue;
+    if (
+      removal &&
+      /^(?:add|invite)\b/i.test(stripLifecycleRequestOpening(text))
+    ) {
+      r = null;
+      continue;
+    }
     if (i === texts.length - 1 && awaiting === "training_participant_session") {
       r.session = text;
       continue;
@@ -633,21 +775,44 @@ function distance(a: string, b: string) {
   }
   return row[b.length]!;
 }
-function personOptions(slot: string | undefined, list: PersonEntry[]) {
+function similarPeople(slot: string | undefined, list: PersonEntry[]) {
   if (!slot) return [];
   const key = normalizeStrictName(slot);
   if (!key) return [];
-  return choices(
-    list.filter((p) => {
-      const n = normalizeStrictName(p.name);
-      return n.includes(key) || distance(n, key) <= 2;
-    }),
-  );
+  return list.filter((p) => {
+    const n = normalizeStrictName(p.name);
+    return n.includes(key) || distance(n, key) <= 2;
+  });
 }
-function sessionGate(s: Session) {
+function personOptions(slot: string | undefined, list: PersonEntry[]) {
+  return choices(similarPeople(slot, list));
+}
+function removalPersonOptions(
+  slot: string | undefined,
+  persons: PersonEntry[],
+  participants: Participant[],
+) {
+  const current = persons.filter((person) =>
+    participants.some(
+      (row) => row.membership_id === person.id && row.status !== "cancelled",
+    ),
+  );
+  const similar = similarPeople(slot, current);
+  const ids = new Set((similar.length ? similar : current).map((p) => p.id));
+  // Match offered labels against the full directory, even if only one of
+  // two namesakes participates. Never create a label that cannot be resolved
+  // uniquely when the user picks it.
+  return strictNameOptions(persons)
+    .filter((option) => ids.has(option.id))
+    .slice(0, 6)
+    .map(({ label }) => ({ label, value: label }));
+}
+function sessionGate(s: Session, removal = false) {
   requireValid(
     allowed(s),
-    "People can be added only to a scheduled or in-progress training session.",
+    removal
+      ? "People can be removed only from a scheduled or in-progress training session."
+      : "People can be added only to a scheduled or in-progress training session.",
   );
 }
 function eligibility(s: Session, p: Person, participants: Participant[]) {
@@ -673,6 +838,38 @@ function eligibility(s: Session, p: Person, participants: Participant[]) {
       participants.filter((x) => x.status !== "cancelled").length < s.capacity,
     "This training session is full.",
   );
+}
+function removalEligibility(
+  s: Session,
+  p: Person,
+  participants: Participant[],
+) {
+  sessionGate(s, true);
+  requireValid(p.status === "active", unavailable);
+  const matches = participants.filter(
+    (x) => x.membership_id === p.membership_id,
+  );
+  const name = visible(p.display_name!);
+  const title = visible(s.title);
+  requireValid(matches.length <= 1, unavailable);
+  const current = matches[0];
+  requireValid(current, name + " is not a participant in " + title + ".");
+  requireValid(
+    current.status !== "cancelled",
+    name + " is already removed from " + title + ".",
+  );
+  requireValid(
+    current.status !== "completed",
+    name +
+      " is marked completed in " +
+      title +
+      ". Change this on the training session page.",
+  );
+  requireValid(
+    removable(current.status) && uuid.safeParse(current.id).success,
+    unavailable,
+  );
+  return { id: current.id, status: current.status };
 }
 function snapshot(
   s: SessionEntry,
@@ -720,16 +917,22 @@ export async function prepareWorkspaceTrainingParticipant(
   c: Context & { userTexts: readonly string[]; awaiting?: string | null },
 ): Promise<Result> {
   try {
-    const site = await access(c);
+    const removal = removing(c);
+    const site = await access(c, removal);
     const latest = c.userTexts.at(-1) ?? "";
     if (withdrawn(latest)) return fail("OK, I won't make that change.");
-    if (removeIntent(latest))
+    if (!removal && removeIntent(latest))
       return fail("Remove participants on the training session page.");
     const [list, persons] = await Promise.all([sessions(c), directory(c)]);
-    const r = requestFrom(c.userTexts, list, persons, c.awaiting);
+    const r = requestFrom(c.userTexts, list, persons, c.awaiting, removal);
     if (!r)
       return fail("Make one explicit training session participant request.");
-    if (r.multiple) return fail("Add one person per request.");
+    if (r.multiple)
+      return fail(
+        removal
+          ? "Remove one person per request."
+          : "Add one person per request.",
+      );
     if (r.refused)
       return fail("Make an unconditional training participant request.");
     const s = findSession(
@@ -746,7 +949,7 @@ export async function prepareWorkspaceTrainingParticipant(
           .slice(0, 6)
           .map((o) => ({ label: o.label, value: o.label })),
       );
-    sessionGate(s.session);
+    sessionGate(s.session, removal);
     const participants = await rows(c, "training_session_participants", {
       session_id: s.id,
     });
@@ -756,7 +959,7 @@ export async function prepareWorkspaceTrainingParticipant(
       c.proposal.training_participant.person,
       r.personReply,
     );
-    if (!p)
+    if (!p && !removal)
       requireValid(
         s.session.capacity === null ||
           participants.filter((x) => x.status !== "cancelled").length <
@@ -766,23 +969,42 @@ export async function prepareWorkspaceTrainingParticipant(
     if (!p)
       return question(
         "training_participant_person",
-        "Who should I add to " + visible(s.name) + "?",
-        personOptions(r.person, persons),
+        removal
+          ? "Who should I remove from " + visible(s.name) + "?"
+          : "Who should I add to " + visible(s.name) + "?",
+        removal
+          ? removalPersonOptions(r.person, persons, participants)
+          : personOptions(r.person, persons),
       );
-    eligibility(s.session, p.person, participants);
-    const plan: TrainingParticipantPlan = {
-      operation: "add_session_participant",
+    const common = {
       siteId: site.id,
       sessionId: s.id,
       personId: p.id,
       preparedAt: Date.now(),
       snapshotHash: snapshot(s, p, participants),
     };
+    let plan: TrainingParticipantPlan;
+    let priorStatus: RemovableParticipantStatus | undefined;
+    if (removal) {
+      const current = removalEligibility(s.session, p.person, participants);
+      priorStatus = current.status;
+      plan = {
+        ...common,
+        operation: "remove_session_participant",
+        participantId: current.id,
+        participantStatus: current.status,
+      };
+    } else {
+      eligibility(s.session, p.person, participants);
+      plan = { operation: "add_session_participant", ...common };
+    }
     return {
       ok: true,
       trainingParticipantPlan: plan,
       preview: {
-        title: "Add training session participant",
+        title: removal
+          ? "Remove training session participant"
+          : "Add training session participant",
         target: "Training",
         changes: [
           { label: "Session", value: visible(s.name) },
@@ -794,17 +1016,32 @@ export async function prepareWorkspaceTrainingParticipant(
               s.session.status === "in_progress" ? "In progress" : "Scheduled",
           },
           { label: "Person", value: visible(p.name) },
-          { label: "Status after adding", value: "Invited" },
-          {
-            label: "Places used",
-            value:
-              String(
-                participants.filter((x) => x.status !== "cancelled").length,
-              ) +
-              (s.session.capacity === null ? "" : " / " + s.session.capacity),
-          },
+          ...(removal && priorStatus
+            ? [
+                {
+                  label: "Current participant status",
+                  value: priorStatus[0]!.toUpperCase() + priorStatus.slice(1),
+                },
+                { label: "Status after removal", value: "Cancelled" },
+              ]
+            : [
+                { label: "Status after adding", value: "Invited" },
+                {
+                  label: "Places used",
+                  value:
+                    String(
+                      participants.filter((x) => x.status !== "cancelled")
+                        .length,
+                    ) +
+                    (s.session.capacity === null
+                      ? ""
+                      : " / " + s.session.capacity),
+                },
+              ]),
         ],
-        note: "The person can be removed on the training session page.",
+        note: removal
+          ? "The person can be restored with the status dropdown on the training session page."
+          : "The person can be removed on the training session page.",
       },
     };
   } catch (e) {
@@ -838,19 +1075,25 @@ export function trainingParticipantCancelledSince(
 }
 async function state(c: Context, p: TrainingParticipantPlan) {
   requireValid(
-    p.operation === "add_session_participant" &&
+    p.operation ===
+      (removing(c)
+        ? "remove_session_participant"
+        : "add_session_participant") &&
+      (p.operation !== "remove_session_participant" ||
+        (uuid.safeParse(p.participantId).success &&
+          removable(p.participantStatus))) &&
       uuid.safeParse(p.sessionId).success &&
       uuid.safeParse(p.personId).success &&
       Number.isFinite(p.preparedAt),
     unavailable,
   );
-  const site = await access(c);
+  const site = await access(c, p.operation === "remove_session_participant");
   requireValid(site.id === p.siteId, unavailable);
   const [list, persons] = await Promise.all([sessions(c), directory(c)]);
   const s = list.find((x) => x.id === p.sessionId),
     person = persons.find((x) => x.id === p.personId);
   requireValid(s && person, unavailable);
-  sessionGate(s.session);
+  sessionGate(s.session, p.operation === "remove_session_participant");
   const participants = await rows(c, "training_session_participants", {
     session_id: s.id,
   });
@@ -858,6 +1101,23 @@ async function state(c: Context, p: TrainingParticipantPlan) {
 }
 type State = Awaited<ReturnType<typeof state>>;
 function matching(p: TrainingParticipantPlan, data: State, id?: string) {
+  if (p.operation === "remove_session_participant") {
+    const matches = data.participants.filter(
+      (x) => x.membership_id === p.personId,
+    );
+    const row = matches[0];
+    if (
+      matches.length !== 1 ||
+      !row ||
+      row.id !== p.participantId ||
+      (id && row.id !== id) ||
+      row.status !== "cancelled" ||
+      !Number.isFinite(Date.parse(row.updated_at)) ||
+      Date.parse(row.updated_at) < p.preparedAt
+    )
+      return null;
+    return row;
+  }
   if (
     data.s.session.capacity !== null &&
     data.participants.filter((x) => x.status !== "cancelled").length >
@@ -918,6 +1178,46 @@ export async function applyWorkspaceTrainingParticipant(
     if (attempts.has(attempt)) {
       const m = matching(p, data);
       return m ? result(data, m) : fail(uncertain);
+    }
+    if (p.operation === "remove_session_participant") {
+      // Cancellation is idempotent: an already-cancelled signed row can be
+      // confirmed read-only even in a fresh worker. A restored/moved row,
+      // different participant or stale snapshot must never call the RPC again.
+      const recovered = matching(p, data);
+      if (recovered) return result(data, recovered);
+      requireValid(
+        snapshot(data.s, data.person, data.participants) === p.snapshotHash,
+        uncertain,
+      );
+      const current = removalEligibility(
+        data.s.session,
+        data.person.person,
+        data.participants,
+      );
+      requireValid(
+        current.id === p.participantId &&
+          current.status === p.participantStatus,
+        stale,
+      );
+      attempts.set(attempt, Date.now() + 30 * 60 * 1000);
+      let response;
+      try {
+        response = await c.supabase.rpc("remove_training_session_participant", {
+          target_session_id: p.sessionId,
+          target_participant_id: p.participantId,
+        });
+      } catch {
+        response = null;
+      }
+      if (response?.error) {
+        if (response.error.code === "42501") return fail(denied);
+        if (response.error.code === "P0002") return fail(unavailable);
+        return fail(uncertain);
+      }
+      if (response && response.data !== true) return fail(uncertain);
+      const after = await state(c, p);
+      const row = matching(p, after);
+      return row ? result(after, row) : fail(uncertain);
     }
     eligibility(data.s.session, data.person.person, data.participants);
     requireValid(

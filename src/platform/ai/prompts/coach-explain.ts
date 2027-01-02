@@ -117,6 +117,7 @@ export const COACH_WORKSPACE_ENVELOPE_JSON_SCHEMA = {
             "project.add_metric",
             "project.record_measurement",
             "training.add_session_participant",
+            "training.remove_session_participant",
             ...WORKSPACE_BENEFIT_LIFECYCLE_TYPES,
             ...WORKSPACE_GEMBA_WALK_TYPES,
             "problem_solving.create_countermeasure",
