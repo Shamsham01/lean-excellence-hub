@@ -657,6 +657,7 @@ const pendingProjectWrites = new Map<
       | "cancel";
     awaitingOutcome?: boolean;
     teamTexts?: string[];
+    teamPrompt?: string;
     until: number;
   }
 >();
@@ -1023,9 +1024,7 @@ export async function sendLeanAiAssistantMessage(
     const selectedProjectRequest =
       selected === "ci project" && pendingCollision
         ? pendingCollision.projectRequest
-        : selected !== "training session" && route.kind === "project"
-          ? route.projectRequest
-          : undefined;
+        : undefined;
     const requestedTrainingWrite =
       dedicatedWorkspace &&
       !hasAttachments &&
@@ -1056,7 +1055,14 @@ export async function sendLeanAiAssistantMessage(
     pendingProjectWrites.delete(projectReadKey);
     const selectedTeamTexts = selectedProjectRequest
       ? [selectedProjectRequest]
-      : pendingWrite?.teamTexts
+      : pendingWrite?.teamTexts &&
+          pendingWrite.teamPrompt &&
+          ((/^My answers:/i.test(message) &&
+            message.includes(pendingWrite.teamPrompt)) ||
+            (/^Which team role/i.test(pendingWrite.teamPrompt) &&
+              /^(?:owner|sponsor|facilitator|member)[.!?]?$/i.test(
+                message.trim(),
+              )))
         ? [...pendingWrite.teamTexts, message]
         : undefined;
 
@@ -2224,10 +2230,10 @@ export async function sendLeanAiAssistantMessage(
                         ? await prepareWorkspaceCiProjectBenefit({
                             ...maturityContext,
                             proposal: record_proposal,
-                            userTexts: selectedTeamTexts ?? [
-                              ...history,
-                              message,
-                            ],
+                            userTexts: (record_proposal.type ===
+                            "project.assign_team_member"
+                              ? selectedTeamTexts
+                              : undefined) ?? [...history, message],
                           })
                         : isWorkspaceLeanMaturityProposal(record_proposal)
                           ? await prepareWorkspaceLeanMaturity({
@@ -3353,7 +3359,12 @@ export async function sendLeanAiAssistantMessage(
     ) {
       pendingBenefitWrites.delete(projectTurnKey(result.assistantMessageId));
       pendingProjectWrites.set(projectTurnKey(result.assistantMessageId), {
-        ...(selectedTeamTexts ? { teamTexts: selectedTeamTexts } : {}),
+        ...(selectedTeamTexts && envelope.question_card?.questions[0]?.prompt
+          ? {
+              teamTexts: selectedTeamTexts,
+              teamPrompt: envelope.question_card.questions[0].prompt,
+            }
+          : {}),
         operation: (requestedProjectWrite || pendingLifecycleAction)!,
         awaitingOutcome: !!envelope.question_card?.questions.some(
           (q) => q.field_key === "project_outcome_summary",

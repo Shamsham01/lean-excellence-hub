@@ -30,6 +30,10 @@ import {
   type StrictNameEntry,
 } from "./strict-name-match";
 import { isWithdrawn } from "./withdrawal";
+import {
+  ciProjectMetricIntent,
+  ciProjectMetricOutOfScope,
+} from "./ci-project-metric-plan";
 
 type Session = Database["public"]["Tables"]["training_sessions"]["Row"];
 type Participant =
@@ -390,36 +394,69 @@ export async function trainingParticipantRoute(
     )
   )
     return { kind: "project" };
+  if (ciProjectMetricIntent(text) || ciProjectMetricOutOfScope(text))
+    return none;
+  // Preserve the existing explicit non-person operation grammar. The
+  // positive person evidence below is the gate for all other content.
   if (
     /^add\s+(?:(?:an?|the)\s+)?(?:new\s+)?(?:actions?|success measures?|measures?|metrics?|kpis?|containments?|hypothesis|hypotheses|countermeasures?|team members?|findings?|observations?|notes?|criterion|criteria|lessons?|current condition|sustain plan|benefits?|evidence|training sessions?|training courses?|training requirements?|training curricula|training curriculum|training completions?)\b/i.test(
       unquoted,
     )
   )
     return none;
-  if (
-    /\b(?:CI Project|P?PS-\d|problem solving|Gemba|5S|maturity)\b/i.test(
-      unquoted,
-    ) &&
-    !/\b(?:training|participant|attendee|course session)\b/i.test(unquoted)
-  )
-    return none;
-  const explicit = /\b(?:training|participant|attendee|course session)\b/i.test(
-    unquoted,
-  );
+  // A mention of training is not an operation. Only participant grammar
+  // and complete, grounded person/session slots may claim this route.
   const body = command.replace(/^(?:add|invite|remove)(?:\s*:\s*|\s+|$)/i, "");
+  const guided = /^(?:an?\s+)?(?:training\s+)?(?:participant|attendee)[.!?]?$/i;
+  const participantRole =
+    /\s+as\s+(?:an?\s+)?(?:participant|attendee)(?:\s+(?:to|in|of|on))?\s*$/i;
+  const outside = [body, ...lifecycleRequestCandidates(body)];
+  if (
+    !removeIntent(command) &&
+    outside.some((v) => guided.test(v) || participantRole.test(mask(v)))
+  )
+    return { kind: "training" };
+
+  const isRemoval = removeIntent(command);
   const slots = [
-    ...mask(body).matchAll(
-      removeIntent(command) ? /\s+from\s+/gi : participantConnector,
-    ),
+    ...mask(body).matchAll(isRemoval ? /\s+from\s+/gi : participantConnector),
   ].map((m) => ({
     person: body.slice(0, m.index).trim(),
     session: body.slice(m.index + m[0].length).trim(),
+    role: /^\s+as\s+/i.test(m[0]),
   }));
   if (/^to\s+/i.test(body))
-    slots.push({ person: "", session: body.replace(/^to\s+/i, "") });
-  if (!slots.length) return explicit ? { kind: "training" } : none;
+    slots.push({
+      person: "",
+      session: body.replace(/^to\s+/i, ""),
+      role: false,
+    });
+  if (!slots.length) return none;
+
+  // Only an explicit session wrapper, not a keyword somewhere inside a
+  // supplied title, note, action or other content, identifies training.
+  const sessionWrapper = (slot: string) =>
+    [slot, ...lifecycleRequestCandidates(slot)].some(
+      (v) =>
+        /^(?:(?:an?|the)\s+)?(?:training|course)\s+session(?:\s|$)/i.test(v) ||
+        /\s+(?:training|course)\s+session$/i.test(v),
+    );
+  const guidedPerson = (slot: string) =>
+    !slot ||
+    emptyPerson.test(slot) ||
+    /^(?:me|myself|(?:an?\s+)?training\s+(?:participant|attendee))$/i.test(
+      normalizeStrictName(slot),
+    );
   const site = c.site.mode === "site" ? c.site.activeSiteId : null;
-  if (!site) return explicit ? { kind: "training" } : none;
+  // Explicit participant role requests can ask for a real session without
+  // catalogues, but an incidental occurrence of training cannot.
+  if (!site)
+    return slots.some(
+      (s) => s.role || (guidedPerson(s.person) && sessionWrapper(s.session)),
+    )
+      ? { kind: "training" }
+      : none;
+
   const [trainingRows, projectRows] = await Promise.all([
     sessionRows(c).catch(() => []),
     rows(c, "ci_projects", { site_unit_id: site }).catch(() => []),
@@ -439,9 +476,7 @@ export async function trainingParticipantRoute(
     name: p.title,
     aliases: p.project_number ? [p.project_number] : [],
   }));
-  // Match complete slots only, including explicit session wrappers. Check each
-  // candidate separately so duplicate real titles still route to clarification.
-  const sessionMatch = slots.some((s) =>
+  const sessionMatches = slots.filter((s) =>
     sessions.some((e) => !!findSession(s.session, [e])),
   );
   const projectMatches = slots.flatMap((s) =>
@@ -458,36 +493,64 @@ export async function trainingParticipantRoute(
       )
       .map((p) => ({ slot: s, project: p })),
   );
-  if (projectMatches.length) {
-    const unique = new Set(projectMatches.map((m) => m.project.id));
-    const distinctSlots = new Set(
-      projectMatches.map((m) => JSON.stringify(m.slot)),
+
+  // Explicit project/team grammar was handled above. A bare project title
+  // alone does not grant license to rewrite the original action or history.
+  if (projectMatches.length && !sessionMatches.length)
+    return { kind: "project" };
+
+  const candidates = slots.filter(
+    (s) =>
+      s.role ||
+      sessionWrapper(s.session) ||
+      sessionMatches.includes(s) ||
+      guided.test(s.person),
+  );
+  if (!candidates.length) return none;
+  // Read the caller's actual active-site directory only for person-like
+  // requests, not arbitrary "add <content> to project" operations.
+  const persons = await directory(c).catch(() => []);
+  const exactPerson = (slot: string) =>
+    guidedPerson(slot) || persons.some((p) => !!resolve(slot, [p]));
+  const similarPerson = (slot: string) =>
+    exactPerson(slot) || personOptions(slot, persons).length > 0;
+  const pluralOrConditional = blocked.test(unquoted) || withdrawn(command);
+
+  if (projectMatches.length && sessionMatches.length) {
+    // A module question is meaningful only when the request could actually
+    // add/remove a person. Never turn conditional or multiple-person text
+    // into an unconditional synthetic team assignment.
+    const matches = projectMatches.filter(
+      (m) =>
+        sessionMatches.includes(m.slot) &&
+        exactPerson(m.slot.person) &&
+        !/\band\b|,/i.test(mask(m.slot.person)),
     );
-    const match = projectMatches[0]!;
-    // Only reconstruct a team request when the full slot is grounded. Multiple
-    // possible project/person splits must re-enter the existing guided flow.
-    const projectRequest = /^(?:add|invite)\b/i.test(command)
-      ? distinctSlots.size !== 1
+    if (!matches.length || pluralOrConditional) return { kind: "project" };
+    const unique = new Set(matches.map((m) => m.project.id));
+    const distinctSlots = new Set(matches.map((m) => JSON.stringify(m.slot)));
+    const match = matches[0]!;
+    const projectRequest = isRemoval
+      ? null
+      : distinctSlots.size !== 1
         ? "Add a member to the CI Project team"
         : "Add " +
           (match.slot.person || "someone") +
           " to the team of " +
           (unique.size === 1 && !/["“”]/.test(match.project.name)
             ? '"' + match.project.name + '"'
-            : match.slot.session)
-      : undefined;
-    if (sessionMatch)
-      return { kind: "ambiguous", projectRequest: projectRequest ?? null };
-    return { kind: "project", ...(projectRequest ? { projectRequest } : {}) };
+            : match.slot.session);
+    return { kind: "ambiguous", projectRequest };
   }
-  if (
-    !sessionMatch &&
-    /\b(?:CI Project|P?PS-\d|problem solving|Gemba walk|5S audit|maturity assessment)\b/i.test(
-      unquoted,
-    )
-  )
-    return none;
-  return explicit || sessionMatch ? { kind: "training" } : none;
+
+  // An explicit participant/attendee clause is itself person grammar.
+  // Otherwise require an active/similar directory person or guided subject:
+  // a session title is not evidence that "a metric", "savings" or a note
+  // refers to a participant. The planner still strictly resolves both slots.
+  const personRequest = candidates.some(
+    (s) => s.role || similarPerson(s.person),
+  );
+  return personRequest ? { kind: "training" } : none;
 }
 
 export async function trainingParticipantRoutingIntent(
