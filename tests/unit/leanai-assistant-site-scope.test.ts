@@ -3416,8 +3416,8 @@ describe("dedicated workspace action", () => {
         await import("@/app/(platform)/platform/leanai/assistant/project-action-plan")
       ).prepareWorkspaceProjectAction,
     );
-    project.mockReset().mockResolvedValue({
-      ok: false,
+    const teamQuestion = {
+      ok: false as const,
       message: "Which team role should this person have?",
       questionCard: {
         questions: [
@@ -3430,7 +3430,8 @@ describe("dedicated workspace action", () => {
           },
         ],
       },
-    });
+    };
+    project.mockReset().mockResolvedValue(teamQuestion);
     action
       .mockReset()
       .mockResolvedValue({ ok: false, message: "Action reached" });
