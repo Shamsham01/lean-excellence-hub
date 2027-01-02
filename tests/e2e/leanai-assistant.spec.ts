@@ -6135,3 +6135,117 @@ test("LeanAI adds exactly one training session participant only after approval",
     expect.objectContaining({ status: "invited" }),
   ]);
 });
+
+test("LeanAI removes exactly one training session participant only after approval", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
+  test.setTimeout(300000);
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const rpc = async (name: string, args: Record<string, unknown>) => {
+    const r = await owner.rpc(name, args);
+    if (r.error) throw r.error;
+    return r.data;
+  };
+  await rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  const site = await owner
+    .from("organisation_units")
+    .select("id")
+    .eq("organisation_id", fixture.organisationId)
+    .eq("name", fixture.siteName)
+    .eq("unit_type", "site")
+    .single();
+  if (site.error) throw site.error;
+  const course = await rpc("create_training_course_draft", {
+    target_name: "Step 44 Fire safety",
+    target_code: "step44-fire",
+  });
+  const version = await owner
+    .from("training_course_versions")
+    .select("id")
+    .eq("course_id", course)
+    .eq("status", "draft")
+    .single();
+  if (version.error) throw version.error;
+  await rpc("publish_training_course_version", {
+    target_course_version_id: version.data.id,
+  });
+  const title = "Step 44 Fire safety refresher";
+  const session = await rpc("create_training_session", {
+    target_course_version_id: version.data.id,
+    target_title: title,
+    target_organisational_unit_id: site.data.id,
+    target_capacity: 5,
+  });
+  const records = async () => {
+    const r = await owner
+      .from("training_session_participants")
+      .select("id,status")
+      .eq("session_id", session);
+    if (r.error) throw r.error;
+    return r.data;
+  };
+  const membership = await owner.rpc("list_my_eligible_organisations");
+  if (membership.error) throw membership.error;
+  const ownerMembershipId = (
+    membership.data as Array<{ organisation_id: string; membership_id: string }>
+  ).find(
+    (entry) => entry.organisation_id === fixture.organisationId,
+  )?.membership_id;
+  if (!ownerMembershipId) throw new Error("No test owner membership");
+  await rpc("add_training_session_participant", {
+    target_session_id: session,
+    target_membership_id: ownerMembershipId,
+  });
+  const invited = await records();
+  expect(invited).toEqual([expect.objectContaining({ status: "invited" })]);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  const workspace = page.getByTestId("leanai-workspace");
+  const scope = workspace.getByTestId("leanai-workspace-scope");
+  if ((await scope.textContent())?.trim() !== fixture.siteName)
+    await selectPlatformActiveSite(page, fixture.siteName);
+  await expect(scope).toHaveText(fixture.siteName);
+  const ask = async (message: string) => {
+    await workspace.getByRole("textbox", { name: "Ask LeanAI" }).fill(message);
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+  };
+  const approve = workspace.getByRole("button", {
+    name: "Approve & Remove Participant",
+    exact: true,
+  });
+  await ask("Remove me from the " + title + " training session");
+  await expect(approve).toBeEnabled({ timeout: 45000 });
+  expect(await records()).toEqual(invited);
+  await ask("Cancel that");
+  await expect(workspace.getByText(/OK, I won't/)).toBeVisible({
+    timeout: 45000,
+  });
+  expect(await records()).toEqual(invited);
+  await workspace.getByRole("button", { name: "New conversation" }).click();
+  await ask("Please remove me from " + title);
+  await expect(approve).toBeEnabled({ timeout: 45000 });
+  expect(await records()).toEqual(invited);
+  await approve.click();
+  await expect(
+    workspace.getByText("Training participant removed", { exact: true }),
+  ).toBeVisible({ timeout: 45000 });
+  await expect(
+    workspace.getByRole("link", { name: "Open training session" }),
+  ).toBeVisible();
+  expect(await records()).toEqual([
+    { id: invited[0]!.id, status: "cancelled" },
+  ]);
+});

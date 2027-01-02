@@ -805,6 +805,10 @@ function fakeWorkspaceInteractiveResponse(
     /^(?:Add (.+?) to (?:the )?(.+?)(?: training session)?|Invite (.+?) to (.+?))$/i.exec(
       request,
     );
+  const step44TrainingRemoval =
+    /^(?:Please |Can you )?Remove (.+?) from (?:the )?(Step 44 .+?)(?: training session)?[.!?]?$/i.exec(
+      request,
+    );
   const step43TrainingParticipant =
     trainingParticipant && /Step 43 /i.test(request);
   const projectMeasurement =
@@ -1003,6 +1007,7 @@ function fakeWorkspaceInteractiveResponse(
     !projectMetric &&
     !projectMeasurement &&
     !step43TrainingParticipant &&
+    !step44TrainingRemoval &&
     !benefitLifecycle &&
     !projectTeam &&
     !projectPhase &&
@@ -1156,6 +1161,20 @@ function fakeWorkspaceInteractiveResponse(
       setup: null,
       why: message,
       benefit_lifecycle: { action, target: benefitLifecycle[2] },
+    };
+  } else if (step44TrainingRemoval) {
+    message = "Review this training participant removal.";
+    recordProposal = {
+      type: "training.remove_session_participant",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      why: message,
+      training_participant: {
+        person: step44TrainingRemoval[1],
+        session: step44TrainingRemoval[2],
+      },
     };
   } else if (step43TrainingParticipant) {
     message = "Review this training participant.";

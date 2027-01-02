@@ -761,7 +761,11 @@ describe("Step 43 routing review", () => {
         f.c,
         "Remove Sam Jones from " + sessionTitle,
       ),
-    ).toEqual({ kind: "ambiguous", projectRequest: null });
+    ).toEqual({
+      kind: "ambiguous",
+      projectRequest: null,
+      operation: "remove_session_participant",
+    });
     expect(f.write).not.toHaveBeenCalled();
   });
 });
@@ -931,5 +935,91 @@ describe("Step 43 signed approvals", () => {
     f.session.updated_at = new Date().toISOString();
     expect((await a.apply()).ok).toBe(false);
     expect(f.write).not.toHaveBeenCalled();
+  });
+});
+
+describe("Step 44 fixes for Step 43 participant routing", () => {
+  it("routes the three remaining grounded add cases without widening unrelated add intent", async () => {
+    const f = fixture();
+    let count = 0;
+    f.directory.push({
+      membership_id: randomUUID(),
+      display_name: "Ada Smith",
+      status: "active",
+      primary_unit_name: "Packing",
+    });
+    for (const [opening, closing] of [
+      ["", ""],
+      ["Please ", ", thanks"],
+      ["Can you ", "?"],
+    ]) {
+      const multiple =
+        opening + "Add Sam Jones and Ada Smith to " + sessionTitle + closing;
+      expect(
+        (await trainingParticipantRoute(f.c, multiple)).kind,
+        multiple,
+      ).toBe("training");
+      const multi = await f.prepare(multiple);
+      expect(multi.ok, multiple).toBe(false);
+      if (!multi.ok)
+        expect(multi.message).toContain("Add one person per request");
+      const unknown =
+        opening +
+        "Add Unknown Person to the " +
+        sessionTitle +
+        " training session" +
+        closing;
+      expect((await trainingParticipantRoute(f.c, unknown)).kind, unknown).toBe(
+        "training",
+      );
+      expect(prompt(await f.prepare(unknown))).toBe(
+        "Who should I add to " + sessionTitle + "?",
+      );
+      count += 2;
+      for (const control of [
+        "Add project action called Book a training session to Guard retrofit",
+        "Add details about missing training",
+        "Add project to improve training",
+      ]) {
+        const t = opening + control + closing;
+        expect(await trainingParticipantRoutingIntent(f.c, t), t).toBe(false);
+        count++;
+      }
+    }
+    f.tables.ci_projects!.push({
+      id: randomUUID(),
+      organisation_id: f.c.organisationId,
+      site_unit_id: f.siteId,
+      title: sessionTitle,
+      project_number: "PROJ-2026-0007",
+    });
+    for (const req of [
+      "Add Sam to " + sessionTitle,
+      "Please add Sam to " + sessionTitle + ", cheers",
+      "Could you add Sam to " + sessionTitle + "?",
+    ]) {
+      expect((await trainingParticipantRoute(f.c, req)).kind, req).toBe(
+        "ambiguous",
+      );
+      expect(prompt(await f.prepare(req)), req).toBe(
+        "Who should I add to " + sessionTitle + "?",
+      );
+      count++;
+    }
+    f.session.title = "Training session rollout";
+    f.tables.ci_projects = [];
+    for (const request of [
+      "Add a comment to Training session rollout",
+      "Add a comment to Training session rollout, thanks",
+    ]) {
+      expect(
+        await trainingParticipantRoutingIntent(f.c, request),
+        request,
+      ).toBe(false);
+      count++;
+    }
+    expect(f.write).not.toHaveBeenCalled();
+    expect(count).toBe(20);
+    process.stdout.write(`Step 44 Step 43 leftover rows: ${count}\n`);
   });
 });

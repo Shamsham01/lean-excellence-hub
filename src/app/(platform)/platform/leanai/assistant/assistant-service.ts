@@ -1,5 +1,6 @@
 import {
   prepareWorkspaceTrainingParticipant,
+  checkTrainingRemovalAccess,
   trainingParticipantRoute,
   trainingProjectPrompt,
   trainingParticipantCorrection,
@@ -55,6 +56,7 @@ import {
   ciProjectLifecyclePendingReadTarget,
 } from "./ci-project-lifecycle-plan";
 import { isWithdrawn } from "./withdrawal";
+import { stripLifecycleRequestOpening } from "./strict-name-match";
 import {
   prepareWorkspaceCiProjectBenefit,
   ciProjectWriteIntent,
@@ -668,9 +670,12 @@ const pendingBenefitWrites = new Map<
     until: number;
   }
 >();
+type TrainingOperation =
+  "add_session_participant" | "remove_session_participant";
 const pendingTrainingWrites = new Map<
   string,
   {
+    operation: TrainingOperation;
     awaiting: string | null;
     until: number;
     approvalTurnId?: string;
@@ -679,7 +684,12 @@ const pendingTrainingWrites = new Map<
 >();
 const pendingTrainingProjects = new Map<
   string,
-  { request: string; projectRequest: string | null; until: number }
+  {
+    request: string;
+    projectRequest: string | null;
+    operation: TrainingOperation;
+    until: number;
+  }
 >();
 const pendingMeasurementWrites = new Map<
   string,
@@ -985,6 +995,10 @@ export async function sendLeanAiAssistantMessage(
       };
     };
     if (route.kind === "ambiguous" && !selected) {
+      if (route.operation === "remove_session_participant") {
+        const access = await checkTrainingRemovalAccess(maturityContext);
+        if (!access.ok) return direct(access.message);
+      }
       // The new request supersedes an older guided write. This card itself
       // is deterministic and has no persisted AI turn or approval.
       pendingProjectWrites.delete(projectReadKey);
@@ -997,6 +1011,7 @@ export async function sendLeanAiAssistantMessage(
       pendingTrainingProjects.set(projectReadKey, {
         request: message,
         projectRequest: route.projectRequest,
+        operation: route.operation ?? "add_session_participant",
         until: Date.now() + 30 * 60 * 1000,
       });
       return questionCard();
@@ -1008,6 +1023,10 @@ export async function sendLeanAiAssistantMessage(
       message.includes(trainingProjectPrompt) &&
       !trainingParticipantWithdrawal(message)
     ) {
+      if (pendingCollision.operation === "remove_session_participant") {
+        const access = await checkTrainingRemovalAccess(maturityContext);
+        if (!access.ok) return direct(access.message);
+      }
       pendingTrainingProjects.set(projectReadKey, pendingCollision);
       return questionCard();
     }
@@ -1038,6 +1057,12 @@ export async function sendLeanAiAssistantMessage(
             trainingParticipantCorrection(message) ||
             trainingParticipantWithdrawal(message) ||
             /^My answers:/i.test(message))));
+    const trainingOperation: TrainingOperation =
+      selected === "training session" && pendingCollision
+        ? pendingCollision.operation
+        : route.kind === "training"
+          ? (route.operation ?? "add_session_participant")
+          : (pendingTraining?.operation ?? "add_session_participant");
     const pendingMeasurement = pendingMeasurementWrites.get(projectReadKey);
     pendingMeasurementWrites.delete(projectReadKey);
     const pendingMetric = pendingMetricWrites.get(projectReadKey);
@@ -1053,17 +1078,34 @@ export async function sendLeanAiAssistantMessage(
     pendingCharterWrites.delete(projectReadKey);
     const pendingWrite = pendingProjectWrites.get(projectReadKey);
     pendingProjectWrites.delete(projectReadKey);
+    const teamPrompt = pendingWrite?.teamPrompt;
+    const typedTeamPerson =
+      !!teamPrompt &&
+      /^Who should join the CI Project team/i.test(teamPrompt) &&
+      !/^My answers:/i.test(message) &&
+      !/[\r\n]| → |;\s*\d+\)/.test(message) &&
+      trainingParticipantFollowup(message) &&
+      !/^(?:set|change|edit|update|move|finish|close|hold|resume|return|assign|withdraw|mark|send|put|cancel)\b/i.test(
+        stripLifecycleRequestOpening(message),
+      ) &&
+      !trainingParticipantWithdrawal(message);
+    const typedTeamRole =
+      !!teamPrompt &&
+      /^Which team role/i.test(teamPrompt) &&
+      /^(?:owner|sponsor|facilitator|member)[.!?]?$/i.test(message.trim());
     const selectedTeamTexts = selectedProjectRequest
       ? [selectedProjectRequest]
       : pendingWrite?.teamTexts &&
-          pendingWrite.teamPrompt &&
-          ((/^My answers:/i.test(message) &&
-            message.includes(pendingWrite.teamPrompt)) ||
-            (/^Which team role/i.test(pendingWrite.teamPrompt) &&
-              /^(?:owner|sponsor|facilitator|member)[.!?]?$/i.test(
-                message.trim(),
-              )))
-        ? [...pendingWrite.teamTexts, message]
+          teamPrompt &&
+          ((/^My answers:/i.test(message) && message.includes(teamPrompt)) ||
+            typedTeamRole ||
+            typedTeamPerson)
+        ? [
+            ...pendingWrite.teamTexts,
+            typedTeamPerson
+              ? "My answers: 1) " + teamPrompt + " → " + message
+              : message,
+          ]
         : undefined;
 
     for (const [key, value] of pendingProjectReads) {
@@ -1176,7 +1218,7 @@ export async function sendLeanAiAssistantMessage(
         ? ciProjectMeasurementFollowup(message)
         : null;
     const requestedMeasurementWrite =
-      !selectedProjectRequest &&
+      !selectedTeamTexts &&
       !requestedTrainingWrite &&
       dedicatedWorkspace &&
       !hasAttachments &&
@@ -1200,7 +1242,7 @@ export async function sendLeanAiAssistantMessage(
       !requestedMeasurementWrite &&
       ciProjectMetricOutOfScope(message);
     const requestedMetricWrite =
-      !selectedProjectRequest &&
+      !selectedTeamTexts &&
       dedicatedWorkspace &&
       !hasAttachments &&
       !projectRead &&
@@ -1217,7 +1259,7 @@ export async function sendLeanAiAssistantMessage(
             ciProjectMetricCorrection(message) ||
             ciProjectMetricWithdrawalRequest(message))));
     const requestedBenefitWrite =
-      !selectedProjectRequest &&
+      !selectedTeamTexts &&
       dedicatedWorkspace &&
       !hasAttachments &&
       !projectRead &&
@@ -1240,7 +1282,7 @@ export async function sendLeanAiAssistantMessage(
               : null))
         : null;
     const newCharterRequest =
-      !selectedProjectRequest &&
+      !selectedTeamTexts &&
       dedicatedWorkspace &&
       !hasAttachments &&
       !projectRead &&
@@ -1250,7 +1292,7 @@ export async function sendLeanAiAssistantMessage(
       !blockedMetricWrite &&
       (await ciProjectCharterRoutingIntent(maturityContext, message));
     const requestedCharterWrite =
-      !selectedProjectRequest &&
+      !selectedTeamTexts &&
       dedicatedWorkspace &&
       !hasAttachments &&
       !projectRead &&
@@ -1276,7 +1318,7 @@ export async function sendLeanAiAssistantMessage(
       !requestedTrainingWrite &&
       !requestedMeasurementWrite &&
       !requestedMetricWrite
-        ? selectedProjectRequest
+        ? selectedTeamTexts
           ? "assign_team_member"
           : /^My answers:/i.test(message)
             ? pendingLifecycle
@@ -2015,13 +2057,18 @@ export async function sendLeanAiAssistantMessage(
       }
       if (
         !requestedTrainingWrite &&
-        envelope.record_proposal?.type === "training.add_session_participant"
+        envelope.record_proposal &&
+        isWorkspaceTrainingParticipantProposal(envelope.record_proposal)
       )
         return direct(
           "Make one explicit training session participant request.",
         );
       if (requestedTrainingWrite) {
-        const draft = emptyTrainingParticipantProposal();
+        const draft = emptyTrainingParticipantProposal(
+          trainingOperation === "remove_session_participant"
+            ? "training.remove_session_participant"
+            : "training.add_session_participant",
+        );
         if (draft) envelope = { ...envelope, record_proposal: draft };
       }
       const { question_card, record_proposal, ...rest } = envelope;
@@ -3260,6 +3307,7 @@ export async function sendLeanAiAssistantMessage(
       (requestedTrainingWrite || pendingTrainingAction)
     )
       pendingTrainingWrites.set(projectTurnKey(result.assistantMessageId), {
+        operation: trainingOperation,
         ...(selectedTrainingTexts
           ? { selectedTexts: selectedTrainingTexts }
           : {}),
@@ -3499,7 +3547,11 @@ export async function applyLeanAiProposalAction(input: {
     });
     // A successfully recorded measurement is no longer awaiting approval.
     // Clear only the matching card, not a later replacement or another thread.
-    if (applied.ok && applied.recordType === "training_participant_added") {
+    if (
+      applied.ok &&
+      (applied.recordType === "training_participant_added" ||
+        applied.recordType === "training_participant_removed")
+    ) {
       for (const [key, pending] of pendingTrainingWrites) {
         const [org, member, session, siteId] = JSON.parse(key) as string[];
         if (

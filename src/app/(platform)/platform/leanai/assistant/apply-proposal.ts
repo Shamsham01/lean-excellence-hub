@@ -253,6 +253,7 @@ export type Created = {
     | "project_metric_added"
     | "project_measurement_recorded"
     | "training_participant_added"
+    | "training_participant_removed"
     | "project_approved"
     | "project_started"
     | "project_returned_to_draft"
@@ -411,14 +412,16 @@ export function signWorkspaceApproval(
     const plan = options?.trainingParticipantPlan;
     if (
       !plan ||
-      plan.operation !== "add_session_participant" ||
+      "training." + plan.operation !== proposal.type ||
       Buffer.byteLength(JSON.stringify(plan)) > 36000
     )
       return null;
     return signPayloadToken(
       { ...binding, proposal },
       expiresAt,
-      "training/add_session_participant",
+      proposal.type === "training.remove_session_participant"
+        ? "training/remove_session_participant"
+        : "training/add_session_participant",
       plan,
     );
   }
@@ -996,7 +999,9 @@ export async function applyValidatedWorkspaceProposal({
     ? readPayloadToken(
         binding,
         input.approvalToken,
-        "training/add_session_participant",
+        proposal.type === "training.remove_session_participant"
+          ? "training/remove_session_participant"
+          : "training/add_session_participant",
         64000,
       )
     : null;
@@ -1471,7 +1476,7 @@ export async function applyValidatedWorkspaceProposal({
       const plan = trainingToken?.values as TrainingParticipantPlan | undefined;
       if (
         !plan ||
-        plan.operation !== "add_session_participant" ||
+        "training." + plan.operation !== proposal.type ||
         Buffer.byteLength(JSON.stringify(plan)) > 36000 ||
         input.setupRetryToken ||
         input.draftRetryToken ||
@@ -1508,7 +1513,10 @@ export async function applyValidatedWorkspaceProposal({
       if (!applied.ok) return applied;
       const result: Created = {
         ...applied,
-        recordType: "training_participant_added",
+        recordType:
+          proposal.type === "training.remove_session_participant"
+            ? "training_participant_removed"
+            : "training_participant_added",
       };
       remember(key, { expiresAt, result });
       for (const path of [

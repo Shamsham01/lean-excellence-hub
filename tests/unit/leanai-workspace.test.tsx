@@ -2283,6 +2283,13 @@ describe("LeanAI Workspace", () => {
       "Approve & Add Measure",
     ],
     [
+      "remove_session_participant",
+      "training_participant",
+      "training_participant_removed",
+      "Training participant removed",
+      "Approve & Remove Participant",
+    ],
+    [
       "add_session_participant",
       "training_participant",
       "training_participant_added",
@@ -2416,15 +2423,17 @@ describe("LeanAI Workspace", () => {
               },
       };
       const lifecycleNote =
-        op === "record_measurement"
-          ? "A recorded measurement cannot be edited or removed afterwards."
-          : key === "benefit_lifecycle" && op === "return_to_draft"
-            ? "Active validation assignments are closed, and a submitted forecast returns to draft."
-            : key === "benefit_lifecycle" && op === "withdraw"
-              ? "Withdrawing a Benefit is final. It cannot be undone from chat or on the Benefit page."
-              : key === "benefit_lifecycle" && op === "cancel"
-                ? "Cancelling a Benefit is final. It cannot be undone from chat or on the Benefit page."
-                : undefined;
+        op === "remove_session_participant"
+          ? "The person can be restored with the status dropdown on the training session page."
+          : op === "record_measurement"
+            ? "A recorded measurement cannot be edited or removed afterwards."
+            : key === "benefit_lifecycle" && op === "return_to_draft"
+              ? "Active validation assignments are closed, and a submitted forecast returns to draft."
+              : key === "benefit_lifecycle" && op === "withdraw"
+                ? "Withdrawing a Benefit is final. It cannot be undone from chat or on the Benefit page."
+                : key === "benefit_lifecycle" && op === "cancel"
+                  ? "Cancelling a Benefit is final. It cannot be undone from chat or on the Benefit page."
+                  : undefined;
       send.mockResolvedValueOnce({
         ...reply,
         envelope: {
@@ -2439,7 +2448,10 @@ describe("LeanAI Workspace", () => {
           preview: {
             title: "Review CI Project",
             target: "CI Projects",
-            changes: [{ label: "Project", value: "Yield improvement" }],
+            changes:
+              op === "remove_session_participant"
+                ? [{ label: "Status after removal", value: "Cancelled" }]
+                : [{ label: "Project", value: "Yield improvement" }],
             ...(lifecycleNote ? { note: lifecycleNote } : {}),
           },
         },
@@ -2465,6 +2477,10 @@ describe("LeanAI Workspace", () => {
         screen.getByText(`Nothing is saved until you click ${button}.`),
       ).toBeVisible();
       if (lifecycleNote) expect(screen.getByText(lifecycleNote)).toBeVisible();
+      if (op === "remove_session_participant") {
+        expect(screen.getByText("Status after removal")).toBeVisible();
+        expect(screen.getByText("Cancelled")).toBeVisible();
+      }
       fireEvent.click(await screen.findByRole("button", { name: button }));
       const region = await screen.findByRole("region", { name: title });
       const card = within(region);
