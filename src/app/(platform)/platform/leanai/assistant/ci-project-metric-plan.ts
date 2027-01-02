@@ -41,6 +41,8 @@ type Request = {
   target?: string;
   name?: string;
   confirmName?: boolean;
+  nameOrField?: { name: string; field: OptionalField };
+  waitingField?: OptionalField;
   declinedName?: boolean;
   unit?: string | null;
   baseline?: string | null;
@@ -124,6 +126,20 @@ function nameConfirmation(text: string): "yes" | "no" | null {
   if (/^no(?:,? add them one at a time)?$/.test(normalized)) return "no";
   return null;
 }
+function guidedName(text: string) {
+  const raw = text.trim();
+  if (authored(raw) !== raw) return raw;
+  const opening = stripLifecycleRequestOpening(raw);
+  if (!opening || opening.length === raw.length) return raw;
+  // Preserve authored case, punctuation and curly apostrophes.
+  return raw
+    .slice(raw.length - opening.length)
+    .replace(/^(?:use|call it|name it)\s+/i, "");
+}
+const incompleteDecimal = /^-?\d+\.$/;
+const shortUnit = /^\S{1,12}$/u;
+const fieldLabel = (f: OptionalField) => (f === "targetValue" ? "target" : f);
+
 function labelledOptionalAnswer(text: string) {
   const command = stripLifecycleRequestOpening(text);
   const match = new RegExp(
@@ -133,22 +149,73 @@ function labelledOptionalAnswer(text: string) {
   if (!match) return null;
   const label = optionalField(match[2]!);
   const tail = match[3]!;
-  // A bare numeric field label isn't a supplied name or a supplied value.
   if (!tail.trim() && label !== "unit") return { field: label };
-  // Do not interpret an ordinary name beginning with a field word as an
-  // assignment. Require an explicit separator, or a complete numeric value.
-  const explicit = /^(?:\s*[:=]\s*|\s+(?:to|is|of)(?:\s+|$))([^]*)$/i.exec(
-    tail,
-  );
-  if (explicit) return { field: label, value: explicit[1]! };
-  if (!/^\s+\S/.test(tail)) return null;
-  const value = tail.trim();
-  const numeric = [value, ...lifecycleRequestCandidates(value)].some((v) =>
-    decimal.test(v),
-  );
-  if (numeric || (label === "unit" && match[1] && /^\S+$/.test(value)))
-    return { field: label, value };
+  const explicit = /^(?:\s*[:=]\s*|\s+(to|is|of)(?:\s+|$))([^]*)$/i.exec(tail);
+  const value = explicit ? explicit[2]! : tail.trim();
+  const parsed = optionalValue(value, label);
+  const numeric =
+    parsed !== null && (decimal.test(parsed) || incompleteDecimal.test(parsed));
+  if (
+    explicit ||
+    (/^\s+\S/.test(tail) && (numeric || (label === "unit" && match[1])))
+  ) {
+    const valid =
+      label === "unit"
+        ? // "Unit of measure" is a name-like phrase, even though "measure"
+          // happens to fit the unit length limit.
+          parsed !== null &&
+          shortUnit.test(parsed) &&
+          (explicit?.[1]?.toLowerCase() !== "of" || !!match[1])
+        : numeric;
+    if (valid) return { field: label, value };
+    return { field: label, ambiguity: text.trim() };
+  }
   return null;
+}
+
+function acceptLabelledAnswer(
+  r: Request,
+  answer: NonNullable<ReturnType<typeof labelledOptionalAnswer>>,
+) {
+  if (answer.ambiguity !== undefined) {
+    r.nameOrField = { name: answer.ambiguity, field: answer.field };
+  } else if (answer.value !== undefined) {
+    r[answer.field] = optionalValue(answer.value, answer.field);
+  }
+}
+
+function answerNameOrField(r: Request, text: string): boolean {
+  if (r.nameOrField) {
+    const answer = normalizeStrictName(text);
+    const { name, field } = r.nameOrField;
+    if (answer === "yes" || answer === "yes, use it as the name") {
+      r.name = authored(name);
+      r.confirmName = false;
+      delete r.nameOrField;
+      return true;
+    }
+    if (answer === "no" || answer === "no, set the " + fieldLabel(field)) {
+      delete r.nameOrField;
+      r.waitingField = field;
+      return true;
+    }
+    // A withdrawal or a new command must still be handled by the caller.
+    return false;
+  }
+  if (r.waitingField && !standaloneWithdrawal(text)) {
+    const field = r.waitingField;
+    const value = optionalValue(text, field);
+    if (
+      field === "unit"
+        ? value !== null && shortUnit.test(value)
+        : value !== null && decimal.test(value)
+    ) {
+      r[field] = value;
+      delete r.waitingField;
+    }
+    return true;
+  }
+  return false;
 }
 
 function optionalField(text: string): OptionalField {
@@ -165,6 +232,7 @@ function optionalValue(text: string, field: OptionalField) {
   if (field === "unit") return value || null;
   for (const candidate of [value, ...lifecycleRequestCandidates(value)]) {
     if (/^(?:none|skip|no unit)$/i.test(candidate)) return null;
+    if (incompleteDecimal.test(candidate)) return candidate;
     if (decimal.test(candidate)) return candidate;
   }
   return value;
@@ -187,7 +255,10 @@ function optionParts(text: string): Request | null {
     if (result[f] !== undefined) return { multiple: true };
     const value = text.slice(m.index + m[0].length, matches[i + 1]?.index);
     // Decimal fields are whitespace trimmed, but not normalized to a JS number.
-    result[f] = optionalValue(value, f);
+    result[f] = optionalValue(
+      f === "unit" ? value : value.replace(/^(?:to|is|of)\s+/i, ""),
+      f,
+    );
   }
   return result;
 }
@@ -520,6 +591,7 @@ function requestFrom(
       if (i < 0) continue;
       const prompt = text.slice(0, i),
         value = text.slice(i + 3);
+      if (answerNameOrField(r, value)) continue;
       const confirmed =
         r.confirmName &&
         !r.ambiguous &&
@@ -541,8 +613,7 @@ function requestFrom(
       const change = fieldCorrection(value);
       const labelled = labelledOptionalAnswer(value);
       if (!r.name?.trim() && labelled && !/Which CI Project/i.test(prompt)) {
-        if (labelled.value !== undefined)
-          r[labelled.field] = optionalValue(labelled.value, labelled.field);
+        acceptLabelledAnswer(r, labelled);
         continue;
       }
       if (change && !/what should the success measure/i.test(prompt)) {
@@ -553,10 +624,13 @@ function requestFrom(
           prompt,
         )
       )
-        setName(r, value);
+        setName(r, guidedName(value));
       else if (/as one success measure/i.test(prompt)) {
         // A custom card response is not an implicit approval or project
         // correction; repeat the confirmation until the user chooses.
+        continue;
+      } else if (r.nameOrField) {
+        // Repeat the ambiguity until the user chooses or withdraws.
         continue;
       } else if (/enter a number/i.test(prompt)) {
         const bad = invalidNumber(r);
@@ -569,6 +643,7 @@ function requestFrom(
       }
       continue;
     }
+    if (r && answerNameOrField(r, text)) continue;
     const confirmed =
       r?.confirmName &&
       !r.ambiguous &&
@@ -594,8 +669,7 @@ function requestFrom(
       labelled &&
       resolve(r.target, null, catalogue)
     ) {
-      if (labelled.value !== undefined)
-        r[labelled.field] = optionalValue(labelled.value, labelled.field);
+      acceptLabelledAnswer(r, labelled);
       continue;
     }
     if (r && change) {
@@ -625,7 +699,7 @@ function requestFrom(
         r.target = c.slot;
         delete r.ambiguous;
       } else {
-        setName(r, text);
+        setName(r, guidedName(text));
       }
       continue;
     }
@@ -668,7 +742,7 @@ function requestFrom(
       found &&
       (r.name === undefined || !r.name.trim() || r.name.length > 160)
     ) {
-      setName(r, text);
+      setName(r, guidedName(text));
       continue;
     }
     if (direct || c.explicit || /^PROJ-\d/i.test(text)) {
@@ -784,7 +858,25 @@ export async function prepareWorkspaceCiProjectMetric(
       "What should the success measure on " +
       label(found.project) +
       " be called?";
-    if (invalidNumber(r))
+    if (r.nameOrField) {
+      const field = fieldLabel(r.nameOrField.field);
+      return question(
+        "project_metric_confirmation",
+        "Is “" +
+          visible(r.nameOrField.name) +
+          "” the name of the success measure?",
+        [
+          {
+            label: "Yes, use it as the name",
+            value: "Yes, use it as the name",
+          },
+          { label: "No, set the " + field, value: "No, set the " + field },
+        ],
+      );
+    }
+    if (r.waitingField === "unit")
+      return question("project_metric_unit", "What unit should I use?");
+    if (r.waitingField || invalidNumber(r))
       return question("project_metric_number", numberPrompt);
     if (!r.name?.trim()) return question("project_metric_name", prompt);
     const name = r.name.trim();

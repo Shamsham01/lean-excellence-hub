@@ -801,6 +801,12 @@ function fakeWorkspaceInteractiveResponse(
   const measurementPendingDate = /^on (2020-12-20)$/i.exec(request);
   const measurementPendingValue = /^(6\.25|7\.)$/.exec(request);
   const measurementPendingNote = request === "Add a note: checked";
+  const trainingParticipant =
+    /^(?:Add (.+?) to (?:the )?(.+?)(?: training session)?|Invite (.+?) to (.+?))$/i.exec(
+      request,
+    );
+  const step43TrainingParticipant =
+    trainingParticipant && /Step 43 /i.test(request);
   const projectMeasurement =
     measurementRequest ||
     measurementProjectAnswer ||
@@ -996,6 +1002,7 @@ function fakeWorkspaceInteractiveResponse(
     !projectCharter &&
     !projectMetric &&
     !projectMeasurement &&
+    !step43TrainingParticipant &&
     !benefitLifecycle &&
     !projectTeam &&
     !projectPhase &&
@@ -1149,6 +1156,20 @@ function fakeWorkspaceInteractiveResponse(
       setup: null,
       why: message,
       benefit_lifecycle: { action, target: benefitLifecycle[2] },
+    };
+  } else if (step43TrainingParticipant) {
+    message = "Review this training participant.";
+    recordProposal = {
+      type: "training.add_session_participant",
+      suggestion: null,
+      action: null,
+      unit: null,
+      setup: null,
+      why: message,
+      training_participant: {
+        person: trainingParticipant[1] ?? trainingParticipant[3] ?? null,
+        session: trainingParticipant[2] ?? trainingParticipant[4] ?? null,
+      },
     };
   } else if (projectMeasurement) {
     message = "Review this CI Project measurement.";
@@ -2832,6 +2853,7 @@ function fakeWorkspaceInteractiveResponse(
             project_charter: null,
             project_metric: null,
             project_measurement: null,
+            training_participant: null,
             benefit_lifecycle: null,
             gemba_walk_start: null,
             gemba_answer_upsert: null,

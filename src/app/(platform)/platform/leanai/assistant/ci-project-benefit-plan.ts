@@ -52,10 +52,13 @@ type Project = Row<"ci_projects">;
 type Team = Row<"ci_project_team_assignments">;
 type Phase = Row<"ci_project_phases">;
 type Operation = "assign_team_member" | "complete_phase";
-type Person = {
+export type Person = {
   membership_id: string;
   display_name: string | null;
   status: string;
+  job_title?: string | null;
+  primary_unit_name?: string | null;
+  joined_at?: string | null;
 };
 type Values = Record<string, string | boolean>;
 export type CiProjectBenefitPlan = {
@@ -136,21 +139,22 @@ export function choices(list: StrictNameEntry[]) {
     .slice(0, 6)
     .map(({ label }) => ({ label, value: label }));
 }
-export async function scope(c: CiProjectAccessContext, charterEdit = false) {
+export async function workspaceWriteSite(
+  c: CiProjectAccessContext,
+  siteMessage: string,
+  trialMessage: string,
+) {
   const site =
     c.site.mode === "site" &&
     c.site.sites.find((s) => s.id === c.site.activeSiteId);
-  requireValid(
-    site,
-    "Choose a specific site before changing a CI Project in chat.",
-  );
+  requireValid(site, siteMessage);
   const trial = await loadCurrentOrganisationTrial();
   if (trial.active)
     requireValid(
       !trial.readOnly &&
         trial.status === "provisioned" &&
         Date.parse(trial.expiresAt) > Date.now(),
-      "This trial is read-only. CI Projects cannot be changed.",
+      trialMessage,
     );
   else {
     const billing = await c.supabase.rpc("get_current_organisation_billing");
@@ -168,6 +172,14 @@ export async function scope(c: CiProjectAccessContext, charterEdit = false) {
       "LeanAI requires an active trial or subscription.",
     );
   }
+  return site;
+}
+export async function scope(c: CiProjectAccessContext, charterEdit = false) {
+  const site = await workspaceWriteSite(
+    c,
+    "Choose a specific site before changing a CI Project in chat.",
+    "This trial is read-only. CI Projects cannot be changed.",
+  );
   const e = await assertPlanModuleWrite("projects");
   requireValid(e.ok, e.ok ? "" : e.error);
   if (!charterEdit)
@@ -255,7 +267,7 @@ async function state(c: Context, project: Project, units: string[]) {
   ]);
   return { project, team, phases };
 }
-async function people(c: Context) {
+export async function people(c: CiProjectAccessContext, withLabels = false) {
   const found = new Map<string, Person>();
   for (let page = 1; ; page++) {
     const r = await c.supabase.rpc(
@@ -292,6 +304,13 @@ async function people(c: Context) {
           membership_id: p.membership_id,
           display_name: p.display_name,
           status: p.status,
+          ...(withLabels
+            ? {
+                job_title: p.job_title ?? null,
+                primary_unit_name: p.primary_unit_name ?? null,
+                joined_at: p.joined_at ?? null,
+              }
+            : {}),
         });
     if (
       page * (data.page_size ?? 100) >= data.total_count ||

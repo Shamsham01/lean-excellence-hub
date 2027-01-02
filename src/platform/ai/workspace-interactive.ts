@@ -913,6 +913,7 @@ const CI_PROJECT_BENEFIT_KEYS = [
   "project_charter",
   "project_metric",
   "project_measurement",
+  "training_participant",
 ] as const;
 export const WORKSPACE_CI_PROJECT_BENEFIT_QUESTION_FIELDS = [
   "project_team_person",
@@ -931,6 +932,10 @@ export const WORKSPACE_CI_PROJECT_BENEFIT_QUESTION_FIELDS = [
   "project_metric_name",
   "project_metric_number",
   "project_metric_confirmation",
+  "project_metric_unit",
+  "training_participant_session",
+  "training_participant_person",
+  "training_participant_module",
   "project_measurement_target",
   "project_measurement_measure",
   "project_measurement_value",
@@ -1166,6 +1171,37 @@ export function emptyProjectMeasurementProposal(type: string) {
       value: null,
       measured_on: null,
     },
+  });
+}
+export type WorkspaceTrainingParticipantProposal = GembaWalkBase & {
+  [
+    P in
+      | keyof GembaWalkPayloads
+      | keyof MaturityPayloads
+      | keyof CiProjectBenefitPayloads
+  ]?: null;
+} & {
+  type: "training.add_session_participant";
+  project_lifecycle?: null;
+  benefit_lifecycle?: null;
+  project_charter?: null;
+  project_metric?: null;
+  project_measurement?: null;
+  training_participant: { session: string | null; person: string | null };
+};
+export function isWorkspaceTrainingParticipantProposal(
+  p: WorkspaceRecordProposal,
+): p is WorkspaceTrainingParticipantProposal {
+  return p.type === "training.add_session_participant";
+}
+export function emptyTrainingParticipantProposal() {
+  return parseWorkspaceRecordProposal({
+    type: "training.add_session_participant",
+    why: "Check the participant before approving.",
+    ...Object.fromEntries(
+      [...MATURITY_BASE_KEYS, ...CI_PROJECT_BENEFIT_KEYS].map((k) => [k, null]),
+    ),
+    training_participant: { session: null, person: null },
   });
 }
 export function isWorkspaceBenefitLifecycleProposal(
@@ -1557,6 +1593,7 @@ export type WorkspaceRecordProposal =
   | WorkspaceProjectCharterProposal
   | WorkspaceProjectMetricProposal
   | WorkspaceProjectMeasurementProposal
+  | WorkspaceTrainingParticipantProposal
   | WorkspaceGembaWalkProposal
   | WorkspaceFiveSAuditProposal
   | WorkspaceCaseSustainClosureProposal
@@ -2073,20 +2110,23 @@ export function parseWorkspaceRecordProposal(
     benefitLifecycleIndex >= 0 ||
     proposal.type === "project.edit_charter" ||
     proposal.type === "project.add_metric" ||
-    proposal.type === "project.record_measurement"
+    proposal.type === "project.record_measurement" ||
+    proposal.type === "training.add_session_participant"
   ) {
     const selectedKey =
-      proposal.type === "project.record_measurement"
-        ? "project_measurement"
-        : proposal.type === "project.add_metric"
-          ? "project_metric"
-          : proposal.type === "project.edit_charter"
-            ? "project_charter"
-            : benefitLifecycleIndex >= 0
-              ? "benefit_lifecycle"
-              : lifecycleIndex >= 0
-                ? "project_lifecycle"
-                : CI_PROJECT_BENEFIT_KEYS[ciProjectBenefitIndex]!;
+      proposal.type === "training.add_session_participant"
+        ? "training_participant"
+        : proposal.type === "project.record_measurement"
+          ? "project_measurement"
+          : proposal.type === "project.add_metric"
+            ? "project_metric"
+            : proposal.type === "project.edit_charter"
+              ? "project_charter"
+              : benefitLifecycleIndex >= 0
+                ? "benefit_lifecycle"
+                : lifecycleIndex >= 0
+                  ? "project_lifecycle"
+                  : CI_PROJECT_BENEFIT_KEYS[ciProjectBenefitIndex]!;
     const baseKeys = MATURITY_BASE_KEYS;
     const nullableKeys = [
       ...testKeys,
@@ -2109,15 +2149,17 @@ export function parseWorkspaceRecordProposal(
       return undefined;
     const d = record(proposal[selectedKey]);
     const fields =
-      proposal.type === "project.record_measurement"
-        ? ["target", "measure", "value", "measured_on"]
-        : proposal.type === "project.add_metric"
-          ? ["target", "name", "unit", "baseline", "target_value"]
-          : proposal.type === "project.edit_charter"
-            ? ["field", "target", "value"]
-            : lifecycleIndex >= 0 || benefitLifecycleIndex >= 0
-              ? ["action", "target"]
-              : CI_PROJECT_BENEFIT_FIELDS[ciProjectBenefitIndex]!;
+      proposal.type === "training.add_session_participant"
+        ? ["session", "person"]
+        : proposal.type === "project.record_measurement"
+          ? ["target", "measure", "value", "measured_on"]
+          : proposal.type === "project.add_metric"
+            ? ["target", "name", "unit", "baseline", "target_value"]
+            : proposal.type === "project.edit_charter"
+              ? ["field", "target", "value"]
+              : lifecycleIndex >= 0 || benefitLifecycleIndex >= 0
+                ? ["action", "target"]
+                : CI_PROJECT_BENEFIT_FIELDS[ciProjectBenefitIndex]!;
     const completionFields = [
       "outcome_summary",
       "lessons_learned",
@@ -2205,17 +2247,19 @@ export function parseWorkspaceRecordProposal(
           .map((k) => [k, null]),
       ),
       type:
-        proposal.type === "project.record_measurement"
-          ? "project.record_measurement"
-          : proposal.type === "project.add_metric"
-            ? "project.add_metric"
-            : proposal.type === "project.edit_charter"
-              ? "project.edit_charter"
-              : benefitLifecycleIndex >= 0
-                ? WORKSPACE_BENEFIT_LIFECYCLE_TYPES[benefitLifecycleIndex]
-                : lifecycleIndex >= 0
-                  ? WORKSPACE_PROJECT_LIFECYCLE_TYPES[lifecycleIndex]
-                  : WORKSPACE_CI_PROJECT_BENEFIT_TYPES[ciProjectBenefitIndex],
+        proposal.type === "training.add_session_participant"
+          ? "training.add_session_participant"
+          : proposal.type === "project.record_measurement"
+            ? "project.record_measurement"
+            : proposal.type === "project.add_metric"
+              ? "project.add_metric"
+              : proposal.type === "project.edit_charter"
+                ? "project.edit_charter"
+                : benefitLifecycleIndex >= 0
+                  ? WORKSPACE_BENEFIT_LIFECYCLE_TYPES[benefitLifecycleIndex]
+                  : lifecycleIndex >= 0
+                    ? WORKSPACE_PROJECT_LIFECYCLE_TYPES[lifecycleIndex]
+                    : WORKSPACE_CI_PROJECT_BENEFIT_TYPES[ciProjectBenefitIndex],
       [selectedKey]: parsed,
       why,
     } as
@@ -2224,7 +2268,8 @@ export function parseWorkspaceRecordProposal(
       | WorkspaceBenefitLifecycleProposal
       | WorkspaceProjectCharterProposal
       | WorkspaceProjectMetricProposal
-      | WorkspaceProjectMeasurementProposal;
+      | WorkspaceProjectMeasurementProposal
+      | WorkspaceTrainingParticipantProposal;
   }
   if (
     CI_PROJECT_BENEFIT_KEYS.some(

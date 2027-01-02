@@ -6035,3 +6035,103 @@ test("LeanAI records exactly one append-only CI Project measurement after approv
   expect(changed[0]?.note).toBeNull();
   expect(await records(second.metricId)).toEqual(saved);
 });
+
+test("LeanAI adds exactly one training session participant only after approval", async ({
+  page,
+}) => {
+  test.skip(!hasSupabaseE2e, "Requires the local Supabase stack");
+  test.setTimeout(300000);
+  const fixture = await ensureSkillsAuthoringOrganisation({
+    aiSubscription: true,
+    uniqueOwner: true,
+  });
+  const owner = await skillsAuthoringOwner(fixture.organisationId, fixture);
+  const rpc = async (name: string, args: Record<string, unknown>) => {
+    const r = await owner.rpc(name, args);
+    if (r.error) throw r.error;
+    return r.data;
+  };
+  await rpc("update_organisation_ai_settings", {
+    target_ai_enabled: true,
+    target_monthly_token_ceiling: 100000,
+    target_web_search_enabled: false,
+  });
+  const site = await owner
+    .from("organisation_units")
+    .select("id")
+    .eq("organisation_id", fixture.organisationId)
+    .eq("name", fixture.siteName)
+    .eq("unit_type", "site")
+    .single();
+  if (site.error) throw site.error;
+  const course = await rpc("create_training_course_draft", {
+    target_name: "Step 43 Fire safety",
+    target_code: "step43-fire",
+  });
+  const version = await owner
+    .from("training_course_versions")
+    .select("id")
+    .eq("course_id", course)
+    .eq("status", "draft")
+    .single();
+  if (version.error) throw version.error;
+  await rpc("publish_training_course_version", {
+    target_course_version_id: version.data.id,
+  });
+  const title = "Step 43 Fire safety refresher";
+  const session = await rpc("create_training_session", {
+    target_course_version_id: version.data.id,
+    target_title: title,
+    target_organisational_unit_id: site.data.id,
+    target_capacity: 5,
+  });
+  const records = async () => {
+    const r = await owner
+      .from("training_session_participants")
+      .select("id,status")
+      .eq("session_id", session);
+    if (r.error) throw r.error;
+    return r.data;
+  };
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginAsOnboardingUser(page, fixture, {
+    organisationName: fixture.organisationName,
+  });
+  await page.goto("/platform/leanai");
+  await expandDesktopSidebarIfCollapsed(page);
+  const workspace = page.getByTestId("leanai-workspace");
+  const scope = workspace.getByTestId("leanai-workspace-scope");
+  if ((await scope.textContent())?.trim() !== fixture.siteName)
+    await selectPlatformActiveSite(page, fixture.siteName);
+  await expect(scope).toHaveText(fixture.siteName);
+  const ask = async (message: string) => {
+    await workspace.getByRole("textbox", { name: "Ask LeanAI" }).fill(message);
+    await workspace.getByRole("button", { name: "Send", exact: true }).click();
+  };
+  const approve = workspace.getByRole("button", {
+    name: "Approve & Add Participant",
+    exact: true,
+  });
+  await ask("Add me to the " + title + " training session");
+  await expect(approve).toBeEnabled({ timeout: 45000 });
+  expect(await records()).toEqual([]);
+  await ask("Cancel that");
+  await expect(workspace.getByText(/OK, I won't/)).toBeVisible({
+    timeout: 45000,
+  });
+  expect(await records()).toEqual([]);
+  await workspace.getByRole("button", { name: "New conversation" }).click();
+  await ask("Invite me to " + title);
+  await expect(approve).toBeEnabled({ timeout: 45000 });
+  expect(await records()).toEqual([]);
+  await approve.click();
+  await expect(
+    workspace.getByText("Training participant added", { exact: true }),
+  ).toBeVisible({ timeout: 45000 });
+  await expect(
+    workspace.getByRole("link", { name: "Open training session" }),
+  ).toBeVisible();
+  expect(await records()).toEqual([
+    expect.objectContaining({ status: "invited" }),
+  ]);
+});
