@@ -1054,7 +1054,7 @@ describe("Step 44 wrapper routing review", () => {
             ["", "Add", ""],
             ["Please ", "add", ", thanks"],
             ["Could you ", "invite", " cheers?"],
-          ]) {
+          ] as const) {
             const request =
               opening + verb + " " + person + " to " + wrapper + ending;
             expect(
