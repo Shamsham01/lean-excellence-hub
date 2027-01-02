@@ -1023,3 +1023,80 @@ describe("Step 44 fixes for Step 43 participant routing", () => {
     process.stdout.write(`Step 44 Step 43 leftover rows: ${count}\n`);
   });
 });
+
+describe("Step 44 wrapper routing review", () => {
+  it("asks for an unresolved person across names, wrappers and courtesy without guessing", async () => {
+    const f = fixture();
+    let count = 0;
+    for (const collision of [false, true]) {
+      if (collision)
+        f.tables.ci_projects!.push({
+          id: randomUUID(),
+          organisation_id: f.c.organisationId,
+          site_unit_id: f.siteId,
+          title: sessionTitle,
+          project_number: "PROJ-2026-0007",
+        });
+      for (const person of [
+        "Unknown Person",
+        "Zofia Kowalska",
+        "li wei",
+        '"Léa O’Connor"',
+        "Jean-Pierre van der Meer",
+      ]) {
+        for (const wrapper of [
+          "the " + sessionTitle + " training session",
+          "the training session " + sessionTitle,
+          "the " + sessionTitle + " course session",
+          "the course session " + sessionTitle,
+        ]) {
+          for (const [opening, verb, ending] of [
+            ["", "Add", ""],
+            ["Please ", "add", ", thanks"],
+            ["Could you ", "invite", " cheers?"],
+          ]) {
+            const request =
+              opening + verb + " " + person + " to " + wrapper + ending;
+            expect(
+              (await trainingParticipantRoute(f.c, request)).kind,
+              request,
+            ).toBe("training");
+            expect(prompt(await f.prepare(request)), request).toBe(
+              "Who should I add to " + sessionTitle + "?",
+            );
+            count++;
+          }
+        }
+      }
+    }
+    expect(count).toBe(120);
+    expect(f.write).not.toHaveBeenCalled();
+    process.stdout.write(
+      `Step 44 unresolved person wrapper controls: ${count}\n`,
+    );
+  });
+
+  it("does not take non-person wrapper requests in All sites mode", async () => {
+    const f = fixture();
+    const c = {
+      ...f.c,
+      site: { ...f.c.site, mode: "all" as const, activeSiteId: null },
+    };
+    for (const text of [
+      "Add project action to install guard to the training session",
+      "Please add savings of 500 to the training session Fire safety refresher, thanks",
+      "Invite recognition for Sam Jones to the Fire safety refresher course session",
+      "Add a comment to the training session Fire safety refresher",
+    ])
+      expect((await trainingParticipantRoute(c, text)).kind, text).toBe("none");
+    expect(
+      (
+        await trainingParticipantRoute(
+          c,
+          "Add Unknown Person to the training session Fire safety refresher",
+        )
+      ).kind,
+    ).toBe("training");
+    expect(f.write).not.toHaveBeenCalled();
+  });
+});

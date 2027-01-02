@@ -5,6 +5,7 @@
  * assistant action on pristine main 4707d0a. Planner execution is mocked at
  * the prepare boundaries; the real intent, routing, and card logic runs.
  */
+import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { resetPermissionResolutionStoreForTests } from "@/modules/platform-shell/permission-resolution-store";
@@ -354,8 +355,6 @@ const snapshot: LeanAiContextualSnapshot = {
   proactiveAssistanceEnabled: true,
   webSearchEnabled: false,
 };
-
-import INPUT_ROWS from "./leanai-workspace-routing-guard-baseline.json";
 
 describe("Step 44 pinned routing guard", () => {
   async function setup(
@@ -1431,8 +1430,19 @@ describe("Step 44 pinned routing guard", () => {
     sessionOnly?: boolean;
     expected: string;
     baseline?: string;
+    reviewBefore?: string;
   };
-  const rows: Row[] = INPUT_ROWS;
+  // Read the recorded fixture at runtime: importing the large JSON as a
+  // TypeScript literal makes the compiler infer over a thousand row types.
+  const rows = JSON.parse(
+    readFileSync(
+      new URL(
+        "./leanai-workspace-routing-guard-baseline.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ) as Row[];
   beforeAll(async () => {
     await import("@/app/(platform)/platform/leanai/assistant/actions");
   }, 30000);
@@ -1717,7 +1727,17 @@ describe("Step 44 pinned routing guard", () => {
           after: row.expected,
         })),
     );
-    expect(results.length).toBeGreaterThanOrEqual(300);
+    // The additional rows were captured on both pristine main and the
+    // reviewed head before the wrapper fix. Keep the prior 404 rows intact.
+    const reviewRows = rows.filter(
+      (row) => row.source === "Step 44 wrapper review",
+    );
+    const restoredRows = reviewRows.filter((row) => row.reviewBefore);
+    console.info("Step 44 wrapper review rows:", reviewRows.length);
+    console.info("Step 44 restored routing rows:", restoredRows.length);
+    expect(reviewRows).toHaveLength(750);
+    expect(restoredRows).toHaveLength(720);
+    expect(results.length).toBe(1154);
     expect(mismatches).toEqual([]);
     maturityPlanner.mockRestore();
   }, 120000);

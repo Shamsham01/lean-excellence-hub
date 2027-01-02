@@ -418,6 +418,41 @@ export type TrainingParticipantRoute =
       operation?: TrainingParticipantOperation;
     };
 
+// An explicit training-session wrapper identifies the destination, not
+// the thing being added. For an unresolved person, require a complete,
+// name-shaped noun slot rather than arbitrary authored prose. Existing
+// directory matches and explicit participant/attendee grammar take priority.
+// This is only routing evidence: the planner still requires an exact person
+// match or asks for a person; it never guesses from this shape.
+function unresolvedPersonReference(slot: string) {
+  const name = normalizeStrictName(slot);
+  if (!name) return false;
+  const quoted = /^["“‘'].*["”’']$/u.test(slot.trim());
+  // Operation objects remain with their original handlers. Check both the
+  // namespace/prefix ("project action ...") and the noun head of a modified
+  // object ("cost savings", "financial benefit", "skill requirement").
+  // A genuine directory match or explicit participant role still wins.
+  if (
+    /^(?:an?|the|new|project|case|problem solving|suggestion|action|benefits?|savings?|recognition|standalone|items?|details?|comments?|completion|root cause|phase|question|criterion|criteria|notes?|measures?|metrics?|kpis?|containments?|hypothes(?:is|es)|countermeasures?|findings?|observations?|lessons?|evidence|current condition|sustain plan|training|skills?|gemba|maturity|target condition|effectiveness)\b/i.test(
+      name,
+    ) ||
+    (!quoted &&
+      /\b(?:actions?|benefits?|savings?|recognition|requirements?|assessments?|measures?|metrics?|measurements?|kpis?|comments?|notes?|observations?|findings?|walks?|audits?|courses?|completion|checks?)$/i.test(
+        name,
+      )) ||
+    /\b(?:to|from|for|of|about|with|called|named|as|and|or|in|on)\b/i.test(name)
+  )
+    return false;
+  const words = name.split(/\s+/u);
+  return (
+    (words.length >= 2 || quoted) &&
+    words.length <= 8 &&
+    words.every((word) =>
+      /^\p{L}[\p{L}\p{M}]*(?:[-'’]\p{L}[\p{L}\p{M}]*)*\.?$/u.test(word),
+    )
+  );
+}
+
 export async function trainingParticipantRoute(
   c: CiProjectAccessContext,
   text: string,
@@ -503,7 +538,9 @@ export async function trainingParticipantRoute(
     return slots.some((s) =>
       isRemoval
         ? sessionWrapper(s.session)
-        : s.role || sessionWrapper(s.session),
+        : s.role ||
+          (sessionWrapper(s.session) &&
+            (guidedPerson(s.person) || unresolvedPersonReference(s.person))),
     )
       ? training
       : none;
@@ -531,8 +568,8 @@ export async function trainingParticipantRoute(
     sessions.some((e) => !!findSession(s.session, [e])),
   );
   // A title that happens to begin or end with "training session" isn't
-  // an exterior wrapper. Only an actual wrapper is new person-independent
-  // routing evidence for Step 43's explicit-session wording.
+  // an exterior wrapper. Only an actual wrapper can support the unresolved
+  // person-name fallback for Step 43's explicit-session wording.
   const explicitWrapper = (slot: string) =>
     sessionWrapper(slot) &&
     !sessions.some((entry) =>
@@ -580,12 +617,21 @@ export async function trainingParticipantRoute(
   const similarPerson = (slot: string) =>
     exactPerson(slot) || personOptions(slot, persons).length > 0;
   const pluralOrConditional = blocked.test(unquoted) || withdrawn(command);
-  const severalPeople = (slot: string) =>
-    !exactPerson(slot) &&
-    /\band\b|,/i.test(mask(slot)) &&
-    // Require a person-like component, so arbitrary content with "and"
-    // cannot acquire participant intent merely by naming a shared title.
-    slot.split(/\s+and\s+|,\s*/i).some((part) => similarPerson(part.trim()));
+  const severalPeople = (slot: string) => {
+    if (exactPerson(slot) || !/\band\b|,/i.test(mask(slot))) return false;
+    const parts = slot.split(/\s+and\s+|,\s*/i).map((part) => part.trim());
+    // At least one grounded person, and (for add/invite) every component
+    // must be a person reference. Recognition for Sam Jones and Ada Smith
+    // is authored recognition content, not two participant names.
+    return (
+      parts.some(similarPerson) &&
+      (isRemoval ||
+        parts.every(
+          (part) =>
+            part && (similarPerson(part) || unresolvedPersonReference(part)),
+        ))
+    );
+  };
 
   // Step 44: a plural person request for a real session, or explicit session
   // wrapper, must reach the planner's one-person refusal rather than chat.
@@ -628,12 +674,15 @@ export async function trainingParticipantRoute(
   // An explicit participant/attendee clause is itself person grammar.
   // Otherwise require an active/similar directory person or guided subject:
   // a session title is not evidence that "a metric", "savings" or a note
-  // refers to a participant. The planner still strictly resolves both slots.
+  // refers to a participant. An explicit wrapper only admits an unresolved
+  // name-shaped person slot. The planner still strictly resolves both slots.
   const personRequest = candidates.some((s) =>
     isRemoval
       ? (sessionWrapper(s.session) || sessionMatches.includes(s)) &&
         similarPerson(s.person)
-      : s.role || explicitWrapper(s.session) || similarPerson(s.person),
+      : s.role ||
+        similarPerson(s.person) ||
+        (explicitWrapper(s.session) && unresolvedPersonReference(s.person)),
   );
   return personRequest ? training : none;
 }
